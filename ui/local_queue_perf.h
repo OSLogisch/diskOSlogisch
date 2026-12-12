@@ -2,6 +2,7 @@
 #ifndef DISKOS_LOCAL_QUEUE_PERF_H
 #define DISKOS_LOCAL_QUEUE_PERF_H
 #include "local_queue_bridge.h"
+#include "local_queue_timing.h"
 #include <string.h>
 /* The UI already wakes for IPC and its legacy brightness deadline. Never
  * request another periodic wake just to read the same player report. */
@@ -19,6 +20,25 @@ static inline int lqp_mode_due(const lqp_mode *m,unsigned generation,unsigned tr
 }
 static inline void lqp_mode_store(lqp_mode *m,unsigned generation,unsigned transport,unsigned now,int mode){
     *m=(lqp_mode){generation,transport,now,mode,1};
+}
+/* The revision alone cannot detect a database replaced by a restored copy.
+ * Compare complete validated views, excluding padding and unused string bytes. */
+static inline int lqp_view_equal(const lq_view *a,const lq_view *b){
+    if(a->revision!=b->revision || a->n!=b->n || (a->n && (!a->items || !b->items)))return 0;
+    for(size_t i=0;i<a->n;i++){
+        const lq_item *x=&a->items[i],*y=&b->items[i];
+        if(x->occurrence!=y->occurrence || x->song.track!=y->song.track || x->song.flags!=y->song.flags ||
+           x->song.dur_ms!=y->song.dur_ms || strcmp(x->song.path,y->song.path) ||
+           strcmp(x->song.title,y->song.title) || strcmp(x->song.artist,y->song.artist))return 0;
+    }
+    return 1;
+}
+/* Skip only positively identified middle-of-track reports. Unknown duration,
+ * metadata gaps and the entire boundary windows still reach the watcher. */
+static inline int lqp_midtrack(int have,int confirmed,int provisional,unsigned pos_seq,unsigned path_seq,long pos,long dur){
+    return have && confirmed && !provisional && pos_seq && pos_seq!=path_seq &&
+        (unsigned)(pos_seq-path_seq)<0x80000000u && pos>LQ_BOUNDARY_START_MS &&
+        dur>pos && dur-pos>LQ_BOUNDARY_END_MS;
 }
 /* An exact replay of the position that was already verified cannot advance
  * an ACK. Do not scan the whole stock list again; a NEW position still needs

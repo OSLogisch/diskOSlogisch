@@ -50,6 +50,16 @@ int main(void){
     assert(lq_add(q,7,many,LQ_LIMIT,0)==LQ_OK);free(many);
     v=view(q);assert(v.n==LQ_LIMIT && v.revision==8 && v.items[0].occurrence>head);lq_view_free(&v);
     assert(lq_add(q,8,&a,1,0)==LQ_FULL);
+    int64_t rev=-1;assert(lq_validate_revision(q,&rev)==LQ_OK && rev==8);
+    assert(lq_validate_revision(q,NULL)==LQ_INVALID);
+    assert(sqlite3_open(path,&other)==SQLITE_OK);
+    assert(sqlite3_exec(other,"UPDATE items SET path=char(0) WHERE pos=0",0,0,0)==SQLITE_OK);
+    assert(lq_validate_revision(q,&rev)==LQ_ERROR && rev==8);
+    assert(sqlite3_exec(other,"UPDATE items SET path='/music/a.flac' WHERE pos=0",0,0,0)==SQLITE_OK);
+    assert(sqlite3_exec(other,"BEGIN EXCLUSIVE",0,0,0)==SQLITE_OK);
+    assert(lq_validate_revision(q,&rev)==LQ_ERROR);
+    assert(sqlite3_exec(other,"ROLLBACK",0,0,0)==SQLITE_OK);sqlite3_close(other);
+    assert(lq_validate_revision(q,&rev)==LQ_OK && rev==8);
     lq *ro=0;assert(lq_open_readonly(&ro,path)==LQ_OK);
     v=view(ro);assert(v.n==LQ_LIMIT && v.revision==8);lq_view_free(&v);
     assert(lq_clear(ro,8)==LQ_ERROR);lq_close(ro);

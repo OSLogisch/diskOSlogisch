@@ -26,5 +26,27 @@ int main(void){
         switch(i){case 0:x.pos_seq++;break;case 1:x.token++;break;case 2:x.row_id++;break;case 3:x.playing=0;break;case 4:x.provisional=1;break;case 5:x.position_ms++;break;case 6:x.path="/y";break;case 7:x.flags=1;break;case 8:x.generation++;break;case 9:x.transport++;break;case 10:x.library++;break;case 11:x.media++;break;case 12:x.path_seq=x.pos_seq;break;}
         assert(!lqp_ack_duplicate(&a,&x,500));
     }
+    lq_item items[2]={{.occurrence=1,.song={.path="/a",.title="A",.artist="Artist",.dur_ms=1000}},
+                      {.occurrence=2,.song={.path="/b",.title="B"}}};
+    lq_item copy[2];memcpy(copy,items,sizeof items);
+    lq_view v={.revision=4,.n=2,.items=items},w={.revision=4,.n=2,.items=copy};
+    assert(lqp_view_equal(&v,&w));copy[0].song.title[5]='x';assert(lqp_view_equal(&v,&w));
+    for(int i=0;i<8;i++){
+        memcpy(copy,items,sizeof items);
+        switch(i){case 0:copy[0].occurrence++;break;case 1:copy[0].song.path[1]='c';break;
+        case 2:copy[0].song.title[0]='C';break;case 3:copy[0].song.artist[0]='Z';break;
+        case 4:copy[0].song.track++;break;case 5:copy[0].song.flags++;break;
+        case 6:copy[0].song.dur_ms++;break;case 7:copy[0]=items[1];copy[1]=items[0];break;}
+        assert(!lqp_view_equal(&v,&w));
+    }
+    memcpy(copy,items,sizeof items);w.revision++;assert(!lqp_view_equal(&v,&w));w.revision--;
+    w.n=1;assert(!lqp_view_equal(&v,&w));w.n=2;w.items=NULL;assert(!lqp_view_equal(&v,&w));
+    assert(lqp_midtrack(1,1,0,12,10,5000,10000));
+    assert(!lqp_midtrack(1,1,0,12,10,LQ_BOUNDARY_START_MS,10000));
+    assert(!lqp_midtrack(1,1,0,12,10,10000-LQ_BOUNDARY_END_MS,10000));
+    assert(!lqp_midtrack(1,1,0,12,12,5000,10000));
+    assert(!lqp_midtrack(1,1,1,12,10,5000,10000));
+    assert(!lqp_midtrack(1,0,0,12,10,5000,10000));
+    assert(!lqp_midtrack(1,1,0,12,10,5000,0));
     puts("queue performance guards: 100000 repeated reports + cache and ACK checks passed");return 0;
 }

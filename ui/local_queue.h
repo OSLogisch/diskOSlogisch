@@ -24,6 +24,9 @@ int lq_open(lq **out,const char *path);
 int lq_open_readonly(lq **out,const char *path);
 void lq_close(lq *q);
 int lq_snapshot(lq *q,lq_view *out);
+/* Validate every stored occurrence in one read transaction, without allocating
+ * an item array. The returned revision must still fence the later write. */
+int lq_validate_revision(lq *q,int64_t *revision);
 void lq_view_free(lq_view *v);
 int lq_add(lq *q,int64_t revision,const lq_song *songs,size_t n,int next);
 int lq_remove(lq *q,int64_t revision,int64_t occurrence);

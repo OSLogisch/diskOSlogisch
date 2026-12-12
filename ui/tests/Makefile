@@ -60,7 +60,7 @@ local_queue_boundary_test: local_queue_boundary_test.c ../local_queue_boundary.h
 local_queue_watch_test: local_queue_watch_test.c ../local_queue_watch.h ../local_queue_live.h ../local_queue_bridge.h ../local_queue.h ../local_queue_timing.h
 	$(CC) $(CFLAGS) -Werror $< -o $@
 
-local_queue_perf_test: local_queue_perf_test.c ../local_queue_perf.h ../local_queue_bridge.h ../local_queue.h
+local_queue_perf_test: local_queue_perf_test.c ../local_queue_perf.h ../local_queue_bridge.h ../local_queue.h ../local_queue_timing.h
 	$(CC) $(CFLAGS) -Werror $< -o $@
 
 .PHONY: run clean

@@ -125,10 +125,9 @@ static void *worker(void *unused){
             else job.result=lqa_resolve_many(SONG_DB,job.pid,job.group?job.group:&job.selected,job.count,songs);
             if(job.result==LQ_OK && (job.library!=ipc_library_epoch() || job.media!=sd_io_media_generation()))job.result=LQ_STALE;
             if(job.result==LQ_OK){
-                lq_view before={0};job.result=lq_snapshot(q,&before);
+                int64_t revision;job.result=lq_validate_revision(q,&revision);
                 if(job.result==LQ_OK && (job.library!=ipc_library_epoch() || job.media!=sd_io_media_generation()))job.result=LQ_STALE;
-                if(job.result==LQ_OK)job.result=lq_add(q,before.revision,songs,job.count,job.op==J_NEXT);
-                lq_view_free(&before);
+                if(job.result==LQ_OK)job.result=lq_add(q,revision,songs,job.count,job.op==J_NEXT);
             }
             sd_io_end();
         }
@@ -199,7 +198,7 @@ static void finished(lv_timer_t *t){
         fprintf(stderr,"queue boundary shadow: result=%d planned=%zu remaining=%zu elapsed=%u ms (no player command)\n",job.result,job.planned,job.remaining,(unsigned)(lv_tick_get()-job.submitted_at));
         return; /* no UI rebuild or durable edit for an observation */
     }
-    if(job.op==J_READ && job.read_ok && cache_ok && cache.revision==job.result_view.revision && cache.n==job.result_view.n){
+    if(job.op==J_READ && job.read_ok && cache_ok && lqp_view_equal(&cache,&job.result_view)){
         lq_view_free(&job.result_view);return; /* unchanged view: no LVGL rebuild */
     }
     if(job.read_ok){lq_view_free(&cache);cache=job.result_view;memset(&job.result_view,0,sizeof job.result_view);cache_ok=1;}
@@ -270,15 +269,13 @@ void lqui_watch_tick(unsigned now,const track_state_t *report,int playing){
     if(!report || !lqp_report_changed(&watch_report,report->player_generation,report->seq,ipc_transport_seq(),playing))return;
     /* Only a near-end or early-track report can contribute to a handoff.
      * Avoid identity copies, locks and fallback mode queries mid-song. */
-    if(report->have_track && report->player_confirmed && !report->provisional &&
-       lql_position_fresh(report->pos_seq,report->path_seq) &&
-       report->position_ms>LQ_BOUNDARY_START_MS && report->duration_ms>report->position_ms &&
-       report->duration_ms-report->position_ms>LQ_BOUNDARY_END_MS){
+    if(lqp_midtrack(report->have_track,report->player_confirmed,report->provisional,
+                    report->pos_seq,report->path_seq,report->position_ms,report->duration_ms)){
         lqw_reset(&boundary_watch);return;
     }
     lql_anchor current,previous;
     if(!ui_queue_watch_anchor(&current)){lqw_feed(&boundary_watch,NULL,now,NULL);return;}
-    if(lqw_feed(&boundary_watch,&current,now,&previous) && !busy && !modal)
+    if(lqw_feed(&boundary_watch,&current,now,&previous) && !busy && !modal && screen_current()!=SCR_UPNEXT)
         submit_job(J_BOUNDARY,0,&previous,&current);
 }
 static void song_action(lv_event_t *e){

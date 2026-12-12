@@ -75,19 +75,19 @@ static int get_text(sqlite3_stmt *s,int col,char *out,size_t cap){
     if(!p || n<0 || (size_t)n>=cap || memchr(p,0,(size_t)n))return 0;
     memcpy(out,p,(size_t)n);out[n]=0;return 1;
 }
-int lq_snapshot(lq *q,lq_view *out){
+static int snapshot(lq *q,lq_view *out,int materialize){
     if(!q || !out)return LQ_INVALID;
     memset(out,0,sizeof *out);
     if(!sql(q,"BEGIN"))return LQ_ERROR;
     lq_view v={0};int n=0,rc=stats(q,&v.revision,&n);
     if(rc!=LQ_OK)return end(q,rc);
-    if(n){v.items=calloc((size_t)n,sizeof *v.items);if(!v.items)return end(q,LQ_ERROR);}
+    if(n && materialize){v.items=calloc((size_t)n,sizeof *v.items);if(!v.items)return end(q,LQ_ERROR);}
     sqlite3_stmt *s=0;
     if(!prepare(q,&s,"SELECT occ,pos,path,title,artist,track,flags,dur FROM items ORDER BY pos")){lq_view_free(&v);return end(q,LQ_ERROR);}
-    int step;
+    int step;lq_item scratch={0};
     while((step=sqlite3_step(s))==SQLITE_ROW){
         if(v.n>=(size_t)n){rc=LQ_ERROR;break;}
-        lq_item *it=&v.items[v.n];lq_song *m=&it->song;
+        lq_item *it=materialize?&v.items[v.n]:&scratch;lq_song *m=&it->song;
         it->occurrence=sqlite3_column_int64(s,0);
         int64_t tr=sqlite3_column_int64(s,5),fl=sqlite3_column_int64(s,6),du=sqlite3_column_int64(s,7);
         if(it->occurrence<=0 || sqlite3_column_int64(s,1)!=(int64_t)v.n ||
@@ -102,6 +102,13 @@ int lq_snapshot(lq *q,lq_view *out){
     if(step!=SQLITE_DONE || v.n!=(size_t)n)rc=LQ_ERROR;
     rc=end(q,rc);
     if(rc==LQ_OK)*out=v;else lq_view_free(&v);
+    return rc;
+}
+int lq_snapshot(lq *q,lq_view *out){return snapshot(q,out,1);}
+int lq_validate_revision(lq *q,int64_t *revision){
+    if(!revision)return LQ_INVALID;
+    lq_view v={0};int rc=snapshot(q,&v,0);
+    if(rc==LQ_OK)*revision=v.revision;
     return rc;
 }
 static int begin(lq *q,int64_t expected,int *n){

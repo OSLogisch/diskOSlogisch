@@ -155,13 +155,19 @@ static void aw_pixels_free(sprite_t *sp){
     free(sp->fbuf); free(sp->sbuf); sp->fbuf = sp->sbuf = NULL;
 }
 static void aw_cancel(void){
-    art_spec_cancel();
+    /* Invalidate the wall request BEFORE cancelling the decoder token.
+     * Otherwise a worker could capture a new token for the old request. */
     pthread_mutex_lock(&g_wmu);
     g_wgen++;
     if(g_wwant) g_wbusy = 0;
     g_wwant = 0;
     aw_pixels_free(&g_wres); g_wready = 0;
     pthread_mutex_unlock(&g_wmu);
+    art_spec_cancel();
+}
+static int aw_request_current(unsigned gen){
+    pthread_mutex_lock(&g_wmu);int current=gen==g_wgen;pthread_mutex_unlock(&g_wmu);
+    return current;
 }
 static void *aw_worker(void *arg){
     (void)arg;
@@ -192,10 +198,13 @@ static void *aw_worker(void *arg){
                 struct stat sb;
                 if(lstat(path,&sb)!=0 || !S_ISREG(sb.st_mode) ||
                    sb.st_size<=0 || sb.st_size>(8L<<20)) continue;
+                if(!aw_request_current(gen)){sp.asked=0;break;}
                 ui_decode_lock();
-                pthread_mutex_lock(&g_wmu); int stale=gen!=g_wgen; pthread_mutex_unlock(&g_wmu);
                 unsigned token;
-                int rc=stale || !ui_decode_speculative(&token) ? -2 :
+                /* Read the decoder token first, then recheck wall identity.
+                 * A concurrent cancellation either fails the wall check or
+                 * invalidates the token before the decoder can publish. */
+                int rc=!ui_decode_speculative(&token) || !aw_request_current(gen) ? -2 :
                     art_make_image_exact(path,"/tmp/wall-cover.bmp","/tmp/wall-thumb.bmp","/tmp/wall-bg.bmp",3,token);
                 ui_decode_unlock();
                 if(rc==-2){ sp.asked=0; break; }
@@ -218,10 +227,10 @@ static void *aw_worker(void *arg){
             if(!sd_io_begin()) break;
             const char *cov="/tmp/wall-cover.bmp",*thumb="/tmp/wall-thumb.bmp",*bg="/tmp/wall-bg.bmp";
             art_resolution proof;
+            if(!aw_request_current(gen)){sd_io_end();sp.asked=0;break;}
             ui_decode_lock();
-            pthread_mutex_lock(&g_wmu); stale=gen!=g_wgen; pthread_mutex_unlock(&g_wmu);
             unsigned token;
-            int rc=stale || !ui_decode_speculative(&token) ? -2 : artcache_resolve_cover(paths[i],cov,thumb,bg,3,token,NULL,&proof);
+            int rc=!ui_decode_speculative(&token) || !aw_request_current(gen) ? -2 : artcache_resolve_cover(paths[i],cov,thumb,bg,3,token,NULL,&proof);
             ui_decode_unlock();
             int loaded=rc==0 && media==sd_io_generation() && library==ipc_library_epoch() &&
                 artcache_resolution_current(paths[i],&proof) && aw_read_bmp(cov,src)==0;

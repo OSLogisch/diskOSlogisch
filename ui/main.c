@@ -2096,7 +2096,7 @@ static int queue_live_anchor(lql_anchor *out,int passive){
        library!=ipc_library_epoch() || media!=sd_io_media_generation())return 0;
     if(!lql_position_fresh(st.pos_seq,st.path_seq))return 0;
     int mode=queue_mode_now(passive,st.player_generation,tx);
-    if(mode<0 || mode>1)return 0;
+    if(mode<0 || mode>1 || library!=ipc_library_epoch() || media!=sd_io_media_generation())return 0;
     out->generation=st.player_generation;out->transport=tx;out->token=st.playback_token;
     out->library=library;out->media=media;out->mode=mode;out->row_id=st.pos_id;
     out->flags=(st.is_cue?1:0)|(st.is_sacd?2:0);out->playing=ui_is_playing();
