@@ -2,6 +2,7 @@
 /* Copyright (C) 2026 diskOS contributors */
 #include "sdio.h"
 #include "musicdb.h"
+#include "reserved_slot_gate.h"
 #include "sqlite3.h"
 #include "library.h"
 #include <stdint.h>
@@ -21,6 +22,12 @@
 #include <fcntl.h>
 
 #define DB_PATH "/usr/data/fiio/db/song.db"
+
+/* Shared process-local gate for type-5 slot writers. Never block the UI. */
+static rsg_gate reserved_slot_gate=RSG_INIT;
+unsigned mdb_reserved_slot_claim(void){return rsg_claim(&reserved_slot_gate);}
+int mdb_reserved_slot_held(unsigned ticket){return rsg_held(&reserved_slot_gate,ticket);}
+void mdb_reserved_slot_release(unsigned ticket){(void)rsg_release(&reserved_slot_gate,ticket);}
 
 /* The whole library is held in a dynamically-sized array (no fixed cap): sized to
  * the actual SONG count at load. Reloads publish a complete replacement before
@@ -954,7 +961,15 @@ int mdb_album_plan(const mdb_album_key_t *k, mdb_plan_t *plan){
  * each row mapped back to its song, so plan->ids becomes the real queue order. Fails (returns 0, slot untouched on a
  * write failure) if any song can't be written or read back exactly once - never a position against a different
  * queue. */
+static int mdb_plan_materialize_unlocked(mdb_plan_t *plan);
 int mdb_plan_materialize(mdb_plan_t *plan){
+    unsigned ticket=mdb_reserved_slot_claim();
+    if(!ticket)return 0;
+    int result=mdb_plan_materialize_unlocked(plan);
+    mdb_reserved_slot_release(ticket);
+    return result;
+}
+static int mdb_plan_materialize_unlocked(mdb_plan_t *plan){
     if(!plan || plan->list_type != 5 || !plan->ids || plan->count <= 0) return 0;
     sqlite3 *d = db(); if(!d) return 0;
     if(sqlite3_exec(d, "BEGIN IMMEDIATE;", 0, 0, 0) != SQLITE_OK) return 0;
@@ -2000,7 +2015,15 @@ int mdb_book_save(const char *key, const char *member_path, long position_ms, in
  * mq_player restart needed), and a member with no SONG row still builds + decodes. This idempotently
  * ensures the reserved registry row exists and sets its single member to `path`, copying the book's
  * metadata from SONG when present, else a bare-path row. Returns 1 on success. */
+static int mdb_reserved_slot_set_unlocked(const char *path);
 int mdb_reserved_slot_set(const char *path){
+    unsigned ticket=mdb_reserved_slot_claim();
+    if(!ticket)return 0;
+    int result=mdb_reserved_slot_set_unlocked(path);
+    mdb_reserved_slot_release(ticket);
+    return result;
+}
+static int mdb_reserved_slot_set_unlocked(const char *path){
     sqlite3 *d = db(); if(!d || !path || !*path) return 0;
     if(sqlite3_exec(d, "BEGIN IMMEDIATE;", 0, 0, 0) != SQLITE_OK) return 0;
     int ok = 1;
@@ -2042,7 +2065,15 @@ int mdb_reserved_slot_set(const char *path){
  * copies the playlist's members INTO the reserved slot so seq 0 plays the playlist isolated (and also
  * finally makes diskOS playlist playback work). Non-zero DURATION per row (0 -> placeholder) so the
  * player doesn't instant-skip a 0-length CUSTOM_PLAYLIST member. Returns the member count, 0 on fail/empty. */
+static int mdb_reserved_slot_set_playlist_unlocked(long pid);
 int mdb_reserved_slot_set_playlist(long pid){
+    unsigned ticket=mdb_reserved_slot_claim();
+    if(!ticket)return 0;
+    int result=mdb_reserved_slot_set_playlist_unlocked(pid);
+    mdb_reserved_slot_release(ticket);
+    return result;
+}
+static int mdb_reserved_slot_set_playlist_unlocked(long pid){
     sqlite3 *d = db(); if(!d) return 0;
     if(sqlite3_exec(d, "BEGIN IMMEDIATE;", 0, 0, 0) != SQLITE_OK) return 0;
     int ok = 1, n = 0;

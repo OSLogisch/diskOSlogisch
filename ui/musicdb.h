@@ -189,6 +189,11 @@ int  mdb_song_genre(const char *path, int track, char *out, int cap);   /* GENRE
 int  mdb_books(book_t *out, int max);                       /* list audiobooks, continue-listening first */
 int  mdb_book_progress(const char *key, char *member_out, int member_cap, long *position_ms, int *completed_out, long *updated_out); /* 1 if bookmark */
 int  mdb_book_save(const char *key, const char *member_path, long position_ms, int completed);  /* 1=written, 0=failed (caller should retry, not advance its throttle) */
+/* Nonblocking process-local writer gate. A successful claim must be released
+ * on every exit. Not proof of idle stock playback or transport ownership. */
+unsigned mdb_reserved_slot_claim(void);
+int mdb_reserved_slot_held(unsigned ticket);
+void mdb_reserved_slot_release(unsigned ticket);
 int  mdb_reserved_slot_set(const char *path);  /* set the reserved list_type-5 slot (seq 0) to this single path for isolated audiobook playback; 1=ok */
 int  mdb_reserved_slot_set_playlist(long pid);  /* set the reserved slot (seq 0) to a user playlist's members for isolated playlist playback; returns member count, 0=fail/empty */
 int  mdb_reserved_slot_player_pos(long pid, int row);   /* player's slot position of display row `row` (1-based); 0 = unknown */

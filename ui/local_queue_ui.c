@@ -3,6 +3,7 @@
 #include "local_queue_actions.h"
 #include "local_queue_live.h"
 #include "local_queue_slot.h"
+#include "musicdb.h"
 #include "screens.h"
 #include "theme.h"
 #include "theme_kit.h"
@@ -132,7 +133,14 @@ static void *worker(void *unused){
                         job.result=lqb_make_plan(&v,&stock,0,&plan);
                         /* Qualify the exact type-5 insertion order on this firmware.
                          * This transaction ALWAYS rolls back, even on success. */
-                        if(job.result==LQ_OK)job.result=lqs_stage(SONG_DB,&v,&stock,&plan,job.anchor.mode==1,0,1,0);
+                        if(job.result==LQ_OK){
+                            unsigned ticket=mdb_reserved_slot_claim();
+                            if(!ticket)job.result=LQ_STALE;
+                            else{
+                                job.result=lqs_stage(SONG_DB,&v,&stock,&plan,job.anchor.mode==1,0,1,0);
+                                mdb_reserved_slot_release(ticket);
+                            }
+                        }
                     }
                 }
                 sd_io_end();
