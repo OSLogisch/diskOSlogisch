@@ -309,7 +309,7 @@ static void open_menu_cb(lv_event_t *e){
     lv_obj_t *c = lv_obj_create(g_menu);
     lv_obj_remove_style_all(c);
     int queue=lqui_enabled();
-    lv_obj_set_size(c, 232, queue?260:228);
+    lv_obj_set_size(c, queue?232:240, queue?260:228);
     lv_obj_center(c);
     lv_obj_set_style_radius(c, 16, 0);
     lv_obj_set_style_bg_color(c, TC(SURFACE), 0);
@@ -322,10 +322,10 @@ static void open_menu_cb(lv_event_t *e){
         card_btn(c,158,208,"Cover File",TC(SURFACE_RAISED),TC(TEXT_PRIMARY),cover_file_cb);
         card_btn(c,208,208,"Delete Playlist",TC(SURFACE_RAISED),TC(STATUS_DANGER),del_menu_cb);
     }else{
-        card_btn(c,12,208,"Edit Name",TC(SURFACE_RAISED),TC(TEXT_PRIMARY),rename_cb);
-        card_btn(c,64,208,"Export to SD",TC(SURFACE_RAISED),TC(STATUS_INFO),export_cb);
-        card_btn(c,116,208,"Cover File",TC(SURFACE_RAISED),TC(TEXT_PRIMARY),cover_file_cb);
-        card_btn(c,168,208,"Delete Playlist",TC(SURFACE_RAISED),TC(STATUS_DANGER),del_menu_cb);
+        card_btn(c,12,216,"Edit Name",TC(SURFACE_RAISED),TC(TEXT_PRIMARY),rename_cb);
+        card_btn(c,64,216,"Export to SD",TC(SURFACE_RAISED),TC(STATUS_INFO),export_cb);
+        card_btn(c,116,216,"Cover File",TC(SURFACE_RAISED),TC(TEXT_PRIMARY),cover_file_cb);
+        card_btn(c,168,216,"Delete Playlist",TC(SURFACE_RAISED),TC(STATUS_DANGER),del_menu_cb);
     }
 }
 
