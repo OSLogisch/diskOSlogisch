@@ -2,6 +2,7 @@
 #include "local_queue_ui.h"
 #include "local_queue_actions.h"
 #include "local_queue_live.h"
+#include "local_queue_watch.h"
 #include "local_queue_slot.h"
 #include "musicdb.h"
 #include "screens.h"
@@ -21,7 +22,7 @@
 
 #define SONG_DB "/usr/data/fiio/db/song.db"
 #define PAGE 5u
-enum { J_READ, J_NEXT, J_ADD, J_MOVE, J_REMOVE, J_CLEAR, J_PROBE };
+enum { J_READ, J_NEXT, J_ADD, J_MOVE, J_REMOVE, J_CLEAR, J_PROBE, J_BOUNDARY };
 static struct {
     int op,result,read_ok,reopen,single;
     int64_t revision,occurrence;
@@ -32,11 +33,12 @@ static struct {
     size_t count;
     int64_t pid;
     lq_view result_view;
-    lql_anchor anchor;
+    lql_anchor anchor,previous;
     size_t stock_count,remaining,planned;
 } job;
 static atomic_int done;
 static int busy,cache_ok;
+static lqw boundary_watch;
 static lq_view cache;
 static lv_obj_t *modal;
 static int modal_kind; /* 1 = song menu, 2 = editor or editor action */
@@ -116,10 +118,11 @@ static void *worker(void *unused){
             sd_io_end();
         }
         free(songs);
-    }else if(job.op==J_PROBE){
+    }else if(job.op==J_PROBE || job.op==J_BOUNDARY){
         lq_view v={0};lqb_stock stock={0};lqb_plan plan={0};
         job.result=lq_snapshot(q,&v);
         if(job.result==LQ_OK && !v.n)job.result=LQ_INVALID;
+        if(job.result==LQ_OK && job.op==J_BOUNDARY && v.revision!=job.revision)job.result=LQ_STALE;
         if(job.result==LQ_OK){
             if(!sd_io_begin())job.result=LQ_STALE;
             else{
@@ -130,10 +133,22 @@ static void *worker(void *unused){
                     if(r->flags!=job.anchor.flags || job.anchor.library!=ipc_library_epoch() ||
                        job.anchor.media!=sd_io_media_generation())job.result=LQ_STALE;
                     else{
-                        job.result=lqb_make_plan(&v,&stock,0,&plan);
+                        int boundary=job.op==J_BOUNDARY;
+                        /* Live IPC lacks the subtrack number. The shadow check
+                         * uses exact adjacent stock row IDs, path and flags;
+                         * this is not sufficient to authorize live dispatch. */
+                        if(boundary){
+                            if(!stock.current)job.result=LQ_STALE;
+                            else{
+                                const lqb_row *prev=&stock.base[stock.order[stock.current-1]];
+                                if(prev->id!=job.previous.row_id || prev->flags!=job.previous.flags ||
+                                   strcmp(prev->path,job.previous.path))job.result=LQ_STALE;
+                            }
+                        }
+                        if(job.result==LQ_OK)job.result=lqb_make_plan(&v,&stock,boundary,&plan);
                         /* Qualify the exact type-5 insertion order on this firmware.
                          * This transaction ALWAYS rolls back, even on success. */
-                        if(job.result==LQ_OK){
+                        if(job.result==LQ_OK && !boundary){
                             unsigned ticket=mdb_reserved_slot_claim();
                             if(!ticket)job.result=LQ_STALE;
                             else{
@@ -146,12 +161,12 @@ static void *worker(void *unused){
                 sd_io_end();
             }
         }
-        if(job.result==LQ_OK){job.stock_count=stock.n;job.remaining=stock.n-stock.current-1;job.planned=plan.n;job.revision=v.revision;}
+        if(job.result==LQ_OK){job.stock_count=stock.n;job.remaining=stock.n-stock.current-(job.op==J_BOUNDARY?0u:1u);job.planned=plan.n;job.revision=v.revision;}
         lqb_plan_free(&plan);lqb_stock_free(&stock);lq_view_free(&v);
     }else if(job.op==J_MOVE)job.result=lq_move(q,job.revision,job.occurrence,job.to);
     else if(job.op==J_REMOVE)job.result=lq_remove(q,job.revision,job.occurrence);
     else if(job.op==J_CLEAR)job.result=lq_clear(q,job.revision);
-    job.read_ok=lq_snapshot(q,&job.result_view)==LQ_OK;
+    if(job.op!=J_BOUNDARY)job.read_ok=lq_snapshot(q,&job.result_view)==LQ_OK;
     if(job.op==J_READ && !job.read_ok)job.result=LQ_ERROR;
     lq_close(q);
 finished:
@@ -161,6 +176,13 @@ finished:
 static void finished(lv_timer_t *t){
     if(!atomic_load_explicit(&done,memory_order_acquire))return;
     lv_timer_delete(t);busy=0;
+    if(job.op==J_BOUNDARY){
+        lql_anchor now;
+        if(job.result==LQ_OK && (!local() || !cache_ok || cache.revision!=job.revision ||
+           !ui_queue_live_anchor(&now) || !lql_same(&job.anchor,&now) || !now.playing || now.position_ms>1500))job.result=LQ_STALE;
+        fprintf(stderr,"queue boundary shadow: result=%d planned=%zu remaining=%zu (no player command)\n",job.result,job.planned,job.remaining);
+        return; /* no UI rebuild or durable edit for an observation */
+    }
     if(job.read_ok){lq_view_free(&cache);cache=job.result_view;memset(&job.result_view,0,sizeof job.result_view);cache_ok=1;}
     else cache_ok=0;
     if(job.op==J_PROBE){
@@ -186,17 +208,21 @@ static void finished(lv_timer_t *t){
         if(reopen && !modal)editor();
     }else if(modal_kind==2)lqui_close();
 }
-static int submit(int op,int reopen){
+static int submit_job(int op,int reopen,const lql_anchor *previous,const lql_anchor *current){
     if(busy){if(op!=J_READ)ui_toast("Queue is busy - try again");return 0;}
     memset(&job,0,sizeof job);job.op=op;job.reopen=reopen;
+    if(op==J_BOUNDARY){
+        if(!previous || !current || !cache_ok || !cache.n)return 0;
+        job.previous=*previous;job.anchor=*current;job.revision=cache.revision;
+    }
     if(op==J_PROBE && !ui_queue_live_anchor(&job.anchor)){ui_toast("Play local music in order or shuffle first");return 0;}
     if(op==J_NEXT || op==J_ADD){
         job.selected=selection;job.library=selection_library;job.media=selection_media;job.count=group_count?group_count:1;job.pid=group_pid;job.single=group_single;
         if(group_count){job.group=malloc(group_count*sizeof *job.group);if(!job.group){ui_toast("Out of memory");return 0;}memcpy(job.group,group_selection,group_count*sizeof *job.group);}
     }
-    else if(op!=J_PROBE){job.revision=edit_revision;job.occurrence=edit_occ;job.to=edit_index;}
+    else if(op!=J_PROBE && op!=J_BOUNDARY){job.revision=edit_revision;job.occurrence=edit_occ;job.to=edit_index;}
     lv_timer_t *t=lv_timer_create(finished,80,NULL);
-    if(!t){free(job.group);job.group=NULL;ui_toast("Queue unavailable");return 0;}
+    if(!t){free(job.group);job.group=NULL;if(op!=J_BOUNDARY)ui_toast("Queue unavailable");return 0;}
     atomic_store_explicit(&done,0,memory_order_relaxed);busy=1;
     pthread_t th;pthread_attr_t attr;
     int rc=pthread_attr_init(&attr);
@@ -206,10 +232,23 @@ static int submit(int op,int reopen){
         if(!rc)rc=pthread_create(&th,&attr,worker,NULL);
         pthread_attr_destroy(&attr);
     }
-    if(rc){busy=0;free(job.group);job.group=NULL;lv_timer_delete(t);ui_toast("Queue unavailable");return 0;}
+    if(rc){busy=0;free(job.group);job.group=NULL;lv_timer_delete(t);if(op!=J_BOUNDARY)ui_toast("Queue unavailable");return 0;}
     return 1;
 }
+static int submit(int op,int reopen){return submit_job(op,reopen,NULL,NULL);}
 void lqui_refresh(void){if(local() && !busy)submit(J_READ,0);}
+/* Preview only: no playback send, slot write or queue mutation. Once a saved
+ * snapshot is known, watch confirmed position reports at most 10 times/sec. */
+void lqui_watch_tick(unsigned now){
+    static unsigned last;
+    if(now-last<100u)return;
+    last=now;
+    if(!local() || !cache_ok || !cache.n){lqw_reset(&boundary_watch);return;}
+    lql_anchor current,previous;
+    if(!ui_queue_live_anchor(&current)){lqw_feed(&boundary_watch,NULL,now,NULL);return;}
+    if(lqw_feed(&boundary_watch,&current,now,&previous) && !busy)
+        submit_job(J_BOUNDARY,0,&previous,&current);
+}
 static void song_action(lv_event_t *e){
     int op=(int)(intptr_t)lv_event_get_user_data(e);
     if(!local() || selection_library!=ipc_library_epoch() || selection_media!=sd_io_media_generation()){

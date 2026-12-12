@@ -1,0 +1,29 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include "../local_queue_watch.h"
+#include <assert.h>
+#include <stdio.h>
+int main(void){
+    lql_anchor a={.generation=1,.transport=2,.library=3,.media=4,.token=5,.mode=0,.row_id=1,.playing=1,.pos_seq=99,.path_seq=90,.position_ms=9800,.duration_ms=10000,.path="/a"};
+    lql_anchor b=a;b.token++;b.row_id++;b.path_seq=100;b.pos_seq=101;b.position_ms=200;strcpy(b.path,"/b");
+    lqw w={0};lql_anchor prev;
+    assert(!lqw_feed(&w,&a,100,&prev));
+    assert(!lqw_feed(&w,NULL,200,&prev));
+    assert(lqw_feed(&w,&b,300,&prev) && lql_same(&a,&prev));
+    assert(!lqw_feed(&w,&b,301,&prev));
+    for(unsigned i=0;i<8;i++){
+        lqw_reset(&w);assert(!lqw_feed(&w,&a,100,&prev));
+        lql_anchor x=b;
+        switch(i){case 0:x.transport++;break;case 1:x.media++;break;case 2:x.library++;break;case 3:x.generation++;break;case 4:x.mode=1;break;case 5:x.row_id=a.row_id;break;case 6:x.position_ms=1501;break;case 7:x.pos_seq=x.path_seq;break;}
+        assert(!lqw_feed(&w,&x,200,&prev));
+    }
+    lqw_reset(&w);assert(!lqw_feed(&w,&a,100,&prev));
+    assert(!lqw_feed(&w,&a,2900,&prev)); /* repeated stale reports do not refresh */
+    assert(!lqw_feed(&w,&b,3200,&prev));
+    lqw_reset(&w);assert(!lqw_feed(&w,&a,UINT32_MAX-100,&prev));
+    assert(lqw_feed(&w,&b,100,&prev)); /* tick wrap */
+    lqw_reset(&w);a.mode=b.mode=1;strcpy(b.path,a.path);
+    assert(!lqw_feed(&w,&a,100,&prev));assert(lqw_feed(&w,&b,200,&prev));
+    lqw_reset(&w);a.position_ms=7999;
+    assert(!lqw_feed(&w,&a,100,&prev));assert(!lqw_feed(&w,&b,200,&prev));
+    puts("queue observation history tests passed");return 0;
+}

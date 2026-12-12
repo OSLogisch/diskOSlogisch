@@ -54,6 +54,7 @@
 #include "playstate.h"
 #include "playback.h"
 #include "local_queue_live.h"
+#include "local_queue_ui.h"
 #include "cast_bridge.h"
 #include "cast_handoff.h"
 #include "cast_ctlw.h"
@@ -5137,6 +5138,7 @@ int main(int argc, char **argv){
         playback_update(&st, ipc_display_title(&st), playing);   /* effective view (slice 15 moves the consumers onto it) */
         beam_unlock_retry();
         if(!sender_dispatch(&st, playing) && !AP_PROOF_OWNED(&st, playing)) ho_tick(&st, playing);   /* Cast handoff: one early return while nothing is casting; the AirPlay proof build may own the loop instead */
+        lqui_watch_tick(lv_tick_get());
         track_state_t vs; playback_display_state(&vs, &st);   /* 15a: what Now Playing / Home / saver draw (a copy of st while LOCAL) */
         if(!ui_receiver_in_use()) ui_record_play(&vs);
         int vplaying = ui_view_playing(), vchg = playback_view_changed();
