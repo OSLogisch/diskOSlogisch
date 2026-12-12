@@ -30,6 +30,7 @@ static atomic_int done;
 static int busy,cache_ok;
 static lq_view cache;
 static lv_obj_t *modal;
+static int modal_kind; /* 1 = song menu, 2 = editor or editor action */
 static lqa_selection selection;
 static uint64_t selection_library,selection_media;
 static size_t page,edit_index;
@@ -37,7 +38,7 @@ static int64_t edit_revision,edit_occ;
 static void editor(void);
 int lqui_enabled(void){return cfg_get_int("queue_preview",0)!=0;}
 static int local(void){return lqui_enabled() && playback_source()==PB_SRC_LOCAL && !ui_receiver_in_use() && !ui_cast_session_active();}
-static void deleted(lv_event_t *e){(void)e;modal=NULL;}
+static void deleted(lv_event_t *e){(void)e;modal=NULL;modal_kind=0;}
 void lqui_close(void){if(modal){lv_obj_t *m=modal;modal=NULL;lv_obj_delete(m);}}
 static void close_cb(lv_event_t *e){(void)e;lqui_close();}
 static ui_dialog_t dialog(const char *title){
@@ -98,9 +99,13 @@ static void finished(lv_timer_t *t){
         ui_toast(msg);
     }
     if(screen_current()==SCR_UPNEXT && local()){
+        /* Rebuild the modal as well as the screen whenever the published
+         * snapshot changes. Old page row indices must never address new items. */
+        int reopen=modal_kind==2 || (job.reopen && !modal);
+        if(modal_kind==2)lqui_close();
         upnext_manual_changed();
-        if(job.reopen && !modal)editor();
-    }
+        if(reopen && !modal)editor();
+    }else if(modal_kind==2)lqui_close();
 }
 static int submit(int op,int reopen){
     if(busy){if(op!=J_READ)ui_toast("Queue is busy - try again");return 0;}
@@ -135,7 +140,7 @@ void lqui_song_menu(const mdb_song_t *song){
     memset(&selection,0,sizeof selection);selection.id=song->id;selection.track=song->track;
     snprintf(selection.title,sizeof selection.title,"%s",song->title);snprintf(selection.artist,sizeof selection.artist,"%s",song->artist);
     selection_library=ipc_library_epoch();selection_media=sd_io_media_generation();
-    ui_dialog_t d=dialog(song->title[0]?song->title:"Untitled");
+    ui_dialog_t d=dialog(song->title[0]?song->title:"Untitled");modal_kind=1;
     button(d.content,"Play Next",song_action,(void*)(intptr_t)J_NEXT);
     button(d.content,"Add to Queue",song_action,(void*)(intptr_t)J_ADD);
     button(d.content,"Add to Playlist",song_action,(void*)(intptr_t)-1);
@@ -161,7 +166,7 @@ static void edit_cb(lv_event_t *e){
     size_t i=(size_t)(uintptr_t)lv_event_get_user_data(e);
     if(!local() || !cache_ok || busy || i>=cache.n)return;
     edit_index=i;edit_revision=cache.revision;edit_occ=cache.items[i].occurrence;
-    ui_dialog_t d=dialog(cache.items[i].song.title[0]?cache.items[i].song.title:"Untitled");
+    ui_dialog_t d=dialog(cache.items[i].song.title[0]?cache.items[i].song.title:"Untitled");modal_kind=2;
     if(i){button(d.content,"Move to front",edit_action,(void*)(intptr_t)10);button(d.content,"Move up",edit_action,(void*)(intptr_t)11);}
     if(i+1<cache.n)button(d.content,"Move down",edit_action,(void*)(intptr_t)12);
     button(d.content,"Remove",edit_action,(void*)(intptr_t)J_REMOVE);
@@ -170,7 +175,7 @@ static void edit_cb(lv_event_t *e){
 static void clear_cb(lv_event_t *e){
     (void)e;if(!local() || !cache_ok || busy || !cache.n)return;
     edit_revision=cache.revision;edit_occ=0;edit_index=0;
-    ui_dialog_t d=dialog("Clear the saved queue?");
+    ui_dialog_t d=dialog("Clear the saved queue?");modal_kind=2;
     button(d.content,"Clear",edit_action,(void*)(intptr_t)J_CLEAR);button(d.content,"Cancel",back_editor,NULL);ui_dialog_finalize(&d);
 }
 static void page_cb(lv_event_t *e){
@@ -181,7 +186,7 @@ static void page_cb(lv_event_t *e){
 static void editor(void){
     if(!local()){lqui_close();return;}
     char title[64];snprintf(title,sizeof title,"Saved queue%s",cache_ok?"":" - unavailable");
-    ui_dialog_t d=dialog(title);
+    ui_dialog_t d=dialog(title);modal_kind=2;
     lv_obj_t *note=ui_dialog_label(&d,"Preview only - automatic playback is off");
     lv_obj_set_style_text_color(note,TC(TEXT_MUTED),0);
     if(cache_ok){
@@ -198,8 +203,8 @@ static void editor(void){
     }else ui_dialog_label(&d,busy?"Loading...":"Reopen Up Next to retry");
     button(d.content,"Close",close_cb,NULL);ui_dialog_finalize(&d);
 }
-void lqui_section(lv_obj_t *parent){
-    if(!local())return;
+int lqui_section(lv_obj_t *parent){
+    if(!local())return 0;
     lv_obj_t *box=lv_obj_create(parent);lv_obj_remove_style_all(box);
     lv_obj_set_width(box,268);lv_obj_set_height(box,LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(box,LV_FLEX_FLOW_COLUMN);
@@ -215,4 +220,5 @@ void lqui_section(lv_obj_t *parent){
     lv_obj_t *note=indic_label_create(box);lv_label_set_text(note,"Automatic playback not enabled");
     lv_obj_set_style_text_font(note,TF(UI_12),0);lv_obj_set_style_text_color(note,TC(TEXT_MUTED),0);
     lv_obj_set_width(note,260);lv_obj_set_style_text_align(note,LV_TEXT_ALIGN_CENTER,0);
+    return 1;
 }

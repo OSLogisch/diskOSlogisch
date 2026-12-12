@@ -7,6 +7,6 @@ int lqui_enabled(void);
 void lqui_song_menu(const mdb_song_t *song);
 void lqui_close(void);
 void lqui_refresh(void);
-void lqui_section(lv_obj_t *parent);
+int lqui_section(lv_obj_t *parent); /* 1 if the preview section was created */
 void upnext_manual_changed(void);
 #endif
