@@ -1,0 +1,39 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#ifndef DISKOS_LOCAL_QUEUE_CONTROLLER_H
+#define DISKOS_LOCAL_QUEUE_CONTROLLER_H
+#include "local_queue_slot.h"
+#define LQC_PLAY_FRAME "0100001000000005"
+typedef struct {
+    lqb_observation e;
+    char path[LQ_PATH];
+    int mode;
+} lqc_sample;
+/* All calls on one owner. The adapter must acquire exclusive reserved-slot
+ * ownership, fence queue edits, exclude books/remote/output changes, and
+ * verify that the slot is idle. send must revalidate the guard at the send
+ * boundary, select sequential mode without changing the saved preference,
+ * and return the transport epoch of the accepted play frame. No live adapter yet. */
+typedef struct {
+    int (*acquire)(void *);
+    void (*release)(void *);
+    int (*observe)(void *,lqc_sample *);
+    int (*send)(void *,const lqc_sample *,const char *,unsigned *);
+} lqc_ops;
+enum { LQC_READY=0,LQC_PENDING=1,LQC_PLAYING=2,LQC_REFUSED=-1,LQC_CANCELLED=-2,LQC_TIMEOUT=-3,LQC_SAVE_FAILED=-4 };
+typedef struct {
+    lqc_ops ops; void *ctx; lq *queue; const char *db;
+    lq_view view; lqb_stock original; lqb_plan plan; lqb_ack ack;
+    int status,held,head_only,error,original_mode;
+    unsigned poll_at;
+} lqc;
+/* Initialize once; queue, db string and adapter must outlive the controller.
+ * Original context and plan remain available after completion for continuation.
+ * Single dispatch only: destroy before reuse. No automatic retry of a play. */
+int lqc_init(lqc *c,lq *queue,const char *db,const lqc_ops *ops,void *ctx);
+int lqc_start(lqc *c,int include_current,unsigned now);
+int lqc_poll(lqc *c,unsigned now);
+void lqc_cancel(lqc *c);
+void lqc_destroy(lqc *c);
+/* Explicit retry of persistence only, never another playback send. */
+int lqc_retry_save(lqc *c);
+#endif
