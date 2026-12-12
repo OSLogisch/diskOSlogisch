@@ -242,7 +242,7 @@ static void un_show(int n, int mode){   /* n rows are read: caption, the first s
     un_mode_caption(mode);
     g_un_fill_i = 0;
     if(!g_un_cast && lqui_enabled() && n>0){
-        un_add_row(0);g_un_fill_i=1;if(lqui_section(g_un_list))un_note("Continue playing");
+        un_add_row(0);g_un_fill_i=1;if(lqui_section(g_un_list))un_note("Player's current list");
     }
     int first = n < UN_FIRST ? n : UN_FIRST;
     for(; g_un_fill_i < first; g_un_fill_i++) un_add_row(g_un_fill_i);

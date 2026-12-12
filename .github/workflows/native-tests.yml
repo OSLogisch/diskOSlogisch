@@ -23,7 +23,7 @@ jobs:
           ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
           UBSAN_OPTIONS: halt_on_error=1
       - name: Check queue UI translation unit
-        run: cc -fsyntax-only -std=gnu11 -D_GNU_SOURCE -DLV_CONF_INCLUDE_SIMPLE -Iui -Wall -Wextra ui/local_queue_ui.c
+        run: cc -fsyntax-only -std=gnu11 -D_GNU_SOURCE -DLV_CONF_INCLUDE_SIMPLE -Iui -Wall -Wextra ui/local_queue_ui.c ui/upnext.c
       - name: Test read-only slot diagnostic
         run: |
           cc -std=c11 -g -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer ui/tools/queue_slot_trace.c -lsqlite3 -o /tmp/queue-slot-trace

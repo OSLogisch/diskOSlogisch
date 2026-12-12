@@ -50,8 +50,9 @@ int main(void){
     o.verified_row=1;o.provisional=1;assert(lqb_ack_poll(&ack,&o,1400)==LQB_WAIT);o.provisional=0;
     o.path_seq=101;assert(lqb_ack_poll(&ack,&o,1450)==LQB_WAIT && !ack.sampled);
     o.path_seq=100;assert(lqb_ack_poll(&ack,&o,1500)==LQB_WAIT && ack.sampled);
-    o.position_ms=300;assert(lqb_ack_poll(&ack,&o,1700)==LQB_WAIT); /* same position report */
-    o.pos_seq=102;assert(lqb_ack_poll(&ack,&o,1700)==LQB_STARTED);
+    o.position_ms=300;assert(lqb_ack_poll(&ack,&o,1700)==LQB_WAIT && !ack.sampled); /* contradictory same sequence */
+    o.pos_seq=102;assert(lqb_ack_poll(&ack,&o,1700)==LQB_WAIT && ack.sampled);
+    o.pos_seq=103;o.position_ms=500;assert(lqb_ack_poll(&ack,&o,1900)==LQB_STARTED);
     assert(lqb_ack_arm(&ack,&q,&before,8,1800)==LQ_OK);o.pos_seq=0;assert(lqb_ack_poll(&ack,&o,1850)==LQB_WAIT && !ack.sampled);o.pos_seq=102;
     assert(lqb_ack_arm(&ack,&q,&before,8,2000)==LQ_OK);o.transport=9;assert(lqb_ack_poll(&ack,&o,2100)==LQB_ABORT);o.transport=8;
     assert(lqb_ack_arm(&ack,&q,&before,8,2000)==LQ_OK);o.media=6;assert(lqb_ack_poll(&ack,&o,2100)==LQB_ABORT);o.media=5;

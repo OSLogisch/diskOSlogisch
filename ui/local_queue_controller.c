@@ -197,7 +197,8 @@ int lqc_poll_begin(lqc *c,unsigned now){
     }
     if(c->follow && c->index>0 && a.mode!=0)return stop(c,LQC_CANCELLED,LQ_STALE);
     if(a.mode==0 && lqp_ack_duplicate(&c->ack,&a.e,now))return c->status;
-    if(usable(&a) && a.mode==0 && a.e.token!=c->ack.pre_token && now-c->ack.at<LQB_ACK_MS){
+    if(usable(&a) && a.mode==0 && a.e.token!=c->ack.pre_token && a.e.playing &&
+       a.e.position_ms>=0 && lq_boundary_fresh(a.e.pos_seq,a.e.path_seq) && now-c->ack.at<LQB_ACK_MS){
         c->before=a;c->before.e.path=c->before.path;
         c->verified_row=0;c->verified_wrong=0;
         c->status=LQC_VERIFYING;return c->status;

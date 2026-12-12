@@ -33,6 +33,24 @@ static inline int lqp_view_equal(const lq_view *a,const lq_view *b){
     }
     return 1;
 }
+/* Bind displayed rows to an owner-published view, not a bare index or
+ * database revision (which can be reused by a restored database). */
+typedef struct { uint64_t publication; size_t index; int64_t occurrence; } lqp_row_key;
+static inline int lqp_row_current(const lqp_row_key *key,uint64_t publication,const lq_view *v){
+    return key && key->publication==publication && v && v->items &&
+        key->index<v->n && v->items[key->index].occurrence==key->occurrence;
+}
+/* A display total uses 64-bit arithmetic on the 32-bit target. Unknown
+ * durations are reported separately instead of pretending they are zero. */
+static inline uint64_t lqp_duration(const lq_view *v,size_t *unknown){
+    uint64_t total=0;size_t missing=0;
+    if(v && v->items)for(size_t i=0;i<v->n;i++){
+        int ms=v->items[i].song.dur_ms;
+        if(ms>0)total+=(uint64_t)ms;else missing++;
+    }
+    if(unknown)*unknown=missing;
+    return total;
+}
 /* Skip only positively identified middle-of-track reports. Unknown duration,
  * metadata gaps and the entire boundary windows still reach the watcher. */
 static inline int lqp_midtrack(int have,int confirmed,int provisional,unsigned pos_seq,unsigned path_seq,long pos,long dur){

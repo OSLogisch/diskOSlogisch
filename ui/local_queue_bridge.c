@@ -142,7 +142,12 @@ int lqb_ack_poll(lqb_ack *a,const lqb_observation *o,unsigned now){
         a->sampled=1;a->last_seq=o->pos_seq;a->position=o->position_ms;a->sample_at=now;
         return LQB_WAIT;
     }
-    if(!newer(o->pos_seq,a->last_seq))return LQB_WAIT;
+    if(!newer(o->pos_seq,a->last_seq)){
+        /* Identical report is harmless; contradictory or regressed
+         * evidence must not bridge two otherwise advancing samples. */
+        if(o->pos_seq!=a->last_seq || o->position_ms!=a->position)a->sampled=0;
+        return LQB_WAIT;
+    }
     long delta=o->position_ms-a->position;unsigned elapsed=now-a->sample_at;
     if(delta>0 && delta<=5000 && (unsigned long)delta<=(unsigned long)elapsed+1000u){a->last_seq=o->pos_seq;return a->result=LQB_STARTED;}
     if(delta<0 || delta>5000 || (delta>0 && (unsigned long)delta>(unsigned long)elapsed+1000u))return a->result=LQB_ABORT;

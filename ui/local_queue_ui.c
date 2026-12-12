@@ -49,6 +49,7 @@ static lqp_report watch_report;
 static unsigned load_attempt;
 static int load_attempted;
 static lq_view cache;
+static uint64_t cache_publication,edit_publication;
 /* One short-lived shadow session, allocated only at a natural boundary. */
 static lqc *shadow;
 static lqr shadow_runner;
@@ -106,12 +107,17 @@ static void subtitle(ui_dialog_t *d,const char *text){
     lv_obj_set_style_text_font(s,TF(USER_14),0);lv_obj_set_style_text_color(s,TC(TEXT_MUTED),0);
 }
 static void edit_cb(lv_event_t *e);
+static void row_key_delete(lv_event_t *e){free(lv_event_get_user_data(e));}
 static void track_row(lv_obj_t *parent,size_t i){
     const lq_song *s=&cache.items[i].song;
     char duration[16]={0};
     if(s->dur_ms>0){long long sec=((long long)s->dur_ms+500)/1000;snprintf(duration,sizeof duration,"%lld:%02lld",sec/60,sec%60);}
-    ui_menu_list_row(parent,s->title[0]?s->title:"Untitled",s->artist[0]?s->artist:"Unknown artist",duration,
-                     THEME_CLR_TEXT_PRIMARY,edit_cb,(void*)(uintptr_t)i,"localqueue.track");
+    lqp_row_key *key=malloc(sizeof *key);
+    if(key)*key=(lqp_row_key){cache_publication,i,cache.items[i].occurrence};
+    lv_obj_t *row=ui_menu_list_row(parent,s->title[0]?s->title:"Untitled",s->artist[0]?s->artist:"Unknown artist",duration,
+                     THEME_CLR_TEXT_PRIMARY,key?edit_cb:NULL,key,"localqueue.track");
+    if(key)lv_obj_add_event_cb(row,row_key_delete,LV_EVENT_DELETE,key);
+    else lv_obj_add_state(row,LV_STATE_DISABLED);
 }
 static void *worker(void *unused){
     (void)unused;lq *q=0;
@@ -154,7 +160,7 @@ static void *worker(void *unused){
         lq_view v={0};lqb_stock stock={0};lqb_plan plan={0};
         job.result=lq_snapshot(q,&v);
         if(job.result==LQ_OK && !v.n)job.result=LQ_INVALID;
-        if(job.result==LQ_OK && job.op==J_BOUNDARY && v.revision!=job.revision)job.result=LQ_STALE;
+        if(job.result==LQ_OK && v.revision!=job.revision)job.result=LQ_STALE;
         if(job.result==LQ_OK){
             if(!sd_io_begin())job.result=LQ_STALE;
             else{
@@ -193,12 +199,20 @@ static void *worker(void *unused){
                 sd_io_end();
             }
         }
-        if(job.result==LQ_OK){job.stock_count=stock.n;job.remaining=stock.n-stock.current-(job.op==J_BOUNDARY?0u:1u);job.planned=plan.n;job.revision=v.revision;}
+        if(job.result==LQ_OK){job.stock_count=stock.n;job.remaining=stock.n-stock.current-(job.op==J_BOUNDARY?0u:1u);job.planned=plan.n;}
+        if(job.op==J_PROBE && job.result==LQ_OK){
+            job.read_ok=lq_snapshot(q,&job.result_view)==LQ_OK;
+            if(!job.read_ok || !lqp_view_equal(&v,&job.result_view))job.result=LQ_STALE;
+        }
         lqb_plan_free(&plan);lqb_stock_free(&stock);lq_view_free(&v);
     }else if(job.op==J_MOVE)job.result=lq_move(q,job.revision,job.occurrence,job.to);
     else if(job.op==J_REMOVE)job.result=lq_remove(q,job.revision,job.occurrence);
     else if(job.op==J_CLEAR)job.result=lq_clear(q,job.revision);
-    if(job.op!=J_BOUNDARY)job.read_ok=lq_snapshot(q,&job.result_view)==LQ_OK;
+    if(job.op!=J_BOUNDARY){
+        if(!job.read_ok)job.read_ok=lq_snapshot(q,&job.result_view)==LQ_OK;
+        if(job.op==J_PROBE && job.result==LQ_OK &&
+           (!job.read_ok || job.result_view.revision!=job.revision))job.result=LQ_STALE;
+    }
     if(job.op==J_READ && !job.read_ok)job.result=LQ_ERROR;
     lq_close(q);
 finished:
@@ -234,8 +248,10 @@ static void finished(lv_timer_t *t){
     if(job.op==J_READ && job.read_ok && cache_ok && lqp_view_equal(&cache,&job.result_view)){
         lq_view_free(&job.result_view);return; /* unchanged view: no LVGL rebuild */
     }
-    if(job.read_ok){lq_view_free(&cache);cache=job.result_view;memset(&job.result_view,0,sizeof job.result_view);cache_ok=1;}
-    else cache_ok=0;
+    if(job.read_ok){
+        if(!cache_ok || !lqp_view_equal(&cache,&job.result_view))cache_publication++;
+        lq_view_free(&cache);cache=job.result_view;memset(&job.result_view,0,sizeof job.result_view);cache_ok=1;
+    }else{if(cache_ok)cache_publication++;cache_ok=0;}
     if(job.op==J_PROBE){
         lql_anchor now;
         if(job.result==LQ_OK && (!local() || !ui_queue_live_anchor(&now) || !cache_ok ||
@@ -267,7 +283,12 @@ static int submit_job(int op,int reopen,const lql_anchor *previous,const lql_anc
         if(!previous || !current || !cache_ok || !cache.n)return 0;
         job.previous=*previous;job.anchor=*current;job.revision=cache.revision;
     }
-    if(op==J_PROBE && !ui_queue_live_anchor(&job.anchor)){ui_toast("Play local music in order or shuffle first");return 0;}
+    if(op==J_PROBE){
+        if(!cache_ok || !cache.n || !ui_queue_live_anchor(&job.anchor)){
+            ui_toast("Play local music in order or shuffle first");return 0;
+        }
+        job.revision=cache.revision;
+    }
     if(op==J_NEXT || op==J_ADD){
         job.selected=selection;job.library=selection_library;job.media=selection_media;job.count=group_count?group_count:1;job.pid=group_pid;job.single=group_single;
         if(group_count){job.group=malloc(group_count*sizeof *job.group);if(!job.group){ui_toast("Out of memory");return 0;}memcpy(job.group,group_selection,group_count*sizeof *job.group);}
@@ -435,7 +456,7 @@ static void editor_cb(lv_event_t *e){(void)e;page=0;editor();if(!cache_ok)lqui_r
 static void back_editor(lv_event_t *e){(void)e;editor();}
 static void edit_action(lv_event_t *e){
     intptr_t action=(intptr_t)lv_event_get_user_data(e);
-    if(!local() || !cache_ok || cache.revision!=edit_revision){editor();return;}
+    if(!local() || !cache_ok || cache_publication!=edit_publication || cache.revision!=edit_revision){editor();return;}
     if(action==J_REMOVE){if(submit(J_REMOVE,1))lqui_close();return;}
     if(action==J_CLEAR){if(submit(J_CLEAR,1))lqui_close();return;}
     if(edit_index>=cache.n || cache.items[edit_index].occurrence!=edit_occ){editor();return;}
@@ -447,9 +468,10 @@ static void edit_action(lv_event_t *e){
     if(submit(J_MOVE,1))lqui_close();else edit_index=old;
 }
 static void edit_cb(lv_event_t *e){
-    size_t i=(size_t)(uintptr_t)lv_event_get_user_data(e);
-    if(!local() || !cache_ok || busy || i>=cache.n)return;
-    edit_index=i;edit_revision=cache.revision;edit_occ=cache.items[i].occurrence;
+    const lqp_row_key *key=lv_event_get_user_data(e);
+    if(!local() || !cache_ok || busy || !lqp_row_current(key,cache_publication,&cache))return;
+    size_t i=key->index;
+    edit_index=i;edit_revision=cache.revision;edit_publication=cache_publication;edit_occ=key->occurrence;
     ui_dialog_t d=dialog(cache.items[i].song.title[0]?cache.items[i].song.title:"Untitled");modal_kind=2;
     subtitle(&d,cache.items[i].song.artist);
     if(i){button(d.content,"Move to front",edit_action,(void*)(intptr_t)10);button(d.content,"Move up",edit_action,(void*)(intptr_t)11);}
@@ -459,7 +481,7 @@ static void edit_cb(lv_event_t *e){
 }
 static void clear_cb(lv_event_t *e){
     (void)e;if(!local() || !cache_ok || busy || !cache.n)return;
-    edit_revision=cache.revision;edit_occ=0;edit_index=0;
+    edit_revision=cache.revision;edit_publication=cache_publication;edit_occ=0;edit_index=0;
     ui_dialog_t d=dialog("Clear the saved queue?");modal_kind=2;
     danger(d.content,"Clear Queue",edit_action,(void*)(intptr_t)J_CLEAR);footer(&d,"Cancel",back_editor);ui_dialog_finalize(&d);
 }
@@ -473,12 +495,20 @@ static void editor(void){
     if(!local()){lqui_close();return;}
     char title[64];if(cache_ok)snprintf(title,sizeof title,"Queue (%zu)",cache.n);else snprintf(title,sizeof title,"Queue unavailable");
     ui_dialog_t d=dialog(title);modal_kind=2;
-    lv_obj_t *note=ui_dialog_label(&d,"Preview only - automatic playback is off");
+    lv_obj_t *note=ui_dialog_label(&d,"Saved queue - playback off");
     lv_obj_set_style_text_color(note,TC(TEXT_MUTED),0);
+    lv_obj_set_style_text_font(note,TF(UI_14),0);
     if(cache_ok){
         if(!cache.n)ui_dialog_label(&d,"No songs queued");
         if(page*PAGE>=cache.n)page=cache.n?(cache.n-1)/PAGE:0;
         size_t end=(page+1)*PAGE;if(end>cache.n)end=cache.n;
+        if(cache.n){
+            size_t unknown;uint64_t minutes=lqp_duration(&cache,&unknown)/60000u;
+            char caption[80];
+            if(unknown)snprintf(caption,sizeof caption,"%zu-%zu of %zu | %llu min + ?",page*PAGE+1,end,cache.n,(unsigned long long)minutes);
+            else snprintf(caption,sizeof caption,"%zu-%zu of %zu | %llu min",page*PAGE+1,end,cache.n,(unsigned long long)minutes);
+            subtitle(&d,caption);
+        }
         for(size_t i=page*PAGE;i<end;i++)track_row(d.content,i);
         if(page)button(d.content,"Previous page",page_cb,(void*)(intptr_t)-1);
         if(end<cache.n)button(d.content,"Next page",page_cb,(void*)(intptr_t)1);
@@ -500,8 +530,9 @@ int lqui_section(lv_obj_t *parent){
     lv_obj_set_style_text_font(heading,TF(UI_14),0);lv_obj_set_style_text_color(heading,TC(TEXT_MUTED),0);kit_section(heading);
     if(cache_ok)for(size_t i=0;i<cache.n && i<3;i++)track_row(box,i);
     button(box,cache_ok && cache.n?"Edit Queue":"View Queue",editor_cb,NULL);
-    lv_obj_t *note=indic_label_create(box);lv_label_set_text(note,"Preview - automatic playback off");
+    lv_obj_t *note=indic_label_create(box);lv_label_set_text(note,"Saved only - playback off");
+    lv_label_set_long_mode(note,LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_font(note,TF(UI_12),0);lv_obj_set_style_text_color(note,TC(TEXT_MUTED),0);
-    lv_obj_set_width(note,260);lv_obj_set_style_text_align(note,LV_TEXT_ALIGN_CENTER,0);
+    lv_obj_set_width(note,244);lv_obj_set_style_text_align(note,LV_TEXT_ALIGN_CENTER,0);
     return 1;
 }

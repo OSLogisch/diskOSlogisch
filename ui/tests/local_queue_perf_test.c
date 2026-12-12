@@ -41,6 +41,14 @@ int main(void){
     }
     memcpy(copy,items,sizeof items);w.revision++;assert(!lqp_view_equal(&v,&w));w.revision--;
     w.n=1;assert(!lqp_view_equal(&v,&w));w.n=2;w.items=NULL;assert(!lqp_view_equal(&v,&w));
+    lqp_row_key key={.publication=7,.index=0,.occurrence=1};
+    assert(lqp_row_current(&key,7,&v));assert(!lqp_row_current(&key,8,&v));
+    key.index=2;assert(!lqp_row_current(&key,7,&v));key.index=0;
+    key.occurrence=2;assert(!lqp_row_current(&key,7,&v));key.occurrence=1;
+    size_t unknown=0;assert(lqp_duration(&v,&unknown)==1000 && unknown==1);
+    items[0].song.dur_ms=INT32_MAX;items[1].song.dur_ms=INT32_MAX;
+    assert(lqp_duration(&v,&unknown)==UINT64_C(4294967294) && !unknown);
+    assert(lqp_duration(NULL,&unknown)==0 && !unknown);
     assert(lqp_midtrack(1,1,0,12,10,5000,10000));
     assert(!lqp_midtrack(1,1,0,12,10,LQ_BOUNDARY_START_MS,10000));
     assert(!lqp_midtrack(1,1,0,12,10,10000-LQ_BOUNDARY_END_MS,10000));
