@@ -47,6 +47,8 @@ typedef struct {
 int32_t ui_dialog_circle_cap(int32_t width, int32_t margin);
 /* build the parts under `parent` (the scrim, or the panel itself when there is no scrim); not yet sized in height */
 ui_dialog_t ui_dialog_create(lv_obj_t *parent, const ui_dialog_cfg_t *cfg);
+/* Options-style menu: fixed readable width, compact padding, scroll body and fixed footer. */
+ui_dialog_t ui_dialog_menu_create(lv_obj_t *parent);
 /* a dialog button (108x40, 4 px extra click area, raised fill, label in `col`) inside the actions row; `cb` runs on
  * CLICKED through ui_on() under `action`. Two buttons that do not fit side by side are stacked, in the same order. */
 lv_obj_t *ui_dialog_button(const ui_dialog_t *d, const char *text, theme_color_role_t col, lv_event_cb_t cb,

@@ -146,6 +146,21 @@ ui_dialog_t ui_dialog_create(lv_obj_t *parent, const ui_dialog_cfg_t *cfg)
     return d;
 }
 
+ui_dialog_t ui_dialog_menu_create(lv_obj_t *parent){
+    /* Text-only fit_width can shrink a long list to a very narrow column.
+     * Keep a readable menu width and let the shared viewport handle overflow. */
+    const ui_dialog_cfg_t cfg={.width=260,.margin=6,.scrim=1,.actions=1,.fit_width=0};
+    ui_dialog_t d=ui_dialog_create(parent,&cfg);
+    lv_obj_set_style_bg_color(d.panel,TC(CANVAS),0);
+    lv_obj_set_style_border_width(d.panel,1,0);
+    lv_obj_set_style_border_color(d.panel,TC(BORDER),0);
+    lv_obj_set_style_pad_hor(d.panel,14,0);
+    lv_obj_set_style_pad_ver(d.panel,10,0);
+    lv_obj_set_style_pad_row(d.panel,8,0);
+    lv_obj_set_style_pad_row(d.content,6,0);
+    return d;
+}
+
 lv_obj_t *ui_dialog_button(const ui_dialog_t *d, const char *text, theme_color_role_t col, lv_event_cb_t cb,
                            const char *action)
 {
@@ -195,13 +210,13 @@ lv_obj_t *ui_menu_list_row(lv_obj_t *parent,const char *title,const char *subtit
     lv_obj_set_style_text_font(l,TF(USER_16),0);
     lv_obj_set_style_text_color(l,theme_color(tone),0);
     lv_label_set_long_mode(l,LV_LABEL_LONG_DOT);
-    lv_obj_set_width(l,LV_PCT(val?67:86));
+    lv_obj_set_width(l,LV_PCT(val?62:86));
     if(sub){lv_obj_set_pos(l,12,6);lv_obj_set_height(l,21);}
     else lv_obj_align(l,LV_ALIGN_LEFT_MID,12,0);
     if(sub){
         lv_obj_t *s=indic_label_create(r);lv_label_set_text(s,subtitle);
         lv_obj_set_style_text_font(s,TF(USER_14),0);lv_obj_set_style_text_color(s,TC(TEXT_MUTED),0);
-        lv_label_set_long_mode(s,LV_LABEL_LONG_DOT);lv_obj_set_width(s,LV_PCT(val?67:86));
+        lv_label_set_long_mode(s,LV_LABEL_LONG_DOT);lv_obj_set_width(s,LV_PCT(val?62:86));
         lv_obj_set_pos(s,12,28);lv_obj_set_height(s,17);
         indic_row_fit(r,l,s);
     }

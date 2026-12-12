@@ -264,8 +264,7 @@ static void queue_all_cb(lv_event_t *e){
 static void open_menu_cb(lv_event_t *e){
     if(lv_event_get_code(e)!=LV_EVENT_CLICKED)return;
     close_pop(&g_menu);
-    ui_dialog_cfg_t cfg={.width=264,.margin=6,.scrim=1,.actions=1,.fit_width=1};
-    ui_dialog_t d=ui_dialog_create(lv_layer_top(),&cfg);g_menu=d.scrim;
+    ui_dialog_t d=ui_dialog_menu_create(lv_layer_top());g_menu=d.scrim;
     lv_obj_add_event_cb(g_menu,popup_deleted,LV_EVENT_DELETE,NULL);
     ui_on(g_menu,menu_dismiss_cb,LV_EVENT_CLICKED,NULL,"playlistview.menu_dismiss",UI_CORE);
     lv_obj_t *t=ui_dialog_label(&d,g_name[0]?g_name:"Playlist");

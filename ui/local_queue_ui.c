@@ -61,8 +61,7 @@ void lqui_close(void){
 static void close_cb(lv_event_t *e){(void)e;lqui_close();}
 static ui_dialog_t dialog(const char *title){
     lqui_close();
-    ui_dialog_cfg_t cfg={.width=264,.margin=6,.scrim=1,.actions=1,.fit_width=1};
-    ui_dialog_t d=ui_dialog_create(lv_layer_top(),&cfg);modal=d.scrim;
+    ui_dialog_t d=ui_dialog_menu_create(lv_layer_top());modal=d.scrim;
     lv_obj_add_event_cb(modal,deleted,LV_EVENT_DELETE,NULL);
     ui_on(modal,close_cb,LV_EVENT_CLICKED,NULL,"localqueue.dismiss",UI_CORE);
     lv_obj_t *t=ui_dialog_label(&d,title);lv_obj_set_style_text_font(t,TF(USER_18),0);lv_obj_set_style_text_color(t,TC(TEXT_PRIMARY),0);
@@ -88,7 +87,7 @@ static void track_row(lv_obj_t *parent,size_t i){
     const lq_song *s=&cache.items[i].song;
     char duration[16]={0};
     if(s->dur_ms>0){long long sec=((long long)s->dur_ms+500)/1000;snprintf(duration,sizeof duration,"%lld:%02lld",sec/60,sec%60);}
-    ui_menu_list_row(parent,s->title[0]?s->title:"Untitled",s->artist,duration,
+    ui_menu_list_row(parent,s->title[0]?s->title:"Untitled",s->artist[0]?s->artist:"Unknown artist",duration,
                      THEME_CLR_TEXT_PRIMARY,edit_cb,(void*)(uintptr_t)i,"localqueue.track");
 }
 static void *worker(void *unused){
