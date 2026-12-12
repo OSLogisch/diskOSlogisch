@@ -53,6 +53,11 @@ lv_obj_t *ui_dialog_button(const ui_dialog_t *d, const char *text, theme_color_r
                            const char *action);
 /* a wrapped, centred label filling the content width (caller styles font and colour) */
 lv_obj_t *ui_dialog_label(const ui_dialog_t *d, const char *text);
+/* Native Options-style row, also used inside a narrow, scrolling dialog.
+ * Optional subtitle produces the same two-line hierarchy as library songs. */
+lv_obj_t *ui_menu_list_row(lv_obj_t *parent, const char *title, const char *subtitle,
+                          const char *value, theme_color_role_t tone, lv_event_cb_t cb,
+                          void *ud, const char *action);
 /* apply the theme to the dialog, then measure the laid-out content, size the panel to min(natural, cap), give the
  * overflow to the viewport, clamp its scroll position and centre the panel. Call after the content is final. Later
  * changes (text, visibility, width, fonts, borders) are picked up by the kit pass: see ui_dialog_pass. */

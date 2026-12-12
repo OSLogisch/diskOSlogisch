@@ -2,6 +2,7 @@
 /* Copyright (C) 2026 diskOS contributors */
 /* ui_dialog.c - shared dialog shell: content-sized panel, circle-capped, overflow scrolls inside the viewport only. */
 #include "ui_dialog.h"
+#include "indic.h"
 #include "theme.h"
 #include "theme_kit.h"
 #include "lvgl/src/core/lv_obj_draw_private.h"   /* lv_obj_get_ext_draw_size: a theme's external drawing (Stone's edge) */
@@ -172,6 +173,45 @@ lv_obj_t *ui_dialog_label(const ui_dialog_t *d, const char *text)
     lv_obj_set_width(l, LV_PCT(100));
     lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
     return l;
+}
+
+/* Match the native Options / Up Next rows; no hardcoded palette or extra
+ * surface-raised pill. Percentage label widths stay inside narrower themes. */
+lv_obj_t *ui_menu_list_row(lv_obj_t *parent,const char *title,const char *subtitle,
+                          const char *value,theme_color_role_t tone,lv_event_cb_t cb,
+                          void *ud,const char *action){
+    int sub=subtitle && *subtitle, val=value && *value;
+    lv_obj_t *r=lv_button_create(parent);lv_obj_remove_style_all(r);
+    lv_obj_set_size(r,LV_PCT(100),sub?52:46);
+    lv_obj_set_style_radius(r,10,0);
+    lv_obj_set_style_bg_color(r,TC(SURFACE),0);
+    lv_obj_set_style_bg_opa(r,LV_OPA_70,0);
+    lv_obj_set_style_bg_color(r,TC(SURFACE_PRESSED),LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(r,LV_OPA_COVER,LV_STATE_PRESSED);
+    lv_obj_clear_flag(r,LV_OBJ_FLAG_SCROLLABLE);
+    kit_menu_row(r);
+    if(cb)ui_on(r,cb,LV_EVENT_CLICKED,ud,action,UI_CORE);
+    lv_obj_t *l=indic_label_create(r);lv_label_set_text(l,title?title:"");
+    lv_obj_set_style_text_font(l,TF(USER_16),0);
+    lv_obj_set_style_text_color(l,theme_color(tone),0);
+    lv_label_set_long_mode(l,LV_LABEL_LONG_DOT);
+    lv_obj_set_width(l,LV_PCT(val?67:86));
+    if(sub){lv_obj_set_pos(l,12,6);lv_obj_set_height(l,21);}
+    else lv_obj_align(l,LV_ALIGN_LEFT_MID,12,0);
+    if(sub){
+        lv_obj_t *s=indic_label_create(r);lv_label_set_text(s,subtitle);
+        lv_obj_set_style_text_font(s,TF(USER_14),0);lv_obj_set_style_text_color(s,TC(TEXT_MUTED),0);
+        lv_label_set_long_mode(s,LV_LABEL_LONG_DOT);lv_obj_set_width(s,LV_PCT(val?67:86));
+        lv_obj_set_pos(s,12,28);lv_obj_set_height(s,17);
+        indic_row_fit(r,l,s);
+    }
+    if(val){
+        lv_obj_t *v=indic_label_create(r);lv_label_set_text(v,value);
+        lv_obj_set_style_text_font(v,TF(UI_12),0);lv_obj_set_style_text_color(v,TC(TEXT_MUTED),0);
+        lv_label_set_long_mode(v,LV_LABEL_LONG_DOT);lv_obj_set_width(v,LV_PCT(24));
+        lv_obj_set_style_text_align(v,LV_TEXT_ALIGN_RIGHT,0);lv_obj_align(v,LV_ALIGN_RIGHT_MID,-10,0);
+    }
+    return r;
 }
 
 /* a flex change under a content-sized parent can need a second layout pass before the sizes are stable */

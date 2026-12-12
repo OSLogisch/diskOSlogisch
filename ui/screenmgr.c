@@ -156,6 +156,7 @@ static void screen_leave(int from, int to)
      * confirm dialog) so they can't survive onto another screen and act on stale state. */
     npmenu_close_transients();
     lqui_close();
+    plview_close_transients();
     ui_np_close_overlays();   /* dismiss the sleep-timer popover so it can't float onto another screen */
     /* Allow the automatic saver to temporarily cover Immersive, but never
      * carry a pressed gesture through a screen transition. Navigating away

@@ -8,6 +8,7 @@
 #include "theme_kit.h"
 #include "musicdb.h"
 #include "local_queue_ui.h"
+#include "ui_dialog.h"
 #include "playlist_cover.h"
 #include <stdint.h>
 #include <stdio.h>
@@ -29,7 +30,13 @@ static lv_obj_t *g_menu, *g_dialog;   /* transient popups on lv_layer_top */
  * synchronous lv_obj_del here would free the very button whose click is still being
  * dispatched (UAF once the event returns). *p is cleared immediately so no path can
  * double-close while the async delete is pending. */
-static void close_pop(lv_obj_t **p){ if(*p){ lv_obj_delete_async(*p); *p = NULL; } }
+static void close_pop(lv_obj_t **p){ if(*p){ lv_obj_t *o=*p; *p=NULL; lv_obj_add_flag(o,LV_OBJ_FLAG_HIDDEN); lv_obj_delete_async(o); } }
+void plview_close_transients(void){close_pop(&g_menu);close_pop(&g_dialog);}
+static void popup_deleted(lv_event_t *e){
+    lv_obj_t *o=lv_event_get_target(e);
+    if(o==g_menu)g_menu=NULL;
+    if(o==g_dialog)g_dialog=NULL;
+}
 
 /* Enable/disable the transport buttons for an empty playlist: at 0 songs Play/Shuffle would only
  * toast, so show them disabled. LV_STATE_DISABLED (not clearing CLICKABLE) so the theme kit still
@@ -193,63 +200,18 @@ static void del_yes_cb(lv_event_t *e){
 }
 static void del_no_cb(lv_event_t *e){ if(lv_event_get_code(e)==LV_EVENT_CLICKED) close_pop(&g_dialog); }
 
-static lv_obj_t *card(int w, int h){
-    /* full-screen modal backdrop on the top layer: CATCHES taps so they can't reach the playlist
-     * controls beneath (this confirm was a bare floating card before). Stored as g_dialog so
-     * close_pop removes the backdrop AND the card child together. No dismiss-on-tap - use the buttons. */
-    lv_obj_t *bg = lv_obj_create(lv_layer_top());
-    lv_obj_remove_style_all(bg);
-    lv_obj_set_size(bg, 360, 360);
-    lv_obj_center(bg);
-    lv_obj_set_style_bg_color(bg, TC(SCRIM), 0);
-    lv_obj_set_style_bg_opa(bg, LV_OPA_50, 0);
-    lv_obj_clear_flag(bg, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_flag(bg, LV_OBJ_FLAG_CLICKABLE);
-    g_dialog = bg;
-    lv_obj_t *c = lv_obj_create(bg);
-    lv_obj_remove_style_all(c);
-    lv_obj_set_size(c, w, h);
-    lv_obj_center(c);
-    lv_obj_set_style_radius(c, 16, 0);
-    lv_obj_set_style_bg_color(c, TC(SURFACE), 0);
-    lv_obj_set_style_bg_opa(c, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(c, 1, 0);
-    lv_obj_set_style_border_color(c, TC(BORDER), 0);
-    lv_obj_clear_flag(c, LV_OBJ_FLAG_SCROLLABLE);
-    return c;
-}
-static lv_obj_t *card_btn(lv_obj_t *p, int y, int w, const char *txt, lv_color_t bg, lv_color_t fg, lv_event_cb_t cb){
-    lv_obj_t *b = lv_button_create(p);
-    lv_obj_remove_style_all(b);
-    lv_obj_set_size(b, w, 40);
-    lv_obj_set_ext_click_area(b, 4);   /* 40px pill -> ~48px touch target on the capacitive panel */
-    lv_obj_align(b, LV_ALIGN_TOP_MID, 0, y);
-    lv_obj_set_style_radius(b, 12, 0);
-    lv_obj_set_style_bg_color(b, bg, 0);
-    lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
-    ui_on(b, cb, LV_EVENT_CLICKED, NULL, "playlistview.cb", UI_CORE);
-    lv_obj_t *l = indic_label_create(b);
-    lv_label_set_text(l, txt);
-    lv_obj_set_style_text_font(l, TF(UI_16), 0);
-    lv_obj_set_style_text_color(l, fg, 0);
-    lv_obj_center(l);
-    return b;
-}
 static void show_delete_confirm(void){
-    close_pop(&g_menu);
-    lv_obj_t *dc = card(264, 200);   /* card() sets g_dialog = the full-screen backdrop; content goes on dc */
-    lv_obj_t *t = indic_label_create(dc);
-    lv_label_set_text(t, "Delete playlist?");
-    lv_obj_set_style_text_font(t, TF(UI_20), 0);
-    lv_obj_set_style_text_color(t, TC(TEXT_PRIMARY), 0);
-    lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 26);
-    lv_obj_t *s = indic_label_create(dc);
-    lv_label_set_text(s, "The songs are kept.");
-    lv_obj_set_style_text_font(s, TF(UI_14), 0);
-    lv_obj_set_style_text_color(s, TC(TEXT_MUTED), 0);
-    lv_obj_align(s, LV_ALIGN_TOP_MID, 0, 54);
-    card_btn(dc, 88,  200, "Delete", TC(DANGER_BUTTON_SURFACE), TC(STATUS_DANGER), del_yes_cb);
-    card_btn(dc, 134, 200, "Cancel", TC(SURFACE_RAISED), TC(TEXT_PRIMARY), del_no_cb);
+    close_pop(&g_menu);close_pop(&g_dialog);
+    ui_dialog_cfg_t cfg={.width=264,.margin=6,.scrim=1,.actions=1,.fit_width=1};
+    ui_dialog_t d=ui_dialog_create(lv_layer_top(),&cfg);g_dialog=d.scrim;
+    lv_obj_add_event_cb(g_dialog,popup_deleted,LV_EVENT_DELETE,NULL);
+    lv_obj_t *t=ui_dialog_label(&d,"Delete playlist?");
+    lv_obj_set_style_text_font(t,TF(UI_18),0);lv_obj_set_style_text_color(t,TC(TEXT_PRIMARY),0);
+    lv_obj_t *s=ui_dialog_label(&d,"The songs are kept.");
+    lv_obj_set_style_text_font(s,TF(UI_14),0);lv_obj_set_style_text_color(s,TC(TEXT_MUTED),0);
+    ui_dialog_button(&d,"Cancel",THEME_CLR_TEXT_SECONDARY,del_no_cb,"playlistview.delete.cancel");
+    ui_dialog_button(&d,"Delete",THEME_CLR_STATUS_DANGER,del_yes_cb,"playlistview.delete.confirm");
+    ui_dialog_finalize(&d);
 }
 
 /* ---- rename ------------------------------------------------------------- */
@@ -300,38 +262,22 @@ static void queue_all_cb(lv_event_t *e){
     lqui_playlist_menu(g_pid,g_songs,g_fill_n,g_name);
 }
 static void open_menu_cb(lv_event_t *e){
-    if(lv_event_get_code(e)!=LV_EVENT_CLICKED) return;
+    if(lv_event_get_code(e)!=LV_EVENT_CLICKED)return;
     close_pop(&g_menu);
-    /* full-screen catcher so a tap outside dismisses */
-    g_menu = lv_obj_create(lv_layer_top());
-    lv_obj_remove_style_all(g_menu);
-    lv_obj_set_size(g_menu, 360, 360);
-    lv_obj_center(g_menu);
-    lv_obj_set_style_bg_color(g_menu, TC(SCRIM), 0);
-    lv_obj_set_style_bg_opa(g_menu, LV_OPA_50, 0);
-    lv_obj_add_flag(g_menu, LV_OBJ_FLAG_CLICKABLE);
-    ui_on(g_menu, menu_dismiss_cb, LV_EVENT_CLICKED, NULL, "playlistview.menu_dismiss", UI_CORE);
-    lv_obj_t *c = lv_obj_create(g_menu);
-    lv_obj_remove_style_all(c);
-    int queue=lqui_enabled();
-    lv_obj_set_size(c, queue?232:240, queue?260:228);
-    lv_obj_center(c);
-    lv_obj_set_style_radius(c, 16, 0);
-    lv_obj_set_style_bg_color(c, TC(SURFACE), 0);
-    lv_obj_set_style_bg_opa(c, LV_OPA_COVER, 0);
-    lv_obj_clear_flag(c, LV_OBJ_FLAG_SCROLLABLE);
-    if(queue){
-        card_btn(c,8,208,"Add to Queue",TC(SURFACE_RAISED),TC(TEXT_PRIMARY),queue_all_cb);
-        card_btn(c,58,208,"Edit Name",TC(SURFACE_RAISED),TC(TEXT_PRIMARY),rename_cb);
-        card_btn(c,108,208,"Export to SD",TC(SURFACE_RAISED),TC(STATUS_INFO),export_cb);
-        card_btn(c,158,208,"Cover File",TC(SURFACE_RAISED),TC(TEXT_PRIMARY),cover_file_cb);
-        card_btn(c,208,208,"Delete Playlist",TC(SURFACE_RAISED),TC(STATUS_DANGER),del_menu_cb);
-    }else{
-        card_btn(c,12,216,"Edit Name",TC(SURFACE_RAISED),TC(TEXT_PRIMARY),rename_cb);
-        card_btn(c,64,216,"Export to SD",TC(SURFACE_RAISED),TC(STATUS_INFO),export_cb);
-        card_btn(c,116,216,"Cover File",TC(SURFACE_RAISED),TC(TEXT_PRIMARY),cover_file_cb);
-        card_btn(c,168,216,"Delete Playlist",TC(SURFACE_RAISED),TC(STATUS_DANGER),del_menu_cb);
-    }
+    ui_dialog_cfg_t cfg={.width=264,.margin=6,.scrim=1,.actions=1,.fit_width=1};
+    ui_dialog_t d=ui_dialog_create(lv_layer_top(),&cfg);g_menu=d.scrim;
+    lv_obj_add_event_cb(g_menu,popup_deleted,LV_EVENT_DELETE,NULL);
+    ui_on(g_menu,menu_dismiss_cb,LV_EVENT_CLICKED,NULL,"playlistview.menu_dismiss",UI_CORE);
+    lv_obj_t *t=ui_dialog_label(&d,g_name[0]?g_name:"Playlist");
+    lv_obj_set_style_text_font(t,TF(USER_18),0);lv_obj_set_style_text_color(t,TC(TEXT_PRIMARY),0);
+    lv_label_set_long_mode(t,LV_LABEL_LONG_DOT);
+    if(lqui_enabled())ui_menu_list_row(d.content,"Add to Queue",NULL,NULL,THEME_CLR_TEXT_PRIMARY,queue_all_cb,NULL,"playlistview.queue");
+    ui_menu_list_row(d.content,"Edit Name",NULL,NULL,THEME_CLR_TEXT_PRIMARY,rename_cb,NULL,"playlistview.rename");
+    ui_menu_list_row(d.content,"Export to SD",NULL,NULL,THEME_CLR_TEXT_PRIMARY,export_cb,NULL,"playlistview.export");
+    ui_menu_list_row(d.content,"Cover File",NULL,NULL,THEME_CLR_TEXT_PRIMARY,cover_file_cb,NULL,"playlistview.cover");
+    ui_menu_list_row(d.content,"Delete Playlist",NULL,NULL,THEME_CLR_STATUS_DANGER,del_menu_cb,NULL,"playlistview.delete");
+    ui_dialog_button(&d,"Cancel",THEME_CLR_TEXT_SECONDARY,menu_dismiss_cb,"playlistview.cancel");
+    ui_dialog_finalize(&d);
 }
 
 static void back_cb(lv_event_t *e){ if(lv_event_get_code(e)==LV_EVENT_CLICKED) screen_back(); }

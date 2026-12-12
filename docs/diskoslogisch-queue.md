@@ -37,3 +37,7 @@ With Queue Preview enabled, open an album (or an artist/genre track list) and ta
 ## Stage 3c — individual playlist tracks
 
 In Queue Preview, long-press an individual playlist song for Play Next, Add to Queue, Remove from Playlist or Cancel. Short taps retain ordinary playback. The worker resolves exactly the selected CUSTOM_PLAYLIST ID under the selected playlist ID and validates displayed metadata and a unique indexed SONG identity. Other membership changes do not invalidate the individual selection. Duplicate queue occurrences remain independent, including duplicate CUE tracks. Removing from the playlist remains available as an explicit menu action, and the original long-press removal behavior remains when preview is off. No live playback or drag/drop hooks yet. Target UI and hardware testing remain required.
+
+## Shared native menu styling
+
+Queue actions, individual playlist tracks, playlist Options and delete confirmation use the shared circle-capped dialog shell. Options are left-aligned native list rows, explicitly classified as KIT_ROW even in narrow dialog viewports. Destructive actions use the theme danger role. Fixed Cancel/Back/Done action row stays outside the scrolling viewport. Manual queue tracks use title/artist/duration in the existing Up Next style, not centred title-only pills. No transport or database logic changed. Transient closes hide and delete asynchronously, and screen changes close playlist/queue popups. Full LVGL rendering and device validation are still required.

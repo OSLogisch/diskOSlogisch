@@ -113,6 +113,7 @@ const char *ui_transport_action(const char *cmd, const char *prefix, char *buf, 
 static char g_kit_isolated_tag;
 static char g_kit_section_tag;
 static char g_kit_button_tag;
+static char g_kit_menu_row_tag;
 static int is_glyph(const char *t){    /* one symbol / icon glyph (private use area or LVGL symbol), no words */
     if(!t || !*t) return 0;
     unsigned char c = (unsigned char)t[0];
@@ -135,6 +136,7 @@ static kit_role_t classify(lv_obj_t *o, kit_role_t parent_role, int is_root, int
     default: break;
     }
     if(lv_obj_get_user_data(o) == &g_kit_button_tag) return KIT_BUTTON;
+    if(lv_obj_get_user_data(o) == &g_kit_menu_row_tag) return KIT_ROW;
     if(is_root && !on_top) return KIT_SCREEN;
     if(c == &lv_switch_class)   return KIT_TOGGLE;
     if(c == &lv_slider_class)   return KIT_SLIDER;
@@ -264,6 +266,7 @@ void kit_row_rebind(lv_obj_t *row){
 }
 void kit_keep(lv_obj_t *obj){ if(obj) lv_obj_add_flag(obj, KIT_DONE); }
 void kit_button(lv_obj_t *obj){ if(obj) lv_obj_set_user_data(obj, &g_kit_button_tag); }
+void kit_menu_row(lv_obj_t *obj){ if(obj) lv_obj_set_user_data(obj, &g_kit_menu_row_tag); }
 void kit_isolate(lv_obj_t *obj){ if(obj) lv_obj_set_user_data(obj, &g_kit_isolated_tag); }
 void kit_section(lv_obj_t *label){ if(label) lv_obj_set_user_data(label, &g_kit_section_tag); }
 void kit_row_layout(lv_obj_t *row, kit_row_layout_t layout){

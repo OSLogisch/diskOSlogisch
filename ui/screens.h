@@ -130,6 +130,7 @@ void plpick_set_group(const char *col, const char *val);   /* instead: add every
 void plview_create(lv_obj_t *root);
 void plview_open(long pid, const char *name);
 void plview_refresh(void);   /* rebuild the song list from the DB (called on every entry) */
+void plview_close_transients(void);
 /* wifi settings (wifi.c) */
 void wifi_create(lv_obj_t *root);
 void wifi_open(void);

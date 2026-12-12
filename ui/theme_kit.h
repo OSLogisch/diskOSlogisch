@@ -61,6 +61,7 @@ uint32_t kit_host_style_calls(void);           /* host tests: how many times a s
 void kit_keep(lv_obj_t *obj);           /* a layout hook styled obj itself: the pass leaves it (not its children) */
 void kit_isolate(lv_obj_t *obj);        /* reserve obj user_data; both passes leave its whole subtree alone */
 void kit_button(lv_obj_t *obj);         /* explicit action identity: a wide button is never a list row */
+void kit_menu_row(lv_obj_t *obj);       /* explicit row identity, including narrow dialog viewports */
 void kit_section(lv_obj_t *label);      /* tag a label as a list section heading: the pass gives it KIT_SECTION (never a row) */
 typedef enum { KIT_ROW_PLAIN, KIT_ROW_ICON, KIT_ROW_SWATCH, KIT_ROW_SYMBOL } kit_row_layout_t;
 void kit_row_layout(lv_obj_t *row, kit_row_layout_t layout); /* tag leading content before the styling pass */
