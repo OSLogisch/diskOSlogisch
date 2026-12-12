@@ -1,0 +1,47 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include "../local_queue_slot.h"
+#include "sqlite3.h"
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+static void sql(sqlite3 *d,const char *s){assert(sqlite3_exec(d,s,0,0,0)==SQLITE_OK);}
+static int scalar(sqlite3 *d,const char *s){sqlite3_stmt *q=0;assert(sqlite3_prepare_v2(d,s,-1,&q,0)==SQLITE_OK);assert(sqlite3_step(q)==SQLITE_ROW);int n=sqlite3_column_int(q,0);sqlite3_finalize(q);return n;}
+int main(void){
+    char file[]="/tmp/diskos-lqs-XXXXXX";int fd=mkstemp(file);assert(fd>=0);close(fd);
+    sqlite3 *d=0;assert(sqlite3_open(file,&d)==SQLITE_OK);
+    sql(d,"CREATE TABLE SONG(ID INTEGER PRIMARY KEY,PATH,NAME,TITLE,ALBUM,ARTIST,GENRE,DISC,TRACK,IS_CUE,IS_ISO,IS_DSD,OFFSET,DURATION,ALBUM_ARTIST,IS_M3U,M3U_PATH);"
+        "CREATE TABLE CUSTOM_PLAYLIST(ID INTEGER PRIMARY KEY,PLAYLIST_ID,PATH,NAME,TITLE,ALBUM,ARTIST,GENRE,DISC,TRACK,IS_CUE,IS_ISO,IS_DSD,OFFSET,DURATION,ALBUM_ARTIST,IS_M3U,M3U_PATH);"
+        "CREATE TABLE CUSTOM_PLAYLIST_INDEX(LIST_ID INTEGER PRIMARY KEY,LIST_NAME,M3U_PATH);"
+        "CREATE TABLE LIST_SONG_0(ID INTEGER PRIMARY KEY,PATH,TRACK,IS_CUE,IS_ISO);CREATE TABLE LIST_SONG_3(ID INTEGER PRIMARY KEY,POS_ID);"
+        "INSERT INTO SONG VALUES(1,'/a','a','A','Album','Artist','',1,0,0,0,0,0,1000,'Artist',0,''),(2,'/z','z','Z','Album','Artist','',1,2,1,0,0,500,0,'Artist',1,'/m.m3u');"
+        "INSERT INTO LIST_SONG_0 VALUES(1,'/z',2,1,0),(2,'/a',0,0,0);INSERT INTO LIST_SONG_3 VALUES(1,1),(2,2);"
+        "INSERT INTO CUSTOM_PLAYLIST_INDEX VALUES(7,'User','');INSERT INTO CUSTOM_PLAYLIST(PLAYLIST_ID,PATH) VALUES(7,'/user');");
+    lqb_stock o={0};assert(lqb_capture(file,1,1,"/z",&o)==LQ_OK);
+    lq_item it[2]={{.occurrence=5,.song={.path="/z",.track=2,.flags=1}},{.occurrence=6,.song={.path="/z",.track=2,.flags=1}}};
+    lq_view q={.n=2,.revision=3,.items=it};lqb_plan p={0};assert(lqb_make_plan(&q,&o,0,&p)==LQ_OK && p.n==3);
+    assert(lqs_stage(file,&q,&o,&p,1,0,0,0)==LQ_INVALID);
+    assert(lqs_stage(file,&q,&o,&p,1,0,1,0)==LQ_OK);
+    assert(scalar(d,"SELECT count(*) FROM CUSTOM_PLAYLIST_INDEX")==1 && scalar(d,"SELECT count(*) FROM CUSTOM_PLAYLIST")==1);
+    assert(lqs_stage(file,&q,&o,&p,1,0,0,1)==LQ_OK);
+    assert(scalar(d,"SELECT count(*) FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000")==3);
+    assert(scalar(d,"SELECT count(*) FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000 AND PATH='/z' AND TRACK=2 AND OFFSET=500 AND DURATION=86400000 AND IS_M3U=1 AND M3U_PATH='/m.m3u'")==2);
+    assert(scalar(d,"SELECT count(*) FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=7 AND PATH='/user'")==1);
+    sql(d,"UPDATE LIST_SONG_3 SET POS_ID=2 WHERE ID=1");assert(lqs_stage(file,&q,&o,&p,1,0,1,0)==LQ_STALE);
+    sql(d,"UPDATE LIST_SONG_3 SET POS_ID=1 WHERE ID=1;UPDATE CUSTOM_PLAYLIST_INDEX SET LIST_NAME='foreign' WHERE LIST_ID=-1000;");
+    assert(lqs_stage(file,&q,&o,&p,1,0,0,1)==LQ_STALE);
+    sql(d,"UPDATE CUSTOM_PLAYLIST_INDEX SET LIST_NAME='diskos-book' WHERE LIST_ID=-1000;DELETE FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000;INSERT INTO CUSTOM_PLAYLIST(PLAYLIST_ID,PATH,TRACK) VALUES(-1000,'/old',0);CREATE UNIQUE INDEX cp_key ON CUSTOM_PLAYLIST(PLAYLIST_ID,PATH,TRACK);");
+    assert(lqs_stage(file,&q,&o,&p,1,0,0,1)==LQS_UNSUPPORTED);
+    assert(scalar(d,"SELECT count(*) FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000 AND PATH='/old'")==1);
+    assert(lqs_stage(file,&q,&o,&p,1,1,1,0)==LQ_OK);
+    assert(scalar(d,"SELECT count(*) FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000 AND PATH='/old'")==1);
+    q.n=1;lqb_plan_free(&p);assert(lqb_make_plan(&q,&o,0,&p)==LQ_OK);
+    assert(lqs_stage(file,&q,&o,&p,1,0,1,0)==LQS_UNSUPPORTED); /* index sorts /a before /z */
+    sql(d,"DROP INDEX cp_key;INSERT INTO SONG SELECT 3,PATH,NAME,TITLE,ALBUM,ARTIST,GENRE,DISC,TRACK,IS_CUE,IS_ISO,IS_DSD,OFFSET,DURATION,ALBUM_ARTIST,IS_M3U,M3U_PATH FROM SONG WHERE ID=2;");
+    assert(lqs_stage(file,&q,&o,&p,1,1,0,1)==LQ_STALE);
+    sql(d,"DELETE FROM SONG WHERE ID=3;BEGIN EXCLUSIVE;");assert(lqs_stage(file,&q,&o,&p,1,1,0,1)==LQ_ERROR);sql(d,"ROLLBACK;");
+    assert(scalar(d,"SELECT count(*) FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000 AND PATH='/old'")==1);
+    assert(lqs_stage(file,&q,&o,&p,1,1,0,1)==LQ_OK);
+    assert(scalar(d,"SELECT count(*) FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000 AND PATH='/z'")==1);
+    lqb_plan_free(&p);lqb_stock_free(&o);sqlite3_close(d);unlink(file);puts("local queue slot tests passed");return 0;
+}
