@@ -8,6 +8,7 @@
 #include "folderbrowser.h"
 #include "books.h"
 #include "musicdb.h"
+#include "local_queue_ui.h"
 #include "fwcaps.h"
 #include "artcache.h"
 #include <stdint.h>
@@ -140,7 +141,8 @@ static int missing_artist_play(int id){
     return ok;
 }
 static void song_cb(lv_event_t *e){
-    if(lv_event_get_code(e)!=LV_EVENT_CLICKED) return;
+    lv_event_code_t code=lv_event_get_code(e);
+    if(code!=(lqui_enabled() && (g_view==VIEW_SONGS || g_view==VIEW_GROUP)?LV_EVENT_SHORT_CLICKED:LV_EVENT_CLICKED)) return;
     int i = row_slot_index(lv_event_get_user_data(e));
     if(i < 0) return;
     int id = (g_view==VIEW_MOSTPLAYED || g_view==VIEW_RECENT) ? g_favs[i].id : g_buf[i]->id;
@@ -363,7 +365,7 @@ static int scope_play_album(const char *album, int song_id){
     return ok;
 }
 static void scope_song_cb(lv_event_t *e){
-    if(lv_event_get_code(e)!=LV_EVENT_CLICKED) return;
+    if(lv_event_get_code(e)!=(lqui_enabled()?LV_EVENT_SHORT_CLICKED:LV_EVENT_CLICKED)) return;
     int i = row_slot_index(lv_event_get_user_data(e));
     if(i < 0) return;
     int id = (g_view==VIEW_MOSTPLAYED || g_view==VIEW_RECENT) ? g_favs[i].id : g_buf[i]->id;
@@ -377,6 +379,13 @@ static void scope_album_play_cb(lv_event_t *e){   /* long-press an album row: pl
     ui_set_workmode(0);                        /* sequential */
     if(!scope_play_album(g_gnames[ai], -1)) return;
     screen_show(SCR_NOWPLAYING);
+}
+
+static void queue_song_cb(lv_event_t *e){
+    if(lv_event_get_code(e)!=LV_EVENT_LONG_PRESSED || !lqui_enabled())return;
+    int i=row_slot_index(lv_event_get_user_data(e));
+    if(i<0 || i>=g_count || !g_buf || !g_buf[i])return;
+    if(g_view==VIEW_SONGS || g_view==VIEW_GROUP)lqui_song_menu(g_buf[i]);
 }
 
 /* ---- A-Z grid ----------------------------------------------------------- */
@@ -427,9 +436,17 @@ static void bind_row(row_slot_t *slot, int fresh){
         } else if(g_view==VIEW_FAVS){
             ui_on(r, fav_row_cb, LV_EVENT_SHORT_CLICKED, slot, "library.fav_row", UI_CORE);
             ui_on(r, fav_row_cb, LV_EVENT_LONG_PRESSED, slot, "library.fav_row.long", UI_CORE);
-        } else if(g_view==VIEW_GROUP && g_drill_kind!=1 && g_scope_lvl==2)
-            ui_on(r, scope_song_cb, LV_EVENT_CLICKED, slot, "library.scope_song", UI_CORE);
-        else ui_on(r, song_cb, LV_EVENT_CLICKED, slot, "library.song", UI_CORE);
+        } else if(g_view==VIEW_GROUP && g_drill_kind!=1 && g_scope_lvl==2){
+            ui_on(r,scope_song_cb,LV_EVENT_CLICKED,slot,"library.scope_song",UI_CORE);
+            ui_on(r,scope_song_cb,LV_EVENT_SHORT_CLICKED,slot,"library.scope_song.short",UI_CORE);
+            ui_on(r,queue_song_cb,LV_EVENT_LONG_PRESSED,slot,"library.queue.long",UI_CORE);
+        }else{
+            ui_on(r,song_cb,LV_EVENT_CLICKED,slot,"library.song",UI_CORE);
+            if(g_view==VIEW_SONGS || g_view==VIEW_GROUP){
+                ui_on(r,song_cb,LV_EVENT_SHORT_CLICKED,slot,"library.song.short",UI_CORE);
+                ui_on(r,queue_song_cb,LV_EVENT_LONG_PRESSED,slot,"library.queue.long",UI_CORE);
+            }
+        }
     }
     row_slot_reset(slot);
     lv_obj_t *r=slot->row, *t=slot->label[0], *a=slot->label[1], *d=slot->label[2];

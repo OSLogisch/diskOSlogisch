@@ -1,0 +1,12 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#ifndef DISKOS_LOCAL_QUEUE_UI_H
+#define DISKOS_LOCAL_QUEUE_UI_H
+#include "lvgl/lvgl.h"
+#include "musicdb.h"
+int lqui_enabled(void);
+void lqui_song_menu(const mdb_song_t *song);
+void lqui_close(void);
+void lqui_refresh(void);
+void lqui_section(lv_obj_t *parent);
+void upnext_manual_changed(void);
+#endif

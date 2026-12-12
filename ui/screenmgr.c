@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Copyright (C) 2026 diskOS contributors */
 #include "screens.h"
+#include "local_queue_ui.h"
 #include "device_names_ui.h"
 #include "theme.h"
 #include "theme_kit.h"
@@ -154,6 +155,7 @@ static void screen_leave(int from, int to)
     /* Any screen change dismisses transient lv_layer_top popups (e.g. the duplicate-add
      * confirm dialog) so they can't survive onto another screen and act on stale state. */
     npmenu_close_transients();
+    lqui_close();
     ui_np_close_overlays();   /* dismiss the sleep-timer popover so it can't float onto another screen */
     /* Allow the automatic saver to temporarily cover Immersive, but never
      * carry a pressed gesture through a screen transition. Navigating away

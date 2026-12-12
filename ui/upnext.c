@@ -11,6 +11,7 @@
 #include "cast_ctlw.h"
 #include "airplay_ipc.h"
 #include "audio_stock.h"
+#include "local_queue_ui.h"
 extern unsigned ui_airplay_attempt(void);
 extern int ui_airplay_queue_view(cw_view *);
 extern int ui_airplay_queue_edit(uint32_t, int, unsigned);
@@ -240,6 +241,9 @@ static void un_show(int n, int mode){   /* n rows are read: caption, the first s
     g_un_n = n;
     un_mode_caption(mode);
     g_un_fill_i = 0;
+    if(!g_un_cast && lqui_enabled() && n>0){
+        un_add_row(0);g_un_fill_i=1;lqui_section(g_un_list);un_note("Continue playing");
+    }
     int first = n < UN_FIRST ? n : UN_FIRST;
     for(; g_un_fill_i < first; g_un_fill_i++) un_add_row(g_un_fill_i);
     if(g_un_fill_i < g_un_n) g_un_fill = lv_timer_create(un_fill_cb, 16, NULL);
@@ -278,17 +282,18 @@ static void un_rebuild(void){
     g_un_pos = st.pos_id;                                        /* what the list was read against, even when empty, */
     int mode = ui_play_mode_now();                               /* so the watcher only rebuilds on a real change   */
     g_un_mode = mode;
-    if(!st.have_track || !st.path[0]){ un_empty("Nothing playing"); return; }
+    if(!st.have_track || !st.path[0]){ lqui_section(g_un_list);un_empty("Nothing playing"); return; }
     if(mdb_is_book_path(st.path)){ un_empty("Audiobooks play one book at a time - use Chapters"); return; }
     snprintf(g_un_path, sizeof g_un_path, "%s", st.path);
     int n = mode < 0 ? MDB_UPNEXT_NOTFOUND : mdb_upnext(mode == 1, st.pos_id, st.path, g_un_rows, UN_SHOW + 1, &g_un_more);
     if(n == MDB_UPNEXT_NOTFOUND || n == MDB_UPNEXT_BUSY){           /* transient: the watch timer retries */
         g_un_retry = 1;
+        lqui_section(g_un_list);
         un_empty(g_un_retries < UN_RETRY ? "Queue updating..." : "The queue isn't available right now");
         return;
     }
-    if(n == MDB_UPNEXT_ERROR){ un_empty("Couldn't read the queue"); return; }
-    if(n == MDB_UPNEXT_EMPTY){ un_empty("The queue is empty"); return; }
+    if(n == MDB_UPNEXT_ERROR){ lqui_section(g_un_list);un_empty("Couldn't read the queue"); return; }
+    if(n == MDB_UPNEXT_EMPTY){ lqui_section(g_un_list);un_empty("The queue is empty"); return; }
     un_show(n, mode);
 }
 
@@ -325,10 +330,12 @@ void upnext_create(lv_obj_t *root){
 /* Called on every SCR_UPNEXT show (screenmgr), so a deep link or a back-navigation also reads the queue fresh. */
 void upnext_refresh(void){
     g_un_retries = 0;
+    lqui_refresh();
     un_rebuild();
     if(!g_un_watch) g_un_watch = lv_timer_create(un_watch_cb, 1000, NULL);
 }
 
+void upnext_manual_changed(void){ if(screen_current()==SCR_UPNEXT)un_rebuild(); }
 void upnext_open(void){ screen_show(SCR_UPNEXT); }
 
 /* Cosmetic row construction waits in darkness; queue/scan ownership is unchanged. */

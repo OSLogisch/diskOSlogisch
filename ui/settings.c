@@ -760,6 +760,8 @@ static const setting_t TABLE[] = {
     { "Library", "Browsing", "Track Numbers", ST_TOGGLE, "track_numbers", 0,1,1, NULL, 0, NULL, apply_track_numbers, 0 },
     { "Library", "Browsing", "Album View",  ST_CYCLER, "album_view", 0,0,0, OPT_ALBUMVIEW, 2, NULL, NULL, 0 },
     { "Library", "Browsing", "Playlist View", ST_CYCLER, "playlist_view", 0,0,0, OPT_ALBUMVIEW, 2, NULL, NULL, 1 },
+    { "Library", "Browsing", "Queue Preview", ST_TOGGLE, "queue_preview", 0,1,1, NULL, 0, NULL, NULL, 0,
+      "Save and edit queue only; playback is not enabled" },
     { "Library", "Artwork and lyrics", "Online Album Art", ST_TOGGLE, "online_art", 0,1,1, NULL, 0, NULL, apply_online_art, 0 },
     { "Library", "Artwork and lyrics", "Album Art Cache", ST_CYCLER, "artcache", 0,0,0, OPT_ARTCACHE, 3, NULL, apply_artcache, 0,
       "Loads covers in advance" },
