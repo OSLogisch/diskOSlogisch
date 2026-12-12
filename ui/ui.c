@@ -668,10 +668,6 @@ static int fsart_local(void);
 
 /* The lower text area is a separate tap target from the artwork. During
  * scrubbing, show the time preview even when normal metadata is hidden. */
-static int fsart_metadata_hit(int x, int y){
-    return y >= 280 && y < 360 && x >= 60 && x < 300;
-}
-
 static void fsart_set_visible(lv_obj_t *obj, int visible){
     if(!obj) return;
     if(visible) lv_obj_remove_flag(obj, LV_OBJ_FLAG_HIDDEN);
@@ -776,10 +772,10 @@ static void fsart_style(void){
         lv_image_set_scale(fsart_img, (d * 256 + fsart_art_d / 2) / fsart_art_d);
     }
     /* The physical black record must remain readable even in light themes. */
-    if(fsart_title) lv_obj_set_style_text_color(fsart_title, vinyl ? lv_color_hex(0xffffff) : TC(TEXT_PRIMARY), 0);
-    if(fsart_artist) lv_obj_set_style_text_color(fsart_artist, vinyl ? lv_color_hex(0xb6b6b6) : TC(TEXT_SECONDARY), 0);
+    if(fsart_title) lv_obj_set_style_text_color(fsart_title, vinyl ? TC(FIXED_VINYL_TEXT) : TC(TEXT_PRIMARY), 0);
+    if(fsart_artist) lv_obj_set_style_text_color(fsart_artist, vinyl ? TC(FIXED_VINYL_SECONDARY) : TC(TEXT_SECONDARY), 0);
     if(fsart_scrim){
-        lv_color_t shade = vinyl ? lv_color_hex(0x000000) : TC(SCRIM);
+        lv_color_t shade = vinyl ? TC(FIXED_VINYL_SCRIM) : TC(SCRIM);
         lv_obj_set_style_bg_color(fsart_scrim, shade, 0);
         lv_obj_set_style_bg_grad_color(fsart_scrim, shade, 0);
     }
@@ -816,7 +812,7 @@ void ui_np_immersive_press(int x, int y, int back_edge){
 
 void ui_np_immersive_move(int x, int y){
     if(!fsart_tracking || !ui_np_immersive_active()) return;
-    if(abs(x-fsart_sx) >= 12 || abs(y-fsart_sy) >= 12) fsart_moved = 1;
+    if(immersive_touch_moved(fsart_sx, fsart_sy, x, y)) fsart_moved = 1;
     if(fsart_edge || !fsart_seek_ready) return;
     if(!np_identity_equal(&fsart_identity, &g_np_identity) || !fsart_local()){
         ui_np_immersive_cancel(); return;
@@ -865,7 +861,7 @@ void ui_np_immersive_release(int x, int y, int back_swipe){
             }else ui_np_seek_refused();
         }
     }else if(!fsart_moved){
-        if(fsart_metadata_hit(fsart_sx, fsart_sy) && fsart_metadata_hit(x, y)){
+        if(immersive_metadata_hit(fsart_sx, fsart_sy) && immersive_metadata_hit(x, y)){
             fsart_metadata_visible = !fsart_metadata_visible;
             fsart_metadata_apply();
         }else{
@@ -878,6 +874,7 @@ void ui_np_immersive_release(int x, int y, int back_swipe){
 static void fsart_hidden_cb(lv_anim_t *a){
     if(!fsart_on && fsart && a->var == fsart){
         lv_obj_add_flag(fsart, LV_OBJ_FLAG_HIDDEN);
+        if(fsart_img) lv_image_set_src(fsart_img, NULL);
         fsart_vinyl_release();
     }
 }
@@ -890,9 +887,33 @@ void ui_np_fsart_close(void){
 }
 int ui_np_fsart_active(void){ return fsart_on; }
 static void fsart_click_cb(lv_event_t *e){
-    /* Immersive gestures have a single owner (main.c raw touch). LVGL still
-     * closes the original static overlay for books and remote sources. */
+    /* Preserve upstream static-art click-to-close (books and remote sources).
+     * Immersive instead has exactly one owner: its pointer events below. */
     if(!fsart_immersive && lv_event_get_code(e)==LV_EVENT_CLICKED) ui_np_fsart_close();
+}
+
+static void fsart_touch_cb(lv_event_t *e){
+    lv_event_code_t code = lv_event_get_code(e);
+    if(code == LV_EVENT_PRESS_LOST){ ui_np_immersive_cancel(); return; }
+    if(!ui_np_immersive_active() || screen_current()!=SCR_NOWPLAYING ||
+       !ui_screen_backlight_on() || screen_dialog_open() || kbinput_active()){
+        ui_np_immersive_cancel(); return;
+    }
+    lv_indev_t *id = lv_indev_active();
+    if(!id || lv_indev_get_type(id)!=LV_INDEV_TYPE_POINTER) return;
+    lv_point_t p; lv_indev_get_point(id, &p);
+    if(code == LV_EVENT_PRESSED){
+        if(ui_volume_hit(p.x,p.y)) return;
+        ui_np_immersive_press(p.x,p.y,immersive_back_edge(p.x));
+    }else if(code == LV_EVENT_PRESSING){
+        ui_np_immersive_move(p.x,p.y);
+    }else if(code == LV_EVENT_RELEASED){
+        /* The LVGL driver may drain a quick tap's press and release within
+         * a single main-loop iteration. Handle both events here, not from
+         * the main loop's sampled final state. */
+        int back = immersive_back_swipe(fsart_sx,fsart_sy,p.x,p.y);
+        ui_np_immersive_release(p.x,p.y,back);
+    }
 }
 
 static void cover_click_cb(lv_event_t *e)
@@ -1880,6 +1901,7 @@ void ui_np_cover_changed(void)
     lv_obj_center(cover_img);
     set_cover_fallback(!sharp && !g_np_small_valid, g_np_cover_loading != 0);
     if(fsart_on) fsart_reload_img();   /* every source: the overlay follows the art state (track change, decode landed) */
+    else if(fsart_img) lv_image_set_src(fsart_img, NULL); /* detach before borrowed sharp pixels are freed, including during closing fade */
 }
 
 /* Visible consumers only: Bauhaus Now Playing, and the full-screen art while Now Playing is on screen. */
@@ -3488,6 +3510,7 @@ void ui_create(lv_obj_t *root)
     fsart_on = fsart_immersive = fsart_rotatable = 0;
     fsart_vinyl_release();
     fsart_vinyl_layer = fsart_scrim = NULL;
+    fsart = fsart_img = fsart_title = fsart_artist = NULL;
     fsart_art_d = 0;
     lv_obj_clean(scr);
     lv_obj_clear_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
@@ -3763,16 +3786,20 @@ void ui_create(lv_obj_t *root)
     }
     g_album_hid = lv_obj_has_flag(album, LV_OBJ_FLAG_HIDDEN);   /* a theme that hides the album line shows it only while beaming */
 
-    /* ---- full-screen album-art overlay (hidden until the cover is tapped) ---- */
+    /* ---- full-screen album-art overlay (opened from the Options menu) ---- */
     fsart = lv_obj_create(scr);
     lv_obj_remove_style_all(fsart);
     lv_obj_set_size(fsart, 360, 360);
     lv_obj_set_pos(fsart, 0, 0);
     lv_obj_set_style_bg_color(fsart, TC(CANVAS), 0);
     lv_obj_set_style_bg_opa(fsart, LV_OPA_COVER, 0);
-    lv_obj_add_flag(fsart, LV_OBJ_FLAG_CLICKABLE);          /* tap anywhere -> close */
+    lv_obj_add_flag(fsart, LV_OBJ_FLAG_CLICKABLE);          /* immersive pointer gestures, static art click-to-close */
     lv_obj_clear_flag(fsart, LV_OBJ_FLAG_SCROLLABLE);
     ui_on(fsart, fsart_click_cb, LV_EVENT_CLICKED, NULL, "ui.fsart", UI_CORE);
+    lv_obj_add_event_cb(fsart, fsart_touch_cb, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(fsart, fsart_touch_cb, LV_EVENT_PRESSING, NULL);
+    lv_obj_add_event_cb(fsart, fsart_touch_cb, LV_EVENT_RELEASED, NULL);
+    lv_obj_add_event_cb(fsart, fsart_touch_cb, LV_EVENT_PRESS_LOST, NULL);
     lv_obj_add_flag(fsart, LV_OBJ_FLAG_HIDDEN);
     /* the theme pass must not restyle the overlay: a theme's container border (1 px Terminal, 2 px Zine) inset the
      * picture and drew a line where the square meets the round glass */

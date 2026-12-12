@@ -15,11 +15,20 @@ config_test: ../config.c config_test.c ../config.h
 playstate_test: ../playstate.c playstate_test.c ../playstate.h
 	$(CC) $(CFLAGS) -I.. ../playstate.c playstate_test.c -o $@
 
+immersive_scrub_test: immersive_scrub_test.c ../immersive_scrub.h
+	$(CC) $(CFLAGS) -Werror $< -lm -o $@
+
+immersive_vinyl_test: immersive_vinyl_test.c ../immersive_vinyl.h
+	$(CC) $(CFLAGS) -Werror $< -lm -o $@
+
 .PHONY: run clean
-run: config_test playstate_test
+run: config_test playstate_test immersive_scrub_test immersive_vinyl_test
 	./config_test
 	@echo "--- playstate ---"
 	./playstate_test
+	@echo "--- immersive scrub / vinyl ---"
+	./immersive_scrub_test
+	./immersive_vinyl_test
 
 clean:
-	rm -f config_test playstate_test
+	rm -f config_test playstate_test immersive_scrub_test immersive_vinyl_test

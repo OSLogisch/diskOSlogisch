@@ -19,3 +19,6 @@ The vinyl mode uses a precomputed 360px ARGB texture: a dark pressed record, fin
 
 ## Metadata tap toggle
 Tap the lower text zone (x=60–299, y=280–359) to hide or restore the title, artist and background scrim. Taps elsewhere still switch vinyl/cover. A circular drag temporarily shows the seek-time preview even with metadata hidden, and release/cancellation restores the chosen visibility. Metadata starts visible on each open. Static remote/book views are unchanged. Device acceptance: toggle twice in both styles, scrub with text hidden, change tracks with text hidden, and verify back swipe and reopen.
+
+## Integration review
+The overlay now receives LVGL PRESSED/PRESSING/RELEASED/PRESS_LOST directly, so a tap coalesced into a single main-loop read is not lost; the main loop swallows the visible overlay's gesture. Existing Now Playing Back geometry is retained. Automatic screensaver may cover Immersive temporarily, while other navigation closes it; gesture state is cancelled on transitions, modal interruption and screen-off. Borrowed artwork is detached on close/invalidation. Vinyl text uses dedicated fixed theme roles in all built-in palettes, avoiding the upstream check-theme violation. Both native tests are part of ui/tests/Makefile's run target. Full target compilation and physical gesture/frame-rate validation remain required.

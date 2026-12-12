@@ -96,6 +96,9 @@ typedef enum {
     THEME_CLR_FIXED_SPLASH_BAND_4,
     THEME_CLR_FIXED_SPLASH_BAND_5,
     THEME_CLR_FIXED_SPLASH_3,
+    THEME_CLR_FIXED_VINYL_TEXT,        /* white ink on the physical black record */
+    THEME_CLR_FIXED_VINYL_SECONDARY,
+    THEME_CLR_FIXED_VINYL_SCRIM,
     THEME_CLR_COUNT
 } theme_color_role_t;
 

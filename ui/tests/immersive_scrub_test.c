@@ -17,5 +17,17 @@ int main(void){
     assert(immersive_clamp_units(start-3600LL*duration,duration)==0);
     assert(immersive_clamp_units(start+3600LL*duration,duration)/3600==duration);
     assert(immersive_clamp_units(100,0)==0);
+    assert(immersive_back_swipe(40,180,140,180));
+    assert(!immersive_back_swipe(64,180,200,180));
+    assert(!immersive_back_swipe(40,180,134,180));
+    assert(!immersive_back_swipe(40,180,140,225));
+    assert(!immersive_back_swipe(40,180,20,180));
+    assert(immersive_touch_moved(180,300,192,300));
+    assert(!immersive_touch_moved(180,300,191,311));
+    assert(immersive_metadata_hit(180,320));
+    assert(immersive_metadata_hit(60,280));
+    assert(!immersive_metadata_hit(180,279));
+    assert(!immersive_metadata_hit(300,320));
+    assert(!immersive_metadata_hit(180,360));
     return 0;
 }

@@ -155,6 +155,15 @@ static void screen_leave(int from, int to)
      * confirm dialog) so they can't survive onto another screen and act on stale state. */
     npmenu_close_transients();
     ui_np_close_overlays();   /* dismiss the sleep-timer popover so it can't float onto another screen */
+    /* Allow the automatic saver to temporarily cover Immersive, but never
+     * carry a pressed gesture through a screen transition. Navigating away
+     * for any other reason must not leave an invisible full-screen overlay. */
+    if(from != to && (from == SCR_NOWPLAYING || from == SCR_SAVER)){
+        ui_np_immersive_cancel();
+        if((from == SCR_NOWPLAYING && to != SCR_SAVER) ||
+           (from == SCR_SAVER && to != SCR_NOWPLAYING))
+            ui_np_fsart_close();
+    }
     static int saver_custom;   /* the saver temporarily covers the custom area */
     if ((custom_area(from) || (from == SCR_SAVER && saver_custom)) &&
         !custom_area(to) && to != SCR_SAVER) custom_ov_draft_discard();

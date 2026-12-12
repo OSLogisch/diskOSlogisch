@@ -113,6 +113,9 @@ static const uint32_t DEFAULT_DARK[THEME_CLR_COUNT] = {
     [THEME_CLR_FIXED_SPLASH_BAND_4]    = 0x5DC8FF,
     [THEME_CLR_FIXED_SPLASH_BAND_5]    = 0x9A73FF,
     [THEME_CLR_FIXED_SPLASH_3]         = 0xF6F2F8,
+    [THEME_CLR_FIXED_VINYL_TEXT]       = 0xFFFFFF,
+    [THEME_CLR_FIXED_VINYL_SECONDARY]  = 0xB6B6B6,
+    [THEME_CLR_FIXED_VINYL_SCRIM]      = 0x000000,
 };
 
 /* The default theme's LIGHT variant (Outdoor mode forces it). Every text/control pair passes the contrast rules in
@@ -202,6 +205,9 @@ static const uint32_t DEFAULT_LIGHT[THEME_CLR_COUNT] = {
     [THEME_CLR_FIXED_SPLASH_BAND_4]    = 0x5DC8FF,
     [THEME_CLR_FIXED_SPLASH_BAND_5]    = 0x9A73FF,
     [THEME_CLR_FIXED_SPLASH_3]         = 0xF6F2F8,
+    [THEME_CLR_FIXED_VINYL_TEXT]       = 0xFFFFFF,
+    [THEME_CLR_FIXED_VINYL_SECONDARY]  = 0xB6B6B6,
+    [THEME_CLR_FIXED_VINYL_SCRIM]      = 0x000000,
 };
 
 #include "theme_presets.inc"   /* generated: tools/gen_theme_presets.py */
@@ -326,7 +332,7 @@ void theme_init(void){
     }
     /* fixed identities (brand, QR, splash, debug) are the same in every palette; a palette that changes one is
      * refused as a whole rather than half-applied */
-    for(int r = THEME_CLR_FIXED_LASTFM; r <= THEME_CLR_FIXED_SPLASH_3; r++)
+    for(int r = THEME_CLR_FIXED_LASTFM; r < THEME_CLR_COUNT; r++)
         if(g_pal[r] != DEFAULT_DARK[r]){ fprintf(stderr, "theme: palette changes fixed role %d, using dark\n", r);
                                          g_pal = DEFAULT_DARK; g_variant = 0; g_preset = 0; g_custom_on = 0; g_def = NULL; break; }
     g_traits = g_def ? g_def->traits : 0;

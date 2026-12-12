@@ -3,6 +3,19 @@
 #define DISKOSLOGISCH_IMMERSIVE_SCRUB_H
 #include <math.h>
 #include <stdint.h>
+#include <stdlib.h>
+/* Match the original Now Playing navigation distance and direction.
+ * Reserve the left-edge start for Back rather than circular scrubbing. */
+static inline int immersive_back_edge(int x){ return x>=0 && x<64; }
+static inline int immersive_back_swipe(int sx,int sy,int x,int y){
+    return immersive_back_edge(sx) && x-sx>=95 && x-sx>3*abs(y-sy);
+}
+static inline int immersive_touch_moved(int sx,int sy,int x,int y){
+    return abs(x-sx)>=12 || abs(y-sy)>=12;
+}
+static inline int immersive_metadata_hit(int x,int y){
+    return x>=60 && x<300 && y>=280 && y<360;
+}
 /* 360px round display; clockwise angles increase. One full turn spans the track. */
 static inline int immersive_radius_ok(int x, int y){
     int dx=x-180, dy=y-180;

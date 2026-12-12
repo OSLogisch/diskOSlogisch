@@ -335,7 +335,7 @@ void ui_np_backdrop_enabled(int on);     /* theme: 0 = no blurred cover behind N
 int  ui_np_seek_move(int x, int y);
 int  ui_np_seek_release(int x, int y);
 void ui_np_seek_cancel(void);
-/* full-screen album-art view (stock cover.png reuse): tap the NP cover to open */
+/* full-screen album-art view, opened from Options */
 void ui_np_fsart_open(void);
 int ui_np_immersive_active(void);
 void ui_np_immersive_spin(int want);
