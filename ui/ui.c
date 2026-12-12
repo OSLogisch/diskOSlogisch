@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "ui_wake.h"
 #include "immersive_scrub.h"
+#include "immersive_vinyl.h"
 /* Copyright (C) 2026 diskOS contributors */
 #include "indic.h"
 #include "ui.h"
@@ -70,7 +71,10 @@ static lv_obj_t *fsart, *fsart_img, *fsart_title, *fsart_artist;
 static int fsart_on;
 /* Immersive is a separate mode of the existing full-screen art overlay. */
 static int fsart_immersive, fsart_rotatable, fsart_spinning;
-static lv_obj_t *fsart_hub, *fsart_vinyl_layer;
+static lv_obj_t *fsart_vinyl_layer, *fsart_scrim;
+static uint32_t *fsart_vinyl_pixels;
+static lv_image_dsc_t fsart_vinyl_dsc;
+static int fsart_art_d;
 static int fsart_vinyl = 1;
 static int fsart_tracking, fsart_dragging, fsart_moved, fsart_edge, fsart_anchor, fsart_seek_ready;
 static int fsart_sx, fsart_sy, fsart_last_angle;
@@ -710,11 +714,52 @@ void ui_np_fsart_open(void){
 }
 int ui_np_immersive_active(void){ return fsart_on && fsart_immersive; }
 
+/* The record texture is generated only once per opening, not per frame.
+ * Keep it during style changes; release it after the closing fade. */
+static int fsart_vinyl_prepare(void){
+    if(fsart_vinyl_pixels) return 1;
+    fsart_vinyl_pixels = malloc(IMM_VINYL_SIZE * IMM_VINYL_SIZE * sizeof(uint32_t));
+    if(!fsart_vinyl_pixels) return 0; /* clean cover fallback */
+    imm_vinyl_render(fsart_vinyl_pixels);
+    fsart_vinyl_dsc = (lv_image_dsc_t){
+        .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_ARGB8888,
+                    .w = IMM_VINYL_SIZE, .h = IMM_VINYL_SIZE, .stride = IMM_VINYL_SIZE * 4 },
+        .data_size = IMM_VINYL_SIZE * IMM_VINYL_SIZE * 4,
+        .data = (const uint8_t *)fsart_vinyl_pixels
+    };
+    lv_image_set_src(fsart_vinyl_layer, &fsart_vinyl_dsc);
+    return 1;
+}
+
+static void fsart_vinyl_release(void){
+    if(!fsart_vinyl_pixels) return;
+    if(fsart_vinyl_layer && lv_obj_is_valid(fsart_vinyl_layer))
+        lv_image_set_src(fsart_vinyl_layer, NULL);
+    lv_image_cache_drop(&fsart_vinyl_dsc);
+    free(fsart_vinyl_pixels);
+    fsart_vinyl_pixels = NULL;
+    fsart_vinyl_dsc.data = NULL;
+}
+
 static void fsart_style(void){
     if(!fsart_vinyl_layer) return;
-    if(fsart_immersive && fsart_vinyl && fsart_rotatable)
-        lv_obj_remove_flag(fsart_vinyl_layer, LV_OBJ_FLAG_HIDDEN);
+    int vinyl = fsart_on && fsart_immersive && fsart_vinyl && fsart_rotatable && fsart_vinyl_prepare();
+    if(vinyl) lv_obj_remove_flag(fsart_vinyl_layer, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(fsart_vinyl_layer, LV_OBJ_FLAG_HIDDEN);
+    if(fsart_rotatable && fsart_art_d > 0){
+        /* Fit the entire square artwork to the paper label before circular
+         * masking. Only the small label needs to rotate in vinyl mode. */
+        int d = vinyl ? IMM_VINYL_LABEL_DIAMETER : 360;
+        lv_image_set_scale(fsart_img, (d * 256 + fsart_art_d / 2) / fsart_art_d);
+    }
+    /* The physical black record must remain readable even in light themes. */
+    if(fsart_title) lv_obj_set_style_text_color(fsart_title, vinyl ? lv_color_hex(0xffffff) : TC(TEXT_PRIMARY), 0);
+    if(fsart_artist) lv_obj_set_style_text_color(fsart_artist, vinyl ? lv_color_hex(0xb6b6b6) : TC(TEXT_SECONDARY), 0);
+    if(fsart_scrim){
+        lv_color_t shade = vinyl ? lv_color_hex(0x000000) : TC(SCRIM);
+        lv_obj_set_style_bg_color(fsart_scrim, shade, 0);
+        lv_obj_set_style_bg_grad_color(fsart_scrim, shade, 0);
+    }
 }
 
 void ui_np_immersive_cancel(void){
@@ -798,7 +843,12 @@ void ui_np_immersive_release(int x, int y, int back_swipe){
     }
     ui_np_immersive_cancel();
 }
-static void fsart_hidden_cb(lv_anim_t *a){ (void)a; if(fsart) lv_obj_add_flag(fsart, LV_OBJ_FLAG_HIDDEN); }
+static void fsart_hidden_cb(lv_anim_t *a){
+    if(!fsart_on && fsart && a->var == fsart){
+        lv_obj_add_flag(fsart, LV_OBJ_FLAG_HIDDEN);
+        fsart_vinyl_release();
+    }
+}
 void ui_np_fsart_close(void){
     if(!fsart || !fsart_on) return;
     fsart_on = 0;
@@ -1741,6 +1791,7 @@ static int fsart_local(void){
     return !rk.session;
 }
 static void fsart_geometry(int d, int scale){
+    fsart_art_d = d;
     lv_obj_set_size(fsart_img, d, d);
     lv_image_set_inner_align(fsart_img, LV_IMAGE_ALIGN_CENTER);
     lv_image_set_pivot(fsart_img, d / 2, d / 2);
@@ -3403,7 +3454,9 @@ void ui_create(lv_obj_t *root)
     ui_np_immersive_cancel();
     ui_np_immersive_spin(0);
     fsart_on = fsart_immersive = fsart_rotatable = 0;
-    fsart_hub = fsart_vinyl_layer = NULL;
+    fsart_vinyl_release();
+    fsart_vinyl_layer = fsart_scrim = NULL;
+    fsart_art_d = 0;
     lv_obj_clean(scr);
     lv_obj_clear_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_style_bg_color(scr, TC(CANVAS), LV_PART_MAIN);
@@ -3697,47 +3750,16 @@ void ui_create(lv_obj_t *root)
     lv_obj_center(fsart_img);
     lv_obj_clear_flag(fsart_img, LV_OBJ_FLAG_CLICKABLE);
 
-    /* Vinyl styling is stationary and separate from the rotating artwork.
-     * A dark outer groove band and concentric fine grooves leave a large
-     * rotating album label in the centre. Cover mode hides this entire layer. */
-    fsart_vinyl_layer = lv_obj_create(fsart);
-    lv_obj_remove_style_all(fsart_vinyl_layer);
-    lv_obj_set_size(fsart_vinyl_layer, 360, 360);
+    /* One precomputed texture, with a circular transparent paper-label
+     * window. It replaces the stack of coarse LVGL ring objects. */
+    fsart_vinyl_layer = lv_image_create(fsart);
+    lv_obj_set_size(fsart_vinyl_layer, IMM_VINYL_SIZE, IMM_VINYL_SIZE);
     lv_obj_center(fsart_vinyl_layer);
     lv_obj_clear_flag(fsart_vinyl_layer, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(fsart_vinyl_layer, LV_OBJ_FLAG_HIDDEN);
-    for(int i = 0; i < 6; ++i){
-        lv_obj_t *groove = lv_obj_create(fsart_vinyl_layer);
-        lv_obj_remove_style_all(groove);
-        lv_obj_set_size(groove, i == 0 ? 360 : 354 - (i-1)*12, i == 0 ? 360 : 354 - (i-1)*12);
-        lv_obj_center(groove);
-        lv_obj_set_style_radius(groove, LV_RADIUS_CIRCLE, 0);
-        lv_obj_set_style_border_width(groove, i == 0 ? 38 : 1, 0);
-        lv_obj_set_style_border_color(groove, lv_color_hex(i == 0 ? 0x101010 : 0x646464), 0);
-        lv_obj_set_style_border_opa(groove, i == 0 ? LV_OPA_90 : LV_OPA_50, 0);
-        lv_obj_clear_flag(groove, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-    }
-    fsart_hub = lv_obj_create(fsart_vinyl_layer);
-    lv_obj_remove_style_all(fsart_hub);
-    lv_obj_set_size(fsart_hub, 34, 34);
-    lv_obj_center(fsart_hub);
-    lv_obj_set_style_radius(fsart_hub, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(fsart_hub, TC(CANVAS), 0);
-    lv_obj_set_style_bg_opa(fsart_hub, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(fsart_hub, 2, 0);
-    lv_obj_set_style_border_color(fsart_hub, TC(TEXT_MUTED), 0);
-    lv_obj_clear_flag(fsart_hub, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_t *hub_hole = lv_obj_create(fsart_hub);
-    lv_obj_remove_style_all(hub_hole);
-    lv_obj_set_size(hub_hole, 7, 7);
-    lv_obj_center(hub_hole);
-    lv_obj_set_style_radius(hub_hole, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(hub_hole, TC(TEXT_MUTED), 0);
-    lv_obj_set_style_bg_opa(hub_hole, LV_OPA_COVER, 0);
-    lv_obj_clear_flag(hub_hole, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
 
     /* bottom scrim so title/artist stay legible over any cover */
-    lv_obj_t *scrim = lv_obj_create(fsart);
+    lv_obj_t *scrim = fsart_scrim = lv_obj_create(fsart);
     lv_obj_remove_style_all(scrim);
     lv_obj_set_size(scrim, 360, 130);
     lv_obj_align(scrim, LV_ALIGN_BOTTOM_MID, 0, 0);
