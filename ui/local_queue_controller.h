@@ -20,7 +20,7 @@ typedef struct {
     int (*observe)(void *,lqc_sample *);
     int (*send)(void *,const lqc_sample *,const char *,unsigned *);
 } lqc_ops;
-enum { LQC_READY=0,LQC_PENDING=1,LQC_PLAYING=2,LQC_DRAINED=3,LQC_PREPARING=4,LQC_PREPARED=5,LQC_STAGING=6,LQC_STAGED=7,LQC_PREPARE_FAILED=8,LQC_VERIFYING=9,LQC_VERIFIED=10,LQC_SAVING=11,LQC_SAVED=12,LQC_PREVIEW_DONE=13,LQC_REFUSED=-1,LQC_CANCELLED=-2,LQC_TIMEOUT=-3,LQC_SAVE_FAILED=-4 };
+enum { LQC_READY=0,LQC_PENDING=1,LQC_PLAYING=2,LQC_DRAINED=3,LQC_PREPARING=4,LQC_PREPARED=5,LQC_STAGING=6,LQC_STAGED=7,LQC_PREPARE_FAILED=8,LQC_VERIFYING=9,LQC_VERIFIED=10,LQC_SAVING=11,LQC_SAVED=12,LQC_PREVIEW_DONE=13,LQC_WINDOW_WAIT=14,LQC_REFUSED=-1,LQC_CANCELLED=-2,LQC_TIMEOUT=-3,LQC_SAVE_FAILED=-4 };
 typedef struct {
     lqc_ops ops; void *ctx; lq *queue; const char *db;
     lq_view view; lqb_stock original; lqb_plan plan; lqb_ack ack;
@@ -33,6 +33,8 @@ typedef struct {
     lqc_sample before,previous; /* copied owner evidence for split handoff */
     int verified_row,verified_wrong;
     size_t index; /* next manual occurrence in the immutable materialized plan */
+    size_t window_count; /* first materialized window, measured in logical plan rows */
+    int segmented; /* explicit opt-in, qualified test adapter only for now */
 } lqc;
 /* Initialize once; queue, db string and adapter must outlive the controller.
  * Original context and plan remain available after completion for continuation.
@@ -51,6 +53,13 @@ void lqc_close_owned(lqc *c); /* worker-only for deferred handles */
 typedef struct { size_t stock_count,remaining,planned; } lqc_preview;
 int lqc_preview_plan(lq *queue,const char *db,const lqc_sample *previous,
                      const lqc_sample *current,int64_t revision,lqc_preview *out);
+/* Opt in before a full-follow start. If full staging is unsupported, stage
+ * an exact manual-only prefix and retain the original logical plan. After
+ * the last manual start in that prefix is durably confirmed, WINDOW_WAIT
+ * retains the lease and cursor; it is NOT a finished track/end-of-list
+ * notification and it never triggers another command by itself. Further
+ * dispatch needs independent stock lifetime and completion proof. */
+int lqc_enable_segments(lqc *c);
 int lqc_start(lqc *c,int include_current,unsigned now);
 /* Full ordered plan only. Hold the lease across automatic manual-track
  * transitions, no head-only fallback and no additional transport sends.

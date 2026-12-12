@@ -69,5 +69,35 @@ int main(void){
     reset(&f,q);sql(f.db,"DELETE FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000;CREATE UNIQUE INDEX cp_key ON CUSTOM_PLAYLIST(PLAYLIST_ID,PATH,TRACK);");
     int sends=f.sends;assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK);
     assert(lqc_start_full(&c,0,1000)==LQC_REFUSED && f.sends==sends && count(q)==3 && !f.held);lqc_destroy(&c);
-    lq_close(q);sqlite3_close(f.db);unlink(db);unlink(store);puts("full-plan continuation tests passed");return 0;
+    /* Explicitly qualified fake adapter can now stage a manual window
+     * without losing the second duplicate or the shuffled original tail. */
+    reset(&f,q);sends=f.sends;
+    assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK && lqc_enable_segments(&c)==LQ_OK);
+    assert(lqc_start_full(&c,0,1000)==LQC_PENDING && f.sends==sends+1 && c.window_count==1 && c.plan.n==5);
+    assert(lqc_enable_segments(&c)==LQ_INVALID);
+    confirmed(&c,&f,1500,1,"/x",LQC_WINDOW_WAIT);
+    assert(c.index==1 && c.plan.rows[1].occurrence!=c.plan.rows[0].occurrence && c.plan.rows[1].manual);
+    assert(count(q)==2 && f.held && c.original.base[c.original.order[1]].id==3);
+    assert(lqc_poll(&c,30000)==LQC_WINDOW_WAIT && f.sends==sends+1 && count(q)==2);
+    lqc_cancel(&c);assert(c.status==LQC_CANCELLED && !f.held);lqc_destroy(&c);
+    /* A full copy on an unrestricted schema is still one dispatch. */
+    reset(&f,q);sql(f.db,"DROP INDEX cp_key");sends=f.sends;
+    assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK && lqc_enable_segments(&c)==LQ_OK);
+    assert(lqc_start_full(&c,0,1000)==LQC_PENDING && c.window_count==5);
+    confirmed(&c,&f,1500,1,"/x",LQC_PLAYING);
+    confirmed(&c,&f,2500,2,"/x",LQC_PLAYING);
+    confirmed(&c,&f,3500,3,"/y",LQC_DRAINED);
+    assert(!f.held && count(q)==0 && f.sends==sends+1);lqc_destroy(&c);
+    /* A unique manual prefix may fit even though the combined stock tail
+     * cannot retain order. Do not report drained when that tail is absent. */
+    reset(&f,q);lq_view single={0};assert(lq_snapshot(q,&single)==LQ_OK);
+    assert(lq_clear(q,single.revision)==LQ_OK);lq_song one={.path="/c"};
+    assert(lq_add(q,single.revision+1,&one,1,0)==LQ_OK);lq_view_free(&single);
+    sql(f.db,"DELETE FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000;CREATE UNIQUE INDEX cp_key ON CUSTOM_PLAYLIST(PLAYLIST_ID,PATH,TRACK);");
+    assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK && lqc_enable_segments(&c)==LQ_OK);
+    assert(lqc_start_full(&c,0,1000)==LQC_PENDING && c.window_count==1 && c.plan.n==3);
+    confirmed(&c,&f,1500,1,"/c",LQC_WINDOW_WAIT);
+    assert(!count(q) && f.held && c.index==1 && !c.plan.rows[1].manual);
+    lqc_cancel(&c);lqc_destroy(&c);
+    lq_close(q);sqlite3_close(f.db);unlink(db);unlink(store);puts("full-plan and initial segment continuation tests passed");return 0;
 }

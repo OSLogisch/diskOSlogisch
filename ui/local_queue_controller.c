@@ -68,8 +68,25 @@ static int dispatch(lqc *c,const lqc_sample *fresh,unsigned now){
     if(rc!=LQ_OK)return stop(c,LQC_REFUSED,rc);
     c->poll_at=now-250u;c->status=LQC_PENDING;return c->status;
 }
+int lqc_enable_segments(lqc *c){
+    if(!c || c->status!=LQC_READY || c->held || c->preview)return LQ_INVALID;
+    c->segmented=1;return LQ_OK;
+}
+/* Shared initial window preparation. Keep ordinary full-follow semantics
+ * unchanged unless the adapter explicitly opts into segmented starts.
+ * If a full copy fails order/uniqueness, don't put a partial stock tail in
+ * the first window: manual ACKs then identify a clean continuation cursor. */
+static int stage_follow(lqc *c){
+    int rc=lqs_stage(c->db,&c->view,&c->original,&c->plan,c->original_mode==1,0,0,1);
+    if(rc==LQ_OK)c->window_count=c->plan.n;
+    else if(rc==LQS_UNSUPPORTED && c->follow && c->segmented){
+        lqb_plan prefix=c->plan;prefix.n=c->view.n;
+        rc=lqs_stage_segment(c->db,&c->view,&c->original,&prefix,&c->original,c->original_mode==1,0,0,1,&c->window_count);
+    }
+    return rc;
+}
 static int start(lqc *c,int include_current,unsigned now,int follow,const lqc_sample *previous){
-    if(!c || c->status!=LQC_READY || !c->queue || c->preview)return LQC_REFUSED;
+    if(!c || c->status!=LQC_READY || !c->queue || c->preview || (c->segmented && !follow))return LQC_REFUSED;
     c->follow=follow;
     if(!c->ops.acquire(c->ctx))return stop(c,LQC_REFUSED,LQ_STALE);
     c->held=1;lqc_sample before,fresh;
@@ -79,10 +96,11 @@ static int start(lqc *c,int include_current,unsigned now,int follow,const lqc_sa
     if(rc!=LQ_OK)return stop(c,LQC_REFUSED,rc);
     if(!observe(c,&fresh) || !same(&before,&fresh))return stop(c,LQC_REFUSED,LQ_STALE);
     if(previous && !lq_boundary_early(&fresh))return stop(c,LQC_REFUSED,LQ_STALE);
-    rc=lqs_stage(c->db,&c->view,&c->original,&c->plan,before.mode==1,0,0,1);
+    rc=stage_follow(c);
     if(rc==LQS_UNSUPPORTED && !follow){
         if(!observe(c,&fresh) || !same(&before,&fresh))return stop(c,LQC_REFUSED,LQ_STALE);
         c->head_only=1;rc=lqs_stage(c->db,&c->view,&c->original,&c->plan,before.mode==1,1,0,1);
+        if(rc==LQ_OK)c->window_count=1;
     }
     if(rc!=LQ_OK)return stop(c,LQC_REFUSED,rc);
     rc=check_queue(c);
@@ -134,7 +152,7 @@ int lqc_authorize_stage(lqc *c){
 int lqc_stage_worker(lqc *c){
     if(!c || c->preview || c->status!=LQC_STAGING || !c->held || !c->queue)return LQC_REFUSED;
     int rc=check_queue(c);
-    if(rc==LQ_OK)rc=lqs_stage(c->db,&c->view,&c->original,&c->plan,c->original_mode==1,0,0,1);
+    if(rc==LQ_OK)rc=stage_follow(c);
     if(rc==LQ_OK)rc=check_queue(c);
     return worker_result(c,rc,LQC_STAGED);
 }
@@ -151,6 +169,12 @@ static int finish_persist(lqc *c,int rc){
     if(!c->follow || !c->held)return stop(c,LQC_PLAYING,LQ_OK);
     c->last_token=c->ack.token;c->last_seq=c->ack.last_seq;
     c->index++;
+    if(c->segmented && c->window_count<c->plan.n && c->index==c->window_count){
+        /* The last track of this window has STARTED, not finished. Preserve
+         * the original context and remaining occurrences; no automatic
+         * stage/send or release until the owner decides how to continue. */
+        c->status=LQC_WINDOW_WAIT;c->error=LQ_OK;return c->status;
+    }
     if(c->index>=c->view.n)return stop(c,LQC_DRAINED,LQ_OK);
     /* The next durable revision is exactly one greater (lq_confirm_head).
      * Keep the original view and plan immutable for occurrence verification. */
@@ -208,11 +232,11 @@ int lqc_poll_begin(lqc *c,unsigned now){
 int lqc_poll_worker(lqc *c){
     if(!c || c->status!=LQC_VERIFYING || !c->held)return LQC_REFUSED;
     const lqc_sample *a=&c->before;
-    lqb_stock actual={0};lqb_plan verify=c->plan;if(c->head_only)verify.n=1;
+    lqb_stock actual={0};
     if(lqb_capture(c->db,0,a->e.row_id,a->path,&actual)==LQ_OK){
-        c->verified_row=lqb_verify_at(&verify,&c->view,&c->original,&actual,c->index);
+        c->verified_row=lqb_verify_segment(&c->plan,&c->view,&c->original,&actual,0,c->window_count,c->index);
         c->verified_wrong=c->follow && actual.current!=c->index &&
-            lqb_verify_at(&verify,&c->view,&c->original,&actual,actual.current)==a->e.row_id;
+            lqb_verify_segment(&c->plan,&c->view,&c->original,&actual,0,c->window_count,actual.current)==a->e.row_id;
     }
     lqb_stock_free(&actual);
     c->status=LQC_VERIFIED;return c->status;
