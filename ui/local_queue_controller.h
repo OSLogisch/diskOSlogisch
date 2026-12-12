@@ -9,7 +9,7 @@ typedef struct {
     int mode;
     long duration_ms; /* confirmed track duration; required for natural handoff */
 } lqc_sample;
-/* All calls on one owner. The adapter must acquire exclusive reserved-slot
+/* Owner callbacks run on one owner thread. The adapter must acquire exclusive reserved-slot
  * ownership, fence queue edits, exclude books/remote/output changes, and
  * verify that the slot is idle. send must revalidate the guard at the send
  * boundary, select sequential mode without changing the saved preference,
@@ -20,7 +20,7 @@ typedef struct {
     int (*observe)(void *,lqc_sample *);
     int (*send)(void *,const lqc_sample *,const char *,unsigned *);
 } lqc_ops;
-enum { LQC_READY=0,LQC_PENDING=1,LQC_PLAYING=2,LQC_DRAINED=3,LQC_REFUSED=-1,LQC_CANCELLED=-2,LQC_TIMEOUT=-3,LQC_SAVE_FAILED=-4 };
+enum { LQC_READY=0,LQC_PENDING=1,LQC_PLAYING=2,LQC_DRAINED=3,LQC_PREPARING=4,LQC_PREPARED=5,LQC_STAGING=6,LQC_STAGED=7,LQC_PREPARE_FAILED=8,LQC_REFUSED=-1,LQC_CANCELLED=-2,LQC_TIMEOUT=-3,LQC_SAVE_FAILED=-4 };
 typedef struct {
     lqc_ops ops; void *ctx; lq *queue; const char *db;
     lq_view view; lqb_stock original; lqb_plan plan; lqb_ack ack;
@@ -28,6 +28,7 @@ typedef struct {
     unsigned poll_at,last_seq;
     uint64_t last_token;
     int follow;
+    lqc_sample before,previous; /* copied owner evidence for split handoff */
     size_t index; /* next manual occurrence in the immutable materialized plan */
 } lqc;
 /* Initialize once; queue, db string and adapter must outlive the controller.
@@ -43,6 +44,19 @@ int lqc_start_full(lqc *c,int include_current,unsigned now);
 /* Automatic handoff only after a verified natural forward boundary. Retain
  * the stock song that just began in the continuation; never skip it. */
 int lqc_start_after(lqc *c,const lqc_sample *previous,unsigned now);
+/* Split natural handoff. Exclusive ownership of c AND its queue handle
+ * transfers to the worker during each *_worker call, then back via a joined
+ * thread or release/acquire completion. Never cancel/destroy/poll concurrently.
+ * Owner must fence queue edits and competing slot/transport changes for the
+ * whole operation; acquire must prove the stock slot idle. Worker calls never
+ * invoke adapter callbacks. Failed worker steps retain the lease until owner
+ * cancels/destroys or calls the next owner step (which releases on failure).
+ * No UI caller until the real adapter satisfies these contracts. */
+int lqc_begin_after(lqc *c,const lqc_sample *previous);
+int lqc_prepare_worker(lqc *c); /* read-only capture and plan */
+int lqc_authorize_stage(lqc *c); /* owner rechecks boundary */
+int lqc_stage_worker(lqc *c); /* stage and revalidate queue under lease */
+int lqc_dispatch_prepared(lqc *c,unsigned now); /* owner only, no SQLite */
 int lqc_poll(lqc *c,unsigned now);
 void lqc_cancel(lqc *c);
 void lqc_destroy(lqc *c);

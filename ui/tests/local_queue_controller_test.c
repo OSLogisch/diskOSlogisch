@@ -6,13 +6,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <pthread.h>
 static void sql(sqlite3 *d,const char *s){assert(sqlite3_exec(d,s,0,0,0)==SQLITE_OK);}
-typedef struct { sqlite3 *d; lqc_sample s; int leased,deny,fail,sends,releases; sqlite3 *store; int observations,replace_at; } fake;
-static int acquire(void *p){fake *f=p;if(f->deny||f->leased)return 0;f->leased=1;f->observations=0;return 1;}
-static void release(void *p){fake *f=p;assert(f->leased);f->leased=0;f->releases++;}
-static int observe(void *p,lqc_sample *s){fake *f=p;assert(f->leased);if(++f->observations==f->replace_at)sql(f->store,"UPDATE items SET title='Restored' WHERE pos=1");*s=f->s;return 1;}
+typedef struct { sqlite3 *d; lqc_sample s; int leased,deny,fail,sends,releases; sqlite3 *store; int observations,replace_at; pthread_t owner; } fake;
+static int acquire(void *p){fake *f=p;assert(pthread_equal(pthread_self(),f->owner));if(f->deny||f->leased)return 0;f->leased=1;f->observations=0;return 1;}
+static void release(void *p){fake *f=p;assert(pthread_equal(pthread_self(),f->owner));assert(f->leased);f->leased=0;f->releases++;}
+static int observe(void *p,lqc_sample *s){fake *f=p;assert(pthread_equal(pthread_self(),f->owner));assert(f->leased);if(++f->observations==f->replace_at)sql(f->store,"UPDATE items SET title='Restored' WHERE pos=1");*s=f->s;return 1;}
 static int send(void *p,const lqc_sample *guard,const char *frame,unsigned *epoch){
-    fake *f=p;assert(f->leased && !strcmp(frame,"0100001000000005") && guard->e.token==f->s.e.token);
+    fake *f=p;assert(pthread_equal(pthread_self(),f->owner));assert(f->leased && !strcmp(frame,"0100001000000005") && guard->e.token==f->s.e.token);
     f->sends++;if(f->fail)return 0;
     sql(f->d,"DELETE FROM LIST_SONG_0;INSERT INTO LIST_SONG_0(PATH,TRACK,IS_CUE,IS_ISO) SELECT PATH,TRACK,IS_CUE,IS_ISO FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000;");
     f->s.mode=0;f->s.e.transport++;*epoch=f->s.e.transport;return 1;
@@ -24,6 +25,20 @@ static void anchor(fake *f){
 static void started(fake *f){f->s.e.token++;f->s.e.pos_seq++;f->s.e.position_ms=100;}
 static void progress(fake *f){f->s.e.pos_seq++;f->s.e.position_ms+=500;}
 static size_t count(lq *q){lq_view v={0};assert(lq_snapshot(q,&v)==LQ_OK);size_t n=v.n;lq_view_free(&v);return n;}
+typedef struct { lqc *c; int stage,result; } worker_job;
+static void *run_worker(void *arg){
+    worker_job *j=arg;j->result=j->stage?lqc_stage_worker(j->c):lqc_prepare_worker(j->c);return NULL;
+}
+static int work(lqc *c,int stage){
+    pthread_t t;worker_job j={.c=c,.stage=stage};
+    assert(!pthread_create(&t,NULL,run_worker,&j));assert(!pthread_join(t,NULL));return j.result;
+}
+static lqc_sample natural(fake *f){
+    anchor(f);f->s.mode=0;f->s.duration_ms=10000;f->s.e.position_ms=9500;
+    lqc_sample prev=f->s;
+    f->s.e.token++;f->s.e.pos_seq++;f->s.e.row_id=2;f->s.e.track=0;f->s.e.flags=0;
+    f->s.e.position_ms=300;strcpy(f->s.path,"/a");return prev;
+}
 int main(void){
     char file[]="/tmp/diskos-lqc-XXXXXX",store[]="/tmp/diskos-lqc-store-XXXXXX";
     int fd=mkstemp(file);assert(fd>=0);close(fd);fd=mkstemp(store);assert(fd>=0);close(fd);
@@ -38,7 +53,7 @@ int main(void){
     lq *q=0;assert(lq_open(&q,store)==LQ_OK);
     lq_song m[2]={{.path="/z",.track=2,.flags=1},{.path="/z",.track=2,.flags=1}};
     assert(lq_add(q,0,m,2,0)==LQ_OK);
-    fake f={.d=d};lqc c;lqc_ops ops={acquire,release,observe,send};anchor(&f);
+    fake f={.d=d,.owner=pthread_self()};lqc c;lqc_ops ops={acquire,release,observe,send};anchor(&f);
     assert(sqlite3_open(store,&f.store)==SQLITE_OK);
     f.replace_at=2;
     assert(lqc_init(&c,q,file,&ops,&f)==LQ_OK);
@@ -72,5 +87,37 @@ int main(void){
     int sends=f.sends;assert(lqc_poll(&c,20750)==LQC_SAVE_FAILED && count(q)==1 && !f.leased);
     sql(lock,"ROLLBACK");sqlite3_close(lock);
     assert(lqc_retry_save(&c)==LQC_PLAYING && count(q)==0 && f.sends==sends);lqc_destroy(&c);
+    /* Split API: owner callbacks cannot run on worker threads. */
+    lq_view v={0};assert(lq_snapshot(q,&v)==LQ_OK);assert(lq_add(q,v.revision,m,1,0)==LQ_OK);lq_view_free(&v);
+    sql(d,"DROP INDEX cp_key");
+    lqc_sample prev=natural(&f);assert(lqc_init(&c,q,file,&ops,&f)==LQ_OK);
+    sends=f.sends;
+    assert(lqc_begin_after(&c,&prev)==LQC_PREPARING && f.leased);
+    assert(lqc_dispatch_prepared(&c,30000)==LQC_REFUSED && f.sends==sends);
+    assert(work(&c,0)==LQC_PREPARED && c.plan.n==2 && f.leased);
+    f.s.e.position_ms=3000;
+    assert(lqc_authorize_stage(&c)==LQC_REFUSED && !f.leased && f.sends==sends);lqc_destroy(&c);
+    prev=natural(&f);assert(lqc_init(&c,q,file,&ops,&f)==LQ_OK);
+    assert(lqc_begin_after(&c,&prev)==LQC_PREPARING && work(&c,0)==LQC_PREPARED);
+    assert(lqc_authorize_stage(&c)==LQC_STAGING);
+    assert(sqlite3_open(store,&f.store)==SQLITE_OK);sql(f.store,"UPDATE items SET title='Changed' WHERE pos=0");
+    assert(work(&c,1)==LQC_PREPARE_FAILED && f.leased);
+    assert(lqc_dispatch_prepared(&c,31000)==LQC_REFUSED && !f.leased && f.sends==sends);lqc_destroy(&c);sqlite3_close(f.store);f.store=NULL;
+    prev=natural(&f);assert(lqc_init(&c,q,file,&ops,&f)==LQ_OK);
+    assert(lqc_begin_after(&c,&prev)==LQC_PREPARING && work(&c,0)==LQC_PREPARED);
+    assert(lqc_authorize_stage(&c)==LQC_STAGING && work(&c,1)==LQC_STAGED);
+    f.s.e.transport++;
+    assert(lqc_dispatch_prepared(&c,32000)==LQC_REFUSED && !f.leased && f.sends==sends);lqc_destroy(&c);
+    prev=natural(&f);assert(lqc_init(&c,q,file,&ops,&f)==LQ_OK);
+    assert(lqc_begin_after(&c,&prev)==LQC_PREPARING && work(&c,0)==LQC_PREPARED);
+    assert(lqc_authorize_stage(&c)==LQC_STAGING && work(&c,1)==LQC_STAGED);
+    assert(lqc_dispatch_prepared(&c,33000)==LQC_PENDING && f.sends==sends+1 && f.leased);
+    assert(lqc_dispatch_prepared(&c,33001)==LQC_REFUSED && f.sends==sends+1);
+    strcpy(f.s.path,"/z");f.s.e.row_id=1;f.s.e.track=2;f.s.e.flags=1;started(&f);
+    assert(lqc_poll(&c,33250)==LQC_PENDING);progress(&f);
+    assert(lqc_poll(&c,33750)==LQC_DRAINED && count(q)==0 && !f.leased);lqc_destroy(&c);
+    prev=natural(&f);assert(lqc_init(&c,q,file,&ops,&f)==LQ_OK);
+    assert(lqc_begin_after(&c,&prev)==LQC_PREPARING && work(&c,0)==LQC_PREPARE_FAILED && f.leased);
+    lqc_cancel(&c);assert(!f.leased && c.status==LQC_CANCELLED);lqc_destroy(&c);
     lq_close(q);sqlite3_close(d);unlink(file);unlink(store);puts("local queue controller tests passed");return 0;
 }

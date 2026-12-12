@@ -20,6 +20,33 @@ int lqc_init(lqc *c,lq *queue,const char *db,const lqc_ops *ops,void *ctx){
     if(!c || !queue || !db || !*db || !ops || !ops->acquire || !ops->release || !ops->observe || !ops->send)return LQ_INVALID;
     memset(c,0,sizeof *c);c->ops=*ops;c->ctx=ctx;c->queue=queue;c->db=db;return LQ_OK;
 }
+/* Shared read-only preparation. No adapter callbacks or UI operations. */
+static int prepare_plan(lqc *c,const lqc_sample *before,int include_current,const lqc_sample *previous){
+    int rc=lq_snapshot(c->queue,&c->view);
+    if(rc!=LQ_OK || !c->view.n || c->view.revision==INT64_MAX)return rc==LQ_OK?LQ_INVALID:rc;
+    rc=lqb_capture(c->db,before->mode==1,before->e.row_id,before->path,&c->original);
+    if(rc!=LQ_OK)return rc;
+    const lqb_row *anchor=&c->original.base[c->original.order[c->original.current]];
+    if(anchor->track!=before->e.track || anchor->flags!=before->e.flags)return LQ_STALE;
+    if(previous && !lq_boundary_forward(previous,before,&c->original))return LQ_STALE;
+    return lqb_make_plan(&c->view,&c->original,include_current,&c->plan);
+}
+static int check_queue(lqc *c){
+    lq_view check={0};int rc=lq_snapshot(c->queue,&check);
+    int match=rc==LQ_OK && lqp_view_equal(&check,&c->view);
+    lq_view_free(&check);
+    return match?LQ_OK:rc==LQ_OK?LQ_STALE:rc;
+}
+static int dispatch(lqc *c,const lqc_sample *fresh,unsigned now){
+    /* Prevalidate the ACK before sending; adapter must return a newer epoch. */
+    if(lqb_ack_arm(&c->ack,&c->view,&fresh->e,fresh->e.transport+1u,now)!=LQ_OK)
+        return stop(c,LQC_REFUSED,LQ_INVALID);
+    unsigned epoch=0;
+    if(!c->ops.send(c->ctx,fresh,LQC_PLAY_FRAME,&epoch))return stop(c,LQC_REFUSED,LQ_ERROR);
+    int rc=lqb_ack_arm(&c->ack,&c->view,&fresh->e,epoch,now);
+    if(rc!=LQ_OK)return stop(c,LQC_REFUSED,rc);
+    c->poll_at=now-250u;c->status=LQC_PENDING;return c->status;
+}
 static int start(lqc *c,int include_current,unsigned now,int follow,const lqc_sample *previous){
     if(!c || c->status!=LQC_READY || !c->queue)return LQC_REFUSED;
     c->follow=follow;
@@ -27,14 +54,7 @@ static int start(lqc *c,int include_current,unsigned now,int follow,const lqc_sa
     c->held=1;lqc_sample before,fresh;
     if(!observe(c,&before) || !usable(&before) || before.mode<0 || before.mode>1)return stop(c,LQC_REFUSED,LQ_STALE);
     c->original_mode=before.mode;
-    int rc=lq_snapshot(c->queue,&c->view);
-    if(rc!=LQ_OK || !c->view.n || c->view.revision==INT64_MAX)return stop(c,LQC_REFUSED,rc==LQ_OK?LQ_INVALID:rc);
-    rc=lqb_capture(c->db,before.mode==1,before.e.row_id,before.path,&c->original);
-    if(rc!=LQ_OK)return stop(c,LQC_REFUSED,rc);
-    const lqb_row *anchor=&c->original.base[c->original.order[c->original.current]];
-    if(anchor->track!=before.e.track || anchor->flags!=before.e.flags)return stop(c,LQC_REFUSED,LQ_STALE);
-    if(previous && !lq_boundary_forward(previous,&before,&c->original))return stop(c,LQC_REFUSED,LQ_STALE);
-    rc=lqb_make_plan(&c->view,&c->original,include_current,&c->plan);
+    int rc=prepare_plan(c,&before,include_current,previous);
     if(rc!=LQ_OK)return stop(c,LQC_REFUSED,rc);
     if(!observe(c,&fresh) || !same(&before,&fresh))return stop(c,LQC_REFUSED,LQ_STALE);
     if(previous && !lq_boundary_early(&fresh))return stop(c,LQC_REFUSED,LQ_STALE);
@@ -44,22 +64,61 @@ static int start(lqc *c,int include_current,unsigned now,int follow,const lqc_sa
         c->head_only=1;rc=lqs_stage(c->db,&c->view,&c->original,&c->plan,before.mode==1,1,0,1);
     }
     if(rc!=LQ_OK)return stop(c,LQC_REFUSED,rc);
-    lq_view check={0};rc=lq_snapshot(c->queue,&check);
-    int match=rc==LQ_OK && lqp_view_equal(&check,&c->view);
-    lq_view_free(&check);
-    if(!match || !observe(c,&fresh) || !same(&before,&fresh))return stop(c,LQC_REFUSED,rc==LQ_OK?LQ_STALE:rc);
+    rc=check_queue(c);
+    if(rc!=LQ_OK || !observe(c,&fresh) || !same(&before,&fresh))return stop(c,LQC_REFUSED,rc==LQ_OK?LQ_STALE:rc);
     if(previous && !lq_boundary_early(&fresh))return stop(c,LQC_REFUSED,LQ_STALE);
-    unsigned epoch=0;
-    if(!c->ops.send(c->ctx,&fresh,LQC_PLAY_FRAME,&epoch))return stop(c,LQC_REFUSED,LQ_ERROR);
-    rc=lqb_ack_arm(&c->ack,&c->view,&fresh.e,epoch,now);
-    if(rc!=LQ_OK)return stop(c,LQC_REFUSED,rc);
-    c->poll_at=now-250u;c->status=LQC_PENDING;return c->status;
+    return dispatch(c,&fresh,now);
 }
 int lqc_start(lqc *c,int include_current,unsigned now){return start(c,include_current,now,0,NULL);}
 int lqc_start_full(lqc *c,int include_current,unsigned now){return start(c,include_current,now,1,NULL);}
 int lqc_start_after(lqc *c,const lqc_sample *previous,unsigned now){
     if(!previous)return LQC_REFUSED;
     return start(c,1,now,1,previous);
+}
+/* The split path keeps potentially blocking SQLite work on the worker.
+ * Worker failure publishes state but NEVER releases an owner-thread lease. */
+static int worker_result(lqc *c,int rc,int next){
+    c->error=rc;c->status=rc==LQ_OK?next:LQC_PREPARE_FAILED;return c->status;
+}
+int lqc_begin_after(lqc *c,const lqc_sample *previous){
+    if(!c || !previous || c->status!=LQC_READY || !c->queue)return LQC_REFUSED;
+    c->follow=1;
+    if(!c->ops.acquire(c->ctx))return stop(c,LQC_REFUSED,LQ_STALE);
+    c->held=1;
+    if(!observe(c,&c->before) || !lq_boundary_early(&c->before) || c->before.mode<0 || c->before.mode>1)
+        return stop(c,LQC_REFUSED,LQ_STALE);
+    c->previous=*previous;c->previous.e.path=c->previous.path;
+    c->original_mode=c->before.mode;c->status=LQC_PREPARING;return c->status;
+}
+int lqc_prepare_worker(lqc *c){
+    if(!c || c->status!=LQC_PREPARING || !c->held)return LQC_REFUSED;
+    return worker_result(c,prepare_plan(c,&c->before,1,&c->previous),LQC_PREPARED);
+}
+static int owner_boundary(lqc *c,lqc_sample *fresh){
+    return observe(c,fresh) && same(&c->before,fresh) && lq_boundary_early(fresh);
+}
+int lqc_authorize_stage(lqc *c){
+    if(!c)return LQC_REFUSED;
+    if(c->status==LQC_PREPARE_FAILED)return stop(c,LQC_REFUSED,c->error);
+    if(c->status!=LQC_PREPARED || !c->held)return LQC_REFUSED;
+    lqc_sample fresh;
+    if(!owner_boundary(c,&fresh))return stop(c,LQC_REFUSED,LQ_STALE);
+    c->status=LQC_STAGING;return c->status;
+}
+int lqc_stage_worker(lqc *c){
+    if(!c || c->status!=LQC_STAGING || !c->held)return LQC_REFUSED;
+    int rc=check_queue(c);
+    if(rc==LQ_OK)rc=lqs_stage(c->db,&c->view,&c->original,&c->plan,c->original_mode==1,0,0,1);
+    if(rc==LQ_OK)rc=check_queue(c);
+    return worker_result(c,rc,LQC_STAGED);
+}
+int lqc_dispatch_prepared(lqc *c,unsigned now){
+    if(!c)return LQC_REFUSED;
+    if(c->status==LQC_PREPARE_FAILED)return stop(c,LQC_REFUSED,c->error);
+    if(c->status!=LQC_STAGED || !c->held)return LQC_REFUSED;
+    lqc_sample fresh;
+    if(!owner_boundary(c,&fresh))return stop(c,LQC_REFUSED,LQ_STALE);
+    return dispatch(c,&fresh,now);
 }
 static int persist(lqc *c){
     int rc=lq_confirm_head(c->queue,c->ack.revision,c->ack.target.occurrence);
@@ -134,5 +193,5 @@ int lqc_retry_save(lqc *c){
      * automatic follow is resumed, even if the durable delete succeeds. */
     c->follow=0;return persist(c);
 }
-void lqc_cancel(lqc *c){if(c && (c->status==LQC_PENDING || (c->follow && c->held)))stop(c,LQC_CANCELLED,LQ_STALE);}
+void lqc_cancel(lqc *c){if(c && c->held)stop(c,LQC_CANCELLED,LQ_STALE);}
 void lqc_destroy(lqc *c){if(c){release(c);lq_view_free(&c->view);lqb_stock_free(&c->original);lqb_plan_free(&c->plan);memset(c,0,sizeof *c);}}
