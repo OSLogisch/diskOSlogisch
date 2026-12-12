@@ -212,11 +212,14 @@ static void menu_label_box(lv_obj_t *o,int x,int y,int w,int h){
 static int menu_line(lv_obj_t *o,int floor){
     return LV_MAX(floor,indic_line_height(lv_label_get_text(o),lv_obj_get_style_text_font(o,0)));
 }
-static lv_point_t menu_text_size(lv_obj_t *o,int max_w){
+static lv_point_t menu_text_size_font(lv_obj_t *o,const lv_font_t *font,int max_w){
     lv_point_t sz;
-    indic_text_get_size(&sz,lv_label_get_text(o),lv_obj_get_style_text_font(o,0),
-        lv_obj_get_style_text_letter_space(o,0),0,max_w,LV_TEXT_FLAG_NONE);
+    indic_text_get_size(&sz,lv_label_get_text(o),font,
+        lv_obj_get_style_text_letter_space(o,0),lv_obj_get_style_text_line_space(o,0),max_w,LV_TEXT_FLAG_NONE);
     return sz;
+}
+static lv_point_t menu_text_size(lv_obj_t *o,int max_w){
+    return menu_text_size_font(o,lv_obj_get_style_text_font(o,0),max_w);
 }
 void ui_menu_row_refit(lv_obj_t *r){
     int flags=kit_menu_row_flags(r);
@@ -236,11 +239,14 @@ void ui_menu_row_refit(lv_obj_t *r){
          * letter spacing; if a translation is still long, wrap it rather
          * than hide the action behind an ellipsis. */
         const theme_font_role_t sizes[]={THEME_FONT_UI_16,THEME_FONT_UI_14,THEME_FONT_UI_12};
+        const lv_font_t *chosen=theme_font(sizes[0]);
         for(unsigned i=0;i<sizeof sizes/sizeof *sizes;i++){
-            const lv_font_t *font=theme_font(sizes[i]);
-            if(lv_obj_get_style_text_font(l,0)!=font)lv_obj_set_style_text_font(l,font,0);
-            if(menu_text_size(l,LV_COORD_MAX).x<=m.text_w)break;
+            chosen=theme_font(sizes[i]);
+            if(menu_text_size_font(l,chosen,LV_COORD_MAX).x<=m.text_w)break;
         }
+        /* A row's height can cause one extra size event. Do not bounce
+         * through candidate font styles on that second measurement. */
+        if(lv_obj_get_style_text_font(l,0)!=chosen)lv_obj_set_style_text_font(l,chosen,0);
         th=LV_MAX(menu_line(l,21),menu_text_size(l,m.text_w).y);
         m=menu_row_measure(w,inset,th,0,0,0);
     }
