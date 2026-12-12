@@ -1750,9 +1750,10 @@ int ipc_queue_start_guarded(const track_state_t *before,unsigned transport,unsig
        s->is_sacd_valid && before->is_sacd_valid && s->is_sacd==before->is_sacd &&
        !strcmp(s->path,before->path) && s->pos_seq && s->pos_seq!=s->path_seq &&
        (unsigned)(s->pos_seq-s->path_seq)<0x80000000u &&
-       s->duration_ms>0 && s->position_ms>=0 && s->duration_ms-s->position_ms>2000){
-        /* The caller must already have selected sequential mode and fenced
-         * the reserved slot; this only linearizes admission and fixed send. */
+       s->duration_ms>0 && s->position_ms>=0 && s->position_ms<=1500 && s->duration_ms-s->position_ms>2000){
+        /* Automatic handoff may only replace the first 1.5s of the newly
+         * started stock track. Caller must prove the forward boundary, select
+         * sequential mode and fence the reserved slot before this send. */
         g_transport_seq++;
         rc=ipc_send_internal("0100001000000005",SEND_USER,g_generation);
         if(rc==0)*after=g_transport_seq;

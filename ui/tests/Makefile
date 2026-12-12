@@ -36,10 +36,10 @@ local_queue_bridge_test: ../local_queue_bridge.c ../local_queue_bridge.h ../loca
 local_queue_slot_test: ../local_queue_slot.c ../local_queue_slot.h ../local_queue_bridge.c ../local_queue_bridge.h local_queue_slot_test.c
 	$(CC) $(CFLAGS) -Werror -I.. ../local_queue_slot.c ../local_queue_bridge.c local_queue_slot_test.c -lsqlite3 -o $@
 
-local_queue_controller_test: ../local_queue.c ../local_queue_bridge.c ../local_queue_slot.c ../local_queue_controller.c ../local_queue_controller.h ../local_queue.h ../local_queue_bridge.h ../local_queue_slot.h local_queue_controller_test.c
+local_queue_controller_test: ../local_queue.c ../local_queue_bridge.c ../local_queue_slot.c ../local_queue_controller.c ../local_queue_controller.h ../local_queue.h ../local_queue_bridge.h ../local_queue_slot.h local_queue_controller_test.c ../local_queue_boundary.h
 	$(CC) $(CFLAGS) -Werror -I.. ../local_queue.c ../local_queue_bridge.c ../local_queue_slot.c ../local_queue_controller.c local_queue_controller_test.c -lsqlite3 -o $@
 
-local_queue_follow_test: ../local_queue_controller.c ../local_queue_bridge.c ../local_queue_slot.c ../local_queue.c ../local_queue_controller.h ../local_queue_bridge.h ../local_queue_slot.h ../local_queue.h local_queue_follow_test.c
+local_queue_follow_test: ../local_queue_controller.c ../local_queue_bridge.c ../local_queue_slot.c ../local_queue.c ../local_queue_controller.h ../local_queue_bridge.h ../local_queue_slot.h ../local_queue.h local_queue_follow_test.c ../local_queue_boundary.h
 	$(CC) $(CFLAGS) -Werror -I.. ../local_queue_controller.c ../local_queue_bridge.c ../local_queue_slot.c ../local_queue.c local_queue_follow_test.c -lsqlite3 -o $@
 
 local_queue_actions_test: ../local_queue.c ../local_queue_actions.c ../local_queue_actions.h ../local_queue.h local_queue_actions_test.c
@@ -54,8 +54,12 @@ local_queue_live_test: local_queue_live_test.c ../local_queue_live.h ../local_qu
 reserved_slot_gate_test: reserved_slot_gate_test.c ../reserved_slot_gate.h
 	$(CC) $(CFLAGS) -Werror -pthread $< -o $@
 
+local_queue_boundary_test: local_queue_boundary_test.c ../local_queue_boundary.h ../local_queue_controller.h ../local_queue_slot.h ../local_queue_bridge.h ../local_queue.h
+	$(CC) $(CFLAGS) -Werror $< -o $@
+
 .PHONY: run clean
-run: reserved_slot_gate_test local_queue_follow_test local_queue_live_test menu_row_layout_test config_test playstate_test immersive_scrub_test immersive_vinyl_test albumwall_round_test playlist_cover_test local_queue_test local_queue_bridge_test local_queue_slot_test local_queue_controller_test local_queue_actions_test
+run: local_queue_boundary_test reserved_slot_gate_test local_queue_follow_test local_queue_live_test menu_row_layout_test config_test playstate_test immersive_scrub_test immersive_vinyl_test albumwall_round_test playlist_cover_test local_queue_test local_queue_bridge_test local_queue_slot_test local_queue_controller_test local_queue_actions_test
+	./local_queue_boundary_test
 	./reserved_slot_gate_test
 	./local_queue_follow_test
 	./local_queue_live_test
@@ -76,4 +80,4 @@ run: reserved_slot_gate_test local_queue_follow_test local_queue_live_test menu_
 	./local_queue_actions_test
 
 clean:
-	rm -f reserved_slot_gate_test local_queue_follow_test local_queue_live_test menu_row_layout_test config_test playstate_test immersive_scrub_test immersive_vinyl_test albumwall_round_test playlist_cover_test local_queue_test local_queue_bridge_test local_queue_slot_test local_queue_controller_test local_queue_actions_test
+	rm -f local_queue_boundary_test reserved_slot_gate_test local_queue_follow_test local_queue_live_test menu_row_layout_test config_test playstate_test immersive_scrub_test immersive_vinyl_test albumwall_round_test playlist_cover_test local_queue_test local_queue_bridge_test local_queue_slot_test local_queue_controller_test local_queue_actions_test

@@ -2086,13 +2086,15 @@ int ui_queue_live_anchor(lql_anchor *out){
     out->library=library;out->media=media;out->mode=mode;out->row_id=st.pos_id;
     out->flags=(st.is_cue?1:0)|(st.is_sacd?2:0);out->playing=ui_is_playing();
     out->pos_seq=st.pos_seq;out->path_seq=st.path_seq;
+    out->position_ms=st.position_ms;out->duration_ms=st.duration_ms;
     memcpy(out->path,st.path,strlen(st.path)+1);
     return 1;
 }
 
-int ui_queue_live_send(const lql_anchor *guard,unsigned *after){
+int ui_queue_live_send(const lql_anchor *guard,unsigned slot_ticket,unsigned *after){
     lql_anchor fresh;
-    if(!guard || !after || !ui_queue_live_anchor(&fresh) || fresh.mode!=0 || !fresh.playing || !lql_same(guard,&fresh))return 0;
+    if(!guard || !after || !mdb_reserved_slot_held(slot_ticket) || !ui_queue_live_anchor(&fresh) ||
+       fresh.mode!=0 || !fresh.playing || !lql_same(guard,&fresh))return 0;
     track_state_t st;unsigned tx;
     if(!ipc_queue_identity(&st,&tx) || tx!=guard->transport || st.player_generation!=guard->generation ||
        st.playback_token!=guard->token || st.pos_id!=guard->row_id || strcmp(st.path,guard->path) ||

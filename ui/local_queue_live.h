@@ -7,13 +7,14 @@ typedef struct {
     unsigned generation,transport,pos_seq,path_seq;
     uint64_t token,library,media;
     int mode,row_id,flags,playing;
+    long position_ms,duration_ms;
     char path[LQ_PATH];
 } lql_anchor;
 /* Main-thread local admission, no transport send. */
 int ui_queue_live_anchor(lql_anchor *out);
 /* Owner-thread boundary for the eventual qualified reserved-slot adapter.
  * Sequential mode only, no mode or preference change, no UI caller yet. */
-int ui_queue_live_send(const lql_anchor *guard,unsigned *after);
+int ui_queue_live_send(const lql_anchor *guard,unsigned slot_ticket,unsigned *after);
 static inline int lql_position_fresh(unsigned pos,unsigned path){
     return pos!=0 && pos!=path && (unsigned)(pos-path)<0x80000000u;
 }

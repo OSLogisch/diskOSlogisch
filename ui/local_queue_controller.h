@@ -7,6 +7,7 @@ typedef struct {
     lqb_observation e;
     char path[LQ_PATH];
     int mode;
+    long duration_ms; /* confirmed track duration; required for natural handoff */
 } lqc_sample;
 /* All calls on one owner. The adapter must acquire exclusive reserved-slot
  * ownership, fence queue edits, exclude books/remote/output changes, and
@@ -39,6 +40,9 @@ int lqc_start(lqc *c,int include_current,unsigned now);
  * LQC_DRAINED means all manual occurrences were acknowledged; stock owns
  * the captured original tail. No live caller until slot ownership is proven. */
 int lqc_start_full(lqc *c,int include_current,unsigned now);
+/* Automatic handoff only after a verified natural forward boundary. Retain
+ * the stock song that just began in the continuation; never skip it. */
+int lqc_start_after(lqc *c,const lqc_sample *previous,unsigned now);
 int lqc_poll(lqc *c,unsigned now);
 void lqc_cancel(lqc *c);
 void lqc_destroy(lqc *c);

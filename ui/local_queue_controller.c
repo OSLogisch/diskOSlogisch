@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "local_queue_controller.h"
+#include "local_queue_boundary.h"
 #include <string.h>
 static void release(lqc *c){if(c->held){c->held=0;c->ops.release(c->ctx);}}
 static int stop(lqc *c,int state,int error){c->status=state;c->error=error;release(c);return state;}
@@ -18,7 +19,7 @@ int lqc_init(lqc *c,lq *queue,const char *db,const lqc_ops *ops,void *ctx){
     if(!c || !queue || !db || !*db || !ops || !ops->acquire || !ops->release || !ops->observe || !ops->send)return LQ_INVALID;
     memset(c,0,sizeof *c);c->ops=*ops;c->ctx=ctx;c->queue=queue;c->db=db;return LQ_OK;
 }
-static int start(lqc *c,int include_current,unsigned now,int follow){
+static int start(lqc *c,int include_current,unsigned now,int follow,const lqc_sample *previous){
     if(!c || c->status!=LQC_READY || !c->queue)return LQC_REFUSED;
     c->follow=follow;
     if(!c->ops.acquire(c->ctx))return stop(c,LQC_REFUSED,LQ_STALE);
@@ -31,9 +32,11 @@ static int start(lqc *c,int include_current,unsigned now,int follow){
     if(rc!=LQ_OK)return stop(c,LQC_REFUSED,rc);
     const lqb_row *anchor=&c->original.base[c->original.order[c->original.current]];
     if(anchor->track!=before.e.track || anchor->flags!=before.e.flags)return stop(c,LQC_REFUSED,LQ_STALE);
+    if(previous && !lq_boundary_forward(previous,&before,&c->original))return stop(c,LQC_REFUSED,LQ_STALE);
     rc=lqb_make_plan(&c->view,&c->original,include_current,&c->plan);
     if(rc!=LQ_OK)return stop(c,LQC_REFUSED,rc);
     if(!observe(c,&fresh) || !same(&before,&fresh))return stop(c,LQC_REFUSED,LQ_STALE);
+    if(previous && !lq_boundary_early(&fresh))return stop(c,LQC_REFUSED,LQ_STALE);
     rc=lqs_stage(c->db,&c->view,&c->original,&c->plan,before.mode==1,0,0,1);
     if(rc==LQS_UNSUPPORTED && !follow){
         if(!observe(c,&fresh) || !same(&before,&fresh))return stop(c,LQC_REFUSED,LQ_STALE);
@@ -44,14 +47,19 @@ static int start(lqc *c,int include_current,unsigned now,int follow){
     int match=rc==LQ_OK && check.revision==c->view.revision && check.n && check.items[0].occurrence==c->view.items[0].occurrence;
     lq_view_free(&check);
     if(!match || !observe(c,&fresh) || !same(&before,&fresh))return stop(c,LQC_REFUSED,rc==LQ_OK?LQ_STALE:rc);
+    if(previous && !lq_boundary_early(&fresh))return stop(c,LQC_REFUSED,LQ_STALE);
     unsigned epoch=0;
     if(!c->ops.send(c->ctx,&fresh,LQC_PLAY_FRAME,&epoch))return stop(c,LQC_REFUSED,LQ_ERROR);
     rc=lqb_ack_arm(&c->ack,&c->view,&fresh.e,epoch,now);
     if(rc!=LQ_OK)return stop(c,LQC_REFUSED,rc);
     c->poll_at=now-250u;c->status=LQC_PENDING;return c->status;
 }
-int lqc_start(lqc *c,int include_current,unsigned now){return start(c,include_current,now,0);}
-int lqc_start_full(lqc *c,int include_current,unsigned now){return start(c,include_current,now,1);}
+int lqc_start(lqc *c,int include_current,unsigned now){return start(c,include_current,now,0,NULL);}
+int lqc_start_full(lqc *c,int include_current,unsigned now){return start(c,include_current,now,1,NULL);}
+int lqc_start_after(lqc *c,const lqc_sample *previous,unsigned now){
+    if(!previous)return LQC_REFUSED;
+    return start(c,1,now,1,previous);
+}
 static int persist(lqc *c){
     int rc=lq_confirm_head(c->queue,c->ack.revision,c->ack.target.occurrence);
     if(rc!=LQ_OK)return stop(c,LQC_SAVE_FAILED,rc);

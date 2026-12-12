@@ -87,7 +87,8 @@ void ipc_get_state(track_state_t *out);
 /* Main thread: atomic, admitted local-track identity and transport epoch. */
 int ipc_queue_identity(track_state_t *out,unsigned *transport);
 /* Fixed type-5 seq-0 dispatch, for a qualified, exclusively owned staged
- * slot ONLY. Compare the entire local identity under the RX/recovery locks.
+ * slot ONLY, just after a natural boundary (first 1.5s of the new track).
+ * Compare the entire local identity under the RX/recovery locks.
  * 0=accepted, 1=stale/refused, -1=wire failure; no retry by caller. */
 int ipc_queue_start_guarded(const track_state_t *before,unsigned transport,unsigned *after);
 /* Read-only complete A2 plus last accepted user toggle epoch and its A2 boundary.
