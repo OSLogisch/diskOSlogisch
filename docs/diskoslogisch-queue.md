@@ -103,3 +103,19 @@ The controller now exposes an explicit five-phase natural-boundary start: owner 
 ## Split playback acknowledgement and persistence
 
 The controller now separates owner observation, worker full-stock-plan verification, owner re-observation/ACK, worker durable head confirmation and owner completion. The same exclusive controller/SQLite-handle ownership rules as the split start apply. The worker does not call any adapter callback, and completion validates the current player/media/transport identity before accepting row evidence. The durable confirmation is attempted only after two valid advancing samples and is not repeated by a duplicate worker or completion. Synchronous fixture callers still use lqc_poll, a compatibility wrapper; production callers must schedule worker phases and process completion before cancellation/destruction. No new timer or live UI caller. Stock slot lifetime proof, queue edit fencing and target/device qualification are still required. The extended native fixture covers actual joined verification/save worker threads and stale media after verification. Test results must be obtained for this revision, not inherited from earlier commits.
+
+## Device slot-lifetime investigation
+
+The standalone `ui/tools/queue_slot_trace.c` records bounded, nonwaiting, read-only SQLite snapshots of the exact reserved-slot query and LIST_SONG_0 in a single read transaction. It reports monotonic sample times, counts, exact identity/order equality and diagnostic fingerprints (no raw music paths). Empty lists, unavailable/locked DBs and oversized snapshots cannot imply equality. It is not linked into mq_ui and does not send commands, alter queue state or create any recurring device task.
+
+From the repository root, with the same mipsel-musl toolchain used by the UI, build the standalone tool (no firmware flash required):
+
+```sh
+mipsel-linux-musl-gcc -std=gnu11 -Os -static -Iui \
+  -DSQLITE_THREADSAFE=1 -DSQLITE_OMIT_LOAD_EXTENSION \
+  ui/tools/queue_slot_trace.c ui/sqlite3.c -pthread -lm -o queue-slot-trace
+```
+
+Enable temporary Debug Mode SSH, transfer the diagnostic to /tmp, then run `/tmp/queue-slot-trace /usr/data/fiio/db/song.db 120 250` and save stdout. With Queue Preview still non-dispatching, use ordinary UI controls to start a short playlist A, let it advance naturally, then select playlist B; repeat separately for a normal album, a book and rapid playlist selections. Use distinct track sequences and note the approximate times of the actions. Stop the tool after the bounded capture and disable Debug Mode. Start with short playlists to reduce observation overhead.
+
+The output can show when LIST_SONG_0 first reflects the same ordered track identities as the reserved slot, when either changes, and whether busy/transient samples occur. Matching content cannot prove stock has stopped reading the slot, and an equal fingerprint is not a correctness check. Do not authorize queue dispatch from this evidence alone or experimentally overwrite a live slot. Actual stock-player consumption/lifetime evidence remains required (e.g. firmware analysis or separately qualified player tracing). Host diagnostic compiled with strict warnings and ASan/UBSan; nine fixture cases passed: duplicate-containing exact match, subtrack mismatch, count mismatch, empty lists, invalid path, over-limit list, exclusive write lock, nonexistent DB and invalid sample count. No device or target build is implied.
