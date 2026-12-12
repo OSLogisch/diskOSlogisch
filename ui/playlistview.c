@@ -280,8 +280,11 @@ static void export_cb(lv_event_t *e){   /* L37: write the playlist to /tmp/sdcar
 static void cover_file_cb(lv_event_t *e){
     if(lv_event_get_code(e)!=LV_EVENT_CLICKED) return;
     close_pop(&g_menu);
-    char msg[128];
-    snprintf(msg,sizeof msg,"SD: PlaylistCovers/%ld.jpg or .png",g_pid);
+    long long uid=mdb_playlist_cover_uid(g_pid,1);
+    char path[128];
+    if(!playlist_cover_path(path,sizeof path,uid,0)){ ui_toast("Library busy - try again"); return; }
+    char msg[160];
+    snprintf(msg,sizeof msg,"SD: PlaylistCovers/%lld.jpg or .png",uid);
     ui_toast(msg);
 }
 static void open_menu_cb(lv_event_t *e){

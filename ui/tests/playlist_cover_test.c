@@ -11,7 +11,7 @@ int main(void){
     assert(!strcmp(p,"/tmp/sdcard/PlaylistCovers/42.png"));
     assert(playlist_cover_path(p,sizeof p,42,2));
     assert(!strcmp(p,"/tmp/sdcard/PlaylistCovers/42.jpeg"));
-    assert(playlist_cover_path(p,sizeof p,LONG_MAX,0));
+    assert(playlist_cover_path(p,sizeof p,LLONG_MAX,0));
     assert(!playlist_cover_path(p,sizeof p,-1,0)&&!p[0]);
     assert(!playlist_cover_path(p,sizeof p,0,0)&&!p[0]);
     assert(!playlist_cover_path(p,sizeof p,42,3)&&!p[0]);

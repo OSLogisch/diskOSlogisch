@@ -2244,6 +2244,33 @@ static int diskos_assign_export_uid(sqlite3 *d, sqlite3_int64 pid){
     return diskos_assign_export_uid_val(d, pid, diskos_next_export_uid(d));
 }
 
+/* Cover sidecars share the existing monotone playlist-lifetime identity.
+ * A playlist PID may be recycled; never use it as an image filename.
+ * Only an explicit user request may allocate an identity for a legacy row. */
+long long mdb_playlist_cover_uid(long pid,int create){
+    if(pid<=0) return 0;
+    sqlite3 *d=db(); if(!d) return 0;
+    if(create && !sqlite3_get_autocommit(d)) return 0;
+    sqlite3_stmt *st=NULL;
+    long long uid=0;
+    int rc;
+    if(sqlite3_prepare_v2(d,"SELECT e.UID FROM PLAYLIST_INFO p LEFT JOIN DISKOS_PL_EXPORT e ON e.PID=p.ID WHERE p.ID=?;",-1,&st,NULL)!=SQLITE_OK) return 0;
+    sqlite3_bind_int64(st,1,pid); rc=sqlite3_step(st);
+    if(rc==SQLITE_ROW) uid=sqlite3_column_int64(st,0);
+    sqlite3_finalize(st);
+    if(uid>0 || !create || rc!=SQLITE_ROW) return uid>0?uid:0;
+    if(sqlite3_exec(d,"BEGIN IMMEDIATE;",0,0,0)!=SQLITE_OK) return 0;
+    int exists=0;
+    if(sqlite3_prepare_v2(d,"SELECT 1 FROM PLAYLIST_INFO WHERE ID=?;",-1,&st,NULL)==SQLITE_OK){
+        sqlite3_bind_int64(st,1,pid); exists=sqlite3_step(st)==SQLITE_ROW; sqlite3_finalize(st);
+    }
+    uid=exists?diskos_next_export_uid(d):0;
+    if(uid>0 && diskos_assign_export_uid_val(d,pid,uid) &&
+       sqlite3_exec(d,"COMMIT;",0,0,0)==SQLITE_OK) return uid;
+    sqlite3_exec(d,"ROLLBACK;",0,0,0);
+    return 0;
+}
+
 /* ---- stock playlist registry (CUSTOM_PLAYLIST_INDEX) ------------------------------------------------------
  * Stock V2.57 names its playlists in CUSTOM_PLAYLIST_INDEX(LIST_ID, LIST_NAME), keyed by the same PLAYLIST_ID as
  * the shared CUSTOM_PLAYLIST membership; diskOS names them in PLAYLIST_INFO(ID, NAME). Device-checked 2026-09-27:

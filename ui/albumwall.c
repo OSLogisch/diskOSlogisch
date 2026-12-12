@@ -140,7 +140,7 @@ static unsigned g_wgen, g_wac_gen;              /* g_wac_gen: artcache_gen() whe
 static int g_wstarted, g_wbusy, g_wwant, g_wready, g_widx;
 static char g_wpaths[6][TRACK_PATH_MAX];
 static int g_wn;
-static long g_wplaylist;
+static long long g_wcover_uid;
 static sprite_t g_wres;
 static unsigned g_wres_gen, g_wres_ac_gen;
 static uint64_t g_wlibrary,g_wmedia,g_wres_library,g_wres_media;
@@ -165,7 +165,7 @@ static void *aw_worker(void *arg){
     (void)arg;
     for(;;){
         int n, idx; unsigned gen, ac_gen; uint64_t library,media;
-        long playlist;
+        long long cover_uid;
         /* heap, not this worker's stack: 6 x TRACK_PATH_MAX; on failure the request publishes "no cover" (n = 0) */
         char (*paths)[TRACK_PATH_MAX];
         pthread_mutex_lock(&g_wmu);
@@ -173,7 +173,7 @@ static void *aw_worker(void *arg){
         paths = malloc(sizeof g_wpaths);
         if(paths) memcpy(paths, g_wpaths, sizeof g_wpaths);
         n = paths ? g_wn : 0; idx = g_widx; gen = g_wgen; ac_gen = g_wac_gen;
-        library=g_wlibrary; media=g_wmedia; playlist=g_wplaylist;
+        library=g_wlibrary; media=g_wmedia; cover_uid=g_wcover_uid;
         g_wwant = 0;
         pthread_mutex_unlock(&g_wmu);
         sprite_t sp = { .idx = idx, .asked = 1 };
@@ -183,10 +183,10 @@ static void *aw_worker(void *arg){
         /* Explicit custom cover first, then the same album-art resolver used
          * by the album wall, for up to six playlist members. */
         int custom = 0;
-        if(src && playlist>0 && sd_io_begin()){
+        if(src && cover_uid>0 && sd_io_begin()){
             char path[128];
             for(int ext=0;ext<PLAYLIST_COVER_EXTS;ext++){
-                if(!playlist_cover_path(path,sizeof path,playlist,ext)) break;
+                if(!playlist_cover_path(path,sizeof path,cover_uid,ext)) break;
                 struct stat sb;
                 if(lstat(path,&sb)!=0 || !S_ISREG(sb.st_mode) ||
                    sb.st_size<=0 || sb.st_size>(8L<<20)) continue;
@@ -284,6 +284,9 @@ static float aw_xmap(float p){
 static void aw_render_card(int c){
     float epos = c - (AW_CARDS/2) + g_off;      /* card c's base is (c - centre) */
     lv_obj_t *fi = g_front[c], *si = g_side[c];
+    if(g_playlist_mode && g_nalb==1 && c!=AW_CARDS/2){
+        lv_obj_add_flag(fi,LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(si,LV_OBJ_FLAG_HIDDEN); return;
+    }
     float a = fabsf(epos);
     if(a > 2.75f){ lv_obj_add_flag(fi, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(si, LV_OBJ_FLAG_HIDDEN); return; }
 
@@ -336,6 +339,7 @@ static void aw_render_all(void){ for(int c=0;c<AW_CARDS;c++) aw_render_card(c); 
 static float g_posf;                     /* continuous album position; g_cur=round(g_posf), g_off=g_cur-g_posf */
 static void aw_apply_pos(float P){
     if(g_nalb<=0) return;
+    if(g_playlist_mode && g_nalb==1) P=0;
     while(P < 0)          P += g_nalb;
     while(P >= g_nalb)    P -= g_nalb;
     g_posf = P;
@@ -585,10 +589,11 @@ static int aw_prefetch_step(unsigned g){
                     pthread_mutex_unlock(&g_wmu); return 1;
                 }
                 int complete=1;
-                g_wplaylist=g_playlist_mode ? g_playlist_ids[sp->idx] : 0;
+                long pid=g_playlist_mode ? g_playlist_ids[sp->idx] : 0;
+                g_wcover_uid=pid>0 ? mdb_playlist_cover_uid(pid,0) : 0;
                 memset(g_wpaths,0,sizeof g_wpaths);
                 if(g_playlist_mode){
-                    g_wn=mdb_playlist_cover_paths(g_wplaylist,g_wpaths,6);
+                    g_wn=mdb_playlist_cover_paths(pid,g_wpaths,6);
                     if(g_wn<0){ complete=0; g_wn=0; }
                 }else{
                     int ids[6]; g_wn=mdb_album_track_ids(g_names[sp->idx],ids,6);
