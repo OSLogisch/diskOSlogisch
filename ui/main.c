@@ -2221,6 +2221,15 @@ static int ui_play_list_ex(int list_type, const char *name, int pos1, int build_
     return sent;
 }
 int ui_play_list(int list_type, const char *name, int pos1){ return ui_play_list_ex(list_type, name, pos1, -1); }
+/* Single-track return from a remote source. No competing diskOS slot writer
+ * can replace the staged row before the local start command is queued. */
+static int ui_play_reserved_path(const char *path){
+    unsigned ticket=mdb_reserved_slot_claim();
+    if(!ticket)return 0;
+    int started=mdb_reserved_slot_set_claimed(path,ticket) && ui_play_list(5,"",1);
+    mdb_reserved_slot_release(ticket);
+    return started;
+}
 /* V2.57 favourites: play stock's type-6 queue from the favourite at 1-based row pos1 of the stock-ordered list
  * (mdb_favorites stock_order), whose MY_LOVE.ID is love_id. The build starts at that ID (the player's contract);
  * a jump inside the loaded favourites queue uses the row. */
@@ -2242,16 +2251,20 @@ int ui_play_playlist(long pid, int pos){
      * playlist into the reserved slot and play seq 0 - isolated, and it finally plays the right list.
      * The caller (playlistview) has already set the music play-mode via ui_set_workmode, so this is
      * NOT Single. */
-    int n = mdb_reserved_slot_set_playlist(pid);
-    if(n <= 0){ ui_toast("Couldn't prepare playlist - try again"); return 0; }
+    unsigned ticket=mdb_reserved_slot_claim();
+    if(!ticket){ ui_toast("Player queue is busy - try again"); return 0; }
+    int n = mdb_reserved_slot_set_playlist_claimed(pid,ticket);
+    if(n <= 0){ mdb_reserved_slot_release(ticket); ui_toast("Couldn't prepare playlist - try again"); return 0; }
     g_book_single_mode = 0;                                 /* not a book */
     send_play_mode(cfg_get_int("work_mode", 0));  /* set the music play-mode explicitly - a song-row tap in a playlist does not, and a prior book left Single */
     if(ui_get_source_mode() == 0 && !g_route_mac[0]) ipc_send_cmd("0657000C0008");  /* local work-mode: a type-5 play from an idle player needs it (same as a book) */
     if(pos < 1) pos = 1;
     int ppos = mdb_reserved_slot_player_pos(pid, pos);      /* the tapped row in the player's read of the slot */
-    if(ppos < 1){ ui_toast("Couldn't find that song"); return 0; }   /* never start a guessed, possibly different song */
+    if(ppos < 1){ mdb_reserved_slot_release(ticket); ui_toast("Couldn't find that song"); return 0; }   /* never start a guessed, possibly different song */
     pos = ppos;
-    return ui_play_list(5, "", pos);                        /* seq 0 = reserved slot, now the playlist */
+    int started=ui_play_list(5, "", pos);                   /* seq 0 = reserved slot, now the playlist */
+    mdb_reserved_slot_release(ticket);
+    return started;
 }
 /* Up Next: play the song at 1-based position ord1 of the CURRENT queue (LIST_SONG_0 ID order - the same index in
  * shuffle, device-verified). A type-0 jump: no rebuild, so the loaded scope stays valid. Refused while a rebuild is
@@ -2283,13 +2296,17 @@ int ui_play_plan(mdb_plan_t *plan, int song_id){
     if(cast_on()) return cast_select_plan(plan, song_id);   /* Cast 14e2: the plan's own ids, no reserved slot */
     if(plan->list_type == 5){
         if(local_start_refuse()) return 0;   /* Cast 14a: before the plan DB write, 0102 and 0657 (types 2/3/7 are refused in ui_play_list_ex) */
-        if(!mdb_plan_materialize(plan)){ ui_toast("Couldn't play that list"); return 0; }
+        unsigned ticket=mdb_reserved_slot_claim();
+        if(!ticket){ ui_toast("Player queue is busy - try again"); return 0; }
+        if(!mdb_plan_materialize_claimed(plan,ticket)){ mdb_reserved_slot_release(ticket); ui_toast("Couldn't play that list"); return 0; }
         int pos = mdb_plan_pos(plan, song_id);
-        if(pos < 1){ ui_toast("Couldn't find that song"); return 0; }
+        if(pos < 1){ mdb_reserved_slot_release(ticket); ui_toast("Couldn't find that song"); return 0; }
         g_book_single_mode = 0;
         send_play_mode(cfg_get_int("work_mode", 0));
         if(ui_get_source_mode() == 0 && !g_route_mac[0]) ipc_send_cmd("0657000C0008");
-        return ui_play_list_ex(5, "", pos, -1);
+        int started=ui_play_list_ex(5, "", pos, -1);
+        mdb_reserved_slot_release(ticket);
+        return started;
     }
     if(plan->list_type != 2 && plan->list_type != 3 && plan->list_type != 7){ ui_toast("Couldn't play that list"); return 0; }
     int pos = mdb_plan_pos(plan, song_id);
@@ -2462,7 +2479,9 @@ int ui_play_book(const char *path, long resume_ms){
      * member with no SONG row still decodes, and Single play-mode stops cleanly at the book's end without
      * rolling into the stale alternate buffer. Set the slot to this book, force Single mode (transient -
      * the next music play restores the user's mode via play_list_mode), then play seq 0. */
-    if(!mdb_reserved_slot_set(path)){ ui_toast("Couldn't start book"); return 0; }
+    unsigned ticket=mdb_reserved_slot_claim();
+    if(!ticket){ ui_toast("Player queue is busy - try again"); return 0; }
+    if(!mdb_reserved_slot_set_claimed(path,ticket)){ mdb_reserved_slot_release(ticket); ui_toast("Couldn't start book"); return 0; }
     /* A type-5 play from an idle player can leave the work-mode NULL (player logs NO_WORK_MODE and never
      * starts). Re-assert the local-play route + work-mode first - device-verified this is what a book
      * play needs; ui_play_list's own preamble is gated to V2.40, but a book must start on V2.09/V2.28 too.
@@ -2472,9 +2491,11 @@ int ui_play_book(const char *path, long resume_ms){
                                                             * we're already on the local route (gated above), and a
                                                             * redundant out_dev re-init pauses the stream ~1.5s in. */
     }
-    if(send_play_mode(4) != 0){ ui_toast("Couldn't start book"); return 0; }   /* Single play-mode is REQUIRED for clean EOF isolation; if it can't be set, don't start the book unguarded */
+    if(send_play_mode(4) != 0){ mdb_reserved_slot_release(ticket); ui_toast("Couldn't start book"); return 0; }   /* Single play-mode is REQUIRED for clean EOF isolation; if it can't be set, don't start the book unguarded */
     g_book_single_mode = 1;                                 /* remember to restore the music mode on the next music play */
-    if(!ui_play_list(5, "", 1)) return 0;                   /* frame 0100001000000005 -> reserved slot (seq 0): an isolated 1-item queue; not sent -> no session */
+    int started=ui_play_list(5, "", 1);                      /* isolated type-5 queue */
+    mdb_reserved_slot_release(ticket);
+    if(!started)return 0;
     g_play_pending = 0;                                     /* a book owns its own load-confirmation via the book session (book_tick's deadline), not the music-scope playback-start monitor - which false-fires when re-tapping the already-current book (path unchanged) */
     /* Arm the session AFTER the play call: ui_play_list clears the session, so setting it here makes
      * THIS book the active context. */
@@ -4368,7 +4389,7 @@ static void cast_return_tick(const track_state_t *st){
         if(!cast_sd_open() || ui_receiver_in_use() || local_start_refuse()){ ui_beam_refuse("Disc playback is unavailable. Check the card and Audio Source."); return; }
         int started = g_cast_return.id
             ? mdb_queue_row_valid(g_cast_return.id, g_cast_return.ord, g_cast_return.view.path) == 1 && ui_queue_jump(g_cast_return.ord) == 0
-            : mdb_reserved_slot_set(g_cast_return.view.path) && ui_play_list(5, "", 1);
+            : ui_play_reserved_path(g_cast_return.view.path);
         if(!started){ ui_beam_refuse("Couldn't start playback. Choose the track on the Disc."); return; }
         /* Stock handles 0100 before 0103; do not wait for an A2 poll. */
         if(ui_seek_to(g_cast_return.view.position_ms) < 0) ui_beam_refuse("Couldn't seek. Try again on the Disc.");
@@ -4673,7 +4694,7 @@ static int sender_dispatch(const track_state_t *st, int playing){
                 } else {
                     /* Explicit single-track choice. Stock's type-5 slot cannot
                      * preserve arbitrary order or duplicate occurrences. */
-                    started = mdb_reserved_slot_set(g_sender_return.view.path) && ui_play_list(5, "", 1);
+                    started = ui_play_reserved_path(g_sender_return.view.path);
                 }
                 if(!started) ui_toast("Couldn't start playback");
                 else {

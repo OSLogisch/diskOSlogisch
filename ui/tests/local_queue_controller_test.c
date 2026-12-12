@@ -7,10 +7,10 @@
 #include <string.h>
 #include <unistd.h>
 static void sql(sqlite3 *d,const char *s){assert(sqlite3_exec(d,s,0,0,0)==SQLITE_OK);}
-typedef struct { sqlite3 *d; lqc_sample s; int leased,deny,fail,sends,releases; } fake;
-static int acquire(void *p){fake *f=p;if(f->deny||f->leased)return 0;f->leased=1;return 1;}
+typedef struct { sqlite3 *d; lqc_sample s; int leased,deny,fail,sends,releases; sqlite3 *store; int observations,replace_at; } fake;
+static int acquire(void *p){fake *f=p;if(f->deny||f->leased)return 0;f->leased=1;f->observations=0;return 1;}
 static void release(void *p){fake *f=p;assert(f->leased);f->leased=0;f->releases++;}
-static int observe(void *p,lqc_sample *s){fake *f=p;assert(f->leased);*s=f->s;return 1;}
+static int observe(void *p,lqc_sample *s){fake *f=p;assert(f->leased);if(++f->observations==f->replace_at)sql(f->store,"UPDATE items SET title='Restored' WHERE pos=1");*s=f->s;return 1;}
 static int send(void *p,const lqc_sample *guard,const char *frame,unsigned *epoch){
     fake *f=p;assert(f->leased && !strcmp(frame,"0100001000000005") && guard->e.token==f->s.e.token);
     f->sends++;if(f->fail)return 0;
@@ -39,6 +39,15 @@ int main(void){
     lq_song m[2]={{.path="/z",.track=2,.flags=1},{.path="/z",.track=2,.flags=1}};
     assert(lq_add(q,0,m,2,0)==LQ_OK);
     fake f={.d=d};lqc c;lqc_ops ops={acquire,release,observe,send};anchor(&f);
+    assert(sqlite3_open(store,&f.store)==SQLITE_OK);
+    f.replace_at=2;
+    assert(lqc_init(&c,q,file,&ops,&f)==LQ_OK);
+    assert(lqc_start(&c,0,0)==LQC_REFUSED && !f.sends && count(q)==2 && !f.leased);
+    lqc_destroy(&c);f.replace_at=0;
+    sql(f.store,"UPDATE meta SET rev=9223372036854775807");
+    assert(lqc_init(&c,q,file,&ops,&f)==LQ_OK);
+    assert(lqc_start(&c,0,0)==LQC_REFUSED && !f.sends && !f.leased);
+    lqc_destroy(&c);sql(f.store,"UPDATE meta SET rev=1");sqlite3_close(f.store);f.store=NULL;
     assert(lqc_init(&c,q,file,&ops,&f)==LQ_OK);f.deny=1;
     assert(lqc_start(&c,0,0)==LQC_REFUSED && !f.sends && count(q)==2);lqc_destroy(&c);f.deny=0;
     assert(lqc_init(&c,q,file,&ops,&f)==LQ_OK);f.fail=1;

@@ -962,10 +962,13 @@ int mdb_album_plan(const mdb_album_key_t *k, mdb_plan_t *plan){
  * write failure) if any song can't be written or read back exactly once - never a position against a different
  * queue. */
 static int mdb_plan_materialize_unlocked(mdb_plan_t *plan);
+int mdb_plan_materialize_claimed(mdb_plan_t *plan,unsigned ticket){
+    return mdb_reserved_slot_held(ticket)?mdb_plan_materialize_unlocked(plan):0;
+}
 int mdb_plan_materialize(mdb_plan_t *plan){
     unsigned ticket=mdb_reserved_slot_claim();
     if(!ticket)return 0;
-    int result=mdb_plan_materialize_unlocked(plan);
+    int result=mdb_plan_materialize_claimed(plan,ticket);
     mdb_reserved_slot_release(ticket);
     return result;
 }
@@ -2016,10 +2019,13 @@ int mdb_book_save(const char *key, const char *member_path, long position_ms, in
  * ensures the reserved registry row exists and sets its single member to `path`, copying the book's
  * metadata from SONG when present, else a bare-path row. Returns 1 on success. */
 static int mdb_reserved_slot_set_unlocked(const char *path);
+int mdb_reserved_slot_set_claimed(const char *path,unsigned ticket){
+    return mdb_reserved_slot_held(ticket)?mdb_reserved_slot_set_unlocked(path):0;
+}
 int mdb_reserved_slot_set(const char *path){
     unsigned ticket=mdb_reserved_slot_claim();
     if(!ticket)return 0;
-    int result=mdb_reserved_slot_set_unlocked(path);
+    int result=mdb_reserved_slot_set_claimed(path,ticket);
     mdb_reserved_slot_release(ticket);
     return result;
 }
@@ -2066,10 +2072,13 @@ static int mdb_reserved_slot_set_unlocked(const char *path){
  * finally makes diskOS playlist playback work). Non-zero DURATION per row (0 -> placeholder) so the
  * player doesn't instant-skip a 0-length CUSTOM_PLAYLIST member. Returns the member count, 0 on fail/empty. */
 static int mdb_reserved_slot_set_playlist_unlocked(long pid);
+int mdb_reserved_slot_set_playlist_claimed(long pid,unsigned ticket){
+    return mdb_reserved_slot_held(ticket)?mdb_reserved_slot_set_playlist_unlocked(pid):0;
+}
 int mdb_reserved_slot_set_playlist(long pid){
     unsigned ticket=mdb_reserved_slot_claim();
     if(!ticket)return 0;
-    int result=mdb_reserved_slot_set_playlist_unlocked(pid);
+    int result=mdb_reserved_slot_set_playlist_claimed(pid,ticket);
     mdb_reserved_slot_release(ticket);
     return result;
 }

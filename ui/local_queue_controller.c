@@ -28,7 +28,7 @@ static int start(lqc *c,int include_current,unsigned now,int follow,const lqc_sa
     if(!observe(c,&before) || !usable(&before) || before.mode<0 || before.mode>1)return stop(c,LQC_REFUSED,LQ_STALE);
     c->original_mode=before.mode;
     int rc=lq_snapshot(c->queue,&c->view);
-    if(rc!=LQ_OK || !c->view.n)return stop(c,LQC_REFUSED,rc==LQ_OK?LQ_INVALID:rc);
+    if(rc!=LQ_OK || !c->view.n || c->view.revision==INT64_MAX)return stop(c,LQC_REFUSED,rc==LQ_OK?LQ_INVALID:rc);
     rc=lqb_capture(c->db,before.mode==1,before.e.row_id,before.path,&c->original);
     if(rc!=LQ_OK)return stop(c,LQC_REFUSED,rc);
     const lqb_row *anchor=&c->original.base[c->original.order[c->original.current]];
@@ -45,7 +45,7 @@ static int start(lqc *c,int include_current,unsigned now,int follow,const lqc_sa
     }
     if(rc!=LQ_OK)return stop(c,LQC_REFUSED,rc);
     lq_view check={0};rc=lq_snapshot(c->queue,&check);
-    int match=rc==LQ_OK && check.revision==c->view.revision && check.n && check.items[0].occurrence==c->view.items[0].occurrence;
+    int match=rc==LQ_OK && lqp_view_equal(&check,&c->view);
     lq_view_free(&check);
     if(!match || !observe(c,&fresh) || !same(&before,&fresh))return stop(c,LQC_REFUSED,rc==LQ_OK?LQ_STALE:rc);
     if(previous && !lq_boundary_early(&fresh))return stop(c,LQC_REFUSED,LQ_STALE);

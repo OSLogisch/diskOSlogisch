@@ -98,6 +98,7 @@ static inline int mdb_id_cmp(const void *a, const void *b){
     return (x > y) - (x < y);
 }
 int  mdb_plan_materialize(mdb_plan_t *plan);   /* type 5: write the reserved slot, adopt the player's real order */
+int mdb_plan_materialize_claimed(mdb_plan_t *plan,unsigned ticket); /* caller owns claim through dispatch */
 int  mdb_plan_pos(const mdb_plan_t *plan, int song_id);                           /* 1-based position, 0 = not in it */
 void mdb_plan_free(mdb_plan_t *plan);
 int  mdb_subtrack_count(const char *path, int iso_only);   /* CUE/ISO count; -1 = retry (iso_only: IS_ISO rows only) */
@@ -196,7 +197,9 @@ unsigned mdb_reserved_slot_claim(void);
 int mdb_reserved_slot_held(unsigned ticket);
 void mdb_reserved_slot_release(unsigned ticket);
 int  mdb_reserved_slot_set(const char *path);  /* set the reserved list_type-5 slot (seq 0) to this single path for isolated audiobook playback; 1=ok */
+int mdb_reserved_slot_set_claimed(const char *path,unsigned ticket); /* caller owns claim through dispatch */
 int  mdb_reserved_slot_set_playlist(long pid);  /* set the reserved slot (seq 0) to a user playlist's members for isolated playlist playback; returns member count, 0=fail/empty */
+int mdb_reserved_slot_set_playlist_claimed(long pid,unsigned ticket); /* caller owns claim through dispatch */
 int  mdb_reserved_slot_player_pos(long pid, int row);   /* player's slot position of display row `row` (1-based); 0 = unknown */
 int  mdb_migrate_books(void);                   /* move any .m4b out of music stores into BOOKS; 1=clean/done, 0=failed (retry) */
 char mdb_browse_bucket(int kind, const char *name); /* 1 artist in current mode, 2 album; shared by list/wall */
