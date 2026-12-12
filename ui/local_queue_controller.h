@@ -19,18 +19,26 @@ typedef struct {
     int (*observe)(void *,lqc_sample *);
     int (*send)(void *,const lqc_sample *,const char *,unsigned *);
 } lqc_ops;
-enum { LQC_READY=0,LQC_PENDING=1,LQC_PLAYING=2,LQC_REFUSED=-1,LQC_CANCELLED=-2,LQC_TIMEOUT=-3,LQC_SAVE_FAILED=-4 };
+enum { LQC_READY=0,LQC_PENDING=1,LQC_PLAYING=2,LQC_DRAINED=3,LQC_REFUSED=-1,LQC_CANCELLED=-2,LQC_TIMEOUT=-3,LQC_SAVE_FAILED=-4 };
 typedef struct {
     lqc_ops ops; void *ctx; lq *queue; const char *db;
     lq_view view; lqb_stock original; lqb_plan plan; lqb_ack ack;
     int status,held,head_only,error,original_mode;
-    unsigned poll_at;
+    unsigned poll_at,last_seq;
+    uint64_t last_token;
+    int follow;
+    size_t index; /* next manual occurrence in the immutable materialized plan */
 } lqc;
 /* Initialize once; queue, db string and adapter must outlive the controller.
  * Original context and plan remain available after completion for continuation.
  * Single dispatch only: destroy before reuse. No automatic retry of a play. */
 int lqc_init(lqc *c,lq *queue,const char *db,const lqc_ops *ops,void *ctx);
 int lqc_start(lqc *c,int include_current,unsigned now);
+/* Full ordered plan only. Hold the lease across automatic manual-track
+ * transitions, no head-only fallback and no additional transport sends.
+ * LQC_DRAINED means all manual occurrences were acknowledged; stock owns
+ * the captured original tail. No live caller until slot ownership is proven. */
+int lqc_start_full(lqc *c,int include_current,unsigned now);
 int lqc_poll(lqc *c,unsigned now);
 void lqc_cancel(lqc *c);
 void lqc_destroy(lqc *c);

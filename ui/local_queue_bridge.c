@@ -144,7 +144,7 @@ int lqb_ack_poll(lqb_ack *a,const lqb_observation *o,unsigned now){
     }
     if(!newer(o->pos_seq,a->last_seq))return LQB_WAIT;
     long delta=o->position_ms-a->position;unsigned elapsed=now-a->sample_at;
-    if(delta>0 && delta<=5000 && (unsigned long)delta<=(unsigned long)elapsed+1000u)return a->result=LQB_STARTED;
+    if(delta>0 && delta<=5000 && (unsigned long)delta<=(unsigned long)elapsed+1000u){a->last_seq=o->pos_seq;return a->result=LQB_STARTED;}
     if(delta<0 || delta>5000 || (delta>0 && (unsigned long)delta>(unsigned long)elapsed+1000u))return a->result=LQB_ABORT;
     return LQB_WAIT;
 }

@@ -1734,6 +1734,32 @@ int ipc_queue_identity(track_state_t *out,unsigned *transport){
     pthread_mutex_unlock(&g_mu);pthread_mutex_unlock(&g_recov_mu);
     return ok;
 }
+int ipc_queue_start_guarded(const track_state_t *before,unsigned transport,unsigned *after){
+    if(!before || !after)return IPC_SEND_DEFERRED;
+    pthread_mutex_lock(&g_recov_mu);pthread_mutex_lock(&g_mu);
+    int rc=IPC_SEND_DEFERRED;
+    const track_state_t *s=&g_state;
+    if(g_confirmed && !g_rx_reopen && !g_battery_stop.active &&
+       g_local_publication.state==LOCAL_OPEN && transport==g_transport_seq &&
+       before->have_track && before->player_confirmed && !before->provisional &&
+       !before->path_unavailable && before->path[0] && before->pos_id_valid && before->pos_id>0 &&
+       before->player_generation==g_generation && s->player_generation==g_generation &&
+       s->have_track && s->player_confirmed && !s->provisional && !s->path_unavailable &&
+       s->pos_id_valid && s->pos_id==before->pos_id && s->playback_token==before->playback_token &&
+       s->is_cue_valid && before->is_cue_valid && s->is_cue==before->is_cue &&
+       s->is_sacd_valid && before->is_sacd_valid && s->is_sacd==before->is_sacd &&
+       !strcmp(s->path,before->path) && s->pos_seq && s->pos_seq!=s->path_seq &&
+       (unsigned)(s->pos_seq-s->path_seq)<0x80000000u &&
+       s->duration_ms>0 && s->position_ms>=0 && s->duration_ms-s->position_ms>2000){
+        /* The caller must already have selected sequential mode and fenced
+         * the reserved slot; this only linearizes admission and fixed send. */
+        g_transport_seq++;
+        rc=ipc_send_internal("0100001000000005",SEND_USER,g_generation);
+        if(rc==0)*after=g_transport_seq;
+    }
+    pthread_mutex_unlock(&g_mu);pthread_mutex_unlock(&g_recov_mu);
+    return rc;
+}
 int ipc_send_cmd(const char*frame){
     /* Capture intent before sending: a toggle of externally playing audio is
      * Pause and must not become a deferred position restore. */

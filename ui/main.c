@@ -2090,6 +2090,17 @@ int ui_queue_live_anchor(lql_anchor *out){
     return 1;
 }
 
+int ui_queue_live_send(const lql_anchor *guard,unsigned *after){
+    lql_anchor fresh;
+    if(!guard || !after || !ui_queue_live_anchor(&fresh) || fresh.mode!=0 || !fresh.playing || !lql_same(guard,&fresh))return 0;
+    track_state_t st;unsigned tx;
+    if(!ipc_queue_identity(&st,&tx) || tx!=guard->transport || st.player_generation!=guard->generation ||
+       st.playback_token!=guard->token || st.pos_id!=guard->row_id || strcmp(st.path,guard->path) ||
+       guard->library!=ipc_library_epoch() || guard->media!=sd_io_media_generation())return 0;
+    if(ipc_queue_start_guarded(&st,tx,after)!=0)return 0;
+    ui_note_transport_sent();play_note_sent();return 1;
+}
+
 /* Optimistic play/pause icon hint. Play state is INFERRED from position advance with a grace period,
  * so the transport glyph lags ~1s when PAUSING (the position stops but the inference waits before it
  * flips to paused); resuming is instant because the position advances immediately. On a play/pause tap

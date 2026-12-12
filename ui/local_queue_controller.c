@@ -18,8 +18,9 @@ int lqc_init(lqc *c,lq *queue,const char *db,const lqc_ops *ops,void *ctx){
     if(!c || !queue || !db || !*db || !ops || !ops->acquire || !ops->release || !ops->observe || !ops->send)return LQ_INVALID;
     memset(c,0,sizeof *c);c->ops=*ops;c->ctx=ctx;c->queue=queue;c->db=db;return LQ_OK;
 }
-int lqc_start(lqc *c,int include_current,unsigned now){
+static int start(lqc *c,int include_current,unsigned now,int follow){
     if(!c || c->status!=LQC_READY || !c->queue)return LQC_REFUSED;
+    c->follow=follow;
     if(!c->ops.acquire(c->ctx))return stop(c,LQC_REFUSED,LQ_STALE);
     c->held=1;lqc_sample before,fresh;
     if(!observe(c,&before) || !usable(&before) || before.mode<0 || before.mode>1)return stop(c,LQC_REFUSED,LQ_STALE);
@@ -34,7 +35,7 @@ int lqc_start(lqc *c,int include_current,unsigned now){
     if(rc!=LQ_OK)return stop(c,LQC_REFUSED,rc);
     if(!observe(c,&fresh) || !same(&before,&fresh))return stop(c,LQC_REFUSED,LQ_STALE);
     rc=lqs_stage(c->db,&c->view,&c->original,&c->plan,before.mode==1,0,0,1);
-    if(rc==LQS_UNSUPPORTED){
+    if(rc==LQS_UNSUPPORTED && !follow){
         if(!observe(c,&fresh) || !same(&before,&fresh))return stop(c,LQC_REFUSED,LQ_STALE);
         c->head_only=1;rc=lqs_stage(c->db,&c->view,&c->original,&c->plan,before.mode==1,1,0,1);
     }
@@ -49,22 +50,64 @@ int lqc_start(lqc *c,int include_current,unsigned now){
     if(rc!=LQ_OK)return stop(c,LQC_REFUSED,rc);
     c->poll_at=now-250u;c->status=LQC_PENDING;return c->status;
 }
+int lqc_start(lqc *c,int include_current,unsigned now){return start(c,include_current,now,0);}
+int lqc_start_full(lqc *c,int include_current,unsigned now){return start(c,include_current,now,1);}
 static int persist(lqc *c){
     int rc=lq_confirm_head(c->queue,c->ack.revision,c->ack.target.occurrence);
-    return stop(c,rc==LQ_OK?LQC_PLAYING:LQC_SAVE_FAILED,rc);
+    if(rc!=LQ_OK)return stop(c,LQC_SAVE_FAILED,rc);
+    if(!c->follow || !c->held)return stop(c,LQC_PLAYING,LQ_OK);
+    c->last_token=c->ack.token;c->last_seq=c->ack.last_seq;
+    c->index++;
+    if(c->index>=c->view.n)return stop(c,LQC_DRAINED,LQ_OK);
+    /* The next durable revision is exactly one greater (lq_confirm_head).
+     * Keep the original view and plan immutable for occurrence verification. */
+    c->status=LQC_PLAYING;c->error=LQ_OK;
+    return c->status;
+}
+static int epochs(const lqc *c,const lqc_sample *s){
+    return s->e.local && s->e.generation==c->ack.generation &&
+        s->e.transport==c->ack.transport && s->e.library==c->ack.library && s->e.media==c->ack.media;
+}
+static int newer(unsigned a,unsigned b){return a!=b && (unsigned)(a-b)<0x80000000u;}
+static int arm_next(lqc *c,unsigned now){
+    if(c->index>=c->view.n || c->ack.revision==INT64_MAX)return 0;
+    lqb_ack a={0};
+    a.target=c->view.items[c->index];a.revision=c->ack.revision+1;
+    a.generation=c->ack.generation;a.transport=c->ack.transport;
+    a.library=c->ack.library;a.media=c->ack.media;
+    a.pre_token=c->last_token;a.pre_seq=c->last_seq;a.at=now;a.result=LQB_WAIT;
+    c->ack=a;c->status=LQC_PENDING;return 1;
 }
 int lqc_poll(lqc *c,unsigned now){
     if(!c)return LQC_REFUSED;
-    if(c->status!=LQC_PENDING || now-c->poll_at<250u)return c->status;
+    int following=c->follow && c->held && c->status==LQC_PLAYING;
+    if((c->status!=LQC_PENDING && !following) || now-c->poll_at<250u)return c->status;
     c->poll_at=now;lqc_sample a,b;
     if(!observe(c,&a))return stop(c,LQC_CANCELLED,LQ_ERROR);
-    if(a.e.local && a.e.generation==c->ack.generation && a.e.transport==c->ack.transport && a.e.library==c->ack.library && a.e.media==c->ack.media &&
-       usable(&a) && a.mode==0 && a.e.token!=c->ack.pre_token && now-c->ack.at<LQB_ACK_MS){
+    if(!epochs(c,&a))return stop(c,LQC_CANCELLED,LQ_STALE);
+    if(following){
+        if(a.mode!=0)return stop(c,LQC_CANCELLED,LQ_STALE);
+        if(!usable(&a))return c->status;
+        if(a.e.token==c->last_token){
+            if(newer(a.e.pos_seq,c->last_seq) && newer(a.e.pos_seq,a.e.path_seq))c->last_seq=a.e.pos_seq;
+            return c->status; /* no timeout while the current track plays */
+        }
+        if(!arm_next(c,now))return stop(c,LQC_CANCELLED,LQ_STALE);
+    }
+    if(c->follow && c->index>0 && a.mode!=0)return stop(c,LQC_CANCELLED,LQ_STALE);
+    if(usable(&a) && a.mode==0 && a.e.token!=c->ack.pre_token && now-c->ack.at<LQB_ACK_MS){
         lqb_stock actual={0};lqb_plan verify=c->plan;if(c->head_only)verify.n=1;
         if(lqb_capture(c->db,0,a.e.row_id,a.path,&actual)==LQ_OK){
-            int row=lqb_verify_plan(&verify,&c->view,&c->original,&actual);
+            int row=lqb_verify_at(&verify,&c->view,&c->original,&actual,c->index);
+            /* A proved different occurrence (e.g. a skipped item) cannot
+             * consume the expected head. Stop tracking without replaying. */
+            int wrong=c->follow && actual.current!=c->index &&
+                lqb_verify_at(&verify,&c->view,&c->original,&actual,actual.current)==a.e.row_id;
             if(!observe(c,&b)){lqb_stock_free(&actual);return stop(c,LQC_CANCELLED,LQ_ERROR);}
-            if(same(&a,&b) && row==b.e.row_id)b.e.verified_row=row;
+            if(same(&a,&b)){
+                if(wrong){lqb_stock_free(&actual);return stop(c,LQC_CANCELLED,LQ_STALE);}
+                if(row==b.e.row_id)b.e.verified_row=row;
+            }
             a=b;a.e.path=a.path;
         }
         lqb_stock_free(&actual);
@@ -77,7 +120,9 @@ int lqc_poll(lqc *c,unsigned now){
 }
 int lqc_retry_save(lqc *c){
     if(!c || c->status!=LQC_SAVE_FAILED || c->ack.result!=LQB_STARTED)return LQC_REFUSED;
-    return persist(c);
+    /* A lost lease cannot be reacquired by persistence retry. No dispatch or
+     * automatic follow is resumed, even if the durable delete succeeds. */
+    c->follow=0;return persist(c);
 }
-void lqc_cancel(lqc *c){if(c && c->status==LQC_PENDING)stop(c,LQC_CANCELLED,LQ_STALE);}
+void lqc_cancel(lqc *c){if(c && (c->status==LQC_PENDING || (c->follow && c->held)))stop(c,LQC_CANCELLED,LQ_STALE);}
 void lqc_destroy(lqc *c){if(c){release(c);lq_view_free(&c->view);lqb_stock_free(&c->original);lqb_plan_free(&c->plan);memset(c,0,sizeof *c);}}

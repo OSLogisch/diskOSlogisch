@@ -11,6 +11,9 @@ typedef struct {
 } lql_anchor;
 /* Main-thread local admission, no transport send. */
 int ui_queue_live_anchor(lql_anchor *out);
+/* Owner-thread boundary for the eventual qualified reserved-slot adapter.
+ * Sequential mode only, no mode or preference change, no UI caller yet. */
+int ui_queue_live_send(const lql_anchor *guard,unsigned *after);
 static inline int lql_position_fresh(unsigned pos,unsigned path){
     return pos!=0 && pos!=path && (unsigned)(pos-path)<0x80000000u;
 }

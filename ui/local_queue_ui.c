@@ -2,6 +2,7 @@
 #include "local_queue_ui.h"
 #include "local_queue_actions.h"
 #include "local_queue_live.h"
+#include "local_queue_slot.h"
 #include "screens.h"
 #include "theme.h"
 #include "theme_kit.h"
@@ -127,7 +128,12 @@ static void *worker(void *unused){
                     const lqb_row *r=&stock.base[stock.order[stock.current]];
                     if(r->flags!=job.anchor.flags || job.anchor.library!=ipc_library_epoch() ||
                        job.anchor.media!=sd_io_media_generation())job.result=LQ_STALE;
-                    else job.result=lqb_make_plan(&v,&stock,0,&plan);
+                    else{
+                        job.result=lqb_make_plan(&v,&stock,0,&plan);
+                        /* Qualify the exact type-5 insertion order on this firmware.
+                         * This transaction ALWAYS rolls back, even on success. */
+                        if(job.result==LQ_OK)job.result=lqs_stage(SONG_DB,&v,&stock,&plan,job.anchor.mode==1,0,1,0);
+                    }
                 }
                 sd_io_end();
             }
@@ -154,10 +160,10 @@ static void finished(lv_timer_t *t){
         if(job.result==LQ_OK && (!local() || !ui_queue_live_anchor(&now) || !cache_ok ||
            !lql_same(&job.anchor,&now) || cache.revision!=job.revision))job.result=LQ_STALE;
         if(job.result==LQ_OK){
-            char msg[128];snprintf(msg,sizeof msg,"Player list: %zu tracks; %zu manual + %zu remaining",
+            char msg[128];snprintf(msg,sizeof msg,"Order check passed: %zu tracks; %zu manual + %zu remaining",
                 job.stock_count,job.planned-job.remaining,job.remaining);
             ui_toast(msg);
-        }else ui_toast(job.result==LQ_FULL?"Player list too large for queue":job.result==LQ_INVALID?"Add a track to the queue first":"Player or library changed - try again");
+        }else ui_toast(job.result==LQS_UNSUPPORTED?"Player cannot preserve this queue order":job.result==LQ_FULL?"Player list too large for queue":job.result==LQ_INVALID?"Add a track to the queue first":"Player or library changed - try again");
     }else if(job.op!=J_READ){
         const char *msg=job.result==LQ_OK?(job.op==J_NEXT?"Saved at front":job.op==J_ADD?"Added to saved queue":job.op==J_CLEAR?"Queue cleared":job.op==J_REMOVE?"Removed from queue":"Queue reordered"):
             job.result==LQ_FULL?"Queue is full":job.result==LQ_STALE?"Queue or library changed - try again":"Couldn't update queue";
