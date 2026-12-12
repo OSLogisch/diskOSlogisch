@@ -18,6 +18,14 @@ typedef struct {
 static inline void lqr_init(lqr *r,lqc *c,int (*submit)(void *,int,uint64_t,lqc *),void *ctx){
     *r=(lqr){.controller=c,.submit=submit,.ctx=ctx};
 }
+/* Reuse a coordinator only after the old session has released its lease
+ * and no worker remains. Preserve the serial across sessions so a late
+ * completion cannot be mistaken for a job of the new controller. The old
+ * controller must still be valid until rebind returns. */
+static inline int lqr_rebind(lqr *r,lqc *c){
+    if(!r || !c || r->pending || (r->controller && r->controller->held))return 0;
+    r->controller=c;r->cancelled=0;return 1;
+}
 static inline int lqr_work(lqc *c,int job){
     switch(job){
     case LQR_PREPARE:return lqc_prepare_worker(c);
@@ -60,6 +68,10 @@ static inline int lqr_complete(lqr *r,int job,uint64_t serial,unsigned now){
     r->pending=LQR_NONE;
     lqc *c=r->controller;
     if(r->cancelled){lqc_cancel(c);return 1;}
+    if((job==LQR_PREPARE && c->status!=LQC_PREPARED && c->status!=LQC_PREPARE_FAILED) ||
+       (job==LQR_STAGE && c->status!=LQC_STAGED && c->status!=LQC_PREPARE_FAILED) ||
+       (job==LQR_VERIFY && c->status!=LQC_VERIFIED) ||
+       (job==LQR_SAVE && c->status!=LQC_SAVED)){lqc_cancel(c);return 1;}
     switch(job){
     case LQR_PREPARE:
         if(lqc_authorize_stage(c)==LQC_STAGING)lqr_schedule(r,LQR_STAGE);

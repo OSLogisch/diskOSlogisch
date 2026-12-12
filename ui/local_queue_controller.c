@@ -222,7 +222,7 @@ int lqc_poll_finish(lqc *c,unsigned now){
 }
 int lqc_save_worker(lqc *c){
     if(!c || c->status!=LQC_SAVING || !c->held || c->ack.result!=LQB_STARTED)return LQC_REFUSED;
-    c->error=lq_confirm_head(c->queue,c->ack.revision,c->ack.target.occurrence);
+    c->error=lq_confirm_item(c->queue,c->ack.revision,&c->ack.target);
     c->status=LQC_SAVED;return c->status;
 }
 int lqc_save_finish(lqc *c){
@@ -242,7 +242,7 @@ int lqc_retry_save(lqc *c){
     if(!c || c->status!=LQC_SAVE_FAILED || c->ack.result!=LQB_STARTED)return LQC_REFUSED;
     /* A lost lease cannot be reacquired by persistence retry. No dispatch or
      * automatic follow is resumed, even if the durable delete succeeds. */
-    c->follow=0;return finish_persist(c,lq_confirm_head(c->queue,c->ack.revision,c->ack.target.occurrence));
+    c->follow=0;return finish_persist(c,lq_confirm_item(c->queue,c->ack.revision,&c->ack.target));
 }
 void lqc_cancel(lqc *c){
     if(!c || !c->held)return;

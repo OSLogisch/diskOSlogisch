@@ -35,4 +35,7 @@ int lq_clear(lq *q,int64_t revision);
 /* Only call after verifying the player actually started this occurrence.
  * Requires that it is still the head of the exact observed revision. */
 int lq_confirm_head(lq *q,int64_t revision,int64_t occurrence);
+/* Strong playback acknowledgement: exact head metadata must still match in
+ * the same transaction as the revision check and durable deletion. */
+int lq_confirm_item(lq *q,int64_t revision,const lq_item *item);
 #endif

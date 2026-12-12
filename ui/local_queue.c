@@ -159,17 +159,43 @@ static int position(lq *q,int64_t occ,int *pos){
     else if(step==SQLITE_DONE)rc=LQ_STALE;
     sqlite3_finalize(s);return rc;
 }
-static int remove_at(lq *q,int64_t rev,int64_t occ,int head){
+/* Recheck the exact acknowledged head inside the deletion transaction.
+ * A restored or externally modified DB can reuse revision and occurrence. */
+static int head_matches(lq *q,const lq_item *item){
+    sqlite3_stmt *s=0;
+    if(!prepare(q,&s,"SELECT path,title,artist,track,flags,dur FROM items WHERE occ=? AND pos=0"))return LQ_ERROR;
+    int rc=LQ_ERROR;
+    if(sqlite3_bind_int64(s,1,item->occurrence)==SQLITE_OK){
+        int step=sqlite3_step(s);
+        if(step==SQLITE_DONE)rc=LQ_STALE;
+        else if(step==SQLITE_ROW){
+            lq_song actual={0};const lq_song *m=&item->song;
+            if(get_text(s,0,actual.path,sizeof actual.path) && get_text(s,1,actual.title,sizeof actual.title) &&
+               get_text(s,2,actual.artist,sizeof actual.artist) &&
+               !strcmp(actual.path,m->path) && !strcmp(actual.title,m->title) && !strcmp(actual.artist,m->artist) &&
+               sqlite3_column_int64(s,3)==m->track && sqlite3_column_int64(s,4)==m->flags &&
+               sqlite3_column_int64(s,5)==m->dur_ms)rc=LQ_OK;
+            else rc=LQ_STALE;
+        }
+    }
+    sqlite3_finalize(s);return rc;
+}
+static int remove_at(lq *q,int64_t rev,int64_t occ,int head,const lq_item *expected){
     if(occ<=0)return LQ_INVALID;
     int n,from,rc=begin(q,rev,&n);if(rc!=LQ_OK)return rc;
     rc=position(q,occ,&from);
     if(rc!=LQ_OK || (head && from!=0))return end(q,rc==LQ_OK?LQ_STALE:rc);
+    if(expected && (rc=head_matches(q,expected))!=LQ_OK)return end(q,rc);
     rc=exec2(q,"DELETE FROM items WHERE occ=?1 AND pos=?2",occ,from);
     if(rc==LQ_OK)rc=exec2(q,"UPDATE items SET pos=pos-1 WHERE pos>?1 AND pos<?2",from,n);
     return finish(q,rc);
 }
-int lq_remove(lq *q,int64_t rev,int64_t occ){return remove_at(q,rev,occ,0);}
-int lq_confirm_head(lq *q,int64_t rev,int64_t occ){return remove_at(q,rev,occ,1);}
+int lq_remove(lq *q,int64_t rev,int64_t occ){return remove_at(q,rev,occ,0,NULL);}
+int lq_confirm_head(lq *q,int64_t rev,int64_t occ){return remove_at(q,rev,occ,1,NULL);}
+int lq_confirm_item(lq *q,int64_t rev,const lq_item *item){
+    if(!item || !valid_song(&item->song))return LQ_INVALID;
+    return remove_at(q,rev,item->occurrence,1,item);
+}
 int lq_move(lq *q,int64_t rev,int64_t occ,size_t to){
     if(occ<=0)return LQ_INVALID;
     int n,from,rc=begin(q,rev,&n);if(rc!=LQ_OK)return rc;

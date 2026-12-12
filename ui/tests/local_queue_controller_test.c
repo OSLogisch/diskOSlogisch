@@ -203,5 +203,28 @@ int main(void){
     sched=(scheduler){0};assert(lqc_init(&c,q,file,&ops,&f)==LQ_OK);lqr_init(&r,&c,schedule,&sched);
     assert(lqr_begin(&r,&prev));lqr_cancel(&r);assert(r.pending==LQR_PREPARE && f.leased);
     complete(&sched,&r,43000);assert(!r.pending && c.status==LQC_CANCELLED && !f.leased && f.sends==sends);lqc_destroy(&c);
+    /* Rebinding preserves the completion cookie across sessions. */
+    uint64_t old_serial=r.serial;
+    assert(lqc_init(&c,q,file,&ops,&f)==LQ_OK);assert(lqr_rebind(&r,&c));
+    assert(lqr_begin(&r,&prev) && r.serial>old_serial);
+    assert(!lqr_complete(&r,LQR_PREPARE,old_serial,44000));
+    lqr_cancel(&r);complete(&sched,&r,44000);lqc_destroy(&c);
+    /* Same revision + occurrence, but replaced metadata after ACK: keep
+     * the new head and never resend playback. Retry only the original item. */
+    assert(lqc_init(&c,q,file,&ops,&f)==LQ_OK);
+    assert(lqc_begin_after(&c,&prev)==LQC_PREPARING && work(&c,0)==LQC_PREPARED);
+    assert(lqc_authorize_stage(&c)==LQC_STAGING && work(&c,1)==LQC_STAGED);
+    assert(lqc_dispatch_prepared(&c,45000)==LQC_PENDING);sends=f.sends;
+    f.s.e.row_id=1;started(&f);
+    assert(lqc_poll_begin(&c,45250)==LQC_VERIFYING && work(&c,2)==LQC_VERIFIED);
+    assert(lqc_poll_finish(&c,45250)==LQC_PENDING);progress(&f);
+    assert(lqc_poll_begin(&c,45750)==LQC_VERIFYING && work(&c,2)==LQC_VERIFIED);
+    assert(lqc_poll_finish(&c,45750)==LQC_SAVING);
+    assert(sqlite3_open(store,&f.store)==SQLITE_OK);
+    sql(f.store,"UPDATE items SET path='/replacement' WHERE pos=0");
+    assert(work(&c,3)==LQC_SAVED && lqc_save_finish(&c)==LQC_SAVE_FAILED);
+    assert(count(q)==1 && !f.leased && f.sends==sends && lqc_retry_save(&c)==LQC_SAVE_FAILED);
+    sql(f.store,"UPDATE items SET path='/a' WHERE pos=0");sqlite3_close(f.store);f.store=NULL;
+    assert(lqc_retry_save(&c)==LQC_PLAYING && count(q)==0 && f.sends==sends);lqc_destroy(&c);
     lq_close(q);sqlite3_close(d);unlink(file);unlink(store);puts("local queue controller tests passed");return 0;
 }
