@@ -76,6 +76,7 @@ static uint32_t *fsart_vinyl_pixels;
 static lv_image_dsc_t fsart_vinyl_dsc;
 static int fsart_art_d;
 static int fsart_vinyl = 1;
+static int fsart_metadata_visible = 1;
 static int fsart_tracking, fsart_dragging, fsart_moved, fsart_edge, fsart_anchor, fsart_seek_ready;
 static int fsart_sx, fsart_sy, fsart_last_angle;
 static int64_t fsart_units;
@@ -664,6 +665,26 @@ static char fsart_path[TRACK_PATH_MAX];
 static pb_source fsart_source;
 static void fsart_reload_img(void);
 static int fsart_local(void);
+
+/* The lower text area is a separate tap target from the artwork. During
+ * scrubbing, show the time preview even when normal metadata is hidden. */
+static int fsart_metadata_hit(int x, int y){
+    return y >= 280 && y < 360 && x >= 60 && x < 300;
+}
+
+static void fsart_set_visible(lv_obj_t *obj, int visible){
+    if(!obj) return;
+    if(visible) lv_obj_remove_flag(obj, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(obj, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void fsart_metadata_apply(void){
+    int show = !fsart_immersive || fsart_metadata_visible;
+    fsart_set_visible(fsart_title, show || fsart_dragging);
+    fsart_set_visible(fsart_artist, show);
+    fsart_set_visible(fsart_scrim, show || fsart_dragging);
+}
+
 static void fsart_refresh_text(void){
     if(fsart_dragging) return;
     if(fsart_title)  ui_label_set_changed(fsart_title,  label_full_source(title));
@@ -696,6 +717,8 @@ static void fsart_open(int immersive){
     if(screen_current() != SCR_NOWPLAYING || !ui_screen_backlight_on()) return;   /* a deferred open after leaving NP */
     if(immersive && !fsart_local()) return;
     fsart_immersive = immersive;
+    fsart_metadata_visible = 1;
+    fsart_metadata_apply();
     lv_image_set_rotation(fsart_img, 0);
     fsart_on = 1;                                      /* first: while open, the sharp cover is kept (saver.c sharp_retained) */
     fsart_path[0] = '\0';
@@ -765,7 +788,10 @@ static void fsart_style(void){
 void ui_np_immersive_cancel(void){
     int was_dragging = fsart_dragging;
     fsart_tracking = fsart_dragging = fsart_seek_ready = fsart_anchor = 0;
-    if(was_dragging && fsart_on) fsart_refresh_text();
+    if(was_dragging && fsart_on){
+        fsart_refresh_text();
+        fsart_metadata_apply();
+    }
 }
 
 void ui_np_immersive_press(int x, int y, int back_edge){
@@ -804,6 +830,7 @@ void ui_np_immersive_move(int x, int y){
     if(!fsart_dragging){
         if(!fsart_moved || abs(delta) < 80) return;
         fsart_dragging = 1;
+        fsart_metadata_apply();
         ui_np_immersive_spin(0);
     }
     fsart_last_angle = angle;
@@ -838,8 +865,13 @@ void ui_np_immersive_release(int x, int y, int back_swipe){
             }else ui_np_seek_refused();
         }
     }else if(!fsart_moved){
-        fsart_vinyl = !fsart_vinyl;
-        fsart_style();
+        if(fsart_metadata_hit(fsart_sx, fsart_sy) && fsart_metadata_hit(x, y)){
+            fsart_metadata_visible = !fsart_metadata_visible;
+            fsart_metadata_apply();
+        }else{
+            fsart_vinyl = !fsart_vinyl;
+            fsart_style();
+        }
     }
     ui_np_immersive_cancel();
 }
