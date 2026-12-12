@@ -50,6 +50,6 @@ static inline int lqp_ack_duplicate(const lqb_ack *a,const lqb_observation *o,un
         a->library==o->library && a->media==o->media && a->token==o->token && a->row==o->row_id &&
         o->pos_seq==a->last_seq && o->position_ms==a->position && o->pos_seq &&
         o->pos_seq!=o->path_seq && (unsigned)(o->pos_seq-o->path_seq)<0x80000000u &&
-        o->path && !strcmp(o->path,a->target.song.path) && o->track==a->target.song.track && o->flags==a->target.song.flags;
+        o->path && !strcmp(o->path,a->target.song.path) && (o->track==a->target.song.track || (o->track==-1 && !o->flags)) && o->flags==a->target.song.flags;
 }
 #endif

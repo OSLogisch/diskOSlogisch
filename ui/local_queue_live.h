@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #ifndef DISKOS_LOCAL_QUEUE_LIVE_H
 #define DISKOS_LOCAL_QUEUE_LIVE_H
-#include "local_queue_bridge.h"
+#include "local_queue_controller.h"
 #include <string.h>
 typedef struct {
     unsigned generation,transport,pos_seq,path_seq;
@@ -19,6 +19,20 @@ int ui_queue_watch_anchor(lql_anchor *out);
 int ui_queue_live_send(const lql_anchor *guard,unsigned slot_ticket,unsigned *after);
 static inline int lql_position_fresh(unsigned pos,unsigned path){
     return pos!=0 && pos!=path && (unsigned)(pos-path)<0x80000000u;
+}
+/* Convert the real IPC anchor, not a guessed TRACK=0. CUE/ISO are
+ * deliberately unsupported until an independent subtrack proof exists. */
+static inline int lql_sample(const lql_anchor *a,lqc_sample *out){
+    if(!out)return 0;
+    memset(out,0,sizeof *out);
+    if(!a || a->flags || a->mode<0 || a->mode>1 || a->row_id<=0 ||
+       !a->path[0] || !memchr(a->path,0,sizeof a->path) ||
+       !lql_position_fresh(a->pos_seq,a->path_seq))return 0;
+    out->e=(lqb_observation){.generation=a->generation,.transport=a->transport,
+        .pos_seq=a->pos_seq,.path_seq=a->path_seq,.token=a->token,.library=a->library,.media=a->media,
+        .local=1,.confirmed=1,.playing=a->playing,.row_id=a->row_id,.track=-1,.position_ms=a->position_ms};
+    memcpy(out->path,a->path,strlen(a->path)+1);out->e.path=out->path;
+    out->mode=a->mode;out->duration_ms=a->duration_ms;return 1;
 }
 static inline int lql_same(const lql_anchor *a,const lql_anchor *b){
     if(!a || !b || a->row_id<=0 || b->row_id<=0 || !a->path[0] || !b->path[0] ||

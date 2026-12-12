@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "../local_queue_controller.h"
+#include "../local_queue_runner.h"
 #include "sqlite3.h"
 #include <assert.h>
 #include <stdio.h>
@@ -40,6 +41,22 @@ static void *run_worker(void *arg){
 static int work(lqc *c,int stage){
     pthread_t t;worker_job j={.c=c,.stage=stage};
     assert(!pthread_create(&t,NULL,run_worker,&j));assert(!pthread_join(t,NULL));return j.result;
+}
+typedef struct { pthread_t th; lqc *c; int job,fail,started,result; uint64_t serial; } scheduler;
+static void *run_scheduled(void *arg){
+    scheduler *s=arg;s->result=lqr_work(s->c,s->job);return NULL;
+}
+static int schedule(void *arg,int job,uint64_t serial,lqc *c){
+    scheduler *s=arg;assert(!s->started);
+    if(s->fail==job)return 0;
+    s->job=job;s->serial=serial;s->c=c;
+    if(pthread_create(&s->th,NULL,run_scheduled,s))return 0;
+    s->started=1;return 1;
+}
+static void complete(scheduler *s,lqr *r,unsigned now){
+    assert(s->started);assert(!pthread_join(s->th,NULL));s->started=0;
+    assert(!lqr_complete(r,s->job,s->serial-1,now));
+    assert(lqr_complete(r,s->job,s->serial,now));
 }
 static lqc_sample natural(fake *f){
     anchor(f);f->s.mode=0;f->s.duration_ms=10000;f->s.e.position_ms=9500;
@@ -148,5 +165,43 @@ int main(void){
     f.s.e.media++;
     assert(lqc_poll_finish(&c,40260)==LQC_CANCELLED && count(q)==1 && !f.leased);
     lqc_destroy(&c);
+    /* Actual owner/worker orchestration: plain tracks with real nonzero
+     * metadata TRACK values, absent in IPC, still require exact row proof. */
+    assert(lq_snapshot(q,&v)==LQ_OK);assert(lq_clear(q,v.revision)==LQ_OK);lq_view_free(&v);
+    assert(lq_snapshot(q,&v)==LQ_OK);
+    lq_song plain={.path="/a",.track=9};assert(lq_add(q,v.revision,&plain,1,0)==LQ_OK);lq_view_free(&v);
+    sql(d,"UPDATE SONG SET TRACK=9 WHERE PATH='/a';UPDATE SONG SET TRACK=7,IS_CUE=0 WHERE PATH='/z';");
+    prev=natural(&f);
+    sql(d,"UPDATE LIST_SONG_0 SET TRACK=9 WHERE ID=2;UPDATE LIST_SONG_0 SET TRACK=7,IS_CUE=0 WHERE ID=1;");
+    prev.e.track=-1;prev.e.flags=0;f.s.e.track=-1;
+    assert(lq_snapshot(q,&v)==LQ_OK);
+    lqc_preview summary={0};
+    assert(lqc_preview_plan(q,file,&prev,&f.s,v.revision,&summary)==LQ_OK && summary.planned==2 && summary.remaining==1);
+    assert(lqc_preview_plan(q,file,&prev,&f.s,v.revision+1,&summary)==LQ_STALE);
+    lq_view_free(&v);
+    lqr r;scheduler sched={0};sends=f.sends;
+    assert(lqc_init(&c,q,file,&ops,&f)==LQ_OK);lqr_init(&r,&c,schedule,&sched);
+    assert(lqr_begin(&r,&prev) && r.pending==LQR_PREPARE);
+    assert(!lqr_poll(&r,41000));complete(&sched,&r,41000);assert(r.pending==LQR_STAGE);
+    complete(&sched,&r,41010);assert(!r.pending && c.status==LQC_PENDING && f.sends==sends+1);
+    f.s.e.row_id=1;started(&f); /* duplicate path, distinct row/token */
+    assert(lqr_poll(&r,41250) && r.pending==LQR_VERIFY);
+    complete(&sched,&r,41250);assert(!r.pending && c.status==LQC_PENDING && count(q)==1);
+    progress(&f);assert(lqr_poll(&r,41750));complete(&sched,&r,41750);assert(r.pending==LQR_SAVE);
+    lqr_cancel(&r);assert(r.pending==LQR_SAVE && f.leased);
+    complete(&sched,&r,41760);assert(c.status==LQC_DRAINED && !f.leased && count(q)==0 && f.sends==sends+1);lqc_destroy(&c);
+    /* A failed stage submission releases the lease, never starts playback. */
+    assert(lq_snapshot(q,&v)==LQ_OK);assert(lq_add(q,v.revision,&plain,1,0)==LQ_OK);lq_view_free(&v);
+    prev=natural(&f);
+    sql(d,"UPDATE LIST_SONG_0 SET TRACK=9 WHERE ID=2;UPDATE LIST_SONG_0 SET TRACK=7,IS_CUE=0 WHERE ID=1;");
+    prev.e.track=-1;prev.e.flags=0;f.s.e.track=-1;
+    sched=(scheduler){.fail=LQR_STAGE};sends=f.sends;
+    assert(lqc_init(&c,q,file,&ops,&f)==LQ_OK);lqr_init(&r,&c,schedule,&sched);
+    assert(lqr_begin(&r,&prev));complete(&sched,&r,42000);
+    assert(!r.pending && c.status==LQC_CANCELLED && !f.leased && f.sends==sends && count(q)==1);lqc_destroy(&c);
+    /* Cancellation before a worker finishes cannot destroy its controller. */
+    sched=(scheduler){0};assert(lqc_init(&c,q,file,&ops,&f)==LQ_OK);lqr_init(&r,&c,schedule,&sched);
+    assert(lqr_begin(&r,&prev));lqr_cancel(&r);assert(r.pending==LQR_PREPARE && f.leased);
+    complete(&sched,&r,43000);assert(!r.pending && c.status==LQC_CANCELLED && !f.leased && f.sends==sends);lqc_destroy(&c);
     lq_close(q);sqlite3_close(d);unlink(file);unlink(store);puts("local queue controller tests passed");return 0;
 }

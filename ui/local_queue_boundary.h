@@ -14,6 +14,12 @@ static inline int lq_boundary_early(const lqc_sample *s){
         s->duration_ms>s->e.position_ms && s->duration_ms-s->e.position_ms>LQ_BOUNDARY_REMAIN_MS &&
         lq_boundary_fresh(s->e.pos_seq,s->e.path_seq);
 }
+/* Ordinary files are identified by the confirmed row/path/flags. IPC does
+ * not carry the metadata track number. -1 represents that absence, never
+ * a wildcard for CUE or ISO subtracks. The DB still proves the exact row. */
+static inline int lq_boundary_track_matches(const lqc_sample *s,const lqb_row *r){
+    return s->e.flags==r->flags && (s->e.track==r->track || (s->e.track==-1 && !s->e.flags));
+}
 /* Only a natural forward transition in the exact captured stock order.
  * Identical paths are allowed at different rows (duplicate/CUE occurrences).
  * No skip, wrap, seek, source/mode change, or unconfirmed sample authorizes it. */
@@ -31,7 +37,7 @@ static inline int lq_boundary_forward(const lqc_sample *a,const lqc_sample *b,co
     if(i>=s->n || j>=s->n || i==j)return 0;
     const lqb_row *p=&s->base[i],*q=&s->base[j];
     return p->path && q->path && p->id==a->e.row_id && q->id==b->e.row_id &&
-        p->track==a->e.track && q->track==b->e.track && p->flags==a->e.flags && q->flags==b->e.flags &&
+        lq_boundary_track_matches(a,p) && lq_boundary_track_matches(b,q) &&
         !strcmp(p->path,a->path) && !strcmp(q->path,b->path);
 }
 #endif

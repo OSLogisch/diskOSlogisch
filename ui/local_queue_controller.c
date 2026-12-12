@@ -10,7 +10,7 @@ static int observe(lqc *c,lqc_sample *s){
     if(!c->ops.observe(c->ctx,s) || !memchr(s->path,0,sizeof s->path))return 0;
     s->e.path=s->path;s->e.verified_row=0;return 1;
 }
-static int usable(const lqc_sample *s){return s->e.local && s->e.confirmed && !s->e.provisional && s->e.row_id>0 && s->path[0];}
+static int usable(const lqc_sample *s){return s->e.local && s->e.confirmed && !s->e.provisional && s->e.row_id>0 && s->path[0] && (s->e.track>=0 || (s->e.track==-1 && !s->e.flags));}
 static int same(const lqc_sample *a,const lqc_sample *b){
     return usable(a) && usable(b) && a->mode==b->mode && a->e.generation==b->e.generation &&
         a->e.transport==b->e.transport && a->e.token==b->e.token && a->e.library==b->e.library && a->e.media==b->e.media &&
@@ -21,15 +21,27 @@ int lqc_init(lqc *c,lq *queue,const char *db,const lqc_ops *ops,void *ctx){
     memset(c,0,sizeof *c);c->ops=*ops;c->ctx=ctx;c->queue=queue;c->db=db;return LQ_OK;
 }
 /* Shared read-only preparation. No adapter callbacks or UI operations. */
-static int prepare_plan(lqc *c,const lqc_sample *before,int include_current,const lqc_sample *previous){
+static int prepare_plan(lqc *c,const lqc_sample *before,int include_current,const lqc_sample *previous,int64_t revision){
     int rc=lq_snapshot(c->queue,&c->view);
     if(rc!=LQ_OK || !c->view.n || c->view.revision==INT64_MAX)return rc==LQ_OK?LQ_INVALID:rc;
+    if(revision>=0 && c->view.revision!=revision)return LQ_STALE;
     rc=lqb_capture(c->db,before->mode==1,before->e.row_id,before->path,&c->original);
     if(rc!=LQ_OK)return rc;
     const lqb_row *anchor=&c->original.base[c->original.order[c->original.current]];
-    if(anchor->track!=before->e.track || anchor->flags!=before->e.flags)return LQ_STALE;
+    if(!lq_boundary_track_matches(before,anchor))return LQ_STALE;
     if(previous && !lq_boundary_forward(previous,before,&c->original))return LQ_STALE;
     return lqb_make_plan(&c->view,&c->original,include_current,&c->plan);
+}
+int lqc_preview_plan(lq *queue,const char *db,const lqc_sample *previous,
+                     const lqc_sample *current,int64_t revision,lqc_preview *out){
+    if(!out)return LQ_INVALID;
+    memset(out,0,sizeof *out);
+    if(!queue || !db || !previous || !current || revision<0 ||
+       !lq_boundary_early(current) || current->mode<0 || current->mode>1)return LQ_INVALID;
+    lqc c={.queue=queue,.db=db};
+    int rc=prepare_plan(&c,current,1,previous,revision);
+    if(rc==LQ_OK)*out=(lqc_preview){c.original.n,c.original.n-c.original.current,c.plan.n};
+    lqc_destroy(&c);return rc;
 }
 static int check_queue(lqc *c){
     lq_view check={0};int rc=lq_snapshot(c->queue,&check);
@@ -54,7 +66,7 @@ static int start(lqc *c,int include_current,unsigned now,int follow,const lqc_sa
     c->held=1;lqc_sample before,fresh;
     if(!observe(c,&before) || !usable(&before) || before.mode<0 || before.mode>1)return stop(c,LQC_REFUSED,LQ_STALE);
     c->original_mode=before.mode;
-    int rc=prepare_plan(c,&before,include_current,previous);
+    int rc=prepare_plan(c,&before,include_current,previous,-1);
     if(rc!=LQ_OK)return stop(c,LQC_REFUSED,rc);
     if(!observe(c,&fresh) || !same(&before,&fresh))return stop(c,LQC_REFUSED,LQ_STALE);
     if(previous && !lq_boundary_early(&fresh))return stop(c,LQC_REFUSED,LQ_STALE);
@@ -92,7 +104,7 @@ int lqc_begin_after(lqc *c,const lqc_sample *previous){
 }
 int lqc_prepare_worker(lqc *c){
     if(!c || c->status!=LQC_PREPARING || !c->held)return LQC_REFUSED;
-    return worker_result(c,prepare_plan(c,&c->before,1,&c->previous),LQC_PREPARED);
+    return worker_result(c,prepare_plan(c,&c->before,1,&c->previous,-1),LQC_PREPARED);
 }
 static int owner_boundary(lqc *c,lqc_sample *fresh){
     return observe(c,fresh) && same(&c->before,fresh) && lq_boundary_early(fresh);
@@ -197,7 +209,13 @@ int lqc_poll_finish(lqc *c,unsigned now){
     if(!epochs(c,&fresh))return stop(c,LQC_CANCELLED,LQ_STALE);
     if(same(&c->before,&fresh) && fresh.mode==0){
         if(c->verified_wrong)return stop(c,LQC_CANCELLED,LQ_STALE);
-        if(c->verified_row==fresh.e.row_id)fresh.e.verified_row=c->verified_row;
+        if(c->verified_row==fresh.e.row_id){
+            fresh.e.verified_row=c->verified_row;
+            /* Full plan and exact row/path were verified on the worker.
+             * Only ordinary-file metadata may be filled from that proof. */
+            if(fresh.e.track==-1 && !fresh.e.flags && !c->ack.target.song.flags)
+                fresh.e.track=c->ack.target.song.track;
+        }
     }
     c->status=LQC_PENDING;
     return apply_ack(c,&fresh,now);

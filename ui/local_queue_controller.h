@@ -4,7 +4,7 @@
 #include "local_queue_slot.h"
 #define LQC_PLAY_FRAME "0100001000000005"
 typedef struct {
-    lqb_observation e;
+    lqb_observation e; /* track=-1 only for confirmed ordinary file without IPC track metadata */
     char path[LQ_PATH];
     int mode;
     long duration_ms; /* confirmed track duration; required for natural handoff */
@@ -36,6 +36,11 @@ typedef struct {
  * Original context and plan remain available after completion for continuation.
  * Single dispatch only: destroy before reuse. No automatic retry of a play. */
 int lqc_init(lqc *c,lq *queue,const char *db,const lqc_ops *ops,void *ctx);
+/* Worker-only read-only qualification using the same planner as live start.
+ * No lease, callback, staging or player command. Expected revision >= 0. */
+typedef struct { size_t stock_count,remaining,planned; } lqc_preview;
+int lqc_preview_plan(lq *queue,const char *db,const lqc_sample *previous,
+                     const lqc_sample *current,int64_t revision,lqc_preview *out);
 int lqc_start(lqc *c,int include_current,unsigned now);
 /* Full ordered plan only. Hold the lease across automatic manual-track
  * transitions, no head-only fallback and no additional transport sends.

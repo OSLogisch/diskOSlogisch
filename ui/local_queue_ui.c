@@ -132,6 +132,19 @@ static void *worker(void *unused){
             sd_io_end();
         }
         free(songs);
+    }else if(job.op==J_BOUNDARY && !job.anchor.flags && !job.previous.flags){
+        /* Ordinary files exercise the exact controller planner in the
+         * existing production worker. No stock-slot lease or mutation. */
+        lqc_sample prev,cur;lqc_preview info={0};
+        if(!lql_sample(&job.previous,&prev) || !lql_sample(&job.anchor,&cur))job.result=LQ_STALE;
+        else if(!sd_io_begin())job.result=LQ_STALE;
+        else{
+            if(cur.e.library!=ipc_library_epoch() || cur.e.media!=sd_io_media_generation())job.result=LQ_STALE;
+            else job.result=lqc_preview_plan(q,SONG_DB,&prev,&cur,job.revision,&info);
+            if(job.result==LQ_OK && (cur.e.library!=ipc_library_epoch() || cur.e.media!=sd_io_media_generation()))job.result=LQ_STALE;
+            sd_io_end();
+        }
+        if(job.result==LQ_OK){job.stock_count=info.stock_count;job.remaining=info.remaining;job.planned=info.planned;}
     }else if(job.op==J_PROBE || job.op==J_BOUNDARY){
         lq_view v={0};lqb_stock stock={0};lqb_plan plan={0};
         job.result=lq_snapshot(q,&v);

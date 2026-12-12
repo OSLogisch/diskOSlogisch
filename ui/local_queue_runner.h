@@ -1,0 +1,76 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#ifndef DISKOS_LOCAL_QUEUE_RUNNER_H
+#define DISKOS_LOCAL_QUEUE_RUNNER_H
+#include "local_queue_controller.h"
+/* Main-owner coordinator for the controller. The scheduler owns worker
+ * publication (join or release/acquire) and must never invoke completion
+ * synchronously from submit. A refused submit means NO worker was started.
+ * While pending, neither owner nor UI may access the controller/queue.
+ * Caller retains storage until pending==NONE, including on shutdown. */
+enum { LQR_NONE,LQR_PREPARE,LQR_STAGE,LQR_VERIFY,LQR_SAVE };
+typedef struct {
+    lqc *controller;
+    int (*submit)(void *,int,uint64_t,lqc *);
+    void *ctx;
+    uint64_t serial;
+    int pending,cancelled;
+} lqr;
+static inline void lqr_init(lqr *r,lqc *c,int (*submit)(void *,int,uint64_t,lqc *),void *ctx){
+    *r=(lqr){.controller=c,.submit=submit,.ctx=ctx};
+}
+static inline int lqr_work(lqc *c,int job){
+    switch(job){
+    case LQR_PREPARE:return lqc_prepare_worker(c);
+    case LQR_STAGE:return lqc_stage_worker(c);
+    case LQR_VERIFY:return lqc_poll_worker(c);
+    case LQR_SAVE:return lqc_save_worker(c);
+    default:return LQC_REFUSED;
+    }
+}
+static inline int lqr_schedule(lqr *r,int job){
+    if(r->pending || !r->controller)return 0;
+    if(!r->submit || r->serial==UINT64_MAX){
+        lqc_cancel(r->controller);return 0;
+    }
+    r->pending=job;
+    if(r->submit(r->ctx,job,++r->serial,r->controller))return 1;
+    r->pending=LQR_NONE;lqc_cancel(r->controller);return 0;
+}
+/* Return value indicates admission/scheduling, not playback success. */
+static inline int lqr_begin(lqr *r,const lqc_sample *previous){
+    if(!r || !r->controller || r->pending || r->cancelled)return 0;
+    return lqc_begin_after(r->controller,previous)==LQC_PREPARING && lqr_schedule(r,LQR_PREPARE);
+}
+static inline void lqr_cancel(lqr *r){
+    if(!r || !r->controller)return;
+    r->cancelled=1;
+    if(!r->pending)lqc_cancel(r->controller);
+}
+static inline int lqr_poll(lqr *r,unsigned now){
+    if(!r || !r->controller || r->pending || r->cancelled)return 0;
+    int s=lqc_poll_begin(r->controller,now);
+    if(s==LQC_VERIFYING)return lqr_schedule(r,LQR_VERIFY);
+    if(s==LQC_SAVING)return lqr_schedule(r,LQR_SAVE);
+    return 0;
+}
+/* Call only after the scheduled worker has returned / published completion.
+ * Late or duplicate completion notices never consume a newer pending job. */
+static inline int lqr_complete(lqr *r,int job,uint64_t serial,unsigned now){
+    if(!r || !r->controller || !r->pending || r->pending!=job || r->serial!=serial)return 0;
+    r->pending=LQR_NONE;
+    lqc *c=r->controller;
+    if(r->cancelled){lqc_cancel(c);return 1;}
+    switch(job){
+    case LQR_PREPARE:
+        if(lqc_authorize_stage(c)==LQC_STAGING)lqr_schedule(r,LQR_STAGE);
+        break;
+    case LQR_STAGE:lqc_dispatch_prepared(c,now);break;
+    case LQR_VERIFY:
+        if(lqc_poll_finish(c,now)==LQC_SAVING)lqr_schedule(r,LQR_SAVE);
+        break;
+    case LQR_SAVE:lqc_save_finish(c);break;
+    default:return 0;
+    }
+    return 1;
+}
+#endif
