@@ -182,7 +182,12 @@ lv_obj_t *ui_dialog_button(const ui_dialog_t *d, const char *text, theme_color_r
 }
 
 lv_obj_t *ui_dialog_menu_button(const ui_dialog_t *d,const char *text,theme_color_role_t col,lv_event_cb_t cb,const char *action){
-    lv_obj_t *b=ui_dialog_button(d,tr(text),col,cb,action);
+    int destructive=col==THEME_CLR_STATUS_DANGER || col==THEME_CLR_STATUS_DANGER_STRONG;
+    lv_obj_t *b=ui_dialog_button(d,tr(text),destructive?THEME_CLR_STATUS_DANGER_STRONG:col,cb,action);
+    if(destructive){
+        lv_obj_set_style_bg_color(b,TC(DANGER_BUTTON_SURFACE),0);
+        lv_obj_set_style_bg_color(b,TC(DANGER_SURFACE_PRESSED),LV_STATE_PRESSED);
+    }
     theme_case_text(lv_obj_get_child(b,0),tr(text));
     return b;
 }
@@ -218,7 +223,9 @@ lv_obj_t *ui_menu_list_row(lv_obj_t *parent,const char *title,const char *subtit
     if(!sub && !val)theme_case_text(l,tr(title?title:""));
     else lv_label_set_text(l,title?title:"");
     lv_obj_set_style_text_font(l,sub || val?TF(USER_16):TF(UI_16),0);
-    lv_obj_set_style_text_color(l,theme_color(tone),0);
+    /* The normal danger ink fails the contrast target on Stone dark's
+     * raised surfaces. Use the existing strong danger role for menu text. */
+    lv_obj_set_style_text_color(l,theme_color(tone==THEME_CLR_STATUS_DANGER?THEME_CLR_STATUS_DANGER_STRONG:tone),0);
     lv_label_set_long_mode(l,LV_LABEL_LONG_DOT);
     lv_obj_set_width(l,LV_PCT(val?62:86));
     int title_h=LV_MAX(21,indic_line_height(lv_label_get_text(l),lv_obj_get_style_text_font(l,0)));
