@@ -149,15 +149,15 @@ ui_dialog_t ui_dialog_create(lv_obj_t *parent, const ui_dialog_cfg_t *cfg)
 ui_dialog_t ui_dialog_menu_create(lv_obj_t *parent){
     /* Text-only fit_width can shrink a long list to a very narrow column.
      * Keep a readable menu width and let the shared viewport handle overflow. */
-    const ui_dialog_cfg_t cfg={.width=260,.margin=6,.scrim=1,.actions=1,.fit_width=0};
+    const ui_dialog_cfg_t cfg={.width=240,.margin=6,.scrim=1,.actions=1,.fit_width=0};
     ui_dialog_t d=ui_dialog_create(parent,&cfg);
     lv_obj_set_style_bg_color(d.panel,TC(CANVAS),0);
     lv_obj_set_style_border_width(d.panel,1,0);
     lv_obj_set_style_border_color(d.panel,TC(BORDER),0);
     lv_obj_set_style_pad_hor(d.panel,14,0);
-    lv_obj_set_style_pad_ver(d.panel,10,0);
-    lv_obj_set_style_pad_row(d.panel,8,0);
-    lv_obj_set_style_pad_row(d.content,6,0);
+    lv_obj_set_style_pad_ver(d.panel,8,0);
+    lv_obj_set_style_pad_row(d.panel,6,0);
+    lv_obj_set_style_pad_row(d.content,4,0);
     return d;
 }
 
@@ -197,7 +197,7 @@ lv_obj_t *ui_menu_list_row(lv_obj_t *parent,const char *title,const char *subtit
                           void *ud,const char *action){
     int sub=subtitle && *subtitle, val=value && *value;
     lv_obj_t *r=lv_button_create(parent);lv_obj_remove_style_all(r);
-    lv_obj_set_size(r,LV_PCT(100),sub?52:46);
+    lv_obj_set_size(r,LV_PCT(100),sub?52:44);
     lv_obj_set_style_radius(r,10,0);
     lv_obj_set_style_bg_color(r,TC(SURFACE),0);
     lv_obj_set_style_bg_opa(r,LV_OPA_70,0);
