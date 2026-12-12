@@ -1,0 +1,57 @@
+name: V2.57 target qualification
+on:
+  push:
+    branches: [feature/immersive-mode]
+    paths:
+      - '.github/workflows/target-qualification.yml'
+      - 'ui/tools/prepare-target-inputs.py'
+      - 'ui/tools/stock-slot-locate.py'
+      - 'ui/Dockerfile'
+      - 'ui/toolchain/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  stock-evidence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install extraction tools
+        run: sudo apt-get update && sudo apt-get install -y squashfs-tools openssl
+      - name: Verify official V2.57 and locate stock SQL consumers
+        run: |
+          python3 ui/tools/prepare-target-inputs.py "$RUNNER_TEMP/stock-inputs"
+          python3 ui/tools/stock-slot-locate.py "$RUNNER_TEMP/stock-inputs/stock-v257/usr/bin/mq_player"
+  target-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install extraction tools
+        run: sudo apt-get update && sudo apt-get install -y squashfs-tools openssl
+      - name: Prepare independently pinned build inputs
+        run: python3 ui/tools/prepare-target-inputs.py "$RUNNER_TEMP/target-inputs" --headers
+      - name: Build pinned MIPS toolchains
+        run: docker build -t diskos-ui-builder ui
+      - name: Build standalone MIPS diagnostic and complete UI
+        run: |
+          mkdir -p "$RUNNER_TEMP/queue-target"
+          docker run --rm -u "$(id -u):$(id -g)" \
+            -v "$PWD/ui:/src" -v "$RUNNER_TEMP/target-inputs:/inputs:ro" \
+            -v "$RUNNER_TEMP/queue-target:/output" diskos-ui-builder sh -euxc '
+              "${CROSS}gcc" -std=gnu11 -Os -static -I. -DSQLITE_THREADSAFE=1 -DSQLITE_OMIT_LOAD_EXTENSION tools/queue_slot_trace.c sqlite3.c -pthread -lm -o /output/queue-slot-trace
+              make -j2 CROSS="$CROSS" HB_CROSS="$HB_CROSS" STOCK_AV_HEADERS=/inputs/ffmpeg-4.2.2.tar.xz STOCK_SYSROOT=/inputs/stock-v257 DEP_OUT=/src/.build-deps mq_ui
+              cp mq_ui mq_ui.manifest /output/
+              "${CROSS}readelf" -h -A /output/mq_ui
+              "${CROSS}readelf" -h -A /output/queue-slot-trace
+              cd /output
+              sha256sum mq_ui queue-slot-trace > SHA256SUMS
+            '
+      - name: Upload only locally built preview binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: v257-queue-preview-${{ github.sha }}
+          path: ${{ runner.temp }}/queue-target/
+          if-no-files-found: error
+          retention-days: 7
