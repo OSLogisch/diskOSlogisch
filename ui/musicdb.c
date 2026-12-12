@@ -4036,10 +4036,10 @@ out:
 
 /* The player's own saved play mode (SYSCONFIG.PLAY_MODE, 0..4), -1 if unreadable. Only meaningful while diskOS has
  * never set a mode: the player loads it at start, and diskOS's 0102 sends override it from then on. */
-int mdb_sysconfig_play_mode(void){
+static int sysconfig_play_mode(int timeout){
     sqlite3 *c = NULL; int v = -1;
     if(sqlite3_open_v2(MDB_SYSCONFIG_PATH, &c, SQLITE_OPEN_READONLY, NULL) == SQLITE_OK){
-        sqlite3_busy_timeout(c, 200);
+        sqlite3_busy_timeout(c, timeout);
         sqlite3_stmt *st;
         if(sqlite3_prepare_v2(c, "SELECT PLAY_MODE FROM SYSCONFIG WHERE ID=1;", -1, &st, NULL) == SQLITE_OK){
             if(sqlite3_step(st) == SQLITE_ROW && sqlite3_column_type(st, 0) == SQLITE_INTEGER){
@@ -4052,6 +4052,9 @@ int mdb_sysconfig_play_mode(void){
     if(c) sqlite3_close(c);
     return v;
 }
+
+int mdb_sysconfig_play_mode(void){return sysconfig_play_mode(200);}
+int mdb_sysconfig_play_mode_quick(void){return sysconfig_play_mode(0);}
 
 /* Read-only quality evidence; BlueALSA reports LDAC's family, not its quality.
  * V2.57 loads this column into 0x83a740 then 0x8a89c0+0x34. */

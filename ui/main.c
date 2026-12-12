@@ -54,6 +54,7 @@
 #include "playstate.h"
 #include "playback.h"
 #include "local_queue_live.h"
+#include "local_queue_perf.h"
 #include "local_queue_ui.h"
 #include "cast_bridge.h"
 #include "cast_handoff.h"
@@ -2067,22 +2068,35 @@ const char *ui_output_blocked(void){
     return NULL;
 }
 
+/* Queue-only mode read. A cached fallback is safe only in the no-send
+ * shadow observer. Explicit qualification and guarded dispatch read anew. */
+static int queue_mode_now(int passive,unsigned generation,unsigned tx){
+    static lqp_mode fallback;
+    if(g_mode_applied>=0){fallback.valid=0;return g_mode_applied;}
+    int wm=cfg_get_int("work_mode",-1);
+    if(wm>=0){fallback.valid=0;return g_mode_applied==-2 && wm<=4?wm:-1;}
+    if(!passive)return mdb_sysconfig_play_mode_quick();
+    unsigned now=lv_tick_get();
+    if(lqp_mode_due(&fallback,generation,tx,now))
+        lqp_mode_store(&fallback,generation,tx,now,mdb_sysconfig_play_mode_quick());
+    return fallback.mode;
+}
 /* Queue preflight: owner-thread admission, copied data for the DB worker. */
-int ui_queue_live_anchor(lql_anchor *out){
+static int queue_live_anchor(lql_anchor *out,int passive){
     if(!out)return 0;
     memset(out,0,sizeof *out);
     if(!ui_local_playback_allowed() || atomic_load(&g_sd_quiesce) ||
        ui_cast_session_active() || ui_receiver_in_use() || local_start_blocked() ||
        modes_output_busy() || ui_player_settling() || g_play_pending ||
        book_session_active())return 0;
-    int mode=ui_play_mode_now();
-    if(mode<0 || mode>1)return 0;
     uint64_t library=ipc_library_epoch(),media=sd_io_media_generation();
     track_state_t st;unsigned tx;
     if(!ipc_queue_identity(&st,&tx) || mdb_is_book_path(st.path) ||
        !st.is_cue_valid || !st.is_sacd_valid || strlen(st.path)>=sizeof out->path ||
        library!=ipc_library_epoch() || media!=sd_io_media_generation())return 0;
     if(!lql_position_fresh(st.pos_seq,st.path_seq))return 0;
+    int mode=queue_mode_now(passive,st.player_generation,tx);
+    if(mode<0 || mode>1)return 0;
     out->generation=st.player_generation;out->transport=tx;out->token=st.playback_token;
     out->library=library;out->media=media;out->mode=mode;out->row_id=st.pos_id;
     out->flags=(st.is_cue?1:0)|(st.is_sacd?2:0);out->playing=ui_is_playing();
@@ -2091,6 +2105,9 @@ int ui_queue_live_anchor(lql_anchor *out){
     memcpy(out->path,st.path,strlen(st.path)+1);
     return 1;
 }
+
+int ui_queue_live_anchor(lql_anchor *out){return queue_live_anchor(out,0);}
+int ui_queue_watch_anchor(lql_anchor *out){return queue_live_anchor(out,1);}
 
 int ui_queue_live_send(const lql_anchor *guard,unsigned slot_ticket,unsigned *after){
     lql_anchor fresh;
@@ -5138,7 +5155,7 @@ int main(int argc, char **argv){
         playback_update(&st, ipc_display_title(&st), playing);   /* effective view (slice 15 moves the consumers onto it) */
         beam_unlock_retry();
         if(!sender_dispatch(&st, playing) && !AP_PROOF_OWNED(&st, playing)) ho_tick(&st, playing);   /* Cast handoff: one early return while nothing is casting; the AirPlay proof build may own the loop instead */
-        lqui_watch_tick(lv_tick_get());
+        lqui_watch_tick(lv_tick_get(),&st,playing);
         track_state_t vs; playback_display_state(&vs, &st);   /* 15a: what Now Playing / Home / saver draw (a copy of st while LOCAL) */
         if(!ui_receiver_in_use()) ui_record_play(&vs);
         int vplaying = ui_view_playing(), vchg = playback_view_changed();
@@ -5686,7 +5703,6 @@ int main(int argc, char **argv){
         /* Legacy brightness is an independent physical input with no verified
          * universal event path. Preserve its 250-ms observation deadline. */
         wait=ui_deadline_min(wait,now,last_blpoll+250);
-        if(lqui_watch_urgent(now))wait=ui_deadline_min(wait,now,now+100);
         if(g_draw_dark && bl_state!=2)wait=0; /* wake repaint precedes brightness without another sleep */
         if(prev_ts==LV_INDEV_STATE_PRESSED)wait=ui_deadline_min(wait,now,now+33);
         if(inject_pending)wait=ui_deadline_min(wait,now,inject_due);

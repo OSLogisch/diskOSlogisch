@@ -160,6 +160,7 @@ int  mdb_song_rows(const int *ids, int n, mdb_srow_t *out, unsigned char *flags)
  * but keyed by CUSTOM_PLAYLIST.ID (srow.id = that ID; title TITLE, else NAME, else the file name). */
 int  mdb_playlist_rows(long pid, int *ids, int cap);
 int  mdb_playlist_rows_get(const int *ids, int n, mdb_srow_t *out, unsigned char *flags);
+int mdb_sysconfig_play_mode_quick(void); /* nonwaiting fallback for queue observation */
 int mdb_sysconfig_play_mode(void);                                 /* the player's saved PLAY_MODE 0..4, -1 unreadable */
 int mdb_sysconfig_bt_codec(void);                                  /* stock BT_CODEC 0..4, -1 unreadable */
 int  ui_play_plan(mdb_plan_t *plan, int song_id);   /* main.c: play song_id through the plan (1 = sent) */

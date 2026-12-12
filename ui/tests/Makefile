@@ -36,10 +36,10 @@ local_queue_bridge_test: ../local_queue_bridge.c ../local_queue_bridge.h ../loca
 local_queue_slot_test: ../local_queue_slot.c ../local_queue_slot.h ../local_queue_bridge.c ../local_queue_bridge.h local_queue_slot_test.c
 	$(CC) $(CFLAGS) -Werror -I.. ../local_queue_slot.c ../local_queue_bridge.c local_queue_slot_test.c -lsqlite3 -o $@
 
-local_queue_controller_test: ../local_queue.c ../local_queue_bridge.c ../local_queue_slot.c ../local_queue_controller.c ../local_queue_controller.h ../local_queue.h ../local_queue_bridge.h ../local_queue_slot.h local_queue_controller_test.c ../local_queue_boundary.h ../local_queue_timing.h
+local_queue_controller_test: ../local_queue.c ../local_queue_bridge.c ../local_queue_slot.c ../local_queue_controller.c ../local_queue_controller.h ../local_queue.h ../local_queue_bridge.h ../local_queue_slot.h local_queue_controller_test.c ../local_queue_boundary.h ../local_queue_timing.h ../local_queue_perf.h
 	$(CC) $(CFLAGS) -Werror -I.. ../local_queue.c ../local_queue_bridge.c ../local_queue_slot.c ../local_queue_controller.c local_queue_controller_test.c -lsqlite3 -o $@
 
-local_queue_follow_test: ../local_queue_controller.c ../local_queue_bridge.c ../local_queue_slot.c ../local_queue.c ../local_queue_controller.h ../local_queue_bridge.h ../local_queue_slot.h ../local_queue.h local_queue_follow_test.c ../local_queue_boundary.h ../local_queue_timing.h
+local_queue_follow_test: ../local_queue_controller.c ../local_queue_bridge.c ../local_queue_slot.c ../local_queue.c ../local_queue_controller.h ../local_queue_bridge.h ../local_queue_slot.h ../local_queue.h local_queue_follow_test.c ../local_queue_boundary.h ../local_queue_timing.h ../local_queue_perf.h
 	$(CC) $(CFLAGS) -Werror -I.. ../local_queue_controller.c ../local_queue_bridge.c ../local_queue_slot.c ../local_queue.c local_queue_follow_test.c -lsqlite3 -o $@
 
 local_queue_actions_test: ../local_queue.c ../local_queue_actions.c ../local_queue_actions.h ../local_queue.h local_queue_actions_test.c
@@ -60,8 +60,12 @@ local_queue_boundary_test: local_queue_boundary_test.c ../local_queue_boundary.h
 local_queue_watch_test: local_queue_watch_test.c ../local_queue_watch.h ../local_queue_live.h ../local_queue_bridge.h ../local_queue.h ../local_queue_timing.h
 	$(CC) $(CFLAGS) -Werror $< -o $@
 
+local_queue_perf_test: local_queue_perf_test.c ../local_queue_perf.h ../local_queue_bridge.h ../local_queue.h
+	$(CC) $(CFLAGS) -Werror $< -o $@
+
 .PHONY: run clean
-run: local_queue_watch_test local_queue_boundary_test reserved_slot_gate_test local_queue_follow_test local_queue_live_test menu_row_layout_test config_test playstate_test immersive_scrub_test immersive_vinyl_test albumwall_round_test playlist_cover_test local_queue_test local_queue_bridge_test local_queue_slot_test local_queue_controller_test local_queue_actions_test
+run: local_queue_perf_test local_queue_watch_test local_queue_boundary_test reserved_slot_gate_test local_queue_follow_test local_queue_live_test menu_row_layout_test config_test playstate_test immersive_scrub_test immersive_vinyl_test albumwall_round_test playlist_cover_test local_queue_test local_queue_bridge_test local_queue_slot_test local_queue_controller_test local_queue_actions_test
+	./local_queue_perf_test
 	./local_queue_watch_test
 	./local_queue_boundary_test
 	./reserved_slot_gate_test
@@ -84,4 +88,4 @@ run: local_queue_watch_test local_queue_boundary_test reserved_slot_gate_test lo
 	./local_queue_actions_test
 
 clean:
-	rm -f local_queue_watch_test local_queue_boundary_test reserved_slot_gate_test local_queue_follow_test local_queue_live_test menu_row_layout_test config_test playstate_test immersive_scrub_test immersive_vinyl_test albumwall_round_test playlist_cover_test local_queue_test local_queue_bridge_test local_queue_slot_test local_queue_controller_test local_queue_actions_test
+	rm -f local_queue_perf_test local_queue_watch_test local_queue_boundary_test reserved_slot_gate_test local_queue_follow_test local_queue_live_test menu_row_layout_test config_test playstate_test immersive_scrub_test immersive_vinyl_test albumwall_round_test playlist_cover_test local_queue_test local_queue_bridge_test local_queue_slot_test local_queue_controller_test local_queue_actions_test

@@ -3,6 +3,9 @@
 #include "local_queue_actions.h"
 #include "local_queue_live.h"
 #include "local_queue_watch.h"
+#include "local_queue_perf.h"
+#include <errno.h>
+#include <unistd.h>
 #include "local_queue_slot.h"
 #include "musicdb.h"
 #include "screens.h"
@@ -40,6 +43,7 @@ static struct {
 static atomic_int done;
 static int busy,cache_ok;
 static lqw boundary_watch;
+static lqp_report watch_report;
 static unsigned load_attempt;
 static int load_attempted;
 static lq_view cache;
@@ -102,7 +106,14 @@ static void track_row(lv_obj_t *parent,size_t i){
 }
 static void *worker(void *unused){
     (void)unused;lq *q=0;
-    job.result=job.op==J_BOUNDARY?lq_open_readonly(&q,LQ_DEFAULT_DB):lq_open(&q,LQ_DEFAULT_DB);
+    if(job.op==J_READ || job.op==J_PROBE || job.op==J_BOUNDARY){
+        job.result=lq_open_readonly(&q,LQ_DEFAULT_DB);
+        /* A first-run read of a missing store is an empty queue, not a
+         * reason to create a database or begin an initialization write. */
+        if(job.op==J_READ && job.result!=LQ_OK && access(LQ_DEFAULT_DB,F_OK)!=0 && errno==ENOENT){
+            job.result=LQ_OK;job.read_ok=1;goto finished;
+        }
+    }else job.result=lq_open(&q,LQ_DEFAULT_DB);
     if(job.result!=LQ_OK)goto finished;
     if(job.op==J_NEXT || job.op==J_ADD){
         lq_song *songs=calloc(job.count,sizeof *songs);
@@ -188,6 +199,9 @@ static void finished(lv_timer_t *t){
         fprintf(stderr,"queue boundary shadow: result=%d planned=%zu remaining=%zu elapsed=%u ms (no player command)\n",job.result,job.planned,job.remaining,(unsigned)(lv_tick_get()-job.submitted_at));
         return; /* no UI rebuild or durable edit for an observation */
     }
+    if(job.op==J_READ && job.read_ok && cache_ok && cache.revision==job.result_view.revision && cache.n==job.result_view.n){
+        lq_view_free(&job.result_view);return; /* unchanged view: no LVGL rebuild */
+    }
     if(job.read_ok){lq_view_free(&cache);cache=job.result_view;memset(&job.result_view,0,sizeof job.result_view);cache_ok=1;}
     else cache_ok=0;
     if(job.op==J_PROBE){
@@ -245,28 +259,27 @@ static int submit(int op,int reopen){return submit_job(op,reopen,NULL,NULL);}
 void lqui_refresh(void){if(local() && !busy)submit(J_READ,0);}
 /* Preview only: load the saved queue on startup without visiting Up Next.
  * A busy/corrupt store is retried slowly, never on every player report. */
-void lqui_watch_tick(unsigned now){
-    static unsigned last;
-    if(now-last<100u)return;
-    last=now;
-    if(!local()){lqw_reset(&boundary_watch);return;}
+void lqui_watch_tick(unsigned now,const track_state_t *report,int playing){
+    if(!local()){lqw_reset(&boundary_watch);watch_report.valid=0;return;}
     if(!cache_ok){
-        lqw_reset(&boundary_watch);
+        lqw_reset(&boundary_watch);watch_report.valid=0;
         if(!busy && (!load_attempted || now-load_attempt>=5000u))submit(J_READ,0);
         return;
     }
-    if(!cache.n){lqw_reset(&boundary_watch);return;}
+    if(!cache.n){lqw_reset(&boundary_watch);watch_report.valid=0;return;}
+    if(!report || !lqp_report_changed(&watch_report,report->player_generation,report->seq,ipc_transport_seq(),playing))return;
+    /* Only a near-end or early-track report can contribute to a handoff.
+     * Avoid identity copies, locks and fallback mode queries mid-song. */
+    if(report->have_track && report->player_confirmed && !report->provisional &&
+       lql_position_fresh(report->pos_seq,report->path_seq) &&
+       report->position_ms>LQ_BOUNDARY_START_MS && report->duration_ms>report->position_ms &&
+       report->duration_ms-report->position_ms>LQ_BOUNDARY_END_MS){
+        lqw_reset(&boundary_watch);return;
+    }
     lql_anchor current,previous;
-    if(!ui_queue_live_anchor(&current)){lqw_feed(&boundary_watch,NULL,now,NULL);return;}
+    if(!ui_queue_watch_anchor(&current)){lqw_feed(&boundary_watch,NULL,now,NULL);return;}
     if(lqw_feed(&boundary_watch,&current,now,&previous) && !busy && !modal)
         submit_job(J_BOUNDARY,0,&previous,&current);
-}
-int lqui_watch_urgent(unsigned now){
-    if(!local())return 0;
-    if(busy)return 1;
-    if(!cache_ok)return !load_attempted || now-load_attempt>=4900u;
-    return cache.n && boundary_watch.valid && now-boundary_watch.at<=LQ_BOUNDARY_AGE_MS &&
-        boundary_watch.last.duration_ms-boundary_watch.last.position_ms<=LQ_BOUNDARY_END_MS+1000L;
 }
 static void song_action(lv_event_t *e){
     int op=(int)(intptr_t)lv_event_get_user_data(e);

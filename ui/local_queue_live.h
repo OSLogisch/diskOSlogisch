@@ -12,6 +12,8 @@ typedef struct {
 } lql_anchor;
 /* Main-thread local admission, no transport send. */
 int ui_queue_live_anchor(lql_anchor *out);
+/* Shadow-only mode hint, never use to authorize a player command. */
+int ui_queue_watch_anchor(lql_anchor *out);
 /* Owner-thread boundary for the eventual qualified reserved-slot adapter.
  * Sequential mode only, no mode or preference change, no UI caller yet. */
 int ui_queue_live_send(const lql_anchor *guard,unsigned slot_ticket,unsigned *after);

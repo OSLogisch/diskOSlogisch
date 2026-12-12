@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "local_queue_controller.h"
 #include "local_queue_boundary.h"
+#include "local_queue_perf.h"
 #include <string.h>
 static void release(lqc *c){if(c->held){c->held=0;c->ops.release(c->ctx);}}
 static int stop(lqc *c,int state,int error){c->status=state;c->error=error;release(c);return state;}
@@ -103,6 +104,7 @@ int lqc_poll(lqc *c,unsigned now){
         if(!arm_next(c,now))return stop(c,LQC_CANCELLED,LQ_STALE);
     }
     if(c->follow && c->index>0 && a.mode!=0)return stop(c,LQC_CANCELLED,LQ_STALE);
+    if(a.mode==0 && lqp_ack_duplicate(&c->ack,&a.e,now))return c->status;
     if(usable(&a) && a.mode==0 && a.e.token!=c->ack.pre_token && now-c->ack.at<LQB_ACK_MS){
         lqb_stock actual={0};lqb_plan verify=c->plan;if(c->head_only)verify.n=1;
         if(lqb_capture(c->db,0,a.e.row_id,a.path,&actual)==LQ_OK){

@@ -640,10 +640,22 @@ static void aw_prefetch_cb(lv_timer_t *t){
 
 /* Main loop, every pass: no callbacks while dark or off the wall; leaving cleans up here without the timer. */
 void albumwall_poll_sync(int lit){
+    static int dark;
     if(!g_prefetch) return;
-    if(screen_current()!=SCR_ALBUMWALL){ aw_leave(); lv_timer_pause(g_prefetch); }
-    else if(!lit || g_nalb<=0) lv_timer_pause(g_prefetch);
-    else if(g_prefetch_cur != g_cur || g_last_ac_gen != artcache_gen()) lv_timer_resume(g_prefetch);
+    if(screen_current()!=SCR_ALBUMWALL){ dark=0;aw_leave();lv_timer_pause(g_prefetch); }
+    else if(!lit || g_nalb<=0){
+        lv_timer_pause(g_prefetch);
+        if(!lit && !dark && g_active){
+            pthread_mutex_lock(&g_wmu);
+            int pending=g_wbusy || g_wwant || g_wready;
+            pthread_mutex_unlock(&g_wmu);
+            if(pending)albumwall_wake(); /* cancel one speculative request; retry missing covers on wake */
+        }
+        dark=!lit;
+    }else{
+        dark=0;
+        if(g_prefetch_cur != g_cur || g_last_ac_gen != artcache_gen())lv_timer_resume(g_prefetch);
+    }
 }
 
 /* ---- lifecycle ---------------------------------------------------------------------------------- */
