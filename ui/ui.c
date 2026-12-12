@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "ui_wake.h"
+#include "immersive_scrub.h"
 /* Copyright (C) 2026 diskOS contributors */
 #include "indic.h"
 #include "ui.h"
@@ -69,7 +70,12 @@ static lv_obj_t *fsart, *fsart_img, *fsart_title, *fsart_artist;
 static int fsart_on;
 /* Immersive is a separate mode of the existing full-screen art overlay. */
 static int fsart_immersive, fsart_rotatable, fsart_spinning;
-static lv_obj_t *fsart_hub;
+static lv_obj_t *fsart_hub, *fsart_vinyl_layer;
+static int fsart_vinyl = 1;
+static int fsart_tracking, fsart_dragging, fsart_moved, fsart_edge, fsart_anchor, fsart_seek_ready;
+static int fsart_sx, fsart_sy, fsart_last_angle;
+static int64_t fsart_units;
+static long fsart_duration;
 static lv_obj_t *title;
 static lv_obj_t *artist;
 static lv_obj_t *album;   /* also hosts the track position: "N / M" or "Album [U+00B7] N/M" */
@@ -140,7 +146,7 @@ typedef struct {
     int have;
     pb_source source;
 } np_identity;
-static np_identity g_np_identity, g_scrub_identity;
+static np_identity g_np_identity, g_scrub_identity, fsart_identity;
 static uint64_t g_book_wake_generation;
 static np_identity np_identity_of(const track_state_t *st){
     np_identity id = {.source = playback_source()};
@@ -655,6 +661,7 @@ static pb_source fsart_source;
 static void fsart_reload_img(void);
 static int fsart_local(void);
 static void fsart_refresh_text(void){
+    if(fsart_dragging) return;
     if(fsart_title)  ui_label_set_changed(fsart_title,  label_full_source(title));
     if(fsart_artist) ui_label_set_changed(fsart_artist, label_full_source(artist));
 }
@@ -663,7 +670,7 @@ static void fsart_spin_cb(void *var, int32_t v){
 }
 
 void ui_np_immersive_spin(int want){
-    want = !!(want && fsart_on && fsart_immersive && fsart_rotatable && fsart_img);
+    want = !!(want && fsart_on && fsart_immersive && fsart_rotatable && fsart_img && !fsart_dragging);
     if(want == fsart_spinning) return;
     fsart_spinning = want;
     if(!want){
@@ -696,21 +703,114 @@ static void fsart_open(int immersive){
     lv_obj_move_foreground(fsart);
     anim_fade(fsart, LV_OPA_TRANSP, LV_OPA_COVER, 240, NULL);
 }
-void ui_np_fsart_open(void){ fsart_open(0); }
-void ui_np_immersive_open(void){ fsart_open(1); }
+/* Reuse the original Options > Full-screen Art entry, not a second menu item.
+ * Remote sources and audiobooks retain the upstream static overlay. */
+void ui_np_fsart_open(void){
+    fsart_open(fsart_local() && !mdb_is_book_path(g_np_identity.path));
+}
+int ui_np_immersive_active(void){ return fsart_on && fsart_immersive; }
+
+static void fsart_style(void){
+    if(!fsart_vinyl_layer) return;
+    if(fsart_immersive && fsart_vinyl && fsart_rotatable)
+        lv_obj_remove_flag(fsart_vinyl_layer, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(fsart_vinyl_layer, LV_OBJ_FLAG_HIDDEN);
+}
+
+void ui_np_immersive_cancel(void){
+    int was_dragging = fsart_dragging;
+    fsart_tracking = fsart_dragging = fsart_seek_ready = fsart_anchor = 0;
+    if(was_dragging && fsart_on) fsart_refresh_text();
+}
+
+void ui_np_immersive_press(int x, int y, int back_edge){
+    ui_np_immersive_cancel();
+    if(!ui_np_immersive_active()) return;
+    fsart_tracking = 1; fsart_moved = 0; fsart_edge = back_edge;
+    fsart_sx = x; fsart_sy = y;
+    fsart_anchor = immersive_radius_ok(x, y);
+    if(fsart_anchor) fsart_last_angle = immersive_angle(x, y);
+    if(back_edge || !g_seek_available || !fsart_local()) return;
+    track_state_t raw, st; ipc_get_state(&raw); playback_display_state(&st, &raw);
+    fsart_identity = np_identity_of(&st);
+    if(!st.have_track || st.duration_ms <= 0 || mdb_is_book_path(st.path) ||
+       !np_identity_equal(&fsart_identity, &g_np_identity)) return;
+    fsart_duration = st.duration_ms;
+    long pos = st.position_ms;
+    if(g_seek_hold_until && (int32_t)(g_seek_hold_until - lv_tick_get()) > 0 &&
+       g_seek_target_ms >= 0) pos = g_seek_target_ms;
+    fsart_units = immersive_clamp_units((int64_t)pos * 3600, fsart_duration);
+    fsart_seek_ready = 1;
+}
+
+void ui_np_immersive_move(int x, int y){
+    if(!fsart_tracking || !ui_np_immersive_active()) return;
+    if(abs(x-fsart_sx) >= 12 || abs(y-fsart_sy) >= 12) fsart_moved = 1;
+    if(fsart_edge || !fsart_seek_ready) return;
+    if(!np_identity_equal(&fsart_identity, &g_np_identity) || !fsart_local()){
+        ui_np_immersive_cancel(); return;
+    }
+    /* Do not derive an angle near the centre: lifting/re-entering there must
+     * not introduce a discontinuous jump. */
+    if(!immersive_radius_ok(x, y)){ fsart_anchor = 0; return; }
+    int angle = immersive_angle(x, y);
+    if(!fsart_anchor){ fsart_anchor = 1; fsart_last_angle = angle; return; }
+    int delta = immersive_delta(angle, fsart_last_angle);
+    if(!fsart_dragging){
+        if(!fsart_moved || abs(delta) < 80) return;
+        fsart_dragging = 1;
+        ui_np_immersive_spin(0);
+    }
+    fsart_last_angle = angle;
+    fsart_units = immersive_clamp_units(fsart_units + (int64_t)delta * fsart_duration, fsart_duration);
+    if(fsart_rotatable && fsart_img){
+        int angle_now = lv_image_get_rotation(fsart_img);
+        lv_image_set_rotation(fsart_img, (angle_now + delta + 3600) % 3600);
+    }
+    long ms = (long)(fsart_units / 3600);
+    char preview[32], at[12], total[12];
+    mmss(ms, at, sizeof at); mmss(fsart_duration, total, sizeof total);
+    snprintf(preview, sizeof preview, "%s / %s", at, total);
+    if(fsart_title) ui_label_set_changed(fsart_title, preview);
+}
+
+void ui_np_immersive_release(int x, int y, int back_swipe){
+    if(!fsart_tracking || !ui_np_immersive_active()){ ui_np_immersive_cancel(); return; }
+    if(back_swipe && fsart_edge){ ui_np_immersive_cancel(); ui_np_fsart_close(); return; }
+    ui_np_immersive_move(x, y);
+    if(!fsart_tracking) return;
+    if(fsart_dragging){
+        long ms = (long)(fsart_units / 3600);
+        if(fsart_seek_ready && g_seek_available && fsart_local() && np_identity_current(&fsart_identity)){
+            if(playback_seek(ms, ui_seek_to) == 0){
+                g_seek_target_ms = ms; g_seek_hold_until = lv_tick_get() + 2500;
+                ui_book_user_seeked(ms);
+                if(fsart_duration > 0) set_progress_changed((int32_t)((int64_t)ms * 1000 / fsart_duration));
+                char elapsed[12], remain[12], negative[14];
+                mmss(ms, elapsed, sizeof elapsed); mmss(fsart_duration-ms, remain, sizeof remain);
+                snprintf(negative, sizeof negative, "-%s", remain);
+                set_label_text_changed(t_elapsed, elapsed); set_label_text_changed(t_remain, negative);
+            }else ui_np_seek_refused();
+        }
+    }else if(!fsart_moved){
+        fsart_vinyl = !fsart_vinyl;
+        fsart_style();
+    }
+    ui_np_immersive_cancel();
+}
 static void fsart_hidden_cb(lv_anim_t *a){ (void)a; if(fsart) lv_obj_add_flag(fsart, LV_OBJ_FLAG_HIDDEN); }
 void ui_np_fsart_close(void){
     if(!fsart || !fsart_on) return;
     fsart_on = 0;
+    ui_np_immersive_cancel();
     ui_np_immersive_spin(0);
     anim_fade(fsart, LV_OPA_COVER, LV_OPA_TRANSP, 200, fsart_hidden_cb);
 }
 int ui_np_fsart_active(void){ return fsart_on; }
 static void fsart_click_cb(lv_event_t *e){
-    /* LVGL is the sole closer. The opening tap's CLICKED targets the cover (the press
-     * target), not this overlay, so raising fsart mid-click can't retarget it here -
-     * no timing guard needed. main.c only swallows the raw gesture; it never mutates fsart. */
-    if(lv_event_get_code(e)==LV_EVENT_CLICKED) ui_np_fsart_close();
+    /* Immersive gestures have a single owner (main.c raw touch). LVGL still
+     * closes the original static overlay for books and remote sources. */
+    if(!fsart_immersive && lv_event_get_code(e)==LV_EVENT_CLICKED) ui_np_fsart_close();
 }
 
 static void cover_click_cb(lv_event_t *e)
@@ -1651,7 +1751,7 @@ static void fsart_reload_img(void){
     if(!fsart_img) return;
     ui_np_immersive_spin(0);
     fsart_rotatable = 0;
-    if(fsart_hub) lv_obj_add_flag(fsart_hub, LV_OBJ_FLAG_HIDDEN);
+    fsart_style();
     fsart_source = playback_source();
     lv_image_set_src(fsart_img, NULL);                 /* detach before the next source */
     if(!fsart_local()){
@@ -1677,7 +1777,7 @@ static void fsart_reload_img(void){
         lv_image_set_src(fsart_img, cover_src);
     }
     if(!fsart_immersive || !fsart_rotatable) lv_image_set_rotation(fsart_img, 0);
-    else if(fsart_hub) lv_obj_remove_flag(fsart_hub, LV_OBJ_FLAG_HIDDEN);
+    fsart_style();
 }
 
 /* The parent supplies the crop; the provider supplies borrowed sharp pixels. */
@@ -3300,9 +3400,10 @@ void ui_create(lv_obj_t *root)
     displayed_idx = 0;
     shown_progress = 0;
 
+    ui_np_immersive_cancel();
     ui_np_immersive_spin(0);
     fsart_on = fsart_immersive = fsart_rotatable = 0;
-    fsart_hub = NULL;
+    fsart_hub = fsart_vinyl_layer = NULL;
     lv_obj_clean(scr);
     lv_obj_clear_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_style_bg_color(scr, TC(CANVAS), LV_PART_MAIN);
@@ -3596,8 +3697,27 @@ void ui_create(lv_obj_t *root)
     lv_obj_center(fsart_img);
     lv_obj_clear_flag(fsart_img, LV_OBJ_FLAG_CLICKABLE);
 
-    /* Stationary spindle over the rotating artwork. Hidden for ordinary full-screen art. */
-    fsart_hub = lv_obj_create(fsart);
+    /* Vinyl styling is stationary and separate from the rotating artwork.
+     * A dark outer groove band and concentric fine grooves leave a large
+     * rotating album label in the centre. Cover mode hides this entire layer. */
+    fsart_vinyl_layer = lv_obj_create(fsart);
+    lv_obj_remove_style_all(fsart_vinyl_layer);
+    lv_obj_set_size(fsart_vinyl_layer, 360, 360);
+    lv_obj_center(fsart_vinyl_layer);
+    lv_obj_clear_flag(fsart_vinyl_layer, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(fsart_vinyl_layer, LV_OBJ_FLAG_HIDDEN);
+    for(int i = 0; i < 6; ++i){
+        lv_obj_t *groove = lv_obj_create(fsart_vinyl_layer);
+        lv_obj_remove_style_all(groove);
+        lv_obj_set_size(groove, i == 0 ? 360 : 354 - (i-1)*12, i == 0 ? 360 : 354 - (i-1)*12);
+        lv_obj_center(groove);
+        lv_obj_set_style_radius(groove, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_border_width(groove, i == 0 ? 38 : 1, 0);
+        lv_obj_set_style_border_color(groove, lv_color_hex(i == 0 ? 0x101010 : 0x646464), 0);
+        lv_obj_set_style_border_opa(groove, i == 0 ? LV_OPA_90 : LV_OPA_50, 0);
+        lv_obj_clear_flag(groove, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    }
+    fsart_hub = lv_obj_create(fsart_vinyl_layer);
     lv_obj_remove_style_all(fsart_hub);
     lv_obj_set_size(fsart_hub, 34, 34);
     lv_obj_center(fsart_hub);
@@ -3607,7 +3727,6 @@ void ui_create(lv_obj_t *root)
     lv_obj_set_style_border_width(fsart_hub, 2, 0);
     lv_obj_set_style_border_color(fsart_hub, TC(TEXT_MUTED), 0);
     lv_obj_clear_flag(fsart_hub, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_flag(fsart_hub, LV_OBJ_FLAG_HIDDEN);
     lv_obj_t *hub_hole = lv_obj_create(fsart_hub);
     lv_obj_remove_style_all(hub_hole);
     lv_obj_set_size(hub_hole, 7, 7);
@@ -3673,9 +3792,11 @@ void ui_update(const track_state_t *st)
     int32_t progress;
 
     receiver_view_tick(NULL);
+    if(ui_np_immersive_active() && (!fsart_local() || (st && mdb_is_book_path(st->path)))) ui_np_fsart_close();
     if(ui_receiver_active()) return;
     np_identity identity = np_identity_of(st);
     if(!np_identity_equal(&g_np_identity, &identity)){
+        ui_np_immersive_cancel();
         if(g_seek_cand){ g_seek_blocked = 1; g_seek_on = g_scrubbing = 0; }
         g_seek_hold_until = 0; g_seek_target_ms = -1;
         g_np_identity = identity;

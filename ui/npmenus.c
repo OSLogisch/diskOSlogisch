@@ -339,13 +339,6 @@ static void hub_fsart_cb(lv_event_t *e){
     lv_timer_t *t = lv_timer_create(fsart_deferred_cb, 360, NULL);
     lv_timer_set_repeat_count(t, 1);
 }
-static void immersive_deferred_cb(lv_timer_t *t){ lv_timer_delete(t); ui_np_immersive_open(); }
-static void hub_immersive_cb(lv_event_t *e){
-    if(lv_event_get_code(e)!=LV_EVENT_CLICKED) return;
-    screen_show(SCR_NOWPLAYING);
-    lv_timer_t *t = lv_timer_create(immersive_deferred_cb, 360, NULL);
-    lv_timer_set_repeat_count(t, 1);
-}
 static void hub_chapters_cb(lv_event_t *e){ if(lv_event_get_code(e)==LV_EVENT_CLICKED) chapters_open(); }
 static void hub_upnext_cb(lv_event_t *e){ if(lv_event_get_code(e)==LV_EVENT_CLICKED) upnext_open(); }
 
@@ -415,8 +408,6 @@ static void nphub_populate(void){
     } else {
         menu_row(g_hub_list, "Up Next",         hub_upnext_cb, NULL);
         menu_row(g_hub_list, "Full-screen Art", hub_fsart_cb,  NULL);
-        if(playback_source() == PB_SRC_LOCAL)
-            menu_row(g_hub_list, "Immersive", hub_immersive_cb, NULL);
         menu_row(g_hub_list, "Equalizer",       hub_eq_cb,     NULL);
         menu_row(g_hub_list, "Song Info",       ctx_info_cb,   NULL);
         menu_row(g_hub_list, "Lyrics",          ctx_lyrics_cb, NULL);

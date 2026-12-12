@@ -1,20 +1,15 @@
-# diskOSlogisch – Immersive milestone 1
+# diskOSlogisch — Immersive interaction prototype
 
-Base: original b0hemia/diskOS, commit 30d36f99d70480d5211bda49fab3c497d93fc21e. No Disco code was copied in this milestone. The Disco behavior is a design reference, not a replacement UI.
+Base: original b0hemia/diskOS. No additional Options row: the original **Full-screen Art** entry opens Immersive during local music playback. Books and remote sources retain their original static view.
 
-## Implemented prototype
-- Options > Immersive opens the existing full-screen art overlay in an independent rotating mode for local music.
-- Existing Full-screen Art remains static; existing themes, navigation, and tap-to-close behavior are retained.
-- Native or small RAM cover rotates once per nine seconds, with a stationary center spindle; file-only artwork stays static to avoid the upstream LVGL rotation limitation.
-- Rotation stops when paused, screen is dark, overlay is closed, or RAM artwork is unavailable. Uses the existing playback status and art lifecycle.
+- Tap the artwork: alternate between rotating vinyl (groove band and spindle) and plain rotating cover.
+- Swipe from the left edge toward the right: close the overlay, returning to Now Playing; same distance/direction as the original Now Playing Back gesture, no time limit.
+- Rotate the artwork with a finger: clockwise advances, counterclockwise rewinds. One revolution covers one song; preview target time and seek once on release. Start outside the reserved left edge and outside the centre dead zone. Cancel on track/source change or modal interruption.
+- Rotation freezes on pause, while scrubbing and when the display is off. Missing or file-only artwork stays static.
+- Visual style defaults to Vinyl and is retained in memory across openings, not persisted across restarts.
+- Normal UI, boot, update and audio engine are unchanged.
 
-## Acceptance checks (not yet run on a Disc)
-1. Open Full-screen Art and verify the original static view.
-2. Open Immersive with a local track; verify cover rotation and stationary spindle. Pause, resume and close; ensure rotation freezes and resumes without jumping on pause.
-3. Switch tracks (with/without art); check stale cover never appears and no crash occurs when sharp artwork is replaced.
-4. Verify screen-off stops animation, wake resumes, and no animation runs under a closed overlay.
-5. Change theme and repeat; check unchanged normal Now Playing and Options controls, books, AirPlay and Cast.
-6. Build target mq_ui using ui/README.md and measure frame rate, CPU, and touch responsiveness on hardware. Do not flash/install until build and device checks are ready.
+## Checks
+Standalone math test: from ui/, run `cc -std=c11 -Wall -Wextra -Werror tests/immersive_scrub_test.c -lm -o /tmp/immersive_scrub_test && /tmp/immersive_scrub_test`.
 
-## Next
-CD and richer vinyl rendering; circular scrub with identity-checked seek; lyrics; queue; listening stats; playlist covers. Do not modify stock firmware, boot or update trust infrastructure for this UI prototype. Resolve fork OTA signing separately before releasing firmware.
+Device acceptance (not yet verified): use the existing Options entry, tap twice, swipe back, scrub both directions including across 0 degrees, check pause/resume, start/end clamping, track change during drag, dialog interruption, no artwork, and screen sleep. Compare original themes and test playback after seeking. Build mq_ui per ui/README.md; measure CPU and frame rate before any installation. CD rendering and synced lyrics are outside this change. No flash/update compatibility is established.

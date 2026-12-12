@@ -5232,6 +5232,7 @@ int main(int argc, char **argv){
                 edge_back = 0; nav_press_ok = 0;
                 rim_state = RIM_IDLE; rim_scroller = NULL; rim_cover = 0;
                 albumwall_drag_cancel();
+                ui_np_immersive_cancel();
                 cover_tap = fsart_touch = sleep_touch = woke = 0;
                 modal_touch = 0;
                 prev_ts = LV_INDEV_STATE_RELEASED;
@@ -5242,6 +5243,7 @@ int main(int argc, char **argv){
                 if(ts == LV_INDEV_STATE_RELEASED) woke = 0;
             } else if(kbinput_active()){
                 /* the modal keyboard owns all touch - don't run nav gestures */
+                ui_np_immersive_cancel();
                 edge_back = 0; nav_press_ok = 0;
             } else if(ts==LV_INDEV_STATE_PRESSED && prev_ts==LV_INDEV_STATE_RELEASED){
                 /* press edge: start of a potential swipe */
@@ -5262,7 +5264,9 @@ int main(int argc, char **argv){
                      * a dialog LVGL saw at the press even if a timer removed it before this check */
                     modal_touch = g_touch_modal_press ||
                                   screen_dialog_open() || ui_volume_hit(sx, sy);
-                    if(fsart_touch || sleep_touch || modal_touch){
+                    if(fsart_touch && !sleep_touch && !modal_touch && ui_np_immersive_active()){
+                        ui_np_immersive_press(sx, sy, sx < BACK_START_MAX_X);
+                    } else if(fsart_touch || sleep_touch || modal_touch){
                         /* a modal overlay is up -> LVGL handles it; arm no ring seek / rim scroll / cover-flow drag here */
                     } else if(screen_current()==SCR_NOWPLAYING){
                         /* A press within the album-cover square (centre 180,116; ~148px) is a
@@ -5293,9 +5297,10 @@ int main(int argc, char **argv){
                     /* a dialog opened under a gesture that was already running: end whatever it armed (rim scroll, cover-flow
                      * drag, ring seek) so nothing keeps acting on the screen behind the dialog */
                     modal_touch = 1;
-                    rim_release(); albumwall_drag_cancel(); ui_np_seek_cancel();
+                    rim_release(); albumwall_drag_cancel(); ui_np_seek_cancel(); ui_np_immersive_cancel();
                 }
                 if(modal_touch) rim_own = 0;   /* the dialog owns the gesture: no seek, rim scroll or drag below */
+                else if(fsart_touch){ if(ui_np_immersive_active()) ui_np_immersive_move(p.x, p.y); }
                 else if(screen_current()==SCR_NOWPLAYING && !ui_np_fsart_active() && !sleep_touch) ui_np_seek_move(p.x, p.y);
                 else if(rim_move(p.x, p.y)){ rim_own = 1; /* rim drag owns the gesture (list or cover flow) */ }
                 else if(screen_current()==SCR_ALBUMWALL && rim_state==RIM_IDLE) albumwall_drag(p.x);  /* linear drag only when no rim gesture is armed */
@@ -5318,6 +5323,7 @@ int main(int argc, char **argv){
                     rim_release();
                     albumwall_drag_cancel();
                     ui_np_seek_cancel();
+                    ui_np_immersive_cancel();
                 }
                 if(p.x >= 0 && p.x < 360 && p.y >= 0 && p.y < 360){ lastx = p.x; lasty = p.y; g_press_lx = p.x; g_press_ly = p.y; }
                 if(rim_release()){
@@ -5328,7 +5334,8 @@ int main(int argc, char **argv){
                     int adx=dx<0?-dx:dx, ady=dy<0?-dy:dy;
                     uint32_t dt=lv_tick_elaps(sms);
                     int cur=screen_current();
-                    /* fsart is owned entirely by LVGL (cover click opens, overlay click closes).
+                    /* Static fsart is owned by LVGL; the immersive variant uses the raw gesture classifier below.
+                     * For static fsart,
                      * Swallow (never open/close/seek/nav) when the overlay is up / the press began
                      * on it (fsart_touch), or when this is a genuine TAP that began on the cover
                      * (cover_tap + small travel) - LVGL's cover click opens that one. A SWIPE that
@@ -5346,8 +5353,12 @@ int main(int argc, char **argv){
                         seek_consumed = ui_np_seek_release(lastx, lasty);
                     }
                     int vert = ady > adx*2, horiz = adx > ady*2;
-                    if(lvgl_owned || ui_np_fsart_active()){
-                        /* swallow - LVGL handled (or will handle) the open/close */
+                    if(fsart_touch && !modal_touch && ui_np_immersive_active() && cur == SCR_NOWPLAYING){
+                        int back = sx < BACK_START_MAX_X && dx >= NP_NAV_DIST && adx > ady*NP_NAV_STRAIGHT;
+                        ui_np_immersive_release(lastx, lasty, back);
+                    } else if(lvgl_owned || ui_np_fsart_active()){
+                        ui_np_immersive_cancel();
+                        /* swallow - LVGL handled (or will handle) the static overlay */
                     } else if(!seek_consumed && !screen_modal_open()){
                     /* a left-edge Back may be slow (no time limit) when the press began where Back applies and nothing
                      * else took the gesture; the final position still has to meet the rule, so sliding back before the

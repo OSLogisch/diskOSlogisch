@@ -337,8 +337,12 @@ int  ui_np_seek_release(int x, int y);
 void ui_np_seek_cancel(void);
 /* full-screen album-art view (stock cover.png reuse): tap the NP cover to open */
 void ui_np_fsart_open(void);
-void ui_np_immersive_open(void);    /* opt-in rotating local album-art view */
+int ui_np_immersive_active(void);
 void ui_np_immersive_spin(int want);
+void ui_np_immersive_press(int x, int y, int back_edge);
+void ui_np_immersive_move(int x, int y);
+void ui_np_immersive_release(int x, int y, int back_swipe);
+void ui_np_immersive_cancel(void);
 void ui_np_fsart_close(void);
 int  ui_np_fsart_active(void);   /* 1 while the full-screen art is up (suppress NP seek/nav) */
 const char *ui_current_cover_src(void);
