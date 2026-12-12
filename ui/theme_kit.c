@@ -113,7 +113,7 @@ const char *ui_transport_action(const char *cmd, const char *prefix, char *buf, 
 static char g_kit_isolated_tag;
 static char g_kit_section_tag;
 static char g_kit_button_tag;
-static char g_kit_menu_row_tag;
+static char g_kit_menu_row_tag[4];
 static int is_glyph(const char *t){    /* one symbol / icon glyph (private use area or LVGL symbol), no words */
     if(!t || !*t) return 0;
     unsigned char c = (unsigned char)t[0];
@@ -136,7 +136,7 @@ static kit_role_t classify(lv_obj_t *o, kit_role_t parent_role, int is_root, int
     default: break;
     }
     if(lv_obj_get_user_data(o) == &g_kit_button_tag) return KIT_BUTTON;
-    if(lv_obj_get_user_data(o) == &g_kit_menu_row_tag) return KIT_ROW;
+    if(kit_menu_row_flags(o)>=0) return KIT_ROW;
     if(is_root && !on_top) return KIT_SCREEN;
     if(c == &lv_switch_class)   return KIT_TOGGLE;
     if(c == &lv_slider_class)   return KIT_SLIDER;
@@ -177,7 +177,8 @@ static void pass(lv_obj_t *o, kit_role_t parent_role, int is_root, int on_top, i
     if(lv_obj_get_user_data(o) == &g_kit_isolated_tag) return;
     void (*style)(lv_obj_t *, kit_role_t) = theme_kit()->style;
     kit_role_t r = classify(o, parent_role, is_root, on_top);
-    if(force || !lv_obj_has_flag(o, KIT_DONE)){
+    int changed=force || !lv_obj_has_flag(o,KIT_DONE);
+    if(changed){
         lv_obj_add_flag(o, KIT_DONE);
 #ifdef DISKOS_HOST
         role_note(o, r);
@@ -221,6 +222,7 @@ static void pass(lv_obj_t *o, kit_role_t parent_role, int is_root, int on_top, i
     if(ui_dialog_part_of(o)) on_top = 1;      /* a filled container inside a dialog is part of that popup */
     uint32_t n = lv_obj_get_child_count(o);
     for(uint32_t i = 0; i < n; i++) pass(lv_obj_get_child(o, (int32_t)i), r, 0, on_top, force);
+    if(changed && r==KIT_ROW && kit_menu_row_flags(o)>=0)ui_menu_row_refit(o);
 }
 static int on_top_layer(lv_obj_t *o){ return lv_obj_get_parent(o) == lv_layer_top() || lv_obj_get_parent(o) == lv_layer_sys(); }
 /* sizes decide roles (a row is wide): lay out first, or content built this frame still measures 0 */
@@ -266,7 +268,13 @@ void kit_row_rebind(lv_obj_t *row){
 }
 void kit_keep(lv_obj_t *obj){ if(obj) lv_obj_add_flag(obj, KIT_DONE); }
 void kit_button(lv_obj_t *obj){ if(obj) lv_obj_set_user_data(obj, &g_kit_button_tag); }
-void kit_menu_row(lv_obj_t *obj){ if(obj) lv_obj_set_user_data(obj, &g_kit_menu_row_tag); }
+void kit_menu_row(lv_obj_t *obj,int flags){ if(obj && flags>=0 && flags<4) lv_obj_set_user_data(obj,&g_kit_menu_row_tag[flags]); }
+int kit_menu_row_flags(const lv_obj_t *obj){
+    if(!obj)return -1;
+    void *p=lv_obj_get_user_data((lv_obj_t*)obj);
+    for(int i=0;i<4;i++)if(p==&g_kit_menu_row_tag[i])return i;
+    return -1;
+}
 void kit_isolate(lv_obj_t *obj){ if(obj) lv_obj_set_user_data(obj, &g_kit_isolated_tag); }
 void kit_section(lv_obj_t *label){ if(label) lv_obj_set_user_data(label, &g_kit_section_tag); }
 void kit_row_layout(lv_obj_t *row, kit_row_layout_t layout){

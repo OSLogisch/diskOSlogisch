@@ -42,8 +42,12 @@ local_queue_controller_test: ../local_queue.c ../local_queue_bridge.c ../local_q
 local_queue_actions_test: ../local_queue.c ../local_queue_actions.c ../local_queue_actions.h ../local_queue.h local_queue_actions_test.c
 	$(CC) $(CFLAGS) -Werror -I.. ../local_queue.c ../local_queue_actions.c local_queue_actions_test.c -lsqlite3 -o $@
 
+menu_row_layout_test: menu_row_layout_test.c ../menu_row_layout.h
+	$(CC) $(CFLAGS) -Werror $< -o $@
+
 .PHONY: run clean
-run: config_test playstate_test immersive_scrub_test immersive_vinyl_test albumwall_round_test playlist_cover_test local_queue_test local_queue_bridge_test local_queue_slot_test local_queue_controller_test local_queue_actions_test
+run: menu_row_layout_test config_test playstate_test immersive_scrub_test immersive_vinyl_test albumwall_round_test playlist_cover_test local_queue_test local_queue_bridge_test local_queue_slot_test local_queue_controller_test local_queue_actions_test
+	./menu_row_layout_test
 	./config_test
 	@echo "--- playstate ---"
 	./playstate_test
@@ -60,4 +64,4 @@ run: config_test playstate_test immersive_scrub_test immersive_vinyl_test albumw
 	./local_queue_actions_test
 
 clean:
-	rm -f config_test playstate_test immersive_scrub_test immersive_vinyl_test albumwall_round_test playlist_cover_test local_queue_test local_queue_bridge_test local_queue_slot_test local_queue_controller_test local_queue_actions_test
+	rm -f menu_row_layout_test config_test playstate_test immersive_scrub_test immersive_vinyl_test albumwall_round_test playlist_cover_test local_queue_test local_queue_bridge_test local_queue_slot_test local_queue_controller_test local_queue_actions_test

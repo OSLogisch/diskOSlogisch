@@ -4,6 +4,7 @@
 #include "ui_dialog.h"
 #include "indic.h"
 #include "i18n.h"
+#include "menu_row_layout.h"
 #include "theme.h"
 #include "theme_kit.h"
 #include "lvgl/src/core/lv_obj_draw_private.h"   /* lv_obj_get_ext_draw_size: a theme's external drawing (Stone's edge) */
@@ -188,7 +189,6 @@ lv_obj_t *ui_dialog_menu_button(const ui_dialog_t *d,const char *text,theme_colo
         lv_obj_set_style_bg_color(b,TC(DANGER_BUTTON_SURFACE),0);
         lv_obj_set_style_bg_color(b,TC(DANGER_SURFACE_PRESSED),LV_STATE_PRESSED);
     }
-    theme_case_text(lv_obj_get_child(b,0),tr(text));
     return b;
 }
 
@@ -202,12 +202,59 @@ lv_obj_t *ui_dialog_label(const ui_dialog_t *d, const char *text)
     return l;
 }
 
-/* Match the native Options / Up Next rows; no hardcoded palette or extra
- * surface-raised pill. Percentage label widths stay inside narrower themes. */
+/* Native list rows are measured after their theme's styler has run, not
+ * from an assumed Montserrat size. Explicit tags distinguish them from
+ * the recycled library rows whose theme hooks own their geometry. */
+static void menu_label_box(lv_obj_t *o,int x,int y,int w,int h){
+    if(lv_obj_get_style_width(o,0)!=w || lv_obj_get_style_height(o,0)!=h)lv_obj_set_size(o,w,h);
+    if(lv_obj_get_style_x(o,0)!=x || lv_obj_get_style_y(o,0)!=y)lv_obj_set_pos(o,x,y);
+}
+static int menu_line(lv_obj_t *o,int floor){
+    return LV_MAX(floor,indic_line_height(lv_label_get_text(o),lv_obj_get_style_text_font(o,0)));
+}
+static lv_point_t menu_text_size(lv_obj_t *o,int max_w){
+    lv_point_t sz;
+    indic_text_get_size(&sz,lv_label_get_text(o),lv_obj_get_style_text_font(o,0),
+        lv_obj_get_style_text_letter_space(o,0),0,max_w,LV_TEXT_FLAG_NONE);
+    return sz;
+}
+void ui_menu_row_refit(lv_obj_t *r){
+    int flags=kit_menu_row_flags(r);
+    if(flags<0)return;
+    int w=lv_obj_get_content_width(r);
+    if(w<96)return; /* LVGL has not laid out the parent yet */
+    lv_obj_t *l=lv_obj_get_child(r,0);
+    lv_obj_t *s=flags&KIT_MENU_SUB?lv_obj_get_child(r,1):NULL;
+    lv_obj_t *v=flags&KIT_MENU_VALUE?lv_obj_get_child(r,s?2:1):NULL;
+    if(!l || ((flags&KIT_MENU_SUB)&&!s) || ((flags&KIT_MENU_VALUE)&&!v))return;
+    int inset=!strcmp(theme_kit()->id,"bauhaus")?24:12;
+    int th=menu_line(l,21),sh=s?menu_line(s,17):0,vh=v?menu_line(v,18):0;
+    int vw=v?menu_text_size(v,LV_COORD_MAX).x+4:0;
+    menu_row_layout m=menu_row_measure(w,inset,th,sh,vh,vw);
+    if(!flags){
+        /* Native menu words keep their spelling. Fit the current face and
+         * letter spacing; if a translation is still long, wrap it rather
+         * than hide the action behind an ellipsis. */
+        const theme_font_role_t sizes[]={THEME_FONT_UI_16,THEME_FONT_UI_14,THEME_FONT_UI_12};
+        for(unsigned i=0;i<sizeof sizes/sizeof *sizes;i++){
+            const lv_font_t *font=theme_font(sizes[i]);
+            if(lv_obj_get_style_text_font(l,0)!=font)lv_obj_set_style_text_font(l,font,0);
+            if(menu_text_size(l,LV_COORD_MAX).x<=m.text_w)break;
+        }
+        th=LV_MAX(menu_line(l,21),menu_text_size(l,m.text_w).y);
+        m=menu_row_measure(w,inset,th,0,0,0);
+    }
+    menu_label_box(l,m.x,m.title_y,m.text_w,th);
+    if(s)menu_label_box(s,m.x,m.sub_y,m.text_w,sh);
+    if(v)menu_label_box(v,m.value_x,m.value_y,m.value_w,vh);
+    if(lv_obj_get_style_height(r,0)!=m.height)lv_obj_set_height(r,m.height);
+}
+static void menu_size_changed(lv_event_t *e){ui_menu_row_refit(lv_event_get_target(e));}
 lv_obj_t *ui_menu_list_row(lv_obj_t *parent,const char *title,const char *subtitle,
                           const char *value,theme_color_role_t tone,lv_event_cb_t cb,
                           void *ud,const char *action){
     int sub=subtitle && *subtitle, val=value && *value;
+    int flags=(sub?KIT_MENU_SUB:0)|(val?KIT_MENU_VALUE:0);
     lv_obj_t *r=lv_button_create(parent);lv_obj_remove_style_all(r);
     lv_obj_set_size(r,LV_PCT(100),sub?52:44);
     lv_obj_set_style_radius(r,10,0);
@@ -216,50 +263,30 @@ lv_obj_t *ui_menu_list_row(lv_obj_t *parent,const char *title,const char *subtit
     lv_obj_set_style_bg_color(r,TC(SURFACE_PRESSED),LV_STATE_PRESSED);
     lv_obj_set_style_bg_opa(r,LV_OPA_COVER,LV_STATE_PRESSED);
     lv_obj_clear_flag(r,LV_OBJ_FLAG_SCROLLABLE);
-    kit_menu_row(r);
+    kit_menu_row(r,flags);
     if(cb)ui_on(r,cb,LV_EVENT_CLICKED,ud,action,UI_CORE);
     lv_obj_t *l=indic_label_create(r);
-    /* A UI action uses the theme's lettering; a track row preserves tags. */
-    if(!sub && !val)theme_case_text(l,tr(title?title:""));
-    else lv_label_set_text(l,title?title:"");
-    lv_obj_set_style_text_font(l,sub || val?TF(USER_16):TF(UI_16),0);
-    /* The normal danger ink fails the contrast target on Stone dark's
-     * raised surfaces. Use the existing strong danger role for menu text. */
+    lv_label_set_text(l,flags?(title?title:""):tr(title?title:""));
+    lv_obj_set_style_text_font(l,flags?TF(USER_16):TF(UI_16),0);
     lv_obj_set_style_text_color(l,theme_color(tone==THEME_CLR_STATUS_DANGER?THEME_CLR_STATUS_DANGER_STRONG:tone),0);
-    lv_label_set_long_mode(l,LV_LABEL_LONG_DOT);
+    lv_label_set_long_mode(l,flags?LV_LABEL_LONG_DOT:LV_LABEL_LONG_WRAP);
     lv_obj_set_width(l,LV_PCT(val?62:86));
-    int title_h=LV_MAX(21,indic_line_height(lv_label_get_text(l),lv_obj_get_style_text_font(l,0)));
-    if(sub){lv_obj_set_pos(l,12,6);lv_obj_set_height(l,title_h);}
-    else{
-        lv_obj_align(l,LV_ALIGN_LEFT_MID,12,0);
-        lv_obj_set_height(r,LV_MAX(44,title_h+16));
-        /* UI verbs must be readable even in wider mono / all-caps faces.
-         * Resolve the percent width before fitting, never shrink the tap area. */
-        lv_obj_update_layout(r);
-        int room=lv_obj_get_width(l);
-        for(int k=0;k<4 && room>0;k++){
-            const lv_font_t *font=lv_obj_get_style_text_font(l,0);
-            lv_point_t sz;indic_text_get_size(&sz,lv_label_get_text(l),font,lv_obj_get_style_text_letter_space(l,0),0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);
-            if(sz.x<=room)break;
-            const lv_font_t *sm=theme_font_smaller(font);if(!sm)break;
-            lv_obj_set_style_text_font(l,sm,0);
-        }
-    }
     if(sub){
         lv_obj_t *s=indic_label_create(r);lv_label_set_text(s,subtitle);
         lv_obj_set_style_text_font(s,TF(USER_14),0);lv_obj_set_style_text_color(s,TC(TEXT_MUTED),0);
         lv_label_set_long_mode(s,LV_LABEL_LONG_DOT);lv_obj_set_width(s,LV_PCT(val?62:86));
-        int sub_h=LV_MAX(17,indic_line_height(subtitle,lv_obj_get_style_text_font(s,0)));
-        lv_obj_set_pos(s,12,7+title_h);lv_obj_set_height(s,sub_h);
-        lv_obj_set_height(r,LV_MAX(52,13+title_h+sub_h));
-        indic_row_fit(r,l,s);
     }
     if(val){
         lv_obj_t *v=indic_label_create(r);lv_label_set_text(v,value);
-        lv_obj_set_style_text_font(v,TF(UI_12),0);lv_obj_set_style_text_color(v,TC(TEXT_MUTED),0);
+        int term=!strcmp(theme_kit()->id,"terminal");
+        lv_obj_set_style_text_font(v,term?TF(UI_14):TF(UI_12),0);
+        lv_obj_set_style_text_color(v,term?TC(TEXT_SECONDARY):TC(TEXT_MUTED),0);
         lv_label_set_long_mode(v,LV_LABEL_LONG_DOT);lv_obj_set_width(v,LV_PCT(24));
-        lv_obj_set_style_text_align(v,LV_TEXT_ALIGN_RIGHT,0);lv_obj_align(v,LV_ALIGN_RIGHT_MID,-10,0);
+        lv_obj_set_style_text_align(v,LV_TEXT_ALIGN_RIGHT,0);
     }
+    lv_obj_add_event_cb(r,menu_size_changed,LV_EVENT_SIZE_CHANGED,NULL);
+    lv_obj_update_layout(r);
+    ui_menu_row_refit(r);
     return r;
 }
 

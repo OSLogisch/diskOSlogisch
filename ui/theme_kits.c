@@ -1232,7 +1232,7 @@ static void blue_row(lv_obj_t *o){
     lv_obj_set_style_border_opa(o, LV_OPA_COVER, LV_STATE_PRESSED);
     /* numbered once the styling pass is done with the whole list (blue_pass_end) */
     lv_obj_t *par = lv_obj_get_parent(o);
-    if(!par || lv_obj_get_parent(par) == lv_screen_active()) return;   /* a lone control on a screen, not a list */
+    if(!par || kit_menu_row_flags(o)>=0 || lv_obj_get_parent(par) == lv_screen_active()) return;   /* compact menu rows have no number column */
     blue_queue(par);
 }
 /* Rows never leave a list one by one here: a list whose rows change is rebuilt (lv_obj_clean, then new rows; fixed
@@ -1246,7 +1246,7 @@ static void blue_queue(lv_obj_t *par){
     }
     g_bnum_pending[g_bnum_n++] = par;
 }
-static int blue_is_row(lv_obj_t *c){ return lv_obj_has_flag(c, LV_OBJ_FLAG_CLICKABLE) && lv_obj_get_width(c) >= 200; }
+static int blue_is_row(lv_obj_t *c){ return kit_menu_row_flags(c)<0 && lv_obj_has_flag(c, LV_OBJ_FLAG_CLICKABLE) && lv_obj_get_width(c) >= 200; }
 static lv_obj_t *blue_number_of(lv_obj_t *row){
     for(uint32_t i = 0; i < lv_obj_get_child_count(row); i++){
         lv_obj_t *c = lv_obj_get_child(row, (int32_t)i);
@@ -2219,10 +2219,11 @@ static void bauh_row_decor(lv_obj_t *row, lv_obj_t *title){
      * flushing here repeats the entire growing list's flex layout for each row. */
     lv_area_t r, t; lv_obj_get_coords(row, &r); lv_obj_get_coords(title, &t);
     int inset = t.x1 - r.x1;
-    if(lv_obj_get_width(row) < 260) return;
-    if(layout == KIT_ROW_PLAIN && (inset < 11 || inset > 24 || (unsigned char)s[0] == 0xEF)) return;
+    int menu=kit_menu_row_flags(row)>=0;
+    if(lv_obj_get_width(row) < (menu?96:260)) return;
+    if(!menu && layout == KIT_ROW_PLAIN && (inset < 11 || inset > 24 || (unsigned char)s[0] == 0xEF)) return;
     uint32_t count = lv_obj_get_child_count(row);
-    for(uint32_t i = 0; i < count; i++){
+    for(uint32_t i = 0; !menu && i < count; i++){
         lv_obj_t *child = lv_obj_get_child(row, (int32_t)i);
         lv_area_t a; lv_obj_get_coords(child, &a);
         int x = a.x1 - r.x1;
@@ -2258,7 +2259,7 @@ static void bauh_style(lv_obj_t *o, kit_role_t r){
     switch(r){
     case KIT_ROW:
         bauh_block(o, TC(SURFACE));
-        lv_obj_set_style_bg_color(o, TC(ACCENT_PRIMARY), LV_STATE_PRESSED);
+        lv_obj_set_style_bg_color(o, kit_menu_row_flags(o)>=0?TC(SURFACE_PRESSED):TC(ACCENT_PRIMARY), LV_STATE_PRESSED);
         lv_obj_set_style_bg_opa(o, LV_OPA_COVER, LV_STATE_PRESSED);
         break;
     /* row words keep their own case (titles are the capitals): upper-casing only the rows set in UI faces made
@@ -2711,6 +2712,23 @@ static void zine_row(lv_obj_t *o){
             lv_obj_remove_local_style_prop(c, LV_STYLE_TEXT_COLOR, 0);
     }
 }
+static int zine_menu_on_paper(lv_obj_t *o){
+    if(kit_menu_row_flags(o)<0)return 0;
+    for(lv_obj_t *p=lv_obj_get_parent(o);p;p=lv_obj_get_parent(p))if(ui_dialog_part_of(p)==UI_DLG_PANEL)return 1;
+    return 0;
+}
+static void zine_menu_ink(lv_obj_t *o){
+    lv_obj_t *title=lv_obj_get_child(o,0);
+    int danger=title && (lv_color_eq(lv_obj_get_style_text_color(title,0),TC(STATUS_DANGER_STRONG)) || lv_color_eq(lv_obj_get_style_text_color(title,0),TC(STATUS_DANGER)));
+    if(danger){
+        lv_obj_set_style_bg_color(o,TC(DANGER_BUTTON_SURFACE),0);lv_obj_set_style_bg_opa(o,LV_OPA_COVER,0);
+        lv_obj_set_style_bg_color(o,TC(DANGER_SURFACE_PRESSED),LV_STATE_PRESSED);
+    }
+    for(uint32_t i=0;i<lv_obj_get_child_count(o);i++){
+        lv_obj_t *c=lv_obj_get_child(o,(int32_t)i);
+        if(lv_obj_check_type(c,&lv_label_class))lv_obj_set_style_text_color(c,danger?TC(STATUS_DANGER_STRONG):zine_ink(),0);
+    }
+}
 static void zine_style(lv_obj_t *o, kit_role_t r){
     if(ui_dialog_part_of(o) == UI_DLG_VIEWPORT)
         lv_obj_set_style_bg_color(o, zine_ink(), LV_PART_SCROLLBAR);
@@ -2723,7 +2741,7 @@ static void zine_style(lv_obj_t *o, kit_role_t r){
             lv_obj_add_event_cb(o, zine_title_draw, LV_EVENT_DRAW_MAIN_BEGIN, NULL);
         }
         break;
-    case KIT_ROW: zine_row(o); break;
+    case KIT_ROW: zine_row(o); if(zine_menu_on_paper(o))zine_menu_ink(o); break;
     /* row words keep their own case: lower-casing only some rows (menu words in UI faces, not library names in user
      * faces) read as a mistake, and it made "Auto (by IP)" into "auto (by ip)". The typewriter face is the voice. */
     case KIT_ROW_CHEVRON:
