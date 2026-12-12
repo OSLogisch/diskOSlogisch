@@ -27,8 +27,11 @@ albumwall_round_test: albumwall_round_test.c ../albumwall_round.h
 playlist_cover_test: playlist_cover_test.c ../playlist_cover.h
 	$(CC) $(CFLAGS) -Werror $< -o $@
 
+local_queue_test: ../local_queue.c ../local_queue.h local_queue_test.c
+	$(CC) $(CFLAGS) -Werror -I.. ../local_queue.c local_queue_test.c -lsqlite3 -o $@
+
 .PHONY: run clean
-run: config_test playstate_test immersive_scrub_test immersive_vinyl_test albumwall_round_test playlist_cover_test
+run: config_test playstate_test immersive_scrub_test immersive_vinyl_test albumwall_round_test playlist_cover_test local_queue_test
 	./config_test
 	@echo "--- playstate ---"
 	./playstate_test
@@ -38,6 +41,7 @@ run: config_test playstate_test immersive_scrub_test immersive_vinyl_test albumw
 	@echo "--- album wall rounded covers ---"
 	./albumwall_round_test
 	./playlist_cover_test
+	./local_queue_test
 
 clean:
-	rm -f config_test playstate_test immersive_scrub_test immersive_vinyl_test albumwall_round_test playlist_cover_test
+	rm -f config_test playstate_test immersive_scrub_test immersive_vinyl_test albumwall_round_test playlist_cover_test local_queue_test
