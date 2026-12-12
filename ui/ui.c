@@ -771,11 +771,14 @@ static void fsart_style(void){
         int d = vinyl ? IMM_VINYL_LABEL_DIAMETER : 360;
         lv_image_set_scale(fsart_img, (d * 256 + fsart_art_d / 2) / fsart_art_d);
     }
-    /* The physical black record must remain readable even in light themes. */
-    if(fsart_title) lv_obj_set_style_text_color(fsart_title, vinyl ? TC(FIXED_VINYL_TEXT) : TC(TEXT_PRIMARY), 0);
-    if(fsart_artist) lv_obj_set_style_text_color(fsart_artist, vinyl ? TC(FIXED_VINYL_SECONDARY) : TC(TEXT_SECONDARY), 0);
+    /* Artwork is not a theme surface. Both immersive modes need the same
+     * guaranteed dark scrim and light foreground even in light/custom themes.
+     * Keep the active theme's font roles and the original static overlay. */
+    int on_art=fsart_on && fsart_immersive && fsart_rotatable;
+    if(fsart_title) lv_obj_set_style_text_color(fsart_title, on_art ? TC(FIXED_VINYL_TEXT) : TC(TEXT_PRIMARY), 0);
+    if(fsart_artist) lv_obj_set_style_text_color(fsart_artist, on_art ? TC(FIXED_VINYL_SECONDARY) : TC(TEXT_SECONDARY), 0);
     if(fsart_scrim){
-        lv_color_t shade = vinyl ? TC(FIXED_VINYL_SCRIM) : TC(SCRIM);
+        lv_color_t shade = on_art ? TC(FIXED_VINYL_SCRIM) : TC(SCRIM);
         lv_obj_set_style_bg_color(fsart_scrim, shade, 0);
         lv_obj_set_style_bg_grad_color(fsart_scrim, shade, 0);
     }

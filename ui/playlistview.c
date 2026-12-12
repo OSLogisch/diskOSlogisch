@@ -209,8 +209,8 @@ static void show_delete_confirm(void){
     lv_obj_set_style_text_font(t,TF(UI_18),0);lv_obj_set_style_text_color(t,TC(TEXT_PRIMARY),0);
     lv_obj_t *s=ui_dialog_label(&d,"The songs are kept.");
     lv_obj_set_style_text_font(s,TF(UI_14),0);lv_obj_set_style_text_color(s,TC(TEXT_MUTED),0);
-    ui_dialog_button(&d,"Cancel",THEME_CLR_TEXT_SECONDARY,del_no_cb,"playlistview.delete.cancel");
-    ui_dialog_button(&d,"Delete",THEME_CLR_STATUS_DANGER,del_yes_cb,"playlistview.delete.confirm");
+    ui_dialog_menu_button(&d,"Cancel",THEME_CLR_TEXT_SECONDARY,del_no_cb,"playlistview.delete.cancel");
+    ui_dialog_menu_button(&d,"Delete",THEME_CLR_STATUS_DANGER,del_yes_cb,"playlistview.delete.confirm");
     ui_dialog_finalize(&d);
 }
 
@@ -275,7 +275,7 @@ static void open_menu_cb(lv_event_t *e){
     ui_menu_list_row(d.content,"Export to SD",NULL,NULL,THEME_CLR_TEXT_PRIMARY,export_cb,NULL,"playlistview.export");
     ui_menu_list_row(d.content,"Cover File",NULL,NULL,THEME_CLR_TEXT_PRIMARY,cover_file_cb,NULL,"playlistview.cover");
     ui_menu_list_row(d.content,"Delete Playlist",NULL,NULL,THEME_CLR_STATUS_DANGER,del_menu_cb,NULL,"playlistview.delete");
-    ui_dialog_button(&d,"Cancel",THEME_CLR_TEXT_SECONDARY,menu_dismiss_cb,"playlistview.cancel");
+    ui_dialog_menu_button(&d,"Cancel",THEME_CLR_TEXT_SECONDARY,menu_dismiss_cb,"playlistview.cancel");
     ui_dialog_finalize(&d);
 }
 

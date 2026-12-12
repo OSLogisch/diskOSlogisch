@@ -3,6 +3,7 @@
 /* ui_dialog.c - shared dialog shell: content-sized panel, circle-capped, overflow scrolls inside the viewport only. */
 #include "ui_dialog.h"
 #include "indic.h"
+#include "i18n.h"
 #include "theme.h"
 #include "theme_kit.h"
 #include "lvgl/src/core/lv_obj_draw_private.h"   /* lv_obj_get_ext_draw_size: a theme's external drawing (Stone's edge) */
@@ -180,6 +181,12 @@ lv_obj_t *ui_dialog_button(const ui_dialog_t *d, const char *text, theme_color_r
     return b;
 }
 
+lv_obj_t *ui_dialog_menu_button(const ui_dialog_t *d,const char *text,theme_color_role_t col,lv_event_cb_t cb,const char *action){
+    lv_obj_t *b=ui_dialog_button(d,tr(text),col,cb,action);
+    theme_case_text(lv_obj_get_child(b,0),tr(text));
+    return b;
+}
+
 lv_obj_t *ui_dialog_label(const ui_dialog_t *d, const char *text)
 {
     lv_obj_t *l = lv_label_create(d->content);
@@ -206,18 +213,38 @@ lv_obj_t *ui_menu_list_row(lv_obj_t *parent,const char *title,const char *subtit
     lv_obj_clear_flag(r,LV_OBJ_FLAG_SCROLLABLE);
     kit_menu_row(r);
     if(cb)ui_on(r,cb,LV_EVENT_CLICKED,ud,action,UI_CORE);
-    lv_obj_t *l=indic_label_create(r);lv_label_set_text(l,title?title:"");
-    lv_obj_set_style_text_font(l,TF(USER_16),0);
+    lv_obj_t *l=indic_label_create(r);
+    /* A UI action uses the theme's lettering; a track row preserves tags. */
+    if(!sub && !val)theme_case_text(l,tr(title?title:""));
+    else lv_label_set_text(l,title?title:"");
+    lv_obj_set_style_text_font(l,sub || val?TF(USER_16):TF(UI_16),0);
     lv_obj_set_style_text_color(l,theme_color(tone),0);
     lv_label_set_long_mode(l,LV_LABEL_LONG_DOT);
     lv_obj_set_width(l,LV_PCT(val?62:86));
-    if(sub){lv_obj_set_pos(l,12,6);lv_obj_set_height(l,21);}
-    else lv_obj_align(l,LV_ALIGN_LEFT_MID,12,0);
+    int title_h=LV_MAX(21,indic_line_height(lv_label_get_text(l),lv_obj_get_style_text_font(l,0)));
+    if(sub){lv_obj_set_pos(l,12,6);lv_obj_set_height(l,title_h);}
+    else{
+        lv_obj_align(l,LV_ALIGN_LEFT_MID,12,0);
+        lv_obj_set_height(r,LV_MAX(44,title_h+16));
+        /* UI verbs must be readable even in wider mono / all-caps faces.
+         * Resolve the percent width before fitting, never shrink the tap area. */
+        lv_obj_update_layout(r);
+        int room=lv_obj_get_width(l);
+        for(int k=0;k<4 && room>0;k++){
+            const lv_font_t *font=lv_obj_get_style_text_font(l,0);
+            lv_point_t sz;indic_text_get_size(&sz,lv_label_get_text(l),font,lv_obj_get_style_text_letter_space(l,0),0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);
+            if(sz.x<=room)break;
+            const lv_font_t *sm=theme_font_smaller(font);if(!sm)break;
+            lv_obj_set_style_text_font(l,sm,0);
+        }
+    }
     if(sub){
         lv_obj_t *s=indic_label_create(r);lv_label_set_text(s,subtitle);
         lv_obj_set_style_text_font(s,TF(USER_14),0);lv_obj_set_style_text_color(s,TC(TEXT_MUTED),0);
         lv_label_set_long_mode(s,LV_LABEL_LONG_DOT);lv_obj_set_width(s,LV_PCT(val?62:86));
-        lv_obj_set_pos(s,12,28);lv_obj_set_height(s,17);
+        int sub_h=LV_MAX(17,indic_line_height(subtitle,lv_obj_get_style_text_font(s,0)));
+        lv_obj_set_pos(s,12,7+title_h);lv_obj_set_height(s,sub_h);
+        lv_obj_set_height(r,LV_MAX(52,13+title_h+sub_h));
         indic_row_fit(r,l,s);
     }
     if(val){

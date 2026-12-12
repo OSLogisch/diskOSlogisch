@@ -27,7 +27,9 @@
  * come from the art cache (a track from the album must have been played); un-cached albums show a dark
  * placeholder. Tap the centre to play, long-press to open its tracks (dispatched from main.c). */
 
-#define AW_RADIUS 12       /* subtle rounded cover corners, in facing pixels */
+/* The active theme's front radius is captured on the UI thread. Themes
+ * relaunch the UI; neither the worker nor the animation consults LVGL. */
+static int g_aw_radius;
 #define AW_SRC    148      /* cached cover native size (must match artcache's c.bmp) */
 #define AW_REFL   32       /* reflection height */
 #define AW_GAP    2        /* gap between a cover and its reflection */
@@ -100,7 +102,7 @@ static void aw_set_dsc(lv_image_dsc_t *d, uint8_t *buf, int w, int h){
 static inline int refl_alpha(int y){ return 64 - (64*y)/(AW_REFL-1); }   /* 64 -> 0 */
 
 /* facing sprite: cover rows, a transparent gap, then the mirrored+faded reflection */
-static void aw_bake_front(const uint8_t *src, uint8_t *f){
+static void aw_bake_front(const uint8_t *src, uint8_t *f,int radius){
     for(int y=0;y<AW_SRC;y++) memcpy(f + y*AW_SRC*4, src + y*AW_SRC*4, AW_SRC*4);   /* cover, opaque */
     memset(f + AW_SRC*AW_SRC*4, 0, AW_GAP*AW_SRC*4);                                /* gap */
     for(int y=0;y<AW_REFL;y++){
@@ -108,10 +110,10 @@ static void aw_bake_front(const uint8_t *src, uint8_t *f){
         uint8_t *d = f + (AW_SRC+AW_GAP+y)*AW_SRC*4;
         for(int x=0;x<AW_SRC;x++){ d[x*4]=s[x*4]; d[x*4+1]=s[x*4+1]; d[x*4+2]=s[x*4+2]; d[x*4+3]=(uint8_t)a; }
     }
-    aw_round_sprite(f, AW_SRC, AW_SRC, AW_GAP, AW_REFL, AW_RADIUS);
+    aw_round_sprite(f, AW_SRC, AW_SRC, AW_GAP, AW_REFL, radius);
 }
 /* turned sprite: horizontally squashed 148->64 + dimmed, same cover/gap/reflection structure */
-static void aw_bake_side(const uint8_t *src, uint8_t *s){
+static void aw_bake_side(const uint8_t *src, uint8_t *s,int radius){
     for(int y=0;y<AW_SRC;y++){
         const uint8_t *sr = src + y*AW_SRC*4; uint8_t *d = s + y*AW_SIDE_W*4;
         for(int dx=0;dx<AW_SIDE_W;dx++){
@@ -130,7 +132,7 @@ static void aw_bake_side(const uint8_t *src, uint8_t *s){
             d[dx*4+2]=(uint8_t)(p[2]*AW_DIM>>8); d[dx*4+3]=(uint8_t)a;
         }
     }
-    aw_round_sprite(s, AW_SIDE_W, AW_SRC, AW_GAP, AW_REFL, AW_RADIUS);
+    aw_round_sprite(s, AW_SIDE_W, AW_SRC, AW_GAP, AW_REFL, radius);
 }
 
 /* Same handoff as the sharp-cover worker: private pixels, mutex, UI poll. */
@@ -139,7 +141,7 @@ static pthread_cond_t g_wcv = PTHREAD_COND_INITIALIZER;
 static unsigned g_wgen, g_wac_gen;              /* g_wac_gen: artcache_gen() when the request was made */
 static int g_wstarted, g_wbusy, g_wwant, g_wready, g_widx;
 static char g_wpaths[6][TRACK_PATH_MAX];
-static int g_wn;
+static int g_wn, g_wradius;
 static long long g_wcover_uid;
 static sprite_t g_wres;
 static unsigned g_wres_gen, g_wres_ac_gen;
@@ -164,7 +166,7 @@ static void aw_cancel(void){
 static void *aw_worker(void *arg){
     (void)arg;
     for(;;){
-        int n, idx; unsigned gen, ac_gen; uint64_t library,media;
+        int n, idx, radius; unsigned gen, ac_gen; uint64_t library,media;
         long long cover_uid;
         /* heap, not this worker's stack: 6 x TRACK_PATH_MAX; on failure the request publishes "no cover" (n = 0) */
         char (*paths)[TRACK_PATH_MAX];
@@ -173,7 +175,7 @@ static void *aw_worker(void *arg){
         paths = malloc(sizeof g_wpaths);
         if(paths) memcpy(paths, g_wpaths, sizeof g_wpaths);
         n = paths ? g_wn : 0; idx = g_widx; gen = g_wgen; ac_gen = g_wac_gen;
-        library=g_wlibrary; media=g_wmedia; cover_uid=g_wcover_uid;
+        library=g_wlibrary; media=g_wmedia; cover_uid=g_wcover_uid; radius=g_wradius;
         g_wwant = 0;
         pthread_mutex_unlock(&g_wmu);
         sprite_t sp = { .idx = idx, .asked = 1 };
@@ -204,7 +206,7 @@ static void *aw_worker(void *arg){
         }
         if(custom){
             sp.fbuf=malloc(AW_SRC*AW_SPR_H*4); sp.sbuf=malloc(AW_SIDE_W*AW_SPR_H*4);
-            if(sp.fbuf && sp.sbuf){ aw_bake_front(src,sp.fbuf); aw_bake_side(src,sp.sbuf); sp.has_cover=1; }
+            if(sp.fbuf && sp.sbuf){ aw_bake_front(src,sp.fbuf,radius); aw_bake_side(src,sp.sbuf,radius); sp.has_cover=1; }
             else aw_pixels_free(&sp);
         }
         for(int i=0;src && !custom && sp.asked && i<n;i++){
@@ -228,7 +230,7 @@ static void *aw_worker(void *arg){
             if(!loaded) continue;
             sp.fbuf = malloc(AW_SRC*AW_SPR_H*4); sp.sbuf = malloc(AW_SIDE_W*AW_SPR_H*4);
             if(sp.fbuf && sp.sbuf){
-                aw_bake_front(src, sp.fbuf); aw_bake_side(src, sp.sbuf); sp.has_cover = 1;
+                aw_bake_front(src, sp.fbuf,radius); aw_bake_side(src, sp.sbuf,radius); sp.has_cover = 1;
             }else aw_pixels_free(&sp);
             break;
         }
@@ -611,7 +613,7 @@ static int aw_prefetch_step(unsigned g){
                 }
                 artcache_protect_keys(2,g_wall_pins,96);
                 g_wlibrary=ipc_library_epoch(); g_wmedia=sd_io_generation();
-                g_widx = sp->idx; g_wac_gen = g; sp->asked = 1; g_wbusy = g_wwant = 1;
+                g_widx = sp->idx; g_wac_gen = g; g_wradius=g_aw_radius; sp->asked = 1; g_wbusy = g_wwant = 1;
                 pthread_cond_signal(&g_wcv);
             }
         }
@@ -665,14 +667,15 @@ void albumwall_refresh(void){
     g_cur=0;
     g_prefetch_cur = -1;
     if(!g_aw_inited){
+        g_aw_radius=theme_coverflow_radius();
         /* placeholder sprites (built once; BGRA from the theme's art-wall roles) */
         static uint8_t fb[AW_SRC*AW_SPR_H*4], sb[AW_SIDE_W*AW_SPR_H*4];
         memset(fb,0,sizeof fb); memset(sb,0,sizeof sb);
         uint32_t fc = theme_rgb(THEME_CLR_ART_WALL_FRONT), sc = theme_rgb(THEME_CLR_ART_WALL_SIDE);
         for(int y=0;y<AW_SRC;y++){ for(int x=0;x<AW_SRC;x++){ uint8_t *d=fb+(y*AW_SRC+x)*4; d[0]=fc&255;d[1]=fc>>8&255;d[2]=fc>>16&255;d[3]=0xFF; }
                                    for(int x=0;x<AW_SIDE_W;x++){ uint8_t *d=sb+(y*AW_SIDE_W+x)*4; d[0]=sc&255;d[1]=sc>>8&255;d[2]=sc>>16&255;d[3]=0xFF; } }
-        aw_round_sprite(fb, AW_SRC, AW_SRC, AW_GAP, AW_REFL, AW_RADIUS);
-        aw_round_sprite(sb, AW_SIDE_W, AW_SRC, AW_GAP, AW_REFL, AW_RADIUS);
+        aw_round_sprite(fb, AW_SRC, AW_SRC, AW_GAP, AW_REFL, g_aw_radius);
+        aw_round_sprite(sb, AW_SIDE_W, AW_SRC, AW_GAP, AW_REFL, g_aw_radius);
         g_blank.has_cover=0; g_blank.idx=-2; aw_set_dsc(&g_blank.fdsc, fb, AW_SRC, AW_SPR_H); aw_set_dsc(&g_blank.sdsc, sb, AW_SIDE_W, AW_SPR_H);
         for(int i=0;i<AW_LRU;i++) g_lru[i].idx=-1;
         g_aw_inited = 1;

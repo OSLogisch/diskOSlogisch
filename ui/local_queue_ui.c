@@ -75,7 +75,7 @@ static void danger(lv_obj_t *parent,const char *label,lv_event_cb_t cb,void *ud)
     ui_menu_list_row(parent,label,NULL,NULL,THEME_CLR_STATUS_DANGER,cb,ud,"localqueue.destructive");
 }
 static void footer(ui_dialog_t *d,const char *label,lv_event_cb_t cb){
-    ui_dialog_button(d,label,THEME_CLR_TEXT_SECONDARY,cb,"localqueue.dismiss");
+    ui_dialog_menu_button(d,label,THEME_CLR_TEXT_SECONDARY,cb,"localqueue.dismiss");
 }
 static void subtitle(ui_dialog_t *d,const char *text){
     if(!text || !*text)return;

@@ -72,9 +72,11 @@ typedef struct theme_def {
     theme_case_t title_case;                  /* screen titles */
     unsigned plain;                           /* THEME_PLAIN_*: screens without the texture */
     int fixed_accent;                         /* 1 = the theme's accent always (no album-art / user accent) */
+    uint8_t coverflow_radius;                  /* 148px front cover corner radius; 0 = square */
     const struct theme_kit *kit;              /* NULL = Default's components */
 } theme_def_t;
 const theme_def_t *theme_def(void);
+int         theme_coverflow_radius(void);      /* default/custom colour palettes: 12px */
 int         theme_screen_plain(unsigned which);   /* 1 = this screen is plain canvas in the active theme */
 const lv_font_t *theme_font_substitute(const lv_font_t *f);   /* Default face -> the theme's (NULL = keep) */           /* the active theme's definition, NULL for Default / custom */
 const theme_def_t *theme_def_find(const char *name);   /* theme_defs.c */

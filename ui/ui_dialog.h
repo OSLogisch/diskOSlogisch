@@ -53,6 +53,8 @@ ui_dialog_t ui_dialog_menu_create(lv_obj_t *parent);
  * CLICKED through ui_on() under `action`. Two buttons that do not fit side by side are stacked, in the same order. */
 lv_obj_t *ui_dialog_button(const ui_dialog_t *d, const char *text, theme_color_role_t col, lv_event_cb_t cb,
                            const char *action);
+/* Options footer: theme case for the UI verb, not for user metadata. */
+lv_obj_t *ui_dialog_menu_button(const ui_dialog_t *d,const char *text,theme_color_role_t col,lv_event_cb_t cb,const char *action);
 /* a wrapped, centred label filling the content width (caller styles font and colour) */
 lv_obj_t *ui_dialog_label(const ui_dialog_t *d, const char *text);
 /* Native Options-style row, also used inside a narrow, scrolling dialog.

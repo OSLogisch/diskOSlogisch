@@ -340,6 +340,7 @@ void theme_init(void){
     theme_fonts_install();
     theme_install_lvgl();
 }
+int theme_coverflow_radius(void){ return g_def ? g_def->coverflow_radius : 12; }
 int theme_variant(void){ return g_variant; }
 int theme_outdoor(void){ return g_outdoor; }
 int theme_preset(void){ return g_preset; }
