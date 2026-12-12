@@ -53,6 +53,7 @@
 #include "scanner.h"
 #include "playstate.h"
 #include "playback.h"
+#include "local_queue_live.h"
 #include "cast_bridge.h"
 #include "cast_handoff.h"
 #include "cast_ctlw.h"
@@ -2063,6 +2064,30 @@ const char *ui_output_blocked(void){
     if(play_recent()) return "Player is busy - try again";
     if(book_session_active()) return "Stop the audiobook first";
     return NULL;
+}
+
+/* Queue preflight: owner-thread admission, copied data for the DB worker. */
+int ui_queue_live_anchor(lql_anchor *out){
+    if(!out)return 0;
+    memset(out,0,sizeof *out);
+    if(!ui_local_playback_allowed() || atomic_load(&g_sd_quiesce) ||
+       ui_cast_session_active() || ui_receiver_in_use() || local_start_blocked() ||
+       modes_output_busy() || ui_player_settling() || g_play_pending ||
+       book_session_active())return 0;
+    int mode=ui_play_mode_now();
+    if(mode<0 || mode>1)return 0;
+    uint64_t library=ipc_library_epoch(),media=sd_io_media_generation();
+    track_state_t st;unsigned tx;
+    if(!ipc_queue_identity(&st,&tx) || mdb_is_book_path(st.path) ||
+       !st.is_cue_valid || !st.is_sacd_valid || strlen(st.path)>=sizeof out->path ||
+       library!=ipc_library_epoch() || media!=sd_io_media_generation())return 0;
+    if(!lql_position_fresh(st.pos_seq,st.path_seq))return 0;
+    out->generation=st.player_generation;out->transport=tx;out->token=st.playback_token;
+    out->library=library;out->media=media;out->mode=mode;out->row_id=st.pos_id;
+    out->flags=(st.is_cue?1:0)|(st.is_sacd?2:0);out->playing=ui_is_playing();
+    out->pos_seq=st.pos_seq;out->path_seq=st.path_seq;
+    memcpy(out->path,st.path,strlen(st.path)+1);
+    return 1;
 }
 
 /* Optimistic play/pause icon hint. Play state is INFERRED from position advance with a grace period,

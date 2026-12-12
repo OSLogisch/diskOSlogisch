@@ -90,9 +90,9 @@ int lqb_make_plan(const lq_view *q,const lqb_stock *s,int include_current,lqb_pl
     }
     *out=p;return LQ_OK;
 }
-int lqb_verify_plan(const lqb_plan *p,const lq_view *q,const lqb_stock *original,const lqb_stock *actual){
+int lqb_verify_at(const lqb_plan *p,const lq_view *q,const lqb_stock *original,const lqb_stock *actual,size_t index){
     if(!p || !p->rows || !p->n || !q || !q->items || p->revision!=q->revision || !original || !original->base ||
-       !actual || !actual->base || !actual->order || actual->n!=p->n || actual->current!=0 || !p->rows[0].manual)return 0;
+       !actual || !actual->base || !actual->order || actual->n!=p->n || index>=p->n || actual->current!=index || !p->rows[0].manual)return 0;
     for(size_t i=0;i<p->n;i++){
         const lqb_ref *r=&p->rows[i];const char *path;int track,flags;
         if(r->manual){
@@ -105,7 +105,10 @@ int lqb_verify_plan(const lqb_plan *p,const lq_view *q,const lqb_stock *original
         const lqb_row *x=&actual->base[i];
         if(actual->order[i]!=i || x->id<=0 || !path || !x->path || strcmp(path,x->path) || track!=x->track || flags!=x->flags)return 0;
     }
-    return actual->base[0].id;
+    return actual->base[index].id;
+}
+int lqb_verify_plan(const lqb_plan *p,const lq_view *q,const lqb_stock *original,const lqb_stock *actual){
+    return lqb_verify_at(p,q,original,actual,0);
 }
 static int newer(unsigned a,unsigned b){return a!=b && (unsigned)(a-b)<0x80000000u;}
 int lqb_ack_arm(lqb_ack *a,const lq_view *q,const lqb_observation *before,unsigned transport_after,unsigned now){
@@ -131,7 +134,9 @@ int lqb_ack_poll(lqb_ack *a,const lqb_observation *o,unsigned now){
     }
     if(a->row && o->row_id!=a->row)return a->result=LQB_ABORT;
     if(!a->row){a->row=o->row_id;a->token=o->token;}
-    if(!o->playing || o->position_ms<0){a->sampled=0;return LQB_WAIT;}
+    /* Same-path CUE transitions reset pos_seq in IPC. Never credit a reset
+     * or a position report preceding the current track's path epoch. */
+    if(!o->playing || o->position_ms<0 || !o->pos_seq || !newer(o->pos_seq,o->path_seq)){a->sampled=0;return LQB_WAIT;}
     if(!a->sampled){
         if(!newer(o->pos_seq,a->pre_seq) || o->position_ms>4000)return LQB_WAIT;
         a->sampled=1;a->last_seq=o->pos_seq;a->position=o->position_ms;a->sample_at=now;

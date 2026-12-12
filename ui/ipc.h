@@ -84,6 +84,8 @@ static inline const char *ipc_display_title(const track_state_t *st){
 
 int  ipc_start(void);                  /* open queues + start thread; 0=ok */
 void ipc_get_state(track_state_t *out);
+/* Main thread: atomic, admitted local-track identity and transport epoch. */
+int ipc_queue_identity(track_state_t *out,unsigned *transport);
 /* Read-only complete A2 plus last accepted user toggle epoch and its A2 boundary.
  * Raw reply state 0=playing, 1=paused. Short replies carry have_track=0. */
 int ipc_resume_snapshot(track_state_t *out, unsigned *serial, unsigned *toggle, unsigned *after_report);

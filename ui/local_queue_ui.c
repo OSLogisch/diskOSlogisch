@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "local_queue_ui.h"
 #include "local_queue_actions.h"
+#include "local_queue_live.h"
 #include "screens.h"
 #include "theme.h"
 #include "theme_kit.h"
@@ -18,7 +19,7 @@
 
 #define SONG_DB "/usr/data/fiio/db/song.db"
 #define PAGE 5u
-enum { J_READ, J_NEXT, J_ADD, J_MOVE, J_REMOVE, J_CLEAR };
+enum { J_READ, J_NEXT, J_ADD, J_MOVE, J_REMOVE, J_CLEAR, J_PROBE };
 static struct {
     int op,result,read_ok,reopen,single;
     int64_t revision,occurrence;
@@ -29,6 +30,8 @@ static struct {
     size_t count;
     int64_t pid;
     lq_view result_view;
+    lql_anchor anchor;
+    size_t stock_count,remaining,planned;
 } job;
 static atomic_int done;
 static int busy,cache_ok;
@@ -111,6 +114,26 @@ static void *worker(void *unused){
             sd_io_end();
         }
         free(songs);
+    }else if(job.op==J_PROBE){
+        lq_view v={0};lqb_stock stock={0};lqb_plan plan={0};
+        job.result=lq_snapshot(q,&v);
+        if(job.result==LQ_OK && !v.n)job.result=LQ_INVALID;
+        if(job.result==LQ_OK){
+            if(!sd_io_begin())job.result=LQ_STALE;
+            else{
+                if(job.anchor.library!=ipc_library_epoch() || job.anchor.media!=sd_io_media_generation())job.result=LQ_STALE;
+                else job.result=lqb_capture(SONG_DB,job.anchor.mode==1,job.anchor.row_id,job.anchor.path,&stock);
+                if(job.result==LQ_OK){
+                    const lqb_row *r=&stock.base[stock.order[stock.current]];
+                    if(r->flags!=job.anchor.flags || job.anchor.library!=ipc_library_epoch() ||
+                       job.anchor.media!=sd_io_media_generation())job.result=LQ_STALE;
+                    else job.result=lqb_make_plan(&v,&stock,0,&plan);
+                }
+                sd_io_end();
+            }
+        }
+        if(job.result==LQ_OK){job.stock_count=stock.n;job.remaining=stock.n-stock.current-1;job.planned=plan.n;job.revision=v.revision;}
+        lqb_plan_free(&plan);lqb_stock_free(&stock);lq_view_free(&v);
     }else if(job.op==J_MOVE)job.result=lq_move(q,job.revision,job.occurrence,job.to);
     else if(job.op==J_REMOVE)job.result=lq_remove(q,job.revision,job.occurrence);
     else if(job.op==J_CLEAR)job.result=lq_clear(q,job.revision);
@@ -126,7 +149,16 @@ static void finished(lv_timer_t *t){
     lv_timer_delete(t);busy=0;
     if(job.read_ok){lq_view_free(&cache);cache=job.result_view;memset(&job.result_view,0,sizeof job.result_view);cache_ok=1;}
     else cache_ok=0;
-    if(job.op!=J_READ){
+    if(job.op==J_PROBE){
+        lql_anchor now;
+        if(job.result==LQ_OK && (!local() || !ui_queue_live_anchor(&now) || !cache_ok ||
+           !lql_same(&job.anchor,&now) || cache.revision!=job.revision))job.result=LQ_STALE;
+        if(job.result==LQ_OK){
+            char msg[128];snprintf(msg,sizeof msg,"Player list: %zu tracks; %zu manual + %zu remaining",
+                job.stock_count,job.planned-job.remaining,job.remaining);
+            ui_toast(msg);
+        }else ui_toast(job.result==LQ_FULL?"Player list too large for queue":job.result==LQ_INVALID?"Add a track to the queue first":"Player or library changed - try again");
+    }else if(job.op!=J_READ){
         const char *msg=job.result==LQ_OK?(job.op==J_NEXT?"Saved at front":job.op==J_ADD?"Added to saved queue":job.op==J_CLEAR?"Queue cleared":job.op==J_REMOVE?"Removed from queue":"Queue reordered"):
             job.result==LQ_FULL?"Queue is full":job.result==LQ_STALE?"Queue or library changed - try again":"Couldn't update queue";
         ui_toast(msg);
@@ -143,11 +175,12 @@ static void finished(lv_timer_t *t){
 static int submit(int op,int reopen){
     if(busy){if(op!=J_READ)ui_toast("Queue is busy - try again");return 0;}
     memset(&job,0,sizeof job);job.op=op;job.reopen=reopen;
+    if(op==J_PROBE && !ui_queue_live_anchor(&job.anchor)){ui_toast("Play local music in order or shuffle first");return 0;}
     if(op==J_NEXT || op==J_ADD){
         job.selected=selection;job.library=selection_library;job.media=selection_media;job.count=group_count?group_count:1;job.pid=group_pid;job.single=group_single;
         if(group_count){job.group=malloc(group_count*sizeof *job.group);if(!job.group){ui_toast("Out of memory");return 0;}memcpy(job.group,group_selection,group_count*sizeof *job.group);}
     }
-    else{job.revision=edit_revision;job.occurrence=edit_occ;job.to=edit_index;}
+    else if(op!=J_PROBE){job.revision=edit_revision;job.occurrence=edit_occ;job.to=edit_index;}
     lv_timer_t *t=lv_timer_create(finished,80,NULL);
     if(!t){free(job.group);job.group=NULL;ui_toast("Queue unavailable");return 0;}
     atomic_store_explicit(&done,0,memory_order_relaxed);busy=1;
@@ -270,6 +303,7 @@ static void clear_cb(lv_event_t *e){
     ui_dialog_t d=dialog("Clear the saved queue?");modal_kind=2;
     danger(d.content,"Clear Queue",edit_action,(void*)(intptr_t)J_CLEAR);footer(&d,"Cancel",back_editor);ui_dialog_finalize(&d);
 }
+static void probe_cb(lv_event_t *e){(void)e;if(local() && submit(J_PROBE,1))lqui_close();}
 static void page_cb(lv_event_t *e){
     intptr_t dir=(intptr_t)lv_event_get_user_data(e);
     if(dir<0 && page)page--;else if(dir>0 && (page+1)*PAGE<cache.n)page++;
@@ -288,7 +322,7 @@ static void editor(void){
         for(size_t i=page*PAGE;i<end;i++)track_row(d.content,i);
         if(page)button(d.content,"Previous page",page_cb,(void*)(intptr_t)-1);
         if(end<cache.n)button(d.content,"Next page",page_cb,(void*)(intptr_t)1);
-        if(cache.n)danger(d.content,"Clear Queue",clear_cb,NULL);
+        if(cache.n){button(d.content,"Check Player",probe_cb,NULL);danger(d.content,"Clear Queue",clear_cb,NULL);}
     }else ui_dialog_label(&d,busy?"Loading...":"Reopen Up Next to retry");
     footer(&d,"Done",close_cb);ui_dialog_finalize(&d);
 }

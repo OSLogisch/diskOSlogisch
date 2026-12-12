@@ -31,6 +31,9 @@ int main(void){
     sql(db,"DELETE FROM LIST_SONG_0;INSERT INTO LIST_SONG_0 VALUES(1,'/image',2,1,0),(2,'/image',2,1,0),(3,'/a',0,0,0),(4,'/a',0,0,0);");
     assert(lqb_capture(file,0,1,"/image",&tmp)==LQ_OK);
     assert(lqb_verify_plan(&p,&q,&original,&tmp)==1);
+    tmp.current=1;assert(lqb_verify_at(&p,&q,&original,&tmp,1)==2 && !lqb_verify_plan(&p,&q,&original,&tmp));
+    tmp.current=2;assert(lqb_verify_at(&p,&q,&original,&tmp,2)==3 && !lqb_verify_at(&p,&q,&original,&tmp,3));
+    tmp.current=0;assert(!lqb_verify_at(&p,&q,&original,&tmp,4));
     tmp.base[1].track=3;assert(!lqb_verify_plan(&p,&q,&original,&tmp));tmp.base[1].track=2;
     q.revision++;assert(!lqb_verify_plan(&p,&q,&original,&tmp));q.revision--;
     lqb_stock_free(&tmp);sql(db,"DELETE FROM LIST_SONG_0 WHERE ID=2;");
@@ -45,9 +48,11 @@ int main(void){
     o.token=5;assert(lqb_ack_poll(&ack,&o,1200)==LQB_WAIT); /* stale position */
     o.pos_seq=101;o.position_ms=100;o.verified_row=0;assert(lqb_ack_poll(&ack,&o,1300)==LQB_WAIT);
     o.verified_row=1;o.provisional=1;assert(lqb_ack_poll(&ack,&o,1400)==LQB_WAIT);o.provisional=0;
-    assert(lqb_ack_poll(&ack,&o,1500)==LQB_WAIT && ack.sampled);
+    o.path_seq=101;assert(lqb_ack_poll(&ack,&o,1450)==LQB_WAIT && !ack.sampled);
+    o.path_seq=100;assert(lqb_ack_poll(&ack,&o,1500)==LQB_WAIT && ack.sampled);
     o.position_ms=300;assert(lqb_ack_poll(&ack,&o,1700)==LQB_WAIT); /* same position report */
     o.pos_seq=102;assert(lqb_ack_poll(&ack,&o,1700)==LQB_STARTED);
+    assert(lqb_ack_arm(&ack,&q,&before,8,1800)==LQ_OK);o.pos_seq=0;assert(lqb_ack_poll(&ack,&o,1850)==LQB_WAIT && !ack.sampled);o.pos_seq=102;
     assert(lqb_ack_arm(&ack,&q,&before,8,2000)==LQ_OK);o.transport=9;assert(lqb_ack_poll(&ack,&o,2100)==LQB_ABORT);o.transport=8;
     assert(lqb_ack_arm(&ack,&q,&before,8,2000)==LQ_OK);o.media=6;assert(lqb_ack_poll(&ack,&o,2100)==LQB_ABORT);o.media=5;
     assert(lqb_ack_arm(&ack,&q,&before,8,2000)==LQ_OK);o.local=0;assert(lqb_ack_poll(&ack,&o,2100)==LQB_ABORT);o.local=1;
