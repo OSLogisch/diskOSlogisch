@@ -231,9 +231,9 @@ int  mdb_mostplayed(mdb_song_t *out, int cap);     /* songs by play count desc *
 int  mdb_recent(mdb_song_t *out, int cap);         /* songs by last-played desc */
 int  mdb_unfavorite(int love_id);                   /* remove by MY_LOVE.ID */
 int  mdb_playlist_sync_registry(void);   /* reconcile PLAYLIST_INFO with stock's CUSTOM_PLAYLIST_INDEX; 2 = synced, 1 = no index, 0 = failed */
-int  mdb_playlist_num(void);   /* count of playlists (to size a dynamic buffer, no fixed cap) */
+int  mdb_playlist_num(void);   /* count of playlists (no fixed cap), -1 on unavailable DB */
 int  mdb_playlists(char names[][MDB_STR], long *ids, int cap);
-int  mdb_playlists_counted(char names[][MDB_STR], long *ids, int *counts, int cap);   /* + each track count (counts may be NULL) */
+int  mdb_playlists_counted(char names[][MDB_STR], long *ids, int *counts, int cap);   /* + each track count (counts may be NULL), -1 on failure/insufficient cap */
 /* custom playlists: create returns id (>0) or 0; add copies a SONG row by path */
 long mdb_playlist_create(const char *name);
 int  mdb_playlist_add_song(long pid, const char *path);

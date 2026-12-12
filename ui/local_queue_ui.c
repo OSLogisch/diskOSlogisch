@@ -230,6 +230,7 @@ static void finished(lv_timer_t *t){
             lql_anchor now;
             if(job.result==LQC_REFUSED || !local() || !cache_ok ||
                cache.revision!=shadow->expected_revision ||
+               (shadow->status==LQC_PREPARED && !lqp_view_equal(&cache,&shadow->view)) ||
                !ui_queue_live_anchor(&now) || !lql_same(&shadow_anchor,&now))
                 lqr_cancel(&shadow_runner);
             lqr_complete(&shadow_runner,phase,serial,lv_tick_get());
@@ -248,6 +249,10 @@ static void finished(lv_timer_t *t){
     if(job.op==J_READ && job.read_ok && cache_ok && lqp_view_equal(&cache,&job.result_view)){
         lq_view_free(&job.result_view);return; /* unchanged view: no LVGL rebuild */
     }
+    /* Compare with the view the user actually asked to check, BEFORE
+     * publishing the worker snapshot (even a replacement with equal revision). */
+    if(job.op==J_PROBE && job.result==LQ_OK &&
+       (!job.read_ok || !cache_ok || !lqp_view_equal(&cache,&job.result_view)))job.result=LQ_STALE;
     if(job.read_ok){
         if(!cache_ok || !lqp_view_equal(&cache,&job.result_view))cache_publication++;
         lq_view_free(&cache);cache=job.result_view;memset(&job.result_view,0,sizeof job.result_view);cache_ok=1;

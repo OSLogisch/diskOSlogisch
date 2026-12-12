@@ -914,6 +914,7 @@ static void library_reload_read(void){
         /* grow the buffers to the real playlist count (kept file-scope: playlist_cb reads
          * g_plids[i]/g_plnames[i] after this returns). A partial realloc keeps the old cap. */
         int num = mdb_playlist_num();
+        if(num<0){empty_label(tr("Library busy - reopen"));return;}
         /* overflow-guard the size_t multiply on 32-bit: MDB_STR is the larger stride so it
          * bounds both arrays. A pathological count just keeps the old capacity. */
         if(num > g_plcap && (size_t)num <= ((size_t)-1) / MDB_STR){
@@ -925,7 +926,9 @@ static void library_reload_read(void){
             if(ni) g_plids   = ni;
             if(nn && ni && nc) g_plcap = num;
         }
-        int n = (g_plcap > 0 && g_plnames && g_plids && g_plcounts) ? mdb_playlists_counted(g_plnames, g_plids, g_plcounts, g_plcap) : 0;
+        if(num>g_plcap){empty_label(tr("Out of memory"));return;}
+        int n = mdb_playlists_counted(g_plnames,g_plids,g_plcounts,g_plcap);
+        if(n<0){empty_label(tr("Library busy - reopen"));return;}
         g_count = n + 1;
         fill_start(g_count);
 

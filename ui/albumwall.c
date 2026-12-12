@@ -732,6 +732,7 @@ void albumwall_refresh(void){
             if(mdb_ui_read_begin()){
                 g_nalb=mdb_playlists_counted(g_names,g_playlist_ids,g_counts,g_names_cap);
                 mdb_ui_read_end();
+                if(g_nalb<0){g_nalb=0;busy=1;}
             }else busy=1;
         }else g_nalb=mdb_albums(g_names,g_artists,g_counts,g_names_cap);
     }

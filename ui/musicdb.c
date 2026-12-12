@@ -3657,9 +3657,9 @@ static int mdb_import_m3u_sd_leased(const char *root){
 
 /* number of playlists - lets callers size a dynamic buffer to the real count (no fixed cap). */
 int mdb_playlist_num(void){
-    sqlite3 *d = db(); if(!d) return 0;
+    sqlite3 *d = db(); if(!d) return -1;
     if(!g_ui_read_depth && !mdb_playlist_sync_registry()) return -1;
-    sqlite3_stmt *st; int n=0;
+    sqlite3_stmt *st; int n=-1;
     if(sqlite3_prepare_v2(d, "SELECT COUNT(*) FROM PLAYLIST_INFO;", -1, &st, NULL) == SQLITE_OK){
         if(sqlite3_step(st) == SQLITE_ROW) n = sqlite3_column_int(st,0);
         sqlite3_finalize(st);
@@ -3670,27 +3670,31 @@ int mdb_playlist_num(void){
 /* counts (optional) gets each playlist's track count from the same query, so a listing that shows counts
  * needs no per-playlist COUNT(*). */
 int mdb_playlists_counted(char names[][MDB_STR], long *ids, int *counts, int cap){
-    sqlite3 *d = db(); if(!d) return 0;
+    sqlite3 *d = db(); if(!d || cap<0 || (cap && (!names || !ids))) return -1;
     sqlite3_stmt *st;
     const char *q = counts
         ? "SELECT p.NAME,p.ID,COUNT(m.PLAYLIST_ID) FROM PLAYLIST_INFO p LEFT JOIN CUSTOM_PLAYLIST m "
           "ON m.PLAYLIST_ID=p.ID WHERE p.NAME<>? GROUP BY p.ID ORDER BY p.ADD_TIME,p.ID;"
         : "SELECT NAME,ID FROM PLAYLIST_INFO WHERE NAME<>? ORDER BY ADD_TIME,ID;";
-    if(sqlite3_prepare_v2(d, q, -1, &st, NULL) != SQLITE_OK) return 0;
-    sqlite3_bind_text(st, 1, BOOK_SCOPE_NAME, -1, SQLITE_STATIC);   /* hide the reserved book-scope playlist */
-    int n=0;
-    while(n<cap && sqlite3_step(st) == SQLITE_ROW){
+    if(sqlite3_prepare_v2(d, q, -1, &st, NULL) != SQLITE_OK) return -1;
+    if(sqlite3_bind_text(st, 1, BOOK_SCOPE_NAME, -1, SQLITE_STATIC)!=SQLITE_OK){
+        sqlite3_finalize(st);return -1;
+    }
+    int n=0,rc;
+    while((rc=sqlite3_step(st)) == SQLITE_ROW){
+        if(n==cap){sqlite3_finalize(st);return -1;} /* catalogue grew: never publish a partial list */
         snprintf(names[n], MDB_STR, "%s", colt(st,0)); trim(names[n]);
         ids[n] = (long)sqlite3_column_int64(st,1);
         if(counts) counts[n] = sqlite3_column_int(st,2);
         n++;
     }
     sqlite3_finalize(st);
-    return n;
+    return rc==SQLITE_DONE?n:-1;
 }
 
 int mdb_playlists(char names[][MDB_STR], long *ids, int cap){
-    return mdb_playlists_counted(names, ids, NULL, cap);
+    int n=mdb_playlists_counted(names, ids, NULL, cap);
+    return n<0?0:n;
 }
 
 int mdb_search(const char *q, const mdb_song_t **out, int cap){

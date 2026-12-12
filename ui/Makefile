@@ -134,6 +134,12 @@ check-theme:
 	@if grep -n -E '\b(lv_font_montserrat_[0-9]+|font_icons_[0-9]+)\b' $(THEME_SRCS) $(filter-out $(APP)/lv_conf.h,$(THEME_HDRS)) | grep -v 'LV_FONT_DECLARE'; then \
 	  echo "check-theme: FAIL - use a font role (TF(...)) instead"; exit 1; fi
 
+# Host syntax-only check of all feature integration translation units, using the
+# normal include/feature flags without needing the stock linker or MIPS compiler.
+.PHONY: check-feature-syntax
+check-feature-syntax:
+	cc $(filter-out -MMD -MP -static,$(CFLAGS)) -fsyntax-only $(addprefix $(APP)/,main.c ipc.c musicdb.c ui.c albumwall.c art.c library.c playlistview.c screenmgr.c settings.c theme.c theme_defs.c theme_kit.c theme_kits.c ui_dialog.c local_queue_ui.c upnext.c)
+
 DEPS_RUNNER := $(APP)/tools/build-native-deps.py
 DEPS_ARGS := --app "$(APP)" --third-party "$(TLS_DIR)" --output "$(DEP_OUT)"
 
