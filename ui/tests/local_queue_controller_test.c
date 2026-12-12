@@ -27,7 +27,15 @@ static void progress(fake *f){f->s.e.pos_seq++;f->s.e.position_ms+=500;}
 static size_t count(lq *q){lq_view v={0};assert(lq_snapshot(q,&v)==LQ_OK);size_t n=v.n;lq_view_free(&v);return n;}
 typedef struct { lqc *c; int stage,result; } worker_job;
 static void *run_worker(void *arg){
-    worker_job *j=arg;j->result=j->stage?lqc_stage_worker(j->c):lqc_prepare_worker(j->c);return NULL;
+    worker_job *j=arg;
+    switch(j->stage){
+    case 0:j->result=lqc_prepare_worker(j->c);break;
+    case 1:j->result=lqc_stage_worker(j->c);break;
+    case 2:j->result=lqc_poll_worker(j->c);break;
+    case 3:j->result=lqc_save_worker(j->c);break;
+    default:assert(0);
+    }
+    return NULL;
 }
 static int work(lqc *c,int stage){
     pthread_t t;worker_job j={.c=c,.stage=stage};
@@ -114,10 +122,31 @@ int main(void){
     assert(lqc_dispatch_prepared(&c,33000)==LQC_PENDING && f.sends==sends+1 && f.leased);
     assert(lqc_dispatch_prepared(&c,33001)==LQC_REFUSED && f.sends==sends+1);
     strcpy(f.s.path,"/z");f.s.e.row_id=1;f.s.e.track=2;f.s.e.flags=1;started(&f);
-    assert(lqc_poll(&c,33250)==LQC_PENDING);progress(&f);
-    assert(lqc_poll(&c,33750)==LQC_DRAINED && count(q)==0 && !f.leased);lqc_destroy(&c);
+    assert(lqc_poll_begin(&c,33250)==LQC_VERIFYING);
+    assert(lqc_poll(&c,33251)==LQC_VERIFYING); /* no duplicate worker */
+    assert(work(&c,2)==LQC_VERIFIED && f.leased);
+    assert(lqc_poll_finish(&c,33250)==LQC_PENDING && count(q)==1);
+    assert(lqc_poll_finish(&c,33251)==LQC_REFUSED);
+    progress(&f);
+    assert(lqc_poll_begin(&c,33750)==LQC_VERIFYING && work(&c,2)==LQC_VERIFIED);
+    assert(lqc_poll_finish(&c,33750)==LQC_SAVING && count(q)==1 && f.leased);
+    assert(work(&c,3)==LQC_SAVED && count(q)==0 && f.leased);
+    assert(work(&c,3)==LQC_REFUSED && f.leased);
+    assert(lqc_save_finish(&c)==LQC_DRAINED && !f.leased && f.sends==sends+1);
+    assert(lqc_save_finish(&c)==LQC_REFUSED);lqc_destroy(&c);
     prev=natural(&f);assert(lqc_init(&c,q,file,&ops,&f)==LQ_OK);
     assert(lqc_begin_after(&c,&prev)==LQC_PREPARING && work(&c,0)==LQC_PREPARE_FAILED && f.leased);
     lqc_cancel(&c);assert(!f.leased && c.status==LQC_CANCELLED);lqc_destroy(&c);
+    /* Player changed while read-only verification was on the worker. */
+    assert(lq_snapshot(q,&v)==LQ_OK);assert(lq_add(q,v.revision,m,1,0)==LQ_OK);lq_view_free(&v);
+    prev=natural(&f);assert(lqc_init(&c,q,file,&ops,&f)==LQ_OK);
+    assert(lqc_begin_after(&c,&prev)==LQC_PREPARING && work(&c,0)==LQC_PREPARED);
+    assert(lqc_authorize_stage(&c)==LQC_STAGING && work(&c,1)==LQC_STAGED);
+    assert(lqc_dispatch_prepared(&c,40000)==LQC_PENDING);
+    strcpy(f.s.path,"/z");f.s.e.row_id=1;f.s.e.track=2;f.s.e.flags=1;started(&f);
+    assert(lqc_poll_begin(&c,40250)==LQC_VERIFYING && work(&c,2)==LQC_VERIFIED);
+    f.s.e.media++;
+    assert(lqc_poll_finish(&c,40260)==LQC_CANCELLED && count(q)==1 && !f.leased);
+    lqc_destroy(&c);
     lq_close(q);sqlite3_close(d);unlink(file);unlink(store);puts("local queue controller tests passed");return 0;
 }

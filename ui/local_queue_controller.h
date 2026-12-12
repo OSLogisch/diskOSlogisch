@@ -20,7 +20,7 @@ typedef struct {
     int (*observe)(void *,lqc_sample *);
     int (*send)(void *,const lqc_sample *,const char *,unsigned *);
 } lqc_ops;
-enum { LQC_READY=0,LQC_PENDING=1,LQC_PLAYING=2,LQC_DRAINED=3,LQC_PREPARING=4,LQC_PREPARED=5,LQC_STAGING=6,LQC_STAGED=7,LQC_PREPARE_FAILED=8,LQC_REFUSED=-1,LQC_CANCELLED=-2,LQC_TIMEOUT=-3,LQC_SAVE_FAILED=-4 };
+enum { LQC_READY=0,LQC_PENDING=1,LQC_PLAYING=2,LQC_DRAINED=3,LQC_PREPARING=4,LQC_PREPARED=5,LQC_STAGING=6,LQC_STAGED=7,LQC_PREPARE_FAILED=8,LQC_VERIFYING=9,LQC_VERIFIED=10,LQC_SAVING=11,LQC_SAVED=12,LQC_REFUSED=-1,LQC_CANCELLED=-2,LQC_TIMEOUT=-3,LQC_SAVE_FAILED=-4 };
 typedef struct {
     lqc_ops ops; void *ctx; lq *queue; const char *db;
     lq_view view; lqb_stock original; lqb_plan plan; lqb_ack ack;
@@ -29,6 +29,7 @@ typedef struct {
     uint64_t last_token;
     int follow;
     lqc_sample before,previous; /* copied owner evidence for split handoff */
+    int verified_row,verified_wrong;
     size_t index; /* next manual occurrence in the immutable materialized plan */
 } lqc;
 /* Initialize once; queue, db string and adapter must outlive the controller.
@@ -57,7 +58,18 @@ int lqc_prepare_worker(lqc *c); /* read-only capture and plan */
 int lqc_authorize_stage(lqc *c); /* owner rechecks boundary */
 int lqc_stage_worker(lqc *c); /* stage and revalidate queue under lease */
 int lqc_dispatch_prepared(lqc *c,unsigned now); /* owner only, no SQLite */
-int lqc_poll(lqc *c,unsigned now);
+/* Split ACK: owner begin, worker verify, owner finish, worker save, owner
+ * finish. The same exclusive ownership rules as the split start apply.
+ * No worker callbacks; no new sends. A successful durable save is final:
+ * process its completion before cancellation/destruction. Do not call
+ * lqc_poll while an async phase is outstanding. Each completion is one-shot.
+ * The existing before sample is reused after dispatch to avoid extra RAM. */
+int lqc_poll_begin(lqc *c,unsigned now);
+int lqc_poll_worker(lqc *c);
+int lqc_poll_finish(lqc *c,unsigned now);
+int lqc_save_worker(lqc *c);
+int lqc_save_finish(lqc *c);
+int lqc_poll(lqc *c,unsigned now); /* synchronous compatibility wrapper */
 void lqc_cancel(lqc *c);
 void lqc_destroy(lqc *c);
 /* Explicit retry of persistence only, never another playback send. */

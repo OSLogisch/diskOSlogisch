@@ -120,8 +120,7 @@ int lqc_dispatch_prepared(lqc *c,unsigned now){
     if(!owner_boundary(c,&fresh))return stop(c,LQC_REFUSED,LQ_STALE);
     return dispatch(c,&fresh,now);
 }
-static int persist(lqc *c){
-    int rc=lq_confirm_head(c->queue,c->ack.revision,c->ack.target.occurrence);
+static int finish_persist(lqc *c,int rc){
     if(rc!=LQ_OK)return stop(c,LQC_SAVE_FAILED,rc);
     if(!c->follow || !c->held)return stop(c,LQC_PLAYING,LQ_OK);
     c->last_token=c->ack.token;c->last_seq=c->ack.last_seq;
@@ -146,11 +145,19 @@ static int arm_next(lqc *c,unsigned now){
     a.pre_token=c->last_token;a.pre_seq=c->last_seq;a.at=now;a.result=LQB_WAIT;
     c->ack=a;c->status=LQC_PENDING;return 1;
 }
-int lqc_poll(lqc *c,unsigned now){
+static int apply_ack(lqc *c,const lqc_sample *s,unsigned now){
+    if(c->follow && c->index>0 && s->mode!=0)return stop(c,LQC_CANCELLED,LQ_STALE);
+    int rc=lqb_ack_poll(&c->ack,&s->e,now);
+    if(rc==LQB_STARTED){c->status=LQC_SAVING;return c->status;}
+    if(rc==LQB_TIMEOUT)return stop(c,LQC_TIMEOUT,LQ_STALE);
+    if(rc==LQB_ABORT)return stop(c,LQC_CANCELLED,LQ_STALE);
+    return c->status;
+}
+int lqc_poll_begin(lqc *c,unsigned now){
     if(!c)return LQC_REFUSED;
     int following=c->follow && c->held && c->status==LQC_PLAYING;
     if((c->status!=LQC_PENDING && !following) || now-c->poll_at<250u)return c->status;
-    c->poll_at=now;lqc_sample a,b;
+    c->poll_at=now;lqc_sample a;
     if(!observe(c,&a))return stop(c,LQC_CANCELLED,LQ_ERROR);
     if(!epochs(c,&a))return stop(c,LQC_CANCELLED,LQ_STALE);
     if(following){
@@ -165,33 +172,63 @@ int lqc_poll(lqc *c,unsigned now){
     if(c->follow && c->index>0 && a.mode!=0)return stop(c,LQC_CANCELLED,LQ_STALE);
     if(a.mode==0 && lqp_ack_duplicate(&c->ack,&a.e,now))return c->status;
     if(usable(&a) && a.mode==0 && a.e.token!=c->ack.pre_token && now-c->ack.at<LQB_ACK_MS){
-        lqb_stock actual={0};lqb_plan verify=c->plan;if(c->head_only)verify.n=1;
-        if(lqb_capture(c->db,0,a.e.row_id,a.path,&actual)==LQ_OK){
-            int row=lqb_verify_at(&verify,&c->view,&c->original,&actual,c->index);
-            /* A proved different occurrence (e.g. a skipped item) cannot
-             * consume the expected head. Stop tracking without replaying. */
-            int wrong=c->follow && actual.current!=c->index &&
-                lqb_verify_at(&verify,&c->view,&c->original,&actual,actual.current)==a.e.row_id;
-            if(!observe(c,&b)){lqb_stock_free(&actual);return stop(c,LQC_CANCELLED,LQ_ERROR);}
-            if(same(&a,&b)){
-                if(wrong){lqb_stock_free(&actual);return stop(c,LQC_CANCELLED,LQ_STALE);}
-                if(row==b.e.row_id)b.e.verified_row=row;
-            }
-            a=b;a.e.path=a.path;
-        }
-        lqb_stock_free(&actual);
+        c->before=a;c->before.e.path=c->before.path;
+        c->verified_row=0;c->verified_wrong=0;
+        c->status=LQC_VERIFYING;return c->status;
     }
-    int rc=lqb_ack_poll(&c->ack,&a.e,now);
-    if(rc==LQB_STARTED)return persist(c);
-    if(rc==LQB_TIMEOUT)return stop(c,LQC_TIMEOUT,LQ_STALE);
-    if(rc==LQB_ABORT)return stop(c,LQC_CANCELLED,LQ_STALE);
-    return c->status;
+    return apply_ack(c,&a,now);
+}
+int lqc_poll_worker(lqc *c){
+    if(!c || c->status!=LQC_VERIFYING || !c->held)return LQC_REFUSED;
+    const lqc_sample *a=&c->before;
+    lqb_stock actual={0};lqb_plan verify=c->plan;if(c->head_only)verify.n=1;
+    if(lqb_capture(c->db,0,a->e.row_id,a->path,&actual)==LQ_OK){
+        c->verified_row=lqb_verify_at(&verify,&c->view,&c->original,&actual,c->index);
+        c->verified_wrong=c->follow && actual.current!=c->index &&
+            lqb_verify_at(&verify,&c->view,&c->original,&actual,actual.current)==a->e.row_id;
+    }
+    lqb_stock_free(&actual);
+    c->status=LQC_VERIFIED;return c->status;
+}
+int lqc_poll_finish(lqc *c,unsigned now){
+    if(!c || c->status!=LQC_VERIFIED || !c->held)return LQC_REFUSED;
+    lqc_sample fresh;
+    if(!observe(c,&fresh))return stop(c,LQC_CANCELLED,LQ_ERROR);
+    if(!epochs(c,&fresh))return stop(c,LQC_CANCELLED,LQ_STALE);
+    if(same(&c->before,&fresh) && fresh.mode==0){
+        if(c->verified_wrong)return stop(c,LQC_CANCELLED,LQ_STALE);
+        if(c->verified_row==fresh.e.row_id)fresh.e.verified_row=c->verified_row;
+    }
+    c->status=LQC_PENDING;
+    return apply_ack(c,&fresh,now);
+}
+int lqc_save_worker(lqc *c){
+    if(!c || c->status!=LQC_SAVING || !c->held || c->ack.result!=LQB_STARTED)return LQC_REFUSED;
+    c->error=lq_confirm_head(c->queue,c->ack.revision,c->ack.target.occurrence);
+    c->status=LQC_SAVED;return c->status;
+}
+int lqc_save_finish(lqc *c){
+    if(!c || c->status!=LQC_SAVED || !c->held)return LQC_REFUSED;
+    return finish_persist(c,c->error);
+}
+int lqc_poll(lqc *c,unsigned now){
+    if(!c)return LQC_REFUSED;
+    /* Never steal an in-flight asynchronous job. */
+    if(c->status!=LQC_PENDING && c->status!=LQC_PLAYING)return c->status;
+    int state=lqc_poll_begin(c,now);
+    if(state==LQC_VERIFYING){lqc_poll_worker(c);state=lqc_poll_finish(c,now);}
+    if(state==LQC_SAVING){lqc_save_worker(c);state=lqc_save_finish(c);}
+    return state;
 }
 int lqc_retry_save(lqc *c){
     if(!c || c->status!=LQC_SAVE_FAILED || c->ack.result!=LQB_STARTED)return LQC_REFUSED;
     /* A lost lease cannot be reacquired by persistence retry. No dispatch or
      * automatic follow is resumed, even if the durable delete succeeds. */
-    c->follow=0;return persist(c);
+    c->follow=0;return finish_persist(c,lq_confirm_head(c->queue,c->ack.revision,c->ack.target.occurrence));
 }
-void lqc_cancel(lqc *c){if(c && c->held)stop(c,LQC_CANCELLED,LQ_STALE);}
+void lqc_cancel(lqc *c){
+    if(!c || !c->held)return;
+    if(c->status==LQC_SAVED)lqc_save_finish(c);
+    if(c->held)stop(c,LQC_CANCELLED,LQ_STALE);
+}
 void lqc_destroy(lqc *c){if(c){release(c);lq_view_free(&c->view);lqb_stock_free(&c->original);lqb_plan_free(&c->plan);memset(c,0,sizeof *c);}}
