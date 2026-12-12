@@ -1,4 +1,5 @@
 #include "indic.h"
+#include "albumwall_round.h"
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Copyright (C) 2026 diskOS contributors */
 #include "screens.h"
@@ -24,6 +25,7 @@
  * come from the art cache (a track from the album must have been played); un-cached albums show a dark
  * placeholder. Tap the centre to play, long-press to open its tracks (dispatched from main.c). */
 
+#define AW_RADIUS 12       /* subtle rounded cover corners, in facing pixels */
 #define AW_SRC    148      /* cached cover native size (must match artcache's c.bmp) */
 #define AW_REFL   32       /* reflection height */
 #define AW_GAP    2        /* gap between a cover and its reflection */
@@ -101,6 +103,7 @@ static void aw_bake_front(const uint8_t *src, uint8_t *f){
         uint8_t *d = f + (AW_SRC+AW_GAP+y)*AW_SRC*4;
         for(int x=0;x<AW_SRC;x++){ d[x*4]=s[x*4]; d[x*4+1]=s[x*4+1]; d[x*4+2]=s[x*4+2]; d[x*4+3]=(uint8_t)a; }
     }
+    aw_round_sprite(f, AW_SRC, AW_SRC, AW_GAP, AW_REFL, AW_RADIUS);
 }
 /* turned sprite: horizontally squashed 148->64 + dimmed, same cover/gap/reflection structure */
 static void aw_bake_side(const uint8_t *src, uint8_t *s){
@@ -122,6 +125,7 @@ static void aw_bake_side(const uint8_t *src, uint8_t *s){
             d[dx*4+2]=(uint8_t)(p[2]*AW_DIM>>8); d[dx*4+3]=(uint8_t)a;
         }
     }
+    aw_round_sprite(s, AW_SIDE_W, AW_SRC, AW_GAP, AW_REFL, AW_RADIUS);
 }
 
 /* Same handoff as the sharp-cover worker: private pixels, mutex, UI poll. */
@@ -593,6 +597,8 @@ void albumwall_refresh(void){
         uint32_t fc = theme_rgb(THEME_CLR_ART_WALL_FRONT), sc = theme_rgb(THEME_CLR_ART_WALL_SIDE);
         for(int y=0;y<AW_SRC;y++){ for(int x=0;x<AW_SRC;x++){ uint8_t *d=fb+(y*AW_SRC+x)*4; d[0]=fc&255;d[1]=fc>>8&255;d[2]=fc>>16&255;d[3]=0xFF; }
                                    for(int x=0;x<AW_SIDE_W;x++){ uint8_t *d=sb+(y*AW_SIDE_W+x)*4; d[0]=sc&255;d[1]=sc>>8&255;d[2]=sc>>16&255;d[3]=0xFF; } }
+        aw_round_sprite(fb, AW_SRC, AW_SRC, AW_GAP, AW_REFL, AW_RADIUS);
+        aw_round_sprite(sb, AW_SIDE_W, AW_SRC, AW_GAP, AW_REFL, AW_RADIUS);
         g_blank.has_cover=0; g_blank.idx=-2; aw_set_dsc(&g_blank.fdsc, fb, AW_SRC, AW_SPR_H); aw_set_dsc(&g_blank.sdsc, sb, AW_SIDE_W, AW_SPR_H);
         for(int i=0;i<AW_LRU;i++) g_lru[i].idx=-1;
         g_aw_inited = 1;

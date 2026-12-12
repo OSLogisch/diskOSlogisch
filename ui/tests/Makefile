@@ -21,14 +21,19 @@ immersive_scrub_test: immersive_scrub_test.c ../immersive_scrub.h
 immersive_vinyl_test: immersive_vinyl_test.c ../immersive_vinyl.h
 	$(CC) $(CFLAGS) -Werror $< -lm -o $@
 
+albumwall_round_test: albumwall_round_test.c ../albumwall_round.h
+	$(CC) $(CFLAGS) -Werror $< -o $@
+
 .PHONY: run clean
-run: config_test playstate_test immersive_scrub_test immersive_vinyl_test
+run: config_test playstate_test immersive_scrub_test immersive_vinyl_test albumwall_round_test
 	./config_test
 	@echo "--- playstate ---"
 	./playstate_test
 	@echo "--- immersive scrub / vinyl ---"
 	./immersive_scrub_test
 	./immersive_vinyl_test
+	@echo "--- album wall rounded covers ---"
+	./albumwall_round_test
 
 clean:
-	rm -f config_test playstate_test immersive_scrub_test immersive_vinyl_test
+	rm -f config_test playstate_test immersive_scrub_test immersive_vinyl_test albumwall_round_test
