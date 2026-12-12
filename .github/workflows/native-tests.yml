@@ -1,0 +1,24 @@
+name: Native regression tests
+on:
+  push:
+    branches: [feature/immersive-mode]
+  pull_request:
+    paths:
+      - 'ui/**'
+      - '.github/workflows/native-tests.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install native test dependencies
+        run: sudo apt-get update && sudo apt-get install -y build-essential libsqlite3-dev
+      - name: Build and run host regression tests
+        run: make -C ui/tests run
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1
