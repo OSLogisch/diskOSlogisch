@@ -1,0 +1,43 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#ifndef DISKOS_LOCAL_QUEUE_BRIDGE_H
+#define DISKOS_LOCAL_QUEUE_BRIDGE_H
+#include "local_queue.h"
+#define LQB_STOCK_LIMIT 4096
+#define LQB_ACK_MS 15000u
+/* Read-only copy of the stock queue in one SQLite transaction. order contains
+ * indices into base, in the actual play order (including shuffle). */
+typedef struct { int id, track, flags; char *path; } lqb_row;
+typedef struct { size_t n, current; lqb_row *base; size_t *order; } lqb_stock;
+int lqb_capture(const char *db,int shuffle,int current_id,const char *path,lqb_stock *out);
+void lqb_stock_free(lqb_stock *s);
+/* References, not deduplicated song IDs. Keep both input snapshots alive. */
+typedef struct { int manual; size_t index; int64_t occurrence; } lqb_ref;
+typedef struct { size_t n; int64_t revision; lqb_ref *rows; } lqb_plan;
+int lqb_make_plan(const lq_view *q,const lqb_stock *s,int include_current,lqb_plan *out);
+void lqb_plan_free(lqb_plan *p);
+/* Verify the entire sequential materialized list, not just its first path.
+ * Returns the verified first row ID or 0 if the player reordered/deduplicated. */
+int lqb_verify_plan(const lqb_plan *p,const lq_view *q,const lqb_stock *original,const lqb_stock *actual);
+enum { LQB_WAIT=0,LQB_STARTED=1,LQB_ABORT=-1,LQB_TIMEOUT=-2 };
+typedef struct {
+    unsigned generation, transport, pos_seq;
+    uint64_t token, library, media;
+    int local, confirmed, provisional, playing, row_id, verified_row;
+    const char *path;
+    int track, flags;
+    long position_ms;
+} lqb_observation;
+typedef struct {
+    lq_item target;
+    int64_t revision;
+    unsigned generation, transport, pre_seq, last_seq, at, sample_at;
+    uint64_t pre_token, token, library, media;
+    int row, sampled, result;
+    long position;
+} lqb_ack;
+/* Transport epoch must be the epoch AFTER the accepted send, while token and
+ * pre_seq are the pre-send evidence. verified_row is supplied only after a
+ * fresh full-plan comparison tied to the observation's epochs. */
+int lqb_ack_arm(lqb_ack *a,const lq_view *q,const lqb_observation *before,unsigned transport_after,unsigned now);
+int lqb_ack_poll(lqb_ack *a,const lqb_observation *o,unsigned now);
+#endif
