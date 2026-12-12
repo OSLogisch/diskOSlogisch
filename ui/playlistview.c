@@ -56,13 +56,18 @@ int playlistview_row_pos(lv_obj_t *row, int *rows, int *two_line){
     row_slot_t *s=row_pool_slot(row);
     return s && s->pool==&g_rows ? row_slot_index(s)+1 : 0;
 }
+static void plv_remove_track(long pid,long long occurrence){
+    if(pid!=g_pid || screen_current()!=SCR_PLVIEW){ui_toast("Playlist changed - try again");return;}
+    if(mdb_playlist_remove_occurrence(pid,occurrence)){
+        ui_toast("Removed from playlist"); plv_reload(); library_refresh();
+    } else ui_toast("Couldn't remove song - try again");
+}
 static void plv_remove_cb(lv_event_t *e){
     if(lv_event_get_code(e)!=LV_EVENT_LONG_PRESSED) return;
     int i=row_slot_index(lv_event_get_user_data(e));
-    if(i<0) return;
-    if(mdb_playlist_remove_occurrence(g_pid,g_songs[i].occurrence)){
-        ui_toast("Removed from playlist"); plv_reload(); library_refresh();
-    } else ui_toast("Couldn't remove song - try again");
+    if(i<0 || i>=g_fill_n || !g_songs) return;
+    if(lqui_enabled())lqui_playlist_track_menu(g_pid,&g_songs[i],plv_remove_track);
+    else plv_remove_track(g_pid,g_songs[i].occurrence);
 }
 static void plv_song_cb(lv_event_t *e){
     if(lv_event_get_code(e)!=LV_EVENT_SHORT_CLICKED) return;

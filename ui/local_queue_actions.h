@@ -10,4 +10,6 @@ int lqa_resolve(const char *db,const lqa_selection *selected,lq_song *out);
  * order, with exact occurrence IDs and displayed metadata; track=-1 allowed
  * only for playlist display rows. Output is zeroed on failure. */
 int lqa_resolve_many(const char *db,int64_t pid,const lqa_selection *selected,size_t n,lq_song *out);
+/* One exact CUSTOM_PLAYLIST occurrence, independent of the other members. */
+int lqa_resolve_playlist_track(const char *db,int64_t pid,const lqa_selection *selected,lq_song *out);
 #endif

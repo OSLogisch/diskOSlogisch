@@ -26,23 +26,26 @@ static int decode(sqlite3_stmt *s,const lqa_selection *selected,int playlist,lq_
        strcmp(song->title,selected->title) || strcmp(song->artist,selected->artist))return LQ_STALE;
     return LQ_OK;
 }
-int lqa_resolve_many(const char *db,int64_t pid,const lqa_selection *selected,size_t n,lq_song *out){
+static int resolve_set(const char *db,int64_t pid,const lqa_selection *selected,size_t n,lq_song *out,int single){
     if(!out || !n)return LQ_INVALID;
     if(n>LQ_LIMIT)return LQ_FULL;
     memset(out,0,n*sizeof *out);
-    if(!db || !selected || pid<0)return LQ_INVALID;
+    if(!db || !selected || pid<0 || (single && (pid<=0 || n!=1)))return LQ_INVALID;
     for(size_t i=0;i<n;i++)if(selected[i].id<=0 || selected[i].track<(pid?-1:0) ||
         !memchr(selected[i].title,0,sizeof selected[i].title) || !memchr(selected[i].artist,0,sizeof selected[i].artist))return LQ_INVALID;
     sqlite3 *d=0;sqlite3_stmt *s=0,*match=0;int rc,result=LQ_ERROR;
     if(sqlite3_open_v2(db,&d,SQLITE_OPEN_READONLY,0)!=SQLITE_OK)goto done;
     sqlite3_busy_timeout(d,0);
     if(sqlite3_exec(d,"BEGIN",0,0,0)!=SQLITE_OK)goto done;
-    const char *sql=pid?
+    const char *sql=single?
+        "SELECT PATH,IFNULL(TITLE,IFNULL(NAME,'Untitled')),IFNULL(ARTIST,''),IFNULL(TRACK,0),IFNULL(IS_CUE,0),IFNULL(IS_ISO,0),IFNULL(DURATION,0),ID FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=?1 AND ID=?2":
+        pid?
         "SELECT PATH,IFNULL(TITLE,IFNULL(NAME,'Untitled')),IFNULL(ARTIST,''),IFNULL(TRACK,0),IFNULL(IS_CUE,0),IFNULL(IS_ISO,0),IFNULL(DURATION,0),ID FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=? ORDER BY ID":
         "SELECT PATH,IFNULL(TITLE,IFNULL(NAME,'Untitled')),IFNULL(ARTIST,''),IFNULL(TRACK,0),IFNULL(IS_CUE,0),IFNULL(IS_ISO,0),IFNULL(DURATION,0),ID FROM SONG WHERE ID=? AND lower(PATH) NOT LIKE '%.m4b'";
     if(sqlite3_prepare_v2(d,sql,-1,&s,0)!=SQLITE_OK)goto done;
     if(pid && (sqlite3_bind_int64(s,1,pid)!=SQLITE_OK ||
        sqlite3_prepare_v2(d,"SELECT count(*) FROM SONG WHERE PATH=?1 AND IFNULL(TRACK,0)=?2 AND (CASE WHEN IS_CUE THEN 1 ELSE 0 END)=?3 AND (CASE WHEN IS_ISO THEN 1 ELSE 0 END)=?4 AND lower(PATH) NOT LIKE '%.m4b'",-1,&match,0)!=SQLITE_OK))goto done;
+    if(single && sqlite3_bind_int64(s,2,selected[0].id)!=SQLITE_OK)goto done;
     for(size_t i=0;i<n;i++){
         result=LQ_ERROR;
         if(!pid && (sqlite3_reset(s)!=SQLITE_OK || sqlite3_bind_int64(s,1,selected[i].id)!=SQLITE_OK))goto done;
@@ -64,6 +67,12 @@ done:
     if(result!=LQ_OK)memset(out,0,n*sizeof *out);
     return result;
 }
+int lqa_resolve_many(const char *db,int64_t pid,const lqa_selection *selected,size_t n,lq_song *out){
+    return resolve_set(db,pid,selected,n,out,0);
+}
 int lqa_resolve(const char *db,const lqa_selection *selected,lq_song *out){
-    return lqa_resolve_many(db,0,selected,1,out);
+    return resolve_set(db,0,selected,1,out,0);
+}
+int lqa_resolve_playlist_track(const char *db,int64_t pid,const lqa_selection *selected,lq_song *out){
+    return resolve_set(db,pid,selected,1,out,1);
 }

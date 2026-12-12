@@ -30,9 +30,22 @@ int main(void){
     group[1].id=99;assert(lqa_resolve_many(path,0,group,3,batch)==LQ_STALE && !batch[0].path[0]);group[1]=a;
     lqa_selection playlist[]={{.id=11,.track=-1,.title="Part",.artist="Artist"},{.id=12,.track=-1,.title="A",.artist="Artist"},{.id=13,.track=-1,.title="Part",.artist="Artist"}};
     assert(lqa_resolve_many(path,7,playlist,3,batch)==LQ_OK && batch[2].track==2);
+    lq_song single={0};
+    assert(lqa_resolve_playlist_track(path,7,&playlist[1],&single)==LQ_OK && !strcmp(single.path,"/a.flac"));
+    assert(lqa_resolve_playlist_track(path,7,&playlist[2],&single)==LQ_OK && single.track==2 && single.flags==1);
+    assert(lqa_resolve_playlist_track(path,8,&playlist[2],&single)==LQ_STALE && !single.path[0]);
+    assert(lqa_resolve_playlist_track(path,0,&playlist[2],&single)==LQ_INVALID && !single.path[0]);
+    lqa_selection changed=playlist[1];strcpy(changed.title,"Other");
+    assert(lqa_resolve_playlist_track(path,7,&changed,&single)==LQ_STALE);
+    sql(d,"DELETE FROM CUSTOM_PLAYLIST WHERE ID=11;");
+    assert(lqa_resolve_playlist_track(path,7,&playlist[2],&single)==LQ_OK && single.track==2);
+    assert(lqa_resolve_playlist_track(path,7,&playlist[0],&single)==LQ_STALE);
+    sql(d,"INSERT INTO CUSTOM_PLAYLIST VALUES(11,7,'/image.flac','image','Part','Artist',2,1,0,2000);");
     assert(lqa_resolve_many(path,7,playlist,2,batch)==LQ_STALE);
     assert(lqa_resolve_many(path,8,playlist,3,batch)==LQ_STALE);
     sql(d,"UPDATE CUSTOM_PLAYLIST SET PATH='/missing' WHERE ID=13");assert(lqa_resolve_many(path,7,playlist,3,batch)==LQ_STALE && !batch[0].path[0]);
+    assert(lqa_resolve_playlist_track(path,7,&playlist[2],&single)==LQ_STALE);
+    assert(lqa_resolve_playlist_track(path,7,&playlist[1],&single)==LQ_OK);
     sql(d,"UPDATE CUSTOM_PLAYLIST SET PATH='/image.flac' WHERE ID=13");
     assert(lqa_resolve_many(path,7,playlist,3,batch)==LQ_OK);
     lq *q=0;assert(lq_open(&q,store)==LQ_OK);
@@ -45,5 +58,8 @@ int main(void){
     assert(lq_add(q,5,&x,1,0)==LQ_OK);
     assert(lq_add(q,6,batch,3,1)==LQ_OK);
     assert(lq_snapshot(q,&v)==LQ_OK && v.n==4 && v.items[0].song.track==2 && v.items[2].song.track==2 && !strcmp(v.items[3].song.path,"/a.flac"));lq_view_free(&v);
+    assert(lqa_resolve_playlist_track(path,7,&playlist[2],&single)==LQ_OK);
+    assert(lq_add(q,7,&single,1,1)==LQ_OK);
+    assert(lq_snapshot(q,&v)==LQ_OK && v.n==5 && v.items[0].song.track==2 && v.items[0].occurrence!=v.items[1].occurrence);lq_view_free(&v);
     lq_close(q);sqlite3_close(d);unlink(path);unlink(store);puts("local queue actions tests passed");return 0;
 }
