@@ -36,6 +36,8 @@ int main(void){
     lqb_stock_free(&tmp);sql(db,"DELETE FROM LIST_SONG_0 WHERE ID=2;");
     assert(lqb_capture(file,0,1,"/image",&tmp)==LQ_OK && !lqb_verify_plan(&p,&q,&original,&tmp));lqb_stock_free(&tmp);
     lqb_plan_free(&p);assert(lqb_make_plan(&q,&original,1,&p)==LQ_OK && p.n==5 && p.rows[2].occurrence==20);lqb_plan_free(&p);
+    lqb_stock large=original;large.n=LQB_STOCK_LIMIT;large.current=0;
+    assert(lqb_make_plan(&q,&large,0,&p)==LQ_FULL && !p.rows);
     lqb_observation before={.local=1,.confirmed=1,.generation=2,.transport=7,.token=4,.pos_seq=100,.library=3,.media=5};
     lqb_ack ack;lqb_observation o=before;o.transport=8;o.path="/image";o.track=2;o.flags=1;o.row_id=1;o.verified_row=1;o.playing=1;
     assert(lqb_ack_arm(&ack,&q,&before,8,1000)==LQ_OK);

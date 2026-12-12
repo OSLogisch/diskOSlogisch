@@ -75,6 +75,9 @@ int lqb_make_plan(const lq_view *q,const lqb_stock *s,int include_current,lqb_pl
     if(!q || !q->items || !q->n || q->n>LQ_LIMIT || q->revision<0 || !s || !s->base || !s->order ||
        !s->n || s->n>LQB_STOCK_LIMIT || s->current>=s->n || (include_current!=0 && include_current!=1))return LQ_INVALID;
     size_t first=s->current+(include_current?0:1);
+    /* The post-send verifier has the same stock limit: do not create a plan
+     * that cannot subsequently be captured in full. */
+    if(q->n+s->n-first>LQB_STOCK_LIMIT)return LQ_FULL;
     lqb_plan p={.n=q->n+s->n-first,.revision=q->revision};
     p.rows=calloc(p.n,sizeof *p.rows);if(!p.rows)return LQ_ERROR;
     for(size_t i=0;i<q->n;i++){
