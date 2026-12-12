@@ -24,8 +24,11 @@ immersive_vinyl_test: immersive_vinyl_test.c ../immersive_vinyl.h
 albumwall_round_test: albumwall_round_test.c ../albumwall_round.h
 	$(CC) $(CFLAGS) -Werror $< -o $@
 
+playlist_cover_test: playlist_cover_test.c ../playlist_cover.h
+	$(CC) $(CFLAGS) -Werror $< -o $@
+
 .PHONY: run clean
-run: config_test playstate_test immersive_scrub_test immersive_vinyl_test albumwall_round_test
+run: config_test playstate_test immersive_scrub_test immersive_vinyl_test albumwall_round_test playlist_cover_test
 	./config_test
 	@echo "--- playstate ---"
 	./playstate_test
@@ -34,6 +37,7 @@ run: config_test playstate_test immersive_scrub_test immersive_vinyl_test albumw
 	./immersive_vinyl_test
 	@echo "--- album wall rounded covers ---"
 	./albumwall_round_test
+	./playlist_cover_test
 
 clean:
-	rm -f config_test playstate_test immersive_scrub_test immersive_vinyl_test albumwall_round_test
+	rm -f config_test playstate_test immersive_scrub_test immersive_vinyl_test albumwall_round_test playlist_cover_test

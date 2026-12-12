@@ -1,5 +1,7 @@
 #include "indic.h"
 #include "albumwall_round.h"
+#include "playlist_cover.h"
+#include <sys/stat.h>
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Copyright (C) 2026 diskOS contributors */
 #include "screens.h"
@@ -48,6 +50,9 @@ static lv_obj_t *g_name, *g_artist, *g_counter;
 static char  (*g_names)[MDB_STR];
 static char  (*g_artists)[MDB_STR];
 static int    *g_counts;
+static long *g_playlist_ids;
+static int g_playlist_mode, g_requested_mode;
+static long g_selected_playlist;
 static int     g_names_cap = 0;   /* allocated entries in the three album buffers (grows with the library) */
 static int     g_aw_inited = 0;   /* one-time blank-sprite + LRU init done */
 static int     g_nalb;
@@ -135,6 +140,7 @@ static unsigned g_wgen, g_wac_gen;              /* g_wac_gen: artcache_gen() whe
 static int g_wstarted, g_wbusy, g_wwant, g_wready, g_widx;
 static char g_wpaths[6][TRACK_PATH_MAX];
 static int g_wn;
+static long g_wplaylist;
 static sprite_t g_wres;
 static unsigned g_wres_gen, g_wres_ac_gen;
 static uint64_t g_wlibrary,g_wmedia,g_wres_library,g_wres_media;
@@ -159,6 +165,7 @@ static void *aw_worker(void *arg){
     (void)arg;
     for(;;){
         int n, idx; unsigned gen, ac_gen; uint64_t library,media;
+        long playlist;
         /* heap, not this worker's stack: 6 x TRACK_PATH_MAX; on failure the request publishes "no cover" (n = 0) */
         char (*paths)[TRACK_PATH_MAX];
         pthread_mutex_lock(&g_wmu);
@@ -166,14 +173,41 @@ static void *aw_worker(void *arg){
         paths = malloc(sizeof g_wpaths);
         if(paths) memcpy(paths, g_wpaths, sizeof g_wpaths);
         n = paths ? g_wn : 0; idx = g_widx; gen = g_wgen; ac_gen = g_wac_gen;
-        library=g_wlibrary; media=g_wmedia;
+        library=g_wlibrary; media=g_wmedia; playlist=g_wplaylist;
         g_wwant = 0;
         pthread_mutex_unlock(&g_wmu);
         sprite_t sp = { .idx = idx, .asked = 1 };
         /* Keep the pixel scratch off the worker stack now that demand resolution
          * can nest SQLite and decoder frames beneath this caller. */
         uint8_t *src=malloc(AW_SRC*AW_SRC*4);
-        for(int i=0;src && i<n;i++){
+        /* Explicit custom cover first, then the same album-art resolver used
+         * by the album wall, for up to six playlist members. */
+        int custom = 0;
+        if(src && playlist>0 && sd_io_begin()){
+            char path[128];
+            for(int ext=0;ext<PLAYLIST_COVER_EXTS;ext++){
+                if(!playlist_cover_path(path,sizeof path,playlist,ext)) break;
+                struct stat sb;
+                if(lstat(path,&sb)!=0 || !S_ISREG(sb.st_mode) ||
+                   sb.st_size<=0 || sb.st_size>(8L<<20)) continue;
+                ui_decode_lock();
+                pthread_mutex_lock(&g_wmu); int stale=gen!=g_wgen; pthread_mutex_unlock(&g_wmu);
+                unsigned token;
+                int rc=stale || !ui_decode_speculative(&token) ? -2 :
+                    art_make_image_exact(path,"/tmp/wall-cover.bmp","/tmp/wall-thumb.bmp","/tmp/wall-bg.bmp",3,token);
+                ui_decode_unlock();
+                if(rc==-2){ sp.asked=0; break; }
+                if(rc==0 && media==sd_io_generation() && library==ipc_library_epoch() &&
+                   aw_read_bmp("/tmp/wall-cover.bmp",src)==0){ custom=1; break; }
+            }
+            sd_io_end();
+        }
+        if(custom){
+            sp.fbuf=malloc(AW_SRC*AW_SPR_H*4); sp.sbuf=malloc(AW_SIDE_W*AW_SPR_H*4);
+            if(sp.fbuf && sp.sbuf){ aw_bake_front(src,sp.fbuf); aw_bake_side(src,sp.sbuf); sp.has_cover=1; }
+            else aw_pixels_free(&sp);
+        }
+        for(int i=0;src && !custom && sp.asked && i<n;i++){
             pthread_mutex_lock(&g_wmu);
             int stale = gen != g_wgen;
             pthread_mutex_unlock(&g_wmu);
@@ -286,7 +320,10 @@ static void aw_labels(void){
         lv_label_set_text(g_initial, in); lv_obj_clear_flag(g_initial, LV_OBJ_FLAG_HIDDEN);
     }else lv_obj_add_flag(g_initial, LV_OBJ_FLAG_HIDDEN);
     lv_label_set_text(g_name, g_names[g_cur]);
-    lv_label_set_text(g_artist, mdb_artist_missing(g_artists[g_cur]) ? "Unknown artist" : g_artists[g_cur]);
+    if(g_playlist_mode){
+        char count[48]; snprintf(count,sizeof count,"%d %s",g_counts[g_cur],g_counts[g_cur]==1?"song":"songs");
+        lv_label_set_text(g_artist,count);
+    }else lv_label_set_text(g_artist, mdb_artist_missing(g_artists[g_cur]) ? "Unknown artist" : g_artists[g_cur]);
     indic_stack_fit(g_name,g_artist,NULL);
     char cc[24]; snprintf(cc,sizeof cc,"%d / %d", g_cur+1, g_nalb); lv_label_set_text(g_counter, cc);
 }
@@ -365,8 +402,36 @@ void albumwall_drag_end(void){                           /* release: throw a few
     uint32_t dur = (uint32_t)(dist*120.0f) + 130; if(dur > 700) dur = 700;
     aw_anim_to(target, dur);
 }
-void albumwall_play(void){ if(g_nalb<=0) return; ui_set_workmode(0); if(ui_play_list(3,g_names[g_cur],1)) screen_show(SCR_NOWPLAYING); }
-void albumwall_open(void){ if(g_nalb<=0) return; library_open_album(g_names[g_cur]); screen_show(SCR_LIBRARY); }
+void albumwall_play(void){
+    if(g_nalb<=0) return;
+    if(g_playlist_mode){
+        if(g_counts[g_cur]<=0){ ui_toast("Playlist is empty"); return; }
+        ui_set_workmode(0);
+        if(ui_play_playlist(g_playlist_ids[g_cur],1)) screen_show(SCR_NOWPLAYING);
+    }else{
+        ui_set_workmode(0);
+        if(ui_play_list(3,g_names[g_cur],1)) screen_show(SCR_NOWPLAYING);
+    }
+}
+void albumwall_open(void){
+    if(g_nalb<=0) return;
+    if(g_playlist_mode) plview_open(g_playlist_ids[g_cur],g_names[g_cur]);
+    else { library_open_album(g_names[g_cur]); screen_show(SCR_LIBRARY); }
+}
+void albumwall_show(int playlists){
+    g_requested_mode=!!playlists;
+    screen_show(SCR_ALBUMWALL);
+}
+static void aw_save_selection(void){
+    if(!g_names || g_cur<0 || g_cur>=g_nalb) return;
+    if(g_playlist_mode && g_playlist_ids) g_selected_playlist=g_playlist_ids[g_cur];
+    else snprintf(g_selected,sizeof g_selected,"%s",g_names[g_cur]);
+}
+static void aw_free_catalogue(void){
+    free(g_names); free(g_artists); free(g_counts); free(g_playlist_ids);
+    g_names=g_artists=NULL; g_counts=NULL; g_playlist_ids=NULL;
+    g_names_cap=g_nalb=0;
+}
 
 /* ---- prefetch ----------------------------------------------------------------------------------- */
 /* When the background prewarm lands a new cover, drop any placeholder sprites so they re-bake with the
@@ -475,10 +540,8 @@ static int aw_leave(void){
     if(!held && !g_names) return 1;
     if(!g_root || !lv_obj_has_flag(g_root, LV_OBJ_FLAG_HIDDEN) || g_animating) return 0;
     for(int i=0;i<AW_LRU;i++) if(g_lru[i].idx>=0) aw_drop(&g_lru[i]);
-    if(g_names && g_cur >= 0 && g_cur < g_nalb)
-        snprintf(g_selected, sizeof g_selected, "%s", g_names[g_cur]);
-    free(g_names); free(g_artists); free(g_counts);
-    g_names = g_artists = NULL; g_counts = NULL; g_names_cap = g_nalb = 0;
+    aw_save_selection();
+    aw_free_catalogue();
     g_prefetch_cur = -1;
     return 1;
 }
@@ -521,10 +584,17 @@ static int aw_prefetch_step(unsigned g){
                     if(g_prefetch) lv_timer_set_period(g_prefetch,2000);
                     pthread_mutex_unlock(&g_wmu); return 1;
                 }
-                int ids[6]; g_wn = mdb_album_track_ids(g_names[sp->idx], ids, 6);
                 int complete=1;
-                for(int i=0;i<g_wn;i++){
-                    if(mdb_song_path(ids[i], g_wpaths[i], sizeof g_wpaths[i])<0) complete=0;
+                g_wplaylist=g_playlist_mode ? g_playlist_ids[sp->idx] : 0;
+                memset(g_wpaths,0,sizeof g_wpaths);
+                if(g_playlist_mode){
+                    g_wn=mdb_playlist_cover_paths(g_wplaylist,g_wpaths,6);
+                    if(g_wn<0){ complete=0; g_wn=0; }
+                }else{
+                    int ids[6]; g_wn=mdb_album_track_ids(g_names[sp->idx],ids,6);
+                    if(g_wn<0){ complete=0; g_wn=0; }
+                    for(int i=0;i<g_wn;i++)
+                        if(mdb_song_path(ids[i],g_wpaths[i],sizeof g_wpaths[i])<0) complete=0;
                 }
                 mdb_ui_read_end();
                 if(!complete){
@@ -583,12 +653,11 @@ void albumwall_refresh(void){
     extern void ui_library_check(void) __attribute__((weak));
     if(ui_library_check) ui_library_check();
     if(!g_root) return;
-    /* The catalogue groups albums by exact name, across artists. Save before buffer growth. */
-    char selected[MDB_STR];
-    snprintf(selected, sizeof selected, "%s", g_selected);
-    if(g_names && g_cur >= 0 && g_cur < g_nalb)
-        snprintf(selected, sizeof selected, "%s", g_names[g_cur]);
+    /* Save by playlist ID (not title) and keep album selection independent. */
+    aw_save_selection();
     aw_cancel(); g_active = 1;
+    g_playlist_mode=g_requested_mode;
+    g_cur=0;
     g_prefetch_cur = -1;
     if(!g_aw_inited){
         /* placeholder sprites (built once; BGRA from the theme's art-wall roles) */
@@ -603,23 +672,21 @@ void albumwall_refresh(void){
         for(int i=0;i<AW_LRU;i++) g_lru[i].idx=-1;
         g_aw_inited = 1;
     }
-    /* Size the album buffers to the REAL album count so a >600-album library is never truncated (the
-     * Library list sizes dynamically too). They're repopulated fresh below, so free+malloc on grow is safe. */
-    { int want = mdb_album_count();
-      if(want < 0){                       /* album cache couldn't be built (OOM) -> don't fake a capacity-1 buffer;
-                                           * drop to the "Out of memory" path below instead of a 1-album list */
-          free(g_names); free(g_artists); free(g_counts); g_names=NULL; g_artists=NULL; g_counts=NULL; g_names_cap=0;
-      } else {
-          if(want < 1) want = 1;
-          if(!g_names || g_names_cap < want){
-              free(g_names); free(g_artists); free(g_counts);
-              g_names   = malloc((size_t)want * MDB_STR);
-              g_artists = malloc((size_t)want * MDB_STR);
-              g_counts  = malloc((size_t)want * sizeof(int));
-              if(!g_names||!g_artists||!g_counts){ free(g_names); free(g_artists); free(g_counts); g_names=NULL; g_artists=NULL; g_counts=NULL; g_names_cap=0; }
-              else g_names_cap = want;
-          }
-      }
+    /* Build a fresh catalogue on every entry: changed playlist membership,
+     * external cover edits and SD swaps cannot reuse another item's sprite. */
+    aw_free_catalogue();
+    int busy=0;
+    int want=g_playlist_mode ? mdb_playlist_num() : mdb_album_count();
+    if(want<0) busy=1;
+    if(want>=0 && (size_t)want<=SIZE_MAX/MDB_STR){
+        if(want<1) want=1;
+        g_names=malloc((size_t)want*MDB_STR);
+        g_counts=malloc((size_t)want*sizeof *g_counts);
+        if(g_playlist_mode) g_playlist_ids=malloc((size_t)want*sizeof *g_playlist_ids);
+        else g_artists=malloc((size_t)want*MDB_STR);
+        if(!g_names || !g_counts || (g_playlist_mode?!g_playlist_ids:!g_artists))
+            aw_free_catalogue();
+        else g_names_cap=want;
     }
     lv_anim_delete(&g_anim_tag, NULL);           /* stop any in-flight fling BEFORE lv_obj_clean frees the widgets it animates */
     for(int i=0;i<AW_LRU;i++) aw_drop(&g_lru[i]);   /* album list may have changed */
@@ -629,23 +696,31 @@ void albumwall_refresh(void){
     for(int c=0;c<AW_CARDS;c++){ g_front[c]=NULL; g_side[c]=NULL; }
     lv_obj_set_style_bg_color(g_root, TC(CANVAS), 0);
     lv_obj_set_style_bg_opa(g_root, LV_OPA_COVER, 0);
-    ui_header_cb(g_root, "Albums", aw_back_cb);
+    ui_header_cb(g_root, g_playlist_mode?"Playlists":"Albums", aw_back_cb);
 
-    g_nalb = g_names ? mdb_albums(g_names, g_artists, g_counts, g_names_cap) : 0;
+    if(g_names){
+        if(g_playlist_mode){
+            if(mdb_ui_read_begin()){
+                g_nalb=mdb_playlists_counted(g_names,g_playlist_ids,g_counts,g_names_cap);
+                mdb_ui_read_end();
+            }else busy=1;
+        }else g_nalb=mdb_albums(g_names,g_artists,g_counts,g_names_cap);
+    }
     if(g_nalb <= 0){
         lv_obj_t *e = lv_label_create(g_root);
-        lv_label_set_text(e, g_names ? "No albums found" : "Out of memory");
+        lv_label_set_text(e,busy?"Library busy - reopen":!g_names?"Out of memory":g_playlist_mode?"No playlists\nGo back to create one":"No albums found");
+        lv_obj_set_style_text_align(e,LV_TEXT_ALIGN_CENTER,0);
         lv_obj_center(e); lv_obj_set_style_text_color(e, TC(TEXT_MUTED), 0);
         return;
     }
-    if(selected[0]){
-        for(int i=0;i<g_nalb;i++){
-            if(!strcmp(g_names[i], selected)){ g_cur = i; break; }
+    for(int i=0;i<g_nalb;i++){
+        if(g_playlist_mode ? g_playlist_ids[i]==g_selected_playlist : !strcmp(g_names[i],g_selected)){
+            g_cur=i; break;
         }
     }
     if(g_cur >= g_nalb) g_cur = 0;
     g_posf = g_cur; g_drag_on = 0;   /* sync the continuous coordinate to the (possibly clamped) centre album */
-    albumwall_prewarm_seed();        /* (re)kick the background cover fill for the current album set */
+    if(!g_playlist_mode) albumwall_prewarm_seed(); /* album-only background prewarm */
 
     /* create cards: sides (turned) first, then fronts (facing) so a facing cover draws over a turned one;
      * within each, outer cards first so the centre is on top */

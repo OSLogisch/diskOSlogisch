@@ -3182,6 +3182,23 @@ int mdb_playlist_rows(long pid, int *ids, int cap){
     return rc == SQLITE_DONE ? n : -1;
 }
 
+/* Bounded cover candidates in playlist order. These are playlist paths,
+ * not SONG IDs; imported playlists need not have a matching library row. */
+int mdb_playlist_cover_paths(long pid,char paths[][TRACK_PATH_MAX],int cap){
+    if(pid<=0 || !paths || cap<1) return -1;
+    sqlite3 *d=db(); if(!d) return -1;
+    sqlite3_stmt *st=NULL;
+    if(sqlite3_prepare_v2(d,"SELECT PATH FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=? AND PATH IS NOT NULL AND PATH<>'' ORDER BY ID LIMIT ?;",-1,&st,NULL)!=SQLITE_OK) return -1;
+    sqlite3_bind_int64(st,1,pid); sqlite3_bind_int(st,2,cap);
+    int n=0,rc;
+    while((rc=sqlite3_step(st))==SQLITE_ROW){
+        const char *p=colt(st,0);
+        if(path_fits(paths[n],TRACK_PATH_MAX,p) && paths[n][0]) n++;
+    }
+    sqlite3_finalize(st);
+    return rc==SQLITE_DONE?n:-1;
+}
+
 /* Track count in a playlist. */
 int mdb_playlist_count(long pid){
     sqlite3 *d = db(); if(!d) return -1;

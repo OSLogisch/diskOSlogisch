@@ -17,6 +17,7 @@ int art_make_all_ex(const char *track, const char *cover_bmp,
                     const char *thumb_bmp, const char *backdrop_bmp, int cancellable);
 /* As above, but the caller supplies the cancel token (captured atomically with its request identity), so a
  * skip landing between request-validation and here still supersedes this decode. */
+int art_make_image_exact(const char *path,const char *cover,const char *thumb,const char *bg,int owner,unsigned gen);
 int art_make_all_ex_gen(const char *track, const char *cover_bmp,
                     const char *thumb_bmp, const char *backdrop_bmp, int cancellable, unsigned gen0);
 /* Current cancel generation, for capturing a token to pass to art_make_all_ex_gen. */

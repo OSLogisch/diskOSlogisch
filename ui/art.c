@@ -560,6 +560,19 @@ int art_make_all_ex_gen(const char *track, const char *cover_bmp, const char *th
     return result;
 }
 
+/* Explicit image: do not probe sibling covers if the user's file is invalid.
+ * Same decoder, cancellation and card revocation guards as track artwork. */
+int art_make_image_exact(const char *path,const char *cover,const char *thumb,const char *bg,int owner,unsigned gen){
+    unsigned kill0;
+    pthread_mutex_lock(&g_pid_mu); art_reap_leftovers_locked(); kill0=g_kill_gen; pthread_mutex_unlock(&g_pid_mu);
+    if(!sd_io_begin()) return -2;
+    t_kill0=kill0; t_kill_armed=1;
+    int rc=art_run_pipeline(path,cover,thumb,bg,owner,gen,art_now_ms()+15000);
+    t_kill_armed=0;
+    sd_io_end();
+    return rc;
+}
+
 #ifndef RECEIVER_ART_PATH
 #define RECEIVER_ART_PATH "/usr/data/fiio/cover.jpg"
 #endif

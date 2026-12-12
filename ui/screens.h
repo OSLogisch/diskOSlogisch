@@ -169,6 +169,7 @@ void bt_notify_player_restart(void);   /* player restarted: forget stale auto-ro
 int  ui_player_settling(void);         /* 1 while the player is still in its post-restart late-init settle window */
 void library_open_album(const char *name);
 void library_open_artist(const char *name);
+void albumwall_show(int playlists);       /* reuse Cover Flow for albums or playlists */
 void albumwall_create(lv_obj_t *root);     /* SCR_ALBUMWALL: cover-flow album browser */
 void albumwall_refresh(void);              /* rebuilt per entry from the album list */
 void albumwall_wake(void);

@@ -293,7 +293,14 @@ static void menu_cb(lv_event_t *e){
     int v=(int)(uintptr_t)lv_event_get_user_data(e);
     if(v==CAT_FOLDERS){ folderbrowser_open(); return; }   /* opens a screen, not a library view */
     if(v==CAT_BOOKS){ books_open(); return; }             /* audiobooks: a screen, not a library view */
-    if(v==VIEW_ALBUMS && cfg_get_int("album_view", 0)==1){ screen_show(SCR_ALBUMWALL); return; }  /* cover flow */
+    if(v==VIEW_ALBUMS && cfg_get_int("album_view", 0)==1){ albumwall_show(0); return; }
+    if(v==VIEW_PLAYLISTS && cfg_get_int("playlist_view",1)==1){
+        /* Keep the original list immediately underneath Cover Flow. Back
+         * still gives access to New Playlist and all original list actions. */
+        g_view=VIEW_PLAYLISTS; g_drill_kind=0; library_reload();
+        if(g_view==VIEW_PLAYLISTS) albumwall_show(1);
+        return;
+    }
     g_view=v;
     g_drill_kind=0; library_reload();
 }

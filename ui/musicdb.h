@@ -253,6 +253,7 @@ int mdb_playlist_occurrence_pos(long pid, long long occurrence);
 int mdb_playlist_remove_occurrence(long pid, long long occurrence);
 int  mdb_playlist_songs(long pid, mdb_song_t *out, int cap);
 int  mdb_playlist_count(long pid);
+int  mdb_playlist_cover_paths(long pid, char paths[][TRACK_PATH_MAX], int cap); /* <=cap paths or -1 */
 /* scan a dir for *.m3u / *.m3u8 and import each new one as a playlist; returns # imported */
 int  mdb_import_m3u_dir(const char *dir);
 /* import from every folder under the SD root (bounded depth/count, no hidden dirs or links); returns # imported */
