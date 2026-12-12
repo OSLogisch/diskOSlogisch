@@ -44,8 +44,10 @@ def prepare(out, supplied_zip=None, headers=False):
         raise RuntimeError("V2.57 rootfs pin mismatch")
     print("V2.57 rootfs verified", flush=True)
     sysroot = out / "stock-v257"
-    # The complete pinned tree preserves symlinks needed by the stock link.
-    subprocess.run(["unsquashfs", "-no-progress", "-d", str(sysroot), str(rootfs)], check=True)
+    # Extract just the complete library directories and player; no device
+    # nodes, services or writable stock data are needed for the host build.
+    subprocess.run(["unsquashfs", "-no-progress", "-no-xattrs", "-d", str(sysroot),
+                    str(rootfs), "lib", "usr/lib", "usr/bin/mq_player"], check=True)
     for rel in ("usr/bin/mq_player", "lib/ld-linux-mipsn8.so.1", "lib/libc.so.6",
                 "usr/lib/libavformat.so.58", "usr/lib/libavcodec.so.58", "usr/lib/libavutil.so.56"):
         if not (sysroot / rel).is_file():

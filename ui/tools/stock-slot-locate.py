@@ -22,9 +22,11 @@ def inspect(data):
     if len(data) < 52 or data[:6] != b"\x7fELF\x01\x01":
         raise ValueError("expected ELF32 little-endian")
     hdr = struct.unpack_from("<16sHHIIIIIHHHHHH", data)
-    if hdr[2] != 8 or hdr[9] < 32 or hdr[10] > 128:
+    if hdr[2] != 8 or hdr[9] < 32 or not 0 < hdr[10] <= 128:
         raise ValueError("not a bounded MIPS ELF")
     off, stride, count = hdr[5], hdr[9], hdr[10]
+    if off + stride * count > len(data):
+        raise ValueError("truncated program headers")
     loads = []
     for i in range(count):
         typ, start, va, _, size, _, flags, _ = struct.unpack_from("<IIIIIIII", data, off + i * stride)
@@ -34,8 +36,8 @@ def inspect(data):
             loads.append((start, va, size, flags))
     candidates = {}
     for start, va, size, flags in loads:
-        if flags & 1:
-            continue
+        # MIPS linkers often put .rodata in the same R-X PT_LOAD as text.
+        # A relevant NUL-terminated SQL literal is a candidate in either.
         for m in ASCII.finditer(data, start, start + size):
             raw = m.group()[:-1]
             if not SQL.search(raw) or not re.search(rb"\b(?:SELECT|INSERT|DELETE|UPDATE|CREATE|DROP)\b", raw, re.I):

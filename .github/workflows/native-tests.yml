@@ -31,3 +31,7 @@ jobs:
         env:
           ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
           UBSAN_OPTIONS: halt_on_error=1
+      - name: Check qualification tools and MIPS reference locator
+        run: |
+          python3 -m py_compile ui/tools/prepare-target-inputs.py ui/tools/stock-slot-locate.py
+          python3 ui/tests/stock_slot_locator_test.py
