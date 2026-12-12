@@ -54,6 +54,20 @@ fail:
     if(q->db){sql(q,"ROLLBACK");sqlite3_close(q->db);}
     free(q);return LQ_ERROR;
 }
+int lq_open_readonly(lq **out,const char *path){
+    if(!out)return LQ_INVALID;
+    *out=0;
+    if(!path || !*path)return LQ_INVALID;
+    lq *q=calloc(1,sizeof *q);if(!q)return LQ_ERROR;
+    sqlite3_stmt *s=0;
+    if(sqlite3_open_v2(path,&q->db,SQLITE_OPEN_READONLY|SQLITE_OPEN_FULLMUTEX,0)!=SQLITE_OK)goto fail;
+    sqlite3_busy_timeout(q->db,0);
+    if(!prepare(q,&s,"SELECT version FROM meta WHERE id=1") ||
+       sqlite3_step(s)!=SQLITE_ROW || sqlite3_column_int(s,0)!=1)goto fail;
+    sqlite3_finalize(s);*out=q;return LQ_OK;
+fail:
+    sqlite3_finalize(s);if(q->db)sqlite3_close(q->db);free(q);return LQ_ERROR;
+}
 void lq_close(lq *q){if(q){sqlite3_close(q->db);free(q);}}
 void lq_view_free(lq_view *v){if(v){free(v->items);memset(v,0,sizeof *v);}}
 static int get_text(sqlite3_stmt *s,int col,char *out,size_t cap){

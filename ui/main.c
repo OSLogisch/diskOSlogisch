@@ -5686,6 +5686,7 @@ int main(int argc, char **argv){
         /* Legacy brightness is an independent physical input with no verified
          * universal event path. Preserve its 250-ms observation deadline. */
         wait=ui_deadline_min(wait,now,last_blpoll+250);
+        if(lqui_watch_urgent(now))wait=ui_deadline_min(wait,now,now+100);
         if(g_draw_dark && bl_state!=2)wait=0; /* wake repaint precedes brightness without another sleep */
         if(prev_ts==LV_INDEV_STATE_PRESSED)wait=ui_deadline_min(wait,now,now+33);
         if(inject_pending)wait=ui_deadline_min(wait,now,inject_due);

@@ -686,8 +686,22 @@ static void fsart_refresh_text(void){
     if(fsart_title)  ui_label_set_changed(fsart_title,  label_full_source(title));
     if(fsart_artist) ui_label_set_changed(fsart_artist, label_full_source(artist));
 }
+#ifdef DISKOS_PROFILE
+static unsigned fsart_spin_at,fsart_spin_updates;
+#endif
 static void fsart_spin_cb(void *var, int32_t v){
-    lv_image_set_rotation((lv_obj_t *)var, v % 3600);
+    lv_obj_t *img=var;
+    int32_t angle=v%3600;
+    if(lv_image_get_rotation(img)==angle)return; /* avoid redundant invalidations */
+    lv_image_set_rotation(img,angle);
+#ifdef DISKOS_PROFILE
+    fsart_spin_updates++;
+    unsigned elapsed=lv_tick_elaps(fsart_spin_at);
+    if(elapsed>=5000u){
+        fprintf(stderr,"immersive spin: %u changed angles in %u ms (not rendered FPS)\n",fsart_spin_updates,elapsed);
+        fsart_spin_at=lv_tick_get();fsart_spin_updates=0;
+    }
+#endif
 }
 
 void ui_np_immersive_spin(int want){
@@ -698,6 +712,9 @@ void ui_np_immersive_spin(int want){
         if(fsart_img) lv_anim_delete(fsart_img, fsart_spin_cb);
         return;
     }
+#ifdef DISKOS_PROFILE
+    fsart_spin_at=lv_tick_get();fsart_spin_updates=0;
+#endif
     int32_t angle = lv_image_get_rotation(fsart_img);
     lv_anim_t a; lv_anim_init(&a);
     lv_anim_set_var(&a, fsart_img);

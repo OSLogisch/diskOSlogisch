@@ -3,8 +3,7 @@
 #define DISKOS_LOCAL_QUEUE_BOUNDARY_H
 #include "local_queue_controller.h"
 #include <string.h>
-#define LQ_BOUNDARY_START_MS 1500L
-#define LQ_BOUNDARY_END_MS 2000L
+#include "local_queue_timing.h"
 static inline int lq_boundary_fresh(unsigned a,unsigned b){
     return a && a!=b && (unsigned)(a-b)<0x80000000u;
 }
@@ -12,7 +11,7 @@ static inline int lq_boundary_early(const lqc_sample *s){
     return s && s->e.local && s->e.confirmed && !s->e.provisional && s->e.playing &&
         s->e.row_id>0 && s->path[0] && memchr(s->path,0,sizeof s->path) &&
         s->e.position_ms>=0 && s->e.position_ms<=LQ_BOUNDARY_START_MS &&
-        s->duration_ms>s->e.position_ms && s->duration_ms-s->e.position_ms>LQ_BOUNDARY_END_MS &&
+        s->duration_ms>s->e.position_ms && s->duration_ms-s->e.position_ms>LQ_BOUNDARY_REMAIN_MS &&
         lq_boundary_fresh(s->e.pos_seq,s->e.path_seq);
 }
 /* Only a natural forward transition in the exact captured stock order.

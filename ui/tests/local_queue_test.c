@@ -50,6 +50,12 @@ int main(void){
     assert(lq_add(q,7,many,LQ_LIMIT,0)==LQ_OK);free(many);
     v=view(q);assert(v.n==LQ_LIMIT && v.revision==8 && v.items[0].occurrence>head);lq_view_free(&v);
     assert(lq_add(q,8,&a,1,0)==LQ_FULL);
+    lq *ro=0;assert(lq_open_readonly(&ro,path)==LQ_OK);
+    v=view(ro);assert(v.n==LQ_LIMIT && v.revision==8);lq_view_free(&v);
+    assert(lq_clear(ro,8)==LQ_ERROR);lq_close(ro);
+    char missing[]="/tmp/diskos-lq-missing-XXXXXX";
+    fd=mkstemp(missing);assert(fd>=0);close(fd);assert(unlink(missing)==0);
+    assert(lq_open_readonly(&ro,missing)==LQ_ERROR && !ro && access(missing,F_OK)!=0);
     assert(lq_clear(q,8)==LQ_OK);lq_close(q);
     assert(lq_open(&q,path)==LQ_OK);v=view(q);assert(v.n==0 && v.revision==9);lq_view_free(&v);lq_close(q);
     unlink(path);puts("local queue tests passed");return 0;

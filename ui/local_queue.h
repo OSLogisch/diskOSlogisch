@@ -20,6 +20,8 @@ enum { LQ_OK=0, LQ_ERROR=-1, LQ_STALE=-2, LQ_FULL=-3, LQ_INVALID=-4 };
  * The caller supplies the revision of its last snapshot, never an index
  * from an outdated UI. Occurrences are unique even for duplicate songs. */
 int lq_open(lq **out,const char *path);
+/* Existing store only: no creation, schema changes or write transaction. */
+int lq_open_readonly(lq **out,const char *path);
 void lq_close(lq *q);
 int lq_snapshot(lq *q,lq_view *out);
 void lq_view_free(lq_view *v);

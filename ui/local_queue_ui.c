@@ -34,11 +34,14 @@ static struct {
     int64_t pid;
     lq_view result_view;
     lql_anchor anchor,previous;
+    unsigned submitted_at;
     size_t stock_count,remaining,planned;
 } job;
 static atomic_int done;
 static int busy,cache_ok;
 static lqw boundary_watch;
+static unsigned load_attempt;
+static int load_attempted;
 static lq_view cache;
 static lv_obj_t *modal;
 static int modal_kind; /* 1 = song menu, 2 = editor or editor action */
@@ -98,7 +101,8 @@ static void track_row(lv_obj_t *parent,size_t i){
                      THEME_CLR_TEXT_PRIMARY,edit_cb,(void*)(uintptr_t)i,"localqueue.track");
 }
 static void *worker(void *unused){
-    (void)unused;lq *q=0;job.result=lq_open(&q,LQ_DEFAULT_DB);
+    (void)unused;lq *q=0;
+    job.result=job.op==J_BOUNDARY?lq_open_readonly(&q,LQ_DEFAULT_DB):lq_open(&q,LQ_DEFAULT_DB);
     if(job.result!=LQ_OK)goto finished;
     if(job.op==J_NEXT || job.op==J_ADD){
         lq_song *songs=calloc(job.count,sizeof *songs);
@@ -179,8 +183,9 @@ static void finished(lv_timer_t *t){
     if(job.op==J_BOUNDARY){
         lql_anchor now;
         if(job.result==LQ_OK && (!local() || !cache_ok || cache.revision!=job.revision ||
-           !ui_queue_live_anchor(&now) || !lql_same(&job.anchor,&now) || !now.playing || now.position_ms>1500))job.result=LQ_STALE;
-        fprintf(stderr,"queue boundary shadow: result=%d planned=%zu remaining=%zu (no player command)\n",job.result,job.planned,job.remaining);
+           !ui_queue_live_anchor(&now) || !lql_same(&job.anchor,&now) || !lqw_valid(&now) || now.position_ms>LQ_BOUNDARY_START_MS ||
+           now.duration_ms-now.position_ms<=LQ_BOUNDARY_REMAIN_MS))job.result=LQ_STALE;
+        fprintf(stderr,"queue boundary shadow: result=%d planned=%zu remaining=%zu elapsed=%u ms (no player command)\n",job.result,job.planned,job.remaining,(unsigned)(lv_tick_get()-job.submitted_at));
         return; /* no UI rebuild or durable edit for an observation */
     }
     if(job.read_ok){lq_view_free(&cache);cache=job.result_view;memset(&job.result_view,0,sizeof job.result_view);cache_ok=1;}
@@ -210,7 +215,8 @@ static void finished(lv_timer_t *t){
 }
 static int submit_job(int op,int reopen,const lql_anchor *previous,const lql_anchor *current){
     if(busy){if(op!=J_READ)ui_toast("Queue is busy - try again");return 0;}
-    memset(&job,0,sizeof job);job.op=op;job.reopen=reopen;
+    memset(&job,0,sizeof job);job.op=op;job.reopen=reopen;job.submitted_at=lv_tick_get();
+    if(op==J_READ){load_attempted=1;load_attempt=job.submitted_at;}
     if(op==J_BOUNDARY){
         if(!previous || !current || !cache_ok || !cache.n)return 0;
         job.previous=*previous;job.anchor=*current;job.revision=cache.revision;
@@ -222,7 +228,7 @@ static int submit_job(int op,int reopen,const lql_anchor *previous,const lql_anc
     }
     else if(op!=J_PROBE && op!=J_BOUNDARY){job.revision=edit_revision;job.occurrence=edit_occ;job.to=edit_index;}
     lv_timer_t *t=lv_timer_create(finished,80,NULL);
-    if(!t){free(job.group);job.group=NULL;if(op!=J_BOUNDARY)ui_toast("Queue unavailable");return 0;}
+    if(!t){free(job.group);job.group=NULL;if(op!=J_BOUNDARY && op!=J_READ)ui_toast("Queue unavailable");return 0;}
     atomic_store_explicit(&done,0,memory_order_relaxed);busy=1;
     pthread_t th;pthread_attr_t attr;
     int rc=pthread_attr_init(&attr);
@@ -232,22 +238,35 @@ static int submit_job(int op,int reopen,const lql_anchor *previous,const lql_anc
         if(!rc)rc=pthread_create(&th,&attr,worker,NULL);
         pthread_attr_destroy(&attr);
     }
-    if(rc){busy=0;free(job.group);job.group=NULL;lv_timer_delete(t);if(op!=J_BOUNDARY)ui_toast("Queue unavailable");return 0;}
+    if(rc){busy=0;free(job.group);job.group=NULL;lv_timer_delete(t);if(op!=J_BOUNDARY && op!=J_READ)ui_toast("Queue unavailable");return 0;}
     return 1;
 }
 static int submit(int op,int reopen){return submit_job(op,reopen,NULL,NULL);}
 void lqui_refresh(void){if(local() && !busy)submit(J_READ,0);}
-/* Preview only: no playback send, slot write or queue mutation. Once a saved
- * snapshot is known, watch confirmed position reports at most 10 times/sec. */
+/* Preview only: load the saved queue on startup without visiting Up Next.
+ * A busy/corrupt store is retried slowly, never on every player report. */
 void lqui_watch_tick(unsigned now){
     static unsigned last;
     if(now-last<100u)return;
     last=now;
-    if(!local() || !cache_ok || !cache.n){lqw_reset(&boundary_watch);return;}
+    if(!local()){lqw_reset(&boundary_watch);return;}
+    if(!cache_ok){
+        lqw_reset(&boundary_watch);
+        if(!busy && (!load_attempted || now-load_attempt>=5000u))submit(J_READ,0);
+        return;
+    }
+    if(!cache.n){lqw_reset(&boundary_watch);return;}
     lql_anchor current,previous;
     if(!ui_queue_live_anchor(&current)){lqw_feed(&boundary_watch,NULL,now,NULL);return;}
-    if(lqw_feed(&boundary_watch,&current,now,&previous) && !busy)
+    if(lqw_feed(&boundary_watch,&current,now,&previous) && !busy && !modal)
         submit_job(J_BOUNDARY,0,&previous,&current);
+}
+int lqui_watch_urgent(unsigned now){
+    if(!local())return 0;
+    if(busy)return 1;
+    if(!cache_ok)return !load_attempted || now-load_attempt>=4900u;
+    return cache.n && boundary_watch.valid && now-boundary_watch.at<=LQ_BOUNDARY_AGE_MS &&
+        boundary_watch.last.duration_ms-boundary_watch.last.position_ms<=LQ_BOUNDARY_END_MS+1000L;
 }
 static void song_action(lv_event_t *e){
     int op=(int)(intptr_t)lv_event_get_user_data(e);

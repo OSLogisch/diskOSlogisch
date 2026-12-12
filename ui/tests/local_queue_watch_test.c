@@ -13,17 +13,20 @@ int main(void){
     for(unsigned i=0;i<8;i++){
         lqw_reset(&w);assert(!lqw_feed(&w,&a,100,&prev));
         lql_anchor x=b;
-        switch(i){case 0:x.transport++;break;case 1:x.media++;break;case 2:x.library++;break;case 3:x.generation++;break;case 4:x.mode=1;break;case 5:x.row_id=a.row_id;break;case 6:x.position_ms=1501;break;case 7:x.pos_seq=x.path_seq;break;}
+        switch(i){case 0:x.transport++;break;case 1:x.media++;break;case 2:x.library++;break;case 3:x.generation++;break;case 4:x.mode=1;break;case 5:x.row_id=a.row_id;break;case 6:x.position_ms=LQ_BOUNDARY_START_MS+1;break;case 7:x.pos_seq=x.path_seq;break;}
         assert(!lqw_feed(&w,&x,200,&prev));
     }
     lqw_reset(&w);assert(!lqw_feed(&w,&a,100,&prev));
     assert(!lqw_feed(&w,&a,2900,&prev)); /* repeated stale reports do not refresh */
-    assert(!lqw_feed(&w,&b,3200,&prev));
+    assert(!lqw_feed(&w,&a,5200,&prev)); /* expired duplicate must not rearm */
+    assert(!lqw_feed(&w,&b,5300,&prev));
     lqw_reset(&w);assert(!lqw_feed(&w,&a,UINT32_MAX-100,&prev));
     assert(lqw_feed(&w,&b,100,&prev)); /* tick wrap */
     lqw_reset(&w);a.mode=b.mode=1;strcpy(b.path,a.path);
     assert(!lqw_feed(&w,&a,100,&prev));assert(lqw_feed(&w,&b,200,&prev));
-    lqw_reset(&w);a.position_ms=7999;
+    lqw_reset(&w);a.position_ms=5999;
     assert(!lqw_feed(&w,&a,100,&prev));assert(!lqw_feed(&w,&b,200,&prev));
+    lqw_reset(&w);a.position_ms=6000;b.position_ms=LQ_BOUNDARY_START_MS;
+    assert(!lqw_feed(&w,&a,100,&prev));assert(lqw_feed(&w,&b,5000,&prev));
     puts("queue observation history tests passed");return 0;
 }

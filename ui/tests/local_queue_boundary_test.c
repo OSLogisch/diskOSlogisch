@@ -20,10 +20,11 @@ int main(void){
     x=b;x.e.provisional=1;assert(!lq_boundary_forward(&a,&x,&stock));
     x=b;x.e.pos_seq=x.e.path_seq;assert(!lq_boundary_forward(&a,&x,&stock));
     x=b;x.e.pos_seq=98;x.e.path_seq=97;assert(!lq_boundary_forward(&a,&x,&stock));
-    x=b;x.e.position_ms=1501;assert(!lq_boundary_forward(&a,&x,&stock));
+    x=b;x.e.position_ms=LQ_BOUNDARY_START_MS+1;assert(!lq_boundary_forward(&a,&x,&stock));
+    x=b;x.e.position_ms=LQ_BOUNDARY_START_MS;assert(lq_boundary_forward(&a,&x,&stock));
     x=b;x.duration_ms=2100;assert(!lq_boundary_forward(&a,&x,&stock));
     x=b;x.e.track=1;assert(!lq_boundary_forward(&a,&x,&stock));
-    x=a;x.e.position_ms=7999;assert(!lq_boundary_forward(&x,&b,&stock));
+    x=a;x.e.position_ms=5999;assert(!lq_boundary_forward(&x,&b,&stock));
     stock.current=0;assert(!lq_boundary_forward(&a,&b,&stock));
     stock.current=2;assert(!lq_boundary_forward(&a,&b,&stock));
     stock.current=1;order[0]=1;assert(!lq_boundary_forward(&a,&b,&stock));

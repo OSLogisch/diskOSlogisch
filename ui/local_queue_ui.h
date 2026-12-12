@@ -12,6 +12,7 @@ void lqui_playlist_track_menu(long pid,const mdb_playlist_display_t *song,lqui_r
 void lqui_close(void);
 void lqui_refresh(void);
 void lqui_watch_tick(unsigned now); /* passive preview diagnostics, owner thread */
+int lqui_watch_urgent(unsigned now); /* short wake deadline near a boundary only */
 int lqui_section(lv_obj_t *parent); /* 1 if the preview section was created */
 void upnext_manual_changed(void);
 #endif

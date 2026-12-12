@@ -2,6 +2,7 @@
 #include "ui_wake.h"
 /* Copyright (C) 2026 diskOS contributors */
 #include "ipc.h"
+#include "local_queue_timing.h"
 #include "receiver.h"
 #include "path_nosymlink.h"
 #include <stdio.h>
@@ -1750,8 +1751,8 @@ int ipc_queue_start_guarded(const track_state_t *before,unsigned transport,unsig
        s->is_sacd_valid && before->is_sacd_valid && s->is_sacd==before->is_sacd &&
        !strcmp(s->path,before->path) && s->pos_seq && s->pos_seq!=s->path_seq &&
        (unsigned)(s->pos_seq-s->path_seq)<0x80000000u &&
-       s->duration_ms>0 && s->position_ms>=0 && s->position_ms<=1500 && s->duration_ms-s->position_ms>2000){
-        /* Automatic handoff may only replace the first 1.5s of the newly
+       s->duration_ms>0 && s->position_ms>=0 && s->position_ms<=LQ_BOUNDARY_START_MS && s->duration_ms-s->position_ms>LQ_BOUNDARY_REMAIN_MS){
+        /* Automatic handoff may only replace the first 2.5s of the newly
          * started stock track. Caller must prove the forward boundary, select
          * sequential mode and fence the reserved slot before this send. */
         g_transport_seq++;
