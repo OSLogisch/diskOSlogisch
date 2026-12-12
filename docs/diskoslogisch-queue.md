@@ -29,3 +29,7 @@ Opt-in Settings > Library > Browsing > Queue Preview (off by default). Ordinary 
 Native action resolver test exercises correct ordinary and same-file CUE identity, stale selection, missing/book/oversized path, DB lock, front/append order, duplicate occurrences and stale revision. LVGL UI and target build still need validation on hardware. Preview UI is intentionally developed ahead of live transport adapter; automatic transitions and restoring original context remain open.
 
 Preview audit: refresh any open queue editor when the worker publishes a new snapshot so index-based page buttons cannot address a different occurrence. Native resolver/store test passed; LVGL rendering has not been run.
+
+## Stage 3b — bulk queue actions
+
+With Queue Preview enabled, open an album (or an artist/genre track list) and tap Queue next to Playlist; in a playlist use Options > Add to Queue. Choose Play Next or Add to Queue. The displayed group is copied into a worker-owned snapshot and resolved in one read transaction. For whole playlists the complete ordered occurrence list and display metadata must still match; every member must have exactly one matching music-library SONG identity. Imported playlist-only tracks, books, stale groups and oversized groups are rejected rather than partially added. A single lq_add transaction retains group order, including duplicates, and refuses a group that would exceed the 400-entry limit. No change to stock playback. Actual UI/device verification remains open.

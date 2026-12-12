@@ -13,6 +13,7 @@
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define SONG_DB "/usr/data/fiio/db/song.db"
@@ -24,6 +25,9 @@ static struct {
     size_t to;
     uint64_t library,media;
     lqa_selection selected;
+    lqa_selection *group;
+    size_t count;
+    int64_t pid;
     lq_view result_view;
 } job;
 static atomic_int done;
@@ -32,6 +36,9 @@ static lq_view cache;
 static lv_obj_t *modal;
 static int modal_kind; /* 1 = song menu, 2 = editor or editor action */
 static lqa_selection selection;
+static lqa_selection *group_selection;
+static size_t group_count;
+static int64_t group_pid;
 static uint64_t selection_library,selection_media;
 static size_t page,edit_index;
 static int64_t edit_revision,edit_occ;
@@ -39,7 +46,7 @@ static void editor(void);
 int lqui_enabled(void){return cfg_get_int("queue_preview",0)!=0;}
 static int local(void){return lqui_enabled() && playback_source()==PB_SRC_LOCAL && !ui_receiver_in_use() && !ui_cast_session_active();}
 static void deleted(lv_event_t *e){(void)e;modal=NULL;modal_kind=0;}
-void lqui_close(void){if(modal){lv_obj_t *m=modal;modal=NULL;lv_obj_delete(m);}}
+void lqui_close(void){if(modal){lv_obj_t *m=modal;modal=NULL;lv_obj_delete(m);}free(group_selection);group_selection=NULL;group_count=0;group_pid=0;}
 static void close_cb(lv_event_t *e){(void)e;lqui_close();}
 static ui_dialog_t dialog(const char *title){
     lqui_close();
@@ -65,20 +72,22 @@ static void *worker(void *unused){
     (void)unused;lq *q=0;job.result=lq_open(&q,LQ_DEFAULT_DB);
     if(job.result!=LQ_OK)goto finished;
     if(job.op==J_NEXT || job.op==J_ADD){
-        lq_song song;
-        if(!sd_io_begin())job.result=LQ_STALE;
+        lq_song *songs=calloc(job.count,sizeof *songs);
+        if(!songs)job.result=LQ_ERROR;
+        else if(!sd_io_begin())job.result=LQ_STALE;
         else{
             if(job.library!=ipc_library_epoch() || job.media!=sd_io_media_generation())job.result=LQ_STALE;
-            else job.result=lqa_resolve(SONG_DB,&job.selected,&song);
+            else job.result=lqa_resolve_many(SONG_DB,job.pid,job.group?job.group:&job.selected,job.count,songs);
             if(job.result==LQ_OK && (job.library!=ipc_library_epoch() || job.media!=sd_io_media_generation()))job.result=LQ_STALE;
             if(job.result==LQ_OK){
                 lq_view before={0};job.result=lq_snapshot(q,&before);
                 if(job.result==LQ_OK && (job.library!=ipc_library_epoch() || job.media!=sd_io_media_generation()))job.result=LQ_STALE;
-                if(job.result==LQ_OK)job.result=lq_add(q,before.revision,&song,1,job.op==J_NEXT);
+                if(job.result==LQ_OK)job.result=lq_add(q,before.revision,songs,job.count,job.op==J_NEXT);
                 lq_view_free(&before);
             }
             sd_io_end();
         }
+        free(songs);
     }else if(job.op==J_MOVE)job.result=lq_move(q,job.revision,job.occurrence,job.to);
     else if(job.op==J_REMOVE)job.result=lq_remove(q,job.revision,job.occurrence);
     else if(job.op==J_CLEAR)job.result=lq_clear(q,job.revision);
@@ -86,6 +95,7 @@ static void *worker(void *unused){
     if(job.op==J_READ && !job.read_ok)job.result=LQ_ERROR;
     lq_close(q);
 finished:
+    free(job.group);job.group=NULL;
     atomic_store_explicit(&done,1,memory_order_release);return NULL;
 }
 static void finished(lv_timer_t *t){
@@ -110,10 +120,13 @@ static void finished(lv_timer_t *t){
 static int submit(int op,int reopen){
     if(busy){if(op!=J_READ)ui_toast("Queue is busy - try again");return 0;}
     memset(&job,0,sizeof job);job.op=op;job.reopen=reopen;
-    if(op==J_NEXT || op==J_ADD){job.selected=selection;job.library=selection_library;job.media=selection_media;}
+    if(op==J_NEXT || op==J_ADD){
+        job.selected=selection;job.library=selection_library;job.media=selection_media;job.count=group_count?group_count:1;job.pid=group_pid;
+        if(group_count){job.group=malloc(group_count*sizeof *job.group);if(!job.group){ui_toast("Out of memory");return 0;}memcpy(job.group,group_selection,group_count*sizeof *job.group);}
+    }
     else{job.revision=edit_revision;job.occurrence=edit_occ;job.to=edit_index;}
     lv_timer_t *t=lv_timer_create(finished,80,NULL);
-    if(!t){ui_toast("Queue unavailable");return 0;}
+    if(!t){free(job.group);job.group=NULL;ui_toast("Queue unavailable");return 0;}
     atomic_store_explicit(&done,0,memory_order_relaxed);busy=1;
     pthread_t th;pthread_attr_t attr;
     int rc=pthread_attr_init(&attr);
@@ -123,7 +136,7 @@ static int submit(int op,int reopen){
         if(!rc)rc=pthread_create(&th,&attr,worker,NULL);
         pthread_attr_destroy(&attr);
     }
-    if(rc){busy=0;lv_timer_delete(t);ui_toast("Queue unavailable");return 0;}
+    if(rc){busy=0;free(job.group);job.group=NULL;lv_timer_delete(t);ui_toast("Queue unavailable");return 0;}
     return 1;
 }
 void lqui_refresh(void){if(local() && !busy)submit(J_READ,0);}
@@ -133,7 +146,7 @@ static void song_action(lv_event_t *e){
         lqui_close();ui_toast("Library changed - try again");return;
     }
     if(op==J_NEXT || op==J_ADD){if(submit(op,0))lqui_close();}
-    else if(op==-1){int id=selection.id;lqui_close();plpick_set_ids(&id,1);screen_show(SCR_PLPICK);}
+    else if(op==-1 && !group_count){int id=(int)selection.id;lqui_close();plpick_set_ids(&id,1);screen_show(SCR_PLPICK);}
 }
 void lqui_song_menu(const mdb_song_t *song){
     if(!local() || !song || song->id<=0){ui_toast("Local queue unavailable");return;}
@@ -146,6 +159,42 @@ void lqui_song_menu(const mdb_song_t *song){
     button(d.content,"Add to Playlist",song_action,(void*)(intptr_t)-1);
     button(d.content,"Cancel",close_cb,NULL);
     ui_dialog_finalize(&d);
+}
+static int group_ok(int n){
+    if(!local()){ui_toast("Local queue unavailable");return 0;}
+    if(n<1){ui_toast("Nothing to add");return 0;}
+    if(n>LQ_LIMIT){ui_toast("Queue limit: 400 songs");return 0;}
+    return 1;
+}
+static void group_menu(lqa_selection *rows,int n,int64_t pid,const char *title){
+    char caption[64];snprintf(caption,sizeof caption,"%d songs",n);
+    ui_dialog_t d=dialog(title && *title?title:"Add songs");modal_kind=1;
+    group_selection=rows;group_count=(size_t)n;group_pid=pid;
+    selection_library=ipc_library_epoch();selection_media=sd_io_media_generation();
+    ui_dialog_label(&d,caption);
+    button(d.content,"Play Next",song_action,(void*)(intptr_t)J_NEXT);
+    button(d.content,"Add to Queue",song_action,(void*)(intptr_t)J_ADD);
+    button(d.content,"Cancel",close_cb,NULL);ui_dialog_finalize(&d);
+}
+void lqui_group_menu(const mdb_song_t *const *songs,int n,const char *title){
+    if(!songs || !group_ok(n))return;
+    lqa_selection *rows=calloc((size_t)n,sizeof *rows);if(!rows){ui_toast("Out of memory");return;}
+    for(int i=0;i<n;i++){
+        if(!songs[i] || songs[i]->id<=0){free(rows);ui_toast("Library changed - try again");return;}
+        rows[i].id=songs[i]->id;rows[i].track=songs[i]->track;
+        snprintf(rows[i].title,sizeof rows[i].title,"%s",songs[i]->title);snprintf(rows[i].artist,sizeof rows[i].artist,"%s",songs[i]->artist);
+    }
+    group_menu(rows,n,0,title);
+}
+void lqui_playlist_menu(long pid,const mdb_playlist_display_t *songs,int n,const char *title){
+    if(pid<=0 || !songs || !group_ok(n))return;
+    lqa_selection *rows=calloc((size_t)n,sizeof *rows);if(!rows){ui_toast("Out of memory");return;}
+    for(int i=0;i<n;i++){
+        if(songs[i].occurrence<=0){free(rows);ui_toast("Playlist changed - try again");return;}
+        rows[i].id=songs[i].occurrence;rows[i].track=-1;
+        snprintf(rows[i].title,sizeof rows[i].title,"%s",songs[i].title);snprintf(rows[i].artist,sizeof rows[i].artist,"%s",songs[i].artist);
+    }
+    group_menu(rows,n,pid,title);
 }
 static void editor_cb(lv_event_t *e){(void)e;page=0;editor();if(!cache_ok)lqui_refresh();}
 static void back_editor(lv_event_t *e){(void)e;editor();}

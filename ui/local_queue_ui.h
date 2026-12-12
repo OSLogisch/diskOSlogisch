@@ -5,6 +5,8 @@
 #include "musicdb.h"
 int lqui_enabled(void);
 void lqui_song_menu(const mdb_song_t *song);
+void lqui_group_menu(const mdb_song_t *const *songs,int n,const char *title);
+void lqui_playlist_menu(long pid,const mdb_playlist_display_t *songs,int n,const char *title);
 void lqui_close(void);
 void lqui_refresh(void);
 int lqui_section(lv_obj_t *parent); /* 1 if the preview section was created */

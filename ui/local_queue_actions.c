@@ -14,26 +14,56 @@ static int copy_text(sqlite3_stmt *s,int i,char *out,size_t cap,int truncate){
     size_t len=(size_t)n<cap?(size_t)n:cap-1;
     memcpy(out,p,len);out[len]=0;return 1;
 }
-int lqa_resolve(const char *db,const lqa_selection *selected,lq_song *out){
-    if(!out)return LQ_INVALID;
-    memset(out,0,sizeof *out);
-    if(!db || !selected || selected->id<=0 || selected->track<0 ||
-       !memchr(selected->title,0,sizeof selected->title) || !memchr(selected->artist,0,sizeof selected->artist))return LQ_INVALID;
-    sqlite3 *d=0;sqlite3_stmt *s=0;int rc,result=LQ_ERROR;lq_song song={0};
+static int decode(sqlite3_stmt *s,const lqa_selection *selected,int playlist,lq_song *song){
+    sqlite3_int64 tr=sqlite3_column_int64(s,3),du=sqlite3_column_int64(s,6);
+    song->flags=(sqlite3_column_int(s,4)?1:0)|(sqlite3_column_int(s,5)?2:0);
+    if(tr<0 || tr>INT_MAX || (song->flags && !tr) || du<0 || du>INT_MAX ||
+       !copy_text(s,0,song->path,sizeof song->path,0) || !song->path[0] ||
+       !copy_text(s,1,song->title,sizeof song->title,1) || !copy_text(s,2,song->artist,sizeof song->artist,1))return LQ_ERROR;
+    song->track=(int)tr;song->dur_ms=(int)du;trim(song->title);trim(song->artist);
+    if(sqlite3_column_int64(s,7)!=selected->id ||
+       ((!playlist || selected->track>=0) && song->track!=selected->track) ||
+       strcmp(song->title,selected->title) || strcmp(song->artist,selected->artist))return LQ_STALE;
+    return LQ_OK;
+}
+int lqa_resolve_many(const char *db,int64_t pid,const lqa_selection *selected,size_t n,lq_song *out){
+    if(!out || !n)return LQ_INVALID;
+    if(n>LQ_LIMIT)return LQ_FULL;
+    memset(out,0,n*sizeof *out);
+    if(!db || !selected || pid<0)return LQ_INVALID;
+    for(size_t i=0;i<n;i++)if(selected[i].id<=0 || selected[i].track<(pid?-1:0) ||
+        !memchr(selected[i].title,0,sizeof selected[i].title) || !memchr(selected[i].artist,0,sizeof selected[i].artist))return LQ_INVALID;
+    sqlite3 *d=0;sqlite3_stmt *s=0,*match=0;int rc,result=LQ_ERROR;
     if(sqlite3_open_v2(db,&d,SQLITE_OPEN_READONLY,0)!=SQLITE_OK)goto done;
     sqlite3_busy_timeout(d,0);
-    if(sqlite3_prepare_v2(d,"SELECT PATH,IFNULL(TITLE,IFNULL(NAME,'Untitled')),IFNULL(ARTIST,''),IFNULL(TRACK,0),IFNULL(IS_CUE,0),IFNULL(IS_ISO,0),IFNULL(DURATION,0) FROM SONG WHERE ID=? AND lower(PATH) NOT LIKE '%.m4b'",-1,&s,0)!=SQLITE_OK)goto done;
-    if(sqlite3_bind_int(s,1,selected->id)!=SQLITE_OK)goto done;
-    rc=sqlite3_step(s);if(rc!=SQLITE_ROW){if(rc==SQLITE_DONE)result=LQ_STALE;goto done;}
-    sqlite3_int64 tr=sqlite3_column_int64(s,3),du=sqlite3_column_int64(s,6);
-    song.flags=(sqlite3_column_int(s,4)?1:0)|(sqlite3_column_int(s,5)?2:0);
-    if(tr<0 || tr>INT_MAX || (song.flags && !tr) || du<0 || du>INT_MAX ||
-       !copy_text(s,0,song.path,sizeof song.path,0) || !song.path[0] ||
-       !copy_text(s,1,song.title,sizeof song.title,1) || !copy_text(s,2,song.artist,sizeof song.artist,1))goto done;
-    song.track=(int)tr;song.dur_ms=(int)du;trim(song.title);trim(song.artist);
-    if(song.track!=selected->track || strcmp(song.title,selected->title) || strcmp(song.artist,selected->artist)){result=LQ_STALE;goto done;}
-    if(sqlite3_step(s)!=SQLITE_DONE)goto done;
-    *out=song;result=LQ_OK;
+    if(sqlite3_exec(d,"BEGIN",0,0,0)!=SQLITE_OK)goto done;
+    const char *sql=pid?
+        "SELECT PATH,IFNULL(TITLE,IFNULL(NAME,'Untitled')),IFNULL(ARTIST,''),IFNULL(TRACK,0),IFNULL(IS_CUE,0),IFNULL(IS_ISO,0),IFNULL(DURATION,0),ID FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=? ORDER BY ID":
+        "SELECT PATH,IFNULL(TITLE,IFNULL(NAME,'Untitled')),IFNULL(ARTIST,''),IFNULL(TRACK,0),IFNULL(IS_CUE,0),IFNULL(IS_ISO,0),IFNULL(DURATION,0),ID FROM SONG WHERE ID=? AND lower(PATH) NOT LIKE '%.m4b'";
+    if(sqlite3_prepare_v2(d,sql,-1,&s,0)!=SQLITE_OK)goto done;
+    if(pid && (sqlite3_bind_int64(s,1,pid)!=SQLITE_OK ||
+       sqlite3_prepare_v2(d,"SELECT count(*) FROM SONG WHERE PATH=?1 AND IFNULL(TRACK,0)=?2 AND (CASE WHEN IS_CUE THEN 1 ELSE 0 END)=?3 AND (CASE WHEN IS_ISO THEN 1 ELSE 0 END)=?4 AND lower(PATH) NOT LIKE '%.m4b'",-1,&match,0)!=SQLITE_OK))goto done;
+    for(size_t i=0;i<n;i++){
+        result=LQ_ERROR;
+        if(!pid && (sqlite3_reset(s)!=SQLITE_OK || sqlite3_bind_int64(s,1,selected[i].id)!=SQLITE_OK))goto done;
+        rc=sqlite3_step(s);if(rc!=SQLITE_ROW){if(rc==SQLITE_DONE)result=LQ_STALE;goto done;}
+        result=decode(s,&selected[i],pid!=0,&out[i]);if(result!=LQ_OK)goto done;
+        result=LQ_ERROR;
+        if(pid){
+            if(sqlite3_reset(match)!=SQLITE_OK || sqlite3_bind_text(match,1,out[i].path,-1,SQLITE_TRANSIENT)!=SQLITE_OK ||
+               sqlite3_bind_int(match,2,out[i].track)!=SQLITE_OK || sqlite3_bind_int(match,3,!!(out[i].flags&1))!=SQLITE_OK ||
+               sqlite3_bind_int(match,4,!!(out[i].flags&2))!=SQLITE_OK || sqlite3_step(match)!=SQLITE_ROW)goto done;
+            if(sqlite3_column_int64(match,0)!=1){result=LQ_STALE;goto done;}
+            if(sqlite3_step(match)!=SQLITE_DONE)goto done;
+        }else if(sqlite3_step(s)!=SQLITE_DONE)goto done;
+    }
+    if(pid){rc=sqlite3_step(s);if(rc!=SQLITE_DONE){result=rc==SQLITE_ROW?LQ_STALE:LQ_ERROR;goto done;}}
+    result=LQ_OK;
 done:
-    sqlite3_finalize(s);if(d)sqlite3_close(d);return result;
+    sqlite3_finalize(s);sqlite3_finalize(match);if(d)sqlite3_close(d);
+    if(result!=LQ_OK)memset(out,0,n*sizeof *out);
+    return result;
+}
+int lqa_resolve(const char *db,const lqa_selection *selected,lq_song *out){
+    return lqa_resolve_many(db,0,selected,1,out);
 }

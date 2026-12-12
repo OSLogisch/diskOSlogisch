@@ -753,12 +753,21 @@ static void add_plist_cb(lv_event_t *e){
     free(ids);
     screen_show(SCR_PLPICK);
 }
+static void add_group_queue_cb(lv_event_t *e){
+    if(lv_event_get_code(e)!=LV_EVENT_CLICKED || g_view!=VIEW_GROUP)return;
+    if(g_drill_kind!=1 && g_scope_lvl==1)return;
+    lqui_group_menu(g_buf,g_count,g_drill_kind!=1 && g_scope_lvl==2?g_scope_album:g_drill);
+}
 static void add_plist_row(int centered){
     lv_obj_t *r = lv_obj_create(g_list);
     lv_obj_remove_style_all(r);
     lv_obj_set_size(r, centered ? 286 : 268, ROW_H);
     lv_obj_clear_flag(r, LV_OBJ_FLAG_SCROLLABLE);
-    hdr_btn(r, (centered ? 16 : 0) + 70, tr_sym(LV_SYMBOL_PLUS, "Playlist"), add_plist_cb);   /* centred under the pair above */
+    if(lqui_enabled()){
+        int base=centered?16:0;
+        hdr_btn(r,base,tr_sym(LV_SYMBOL_PLUS,"Playlist"),add_plist_cb);
+        hdr_btn(r,base+140,tr_sym(LV_SYMBOL_PLUS,"Queue"),add_group_queue_cb);
+    }else hdr_btn(r, (centered ? 16 : 0) + 70, tr_sym(LV_SYMBOL_PLUS, "Playlist"), add_plist_cb);
     g_has_header = 2;                            /* Play All / Shuffle + this row */
 }
 

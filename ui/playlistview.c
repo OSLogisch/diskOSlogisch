@@ -7,6 +7,7 @@
 #include "theme.h"
 #include "theme_kit.h"
 #include "musicdb.h"
+#include "local_queue_ui.h"
 #include "playlist_cover.h"
 #include <stdint.h>
 #include <stdio.h>
@@ -287,6 +288,12 @@ static void cover_file_cb(lv_event_t *e){
     snprintf(msg,sizeof msg,"SD: PlaylistCovers/%lld.jpg or .png",uid);
     ui_toast(msg);
 }
+static void queue_all_cb(lv_event_t *e){
+    if(lv_event_get_code(e)!=LV_EVENT_CLICKED)return;
+    close_pop(&g_menu);
+    if(g_fill_n<=0 || !g_songs){ui_toast("Nothing to add");return;}
+    lqui_playlist_menu(g_pid,g_songs,g_fill_n,g_name);
+}
 static void open_menu_cb(lv_event_t *e){
     if(lv_event_get_code(e)!=LV_EVENT_CLICKED) return;
     close_pop(&g_menu);
@@ -301,16 +308,25 @@ static void open_menu_cb(lv_event_t *e){
     ui_on(g_menu, menu_dismiss_cb, LV_EVENT_CLICKED, NULL, "playlistview.menu_dismiss", UI_CORE);
     lv_obj_t *c = lv_obj_create(g_menu);
     lv_obj_remove_style_all(c);
-    lv_obj_set_size(c, 240, 228);
+    int queue=lqui_enabled();
+    lv_obj_set_size(c, 232, queue?260:228);
     lv_obj_center(c);
     lv_obj_set_style_radius(c, 16, 0);
     lv_obj_set_style_bg_color(c, TC(SURFACE), 0);
     lv_obj_set_style_bg_opa(c, LV_OPA_COVER, 0);
     lv_obj_clear_flag(c, LV_OBJ_FLAG_SCROLLABLE);
-    card_btn(c, 12,  216, "Edit Name",       TC(SURFACE_RAISED), TC(TEXT_PRIMARY), rename_cb);
-    card_btn(c, 64,  216, "Export to SD",    TC(SURFACE_RAISED), TC(STATUS_INFO), export_cb);
-    card_btn(c, 116, 216, "Cover File", TC(SURFACE_RAISED), TC(TEXT_PRIMARY), cover_file_cb);
-    card_btn(c, 168, 216, "Delete Playlist", TC(SURFACE_RAISED), TC(STATUS_DANGER), del_menu_cb);
+    if(queue){
+        card_btn(c,8,208,"Add to Queue",TC(SURFACE_RAISED),TC(TEXT_PRIMARY),queue_all_cb);
+        card_btn(c,58,208,"Edit Name",TC(SURFACE_RAISED),TC(TEXT_PRIMARY),rename_cb);
+        card_btn(c,108,208,"Export to SD",TC(SURFACE_RAISED),TC(STATUS_INFO),export_cb);
+        card_btn(c,158,208,"Cover File",TC(SURFACE_RAISED),TC(TEXT_PRIMARY),cover_file_cb);
+        card_btn(c,208,208,"Delete Playlist",TC(SURFACE_RAISED),TC(STATUS_DANGER),del_menu_cb);
+    }else{
+        card_btn(c,12,208,"Edit Name",TC(SURFACE_RAISED),TC(TEXT_PRIMARY),rename_cb);
+        card_btn(c,64,208,"Export to SD",TC(SURFACE_RAISED),TC(STATUS_INFO),export_cb);
+        card_btn(c,116,208,"Cover File",TC(SURFACE_RAISED),TC(TEXT_PRIMARY),cover_file_cb);
+        card_btn(c,168,208,"Delete Playlist",TC(SURFACE_RAISED),TC(STATUS_DANGER),del_menu_cb);
+    }
 }
 
 static void back_cb(lv_event_t *e){ if(lv_event_get_code(e)==LV_EVENT_CLICKED) screen_back(); }
