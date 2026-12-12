@@ -16,6 +16,8 @@ int ui_queue_live_anchor(lql_anchor *out);
 int ui_queue_watch_anchor(lql_anchor *out);
 /* Owner-thread boundary for the eventual qualified reserved-slot adapter.
  * Sequential mode only, no mode or preference change, no UI caller yet. */
+/* A process-local ticket or equal DB snapshot is not stock consumption proof. */
+int ui_queue_slot_qualified(void);
 int ui_queue_live_send(const lql_anchor *guard,unsigned slot_ticket,unsigned *after);
 static inline int lql_position_fresh(unsigned pos,unsigned path){
     return pos!=0 && pos!=path && (unsigned)(pos-path)<0x80000000u;

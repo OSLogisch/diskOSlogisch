@@ -226,5 +226,27 @@ int main(void){
     assert(count(q)==1 && !f.leased && f.sends==sends && lqc_retry_save(&c)==LQC_SAVE_FAILED);
     sql(f.store,"UPDATE items SET path='/a' WHERE pos=0");sqlite3_close(f.store);f.store=NULL;
     assert(lqc_retry_save(&c)==LQC_PLAYING && count(q)==0 && f.sends==sends);lqc_destroy(&c);
+    /* Production-style deferred preview: open/close SQLite on worker,
+     * complete the owner/worker coordinator, never stage or send. */
+    assert(lq_snapshot(q,&v)==LQ_OK);assert(lq_add(q,v.revision,&plain,1,0)==LQ_OK);lq_view_free(&v);
+    prev=natural(&f);
+    sql(d,"UPDATE LIST_SONG_0 SET TRACK=9 WHERE ID=2;UPDATE LIST_SONG_0 SET TRACK=7,IS_CUE=0 WHERE ID=1;");
+    prev.e.track=-1;prev.e.flags=0;f.s.e.track=-1;
+    assert(lq_snapshot(q,&v)==LQ_OK);
+    int64_t rev=v.revision;lq_view_free(&v);sends=f.sends;
+    sqlite3_int64 changes=sqlite3_total_changes64(d);
+    sched=(scheduler){0};
+    assert(lqc_init_deferred(&c,store,file,&ops,&f,1,rev)==LQ_OK && !c.queue);
+    assert(lqr_rebind(&r,&c));
+    assert(lqr_begin(&r,&prev) && r.pending==LQR_PREPARE);
+    complete(&sched,&r,46000);
+    assert(c.status==LQC_PREVIEW_DONE && !r.pending && !c.queue && !f.leased && f.sends==sends);
+    assert(c.plan.n==2 && count(q)==1 && sqlite3_total_changes64(d)==changes);
+    assert(lqc_stage_worker(&c)==LQC_REFUSED && lqc_dispatch_prepared(&c,46001)==LQC_REFUSED);
+    lqc_destroy(&c);
+    assert(lqc_init_deferred(&c,store,file,&ops,&f,1,rev+1)==LQ_OK);
+    assert(lqr_rebind(&r,&c) && lqr_begin(&r,&prev));complete(&sched,&r,47000);
+    assert(c.status==LQC_REFUSED && c.error==LQ_STALE && !c.queue && !f.leased && f.sends==sends);
+    lqc_destroy(&c);
     lq_close(q);sqlite3_close(d);unlink(file);unlink(store);puts("local queue controller tests passed");return 0;
 }

@@ -4,6 +4,7 @@
 #include "local_queue_live.h"
 #include "local_queue_watch.h"
 #include "local_queue_perf.h"
+#include "local_queue_runner.h"
 #include <errno.h>
 #include <unistd.h>
 #include "local_queue_slot.h"
@@ -25,7 +26,7 @@
 
 #define SONG_DB "/usr/data/fiio/db/song.db"
 #define PAGE 5u
-enum { J_READ, J_NEXT, J_ADD, J_MOVE, J_REMOVE, J_CLEAR, J_PROBE, J_BOUNDARY };
+enum { J_READ, J_NEXT, J_ADD, J_MOVE, J_REMOVE, J_CLEAR, J_PROBE, J_BOUNDARY, J_CONTROLLER };
 static struct {
     int op,result,read_ok,reopen,single;
     int64_t revision,occurrence;
@@ -39,6 +40,7 @@ static struct {
     lql_anchor anchor,previous;
     unsigned submitted_at;
     size_t stock_count,remaining,planned;
+    int phase; uint64_t serial; lqc *controller;
 } job;
 static atomic_int done;
 static int busy,cache_ok;
@@ -47,6 +49,13 @@ static lqp_report watch_report;
 static unsigned load_attempt;
 static int load_attempted;
 static lq_view cache;
+/* One short-lived shadow session, allocated only at a natural boundary. */
+static lqc *shadow;
+static lqr shadow_runner;
+static lql_anchor shadow_anchor;
+static unsigned shadow_started;
+static int start_worker(void);
+static void finish_shadow(void);
 static lv_obj_t *modal;
 static int modal_kind; /* 1 = song menu, 2 = editor or editor action */
 static lqa_selection selection;
@@ -106,6 +115,15 @@ static void track_row(lv_obj_t *parent,size_t i){
 }
 static void *worker(void *unused){
     (void)unused;lq *q=0;
+    if(job.op==J_CONTROLLER){
+        /* No UI callback on this thread. Only the single scheduled phase
+         * owns the controller. SD lease protects stock reads. */
+        if(sd_io_begin()){
+            job.result=lqr_work(job.controller,job.phase);
+            sd_io_end();
+        }else job.result=LQC_REFUSED;
+        goto finished;
+    }
     if(job.op==J_READ || job.op==J_PROBE || job.op==J_BOUNDARY){
         job.result=lq_open_readonly(&q,LQ_DEFAULT_DB);
         /* A first-run read of a missing store is an empty queue, not a
@@ -132,19 +150,6 @@ static void *worker(void *unused){
             sd_io_end();
         }
         free(songs);
-    }else if(job.op==J_BOUNDARY && !job.anchor.flags && !job.previous.flags){
-        /* Ordinary files exercise the exact controller planner in the
-         * existing production worker. No stock-slot lease or mutation. */
-        lqc_sample prev,cur;lqc_preview info={0};
-        if(!lql_sample(&job.previous,&prev) || !lql_sample(&job.anchor,&cur))job.result=LQ_STALE;
-        else if(!sd_io_begin())job.result=LQ_STALE;
-        else{
-            if(cur.e.library!=ipc_library_epoch() || cur.e.media!=sd_io_media_generation())job.result=LQ_STALE;
-            else job.result=lqc_preview_plan(q,SONG_DB,&prev,&cur,job.revision,&info);
-            if(job.result==LQ_OK && (cur.e.library!=ipc_library_epoch() || cur.e.media!=sd_io_media_generation()))job.result=LQ_STALE;
-            sd_io_end();
-        }
-        if(job.result==LQ_OK){job.stock_count=info.stock_count;job.remaining=info.remaining;job.planned=info.planned;}
     }else if(job.op==J_PROBE || job.op==J_BOUNDARY){
         lq_view v={0};lqb_stock stock={0};lqb_plan plan={0};
         job.result=lq_snapshot(q,&v);
@@ -203,6 +208,21 @@ finished:
 static void finished(lv_timer_t *t){
     if(!atomic_load_explicit(&done,memory_order_acquire))return;
     lv_timer_delete(t);busy=0;
+    if(job.op==J_CONTROLLER){
+        /* Save phase/cookie before completion: lqr may schedule its next
+         * worker and overwrite job. No pending worker is touched here. */
+        int phase=job.phase;uint64_t serial=job.serial;
+        if(shadow){
+            lql_anchor now;
+            if(job.result==LQC_REFUSED || !local() || !cache_ok ||
+               cache.revision!=shadow->expected_revision ||
+               !ui_queue_live_anchor(&now) || !lql_same(&shadow_anchor,&now))
+                lqr_cancel(&shadow_runner);
+            lqr_complete(&shadow_runner,phase,serial,lv_tick_get());
+            if(!shadow_runner.pending)finish_shadow();
+        }
+        return;
+    }
     if(job.op==J_BOUNDARY){
         lql_anchor now;
         if(job.result==LQ_OK && (!local() || !cache_ok || cache.revision!=job.revision ||
@@ -253,8 +273,11 @@ static int submit_job(int op,int reopen,const lql_anchor *previous,const lql_anc
         if(group_count){job.group=malloc(group_count*sizeof *job.group);if(!job.group){ui_toast("Out of memory");return 0;}memcpy(job.group,group_selection,group_count*sizeof *job.group);}
     }
     else if(op!=J_PROBE && op!=J_BOUNDARY){job.revision=edit_revision;job.occurrence=edit_occ;job.to=edit_index;}
+    return start_worker();
+}
+static int start_worker(void){
     lv_timer_t *t=lv_timer_create(finished,80,NULL);
-    if(!t){free(job.group);job.group=NULL;if(op!=J_BOUNDARY && op!=J_READ)ui_toast("Queue unavailable");return 0;}
+    if(!t){free(job.group);job.group=NULL;if(job.op!=J_CONTROLLER && job.op!=J_BOUNDARY && job.op!=J_READ)ui_toast("Queue unavailable");return 0;}
     atomic_store_explicit(&done,0,memory_order_relaxed);busy=1;
     pthread_t th;pthread_attr_t attr;
     int rc=pthread_attr_init(&attr);
@@ -264,7 +287,47 @@ static int submit_job(int op,int reopen,const lql_anchor *previous,const lql_anc
         if(!rc)rc=pthread_create(&th,&attr,worker,NULL);
         pthread_attr_destroy(&attr);
     }
-    if(rc){busy=0;free(job.group);job.group=NULL;lv_timer_delete(t);if(op!=J_BOUNDARY && op!=J_READ)ui_toast("Queue unavailable");return 0;}
+    if(rc){busy=0;free(job.group);job.group=NULL;lv_timer_delete(t);if(job.op!=J_CONTROLLER && job.op!=J_BOUNDARY && job.op!=J_READ)ui_toast("Queue unavailable");return 0;}
+    return 1;
+}
+/* The actual owner/worker path is exercised in read-only mode. Acquire
+ * here fences only this UI's queue work, NOT the stock slot. The controller
+ * has an independent preview stop before any stage or send is possible. */
+static int shadow_acquire(void *ctx){(void)ctx;return local() && !busy && cache_ok && cache.n;}
+static void shadow_release(void *ctx){(void)ctx;}
+static int shadow_observe(void *ctx,lqc_sample *sample){
+    (void)ctx;lql_anchor a;
+    return local() && ui_queue_live_anchor(&a) && lql_same(&shadow_anchor,&a) && lql_sample(&a,sample);
+}
+static int shadow_send(void *ctx,const lqc_sample *sample,const char *frame,unsigned *after){
+    (void)ctx;(void)sample;(void)frame;(void)after;return 0;
+}
+static int shadow_schedule(void *ctx,int phase,uint64_t serial,lqc *controller){
+    (void)ctx;if(busy || !shadow || controller!=shadow || phase!=LQR_PREPARE)return 0;
+    memset(&job,0,sizeof job);job.op=J_CONTROLLER;job.phase=phase;job.serial=serial;job.controller=controller;
+    return start_worker();
+}
+static void finish_shadow(void){
+    if(!shadow || shadow_runner.pending)return;
+    fprintf(stderr,"queue boundary runner: state=%d error=%d planned=%zu remaining=%zu elapsed=%u ms (read-only, no send)\n",
+            shadow->status,shadow->error,shadow->plan.n,
+            shadow->original.n?shadow->original.n-shadow->original.current:0,
+            (unsigned)(lv_tick_get()-shadow_started));
+    lqc_destroy(shadow);free(shadow);shadow=NULL;shadow_runner.controller=NULL;
+}
+static int begin_shadow(const lql_anchor *previous,const lql_anchor *current){
+    if(shadow || busy || !cache_ok || !cache.n)return 0;
+    lqc_sample prev;
+    if(!lql_sample(previous,&prev) || current->flags)return 0;
+    shadow=calloc(1,sizeof *shadow);if(!shadow)return 0;
+    shadow_anchor=*current;shadow_started=lv_tick_get();
+    const lqc_ops ops={shadow_acquire,shadow_release,shadow_observe,shadow_send};
+    if(lqc_init_deferred(shadow,LQ_DEFAULT_DB,SONG_DB,&ops,NULL,1,cache.revision)!=LQ_OK){
+        free(shadow);shadow=NULL;return 0;
+    }
+    if(!shadow_runner.submit)lqr_init(&shadow_runner,shadow,shadow_schedule,NULL);
+    else if(!lqr_rebind(&shadow_runner,shadow)){finish_shadow();return 0;}
+    if(!lqr_begin(&shadow_runner,&prev)){finish_shadow();return 0;}
     return 1;
 }
 static int submit(int op,int reopen){return submit_job(op,reopen,NULL,NULL);}
@@ -288,8 +351,10 @@ void lqui_watch_tick(unsigned now,const track_state_t *report,int playing){
     }
     lql_anchor current,previous;
     if(!ui_queue_watch_anchor(&current)){lqw_feed(&boundary_watch,NULL,now,NULL);return;}
-    if(lqw_feed(&boundary_watch,&current,now,&previous) && !busy && !modal && screen_current()!=SCR_UPNEXT)
-        submit_job(J_BOUNDARY,0,&previous,&current);
+    if(lqw_feed(&boundary_watch,&current,now,&previous) && !busy && !modal && screen_current()!=SCR_UPNEXT){
+        if(!current.flags && !previous.flags)begin_shadow(&previous,&current);
+        else submit_job(J_BOUNDARY,0,&previous,&current);
+    }
 }
 static void song_action(lv_event_t *e){
     int op=(int)(intptr_t)lv_event_get_user_data(e);

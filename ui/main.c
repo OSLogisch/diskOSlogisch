@@ -2109,9 +2109,13 @@ static int queue_live_anchor(lql_anchor *out,int passive){
 int ui_queue_live_anchor(lql_anchor *out){return queue_live_anchor(out,0);}
 int ui_queue_watch_anchor(lql_anchor *out){return queue_live_anchor(out,1);}
 
+/* Fail closed until stock consumption/lifetime has been verified for this
+ * firmware and a real lease provider can fence its readers. Neither a
+ * timeout nor a matching LIST_SONG_0 is a qualification. */
+int ui_queue_slot_qualified(void){return 0;}
 int ui_queue_live_send(const lql_anchor *guard,unsigned slot_ticket,unsigned *after){
     lql_anchor fresh;
-    if(!guard || !after || !mdb_reserved_slot_held(slot_ticket) || !ui_queue_live_anchor(&fresh) ||
+    if(!ui_queue_slot_qualified() || !guard || !after || !mdb_reserved_slot_held(slot_ticket) || !ui_queue_live_anchor(&fresh) ||
        fresh.mode!=0 || !fresh.playing || !lql_same(guard,&fresh))return 0;
     track_state_t st;unsigned tx;
     if(!ipc_queue_identity(&st,&tx) || tx!=guard->transport || st.player_generation!=guard->generation ||

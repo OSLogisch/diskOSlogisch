@@ -20,7 +20,7 @@ typedef struct {
     int (*observe)(void *,lqc_sample *);
     int (*send)(void *,const lqc_sample *,const char *,unsigned *);
 } lqc_ops;
-enum { LQC_READY=0,LQC_PENDING=1,LQC_PLAYING=2,LQC_DRAINED=3,LQC_PREPARING=4,LQC_PREPARED=5,LQC_STAGING=6,LQC_STAGED=7,LQC_PREPARE_FAILED=8,LQC_VERIFYING=9,LQC_VERIFIED=10,LQC_SAVING=11,LQC_SAVED=12,LQC_REFUSED=-1,LQC_CANCELLED=-2,LQC_TIMEOUT=-3,LQC_SAVE_FAILED=-4 };
+enum { LQC_READY=0,LQC_PENDING=1,LQC_PLAYING=2,LQC_DRAINED=3,LQC_PREPARING=4,LQC_PREPARED=5,LQC_STAGING=6,LQC_STAGED=7,LQC_PREPARE_FAILED=8,LQC_VERIFYING=9,LQC_VERIFIED=10,LQC_SAVING=11,LQC_SAVED=12,LQC_PREVIEW_DONE=13,LQC_REFUSED=-1,LQC_CANCELLED=-2,LQC_TIMEOUT=-3,LQC_SAVE_FAILED=-4 };
 typedef struct {
     lqc_ops ops; void *ctx; lq *queue; const char *db;
     lq_view view; lqb_stock original; lqb_plan plan; lqb_ack ack;
@@ -28,6 +28,8 @@ typedef struct {
     unsigned poll_at,last_seq;
     uint64_t last_token;
     int follow;
+    int preview,owns_queue;
+    const char *queue_path; int64_t expected_revision;
     lqc_sample before,previous; /* copied owner evidence for split handoff */
     int verified_row,verified_wrong;
     size_t index; /* next manual occurrence in the immutable materialized plan */
@@ -36,6 +38,14 @@ typedef struct {
  * Original context and plan remain available after completion for continuation.
  * Single dispatch only: destroy before reuse. No automatic retry of a play. */
 int lqc_init(lqc *c,lq *queue,const char *db,const lqc_ops *ops,void *ctx);
+/* Deferred store open in the preparation worker. Production shadow uses
+ * preview=1, a read-only handle and no stage/send. For eventual live use,
+ * acquire must establish a qualified slot lease before any worker starts.
+ * The owned handle is closed in preparation (preview) or a cleanup worker
+ * after terminal state (live). Never destroy while a worker is pending. */
+int lqc_init_deferred(lqc *c,const char *queue_path,const char *db,
+                      const lqc_ops *ops,void *ctx,int preview,int64_t revision);
+void lqc_close_owned(lqc *c); /* worker-only for deferred handles */
 /* Worker-only read-only qualification using the same planner as live start.
  * No lease, callback, staging or player command. Expected revision >= 0. */
 typedef struct { size_t stock_count,remaining,planned; } lqc_preview;

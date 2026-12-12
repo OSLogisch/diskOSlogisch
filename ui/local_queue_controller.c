@@ -18,7 +18,16 @@ static int same(const lqc_sample *a,const lqc_sample *b){
 }
 int lqc_init(lqc *c,lq *queue,const char *db,const lqc_ops *ops,void *ctx){
     if(!c || !queue || !db || !*db || !ops || !ops->acquire || !ops->release || !ops->observe || !ops->send)return LQ_INVALID;
-    memset(c,0,sizeof *c);c->ops=*ops;c->ctx=ctx;c->queue=queue;c->db=db;return LQ_OK;
+    memset(c,0,sizeof *c);c->ops=*ops;c->ctx=ctx;c->queue=queue;c->db=db;c->expected_revision=-1;return LQ_OK;
+}
+int lqc_init_deferred(lqc *c,const char *queue_path,const char *db,const lqc_ops *ops,void *ctx,int preview,int64_t revision){
+    if(!c || !queue_path || !*queue_path || !db || !*db || !ops || !ops->acquire || !ops->release ||
+       !ops->observe || !ops->send || (preview!=0 && preview!=1) || revision<0)return LQ_INVALID;
+    memset(c,0,sizeof *c);c->ops=*ops;c->ctx=ctx;c->db=db;c->queue_path=queue_path;
+    c->preview=preview;c->expected_revision=revision;c->owns_queue=1;return LQ_OK;
+}
+void lqc_close_owned(lqc *c){
+    if(c && c->owns_queue && c->queue){lq_close(c->queue);c->queue=NULL;}
 }
 /* Shared read-only preparation. No adapter callbacks or UI operations. */
 static int prepare_plan(lqc *c,const lqc_sample *before,int include_current,const lqc_sample *previous,int64_t revision){
@@ -60,7 +69,7 @@ static int dispatch(lqc *c,const lqc_sample *fresh,unsigned now){
     c->poll_at=now-250u;c->status=LQC_PENDING;return c->status;
 }
 static int start(lqc *c,int include_current,unsigned now,int follow,const lqc_sample *previous){
-    if(!c || c->status!=LQC_READY || !c->queue)return LQC_REFUSED;
+    if(!c || c->status!=LQC_READY || !c->queue || c->preview)return LQC_REFUSED;
     c->follow=follow;
     if(!c->ops.acquire(c->ctx))return stop(c,LQC_REFUSED,LQ_STALE);
     c->held=1;lqc_sample before,fresh;
@@ -93,7 +102,7 @@ static int worker_result(lqc *c,int rc,int next){
     c->error=rc;c->status=rc==LQ_OK?next:LQC_PREPARE_FAILED;return c->status;
 }
 int lqc_begin_after(lqc *c,const lqc_sample *previous){
-    if(!c || !previous || c->status!=LQC_READY || !c->queue)return LQC_REFUSED;
+    if(!c || !previous || c->status!=LQC_READY || (!c->queue && !c->queue_path))return LQC_REFUSED;
     c->follow=1;
     if(!c->ops.acquire(c->ctx))return stop(c,LQC_REFUSED,LQ_STALE);
     c->held=1;
@@ -104,7 +113,11 @@ int lqc_begin_after(lqc *c,const lqc_sample *previous){
 }
 int lqc_prepare_worker(lqc *c){
     if(!c || c->status!=LQC_PREPARING || !c->held)return LQC_REFUSED;
-    return worker_result(c,prepare_plan(c,&c->before,1,&c->previous,-1),LQC_PREPARED);
+    int rc=LQ_OK;
+    if(!c->queue)rc=c->preview?lq_open_readonly(&c->queue,c->queue_path):lq_open(&c->queue,c->queue_path);
+    if(rc==LQ_OK)rc=prepare_plan(c,&c->before,1,&c->previous,c->expected_revision);
+    if(c->preview)lqc_close_owned(c);
+    return worker_result(c,rc,LQC_PREPARED);
 }
 static int owner_boundary(lqc *c,lqc_sample *fresh){
     return observe(c,fresh) && same(&c->before,fresh) && lq_boundary_early(fresh);
@@ -115,10 +128,11 @@ int lqc_authorize_stage(lqc *c){
     if(c->status!=LQC_PREPARED || !c->held)return LQC_REFUSED;
     lqc_sample fresh;
     if(!owner_boundary(c,&fresh))return stop(c,LQC_REFUSED,LQ_STALE);
+    if(c->preview)return stop(c,LQC_PREVIEW_DONE,LQ_OK);
     c->status=LQC_STAGING;return c->status;
 }
 int lqc_stage_worker(lqc *c){
-    if(!c || c->status!=LQC_STAGING || !c->held)return LQC_REFUSED;
+    if(!c || c->preview || c->status!=LQC_STAGING || !c->held || !c->queue)return LQC_REFUSED;
     int rc=check_queue(c);
     if(rc==LQ_OK)rc=lqs_stage(c->db,&c->view,&c->original,&c->plan,c->original_mode==1,0,0,1);
     if(rc==LQ_OK)rc=check_queue(c);
@@ -127,7 +141,7 @@ int lqc_stage_worker(lqc *c){
 int lqc_dispatch_prepared(lqc *c,unsigned now){
     if(!c)return LQC_REFUSED;
     if(c->status==LQC_PREPARE_FAILED)return stop(c,LQC_REFUSED,c->error);
-    if(c->status!=LQC_STAGED || !c->held)return LQC_REFUSED;
+    if(c->preview || c->status!=LQC_STAGED || !c->held)return LQC_REFUSED;
     lqc_sample fresh;
     if(!owner_boundary(c,&fresh))return stop(c,LQC_REFUSED,LQ_STALE);
     return dispatch(c,&fresh,now);
@@ -249,4 +263,4 @@ void lqc_cancel(lqc *c){
     if(c->status==LQC_SAVED)lqc_save_finish(c);
     if(c->held)stop(c,LQC_CANCELLED,LQ_STALE);
 }
-void lqc_destroy(lqc *c){if(c){release(c);lq_view_free(&c->view);lqb_stock_free(&c->original);lqb_plan_free(&c->plan);memset(c,0,sizeof *c);}}
+void lqc_destroy(lqc *c){if(c){release(c);lqc_close_owned(c);lq_view_free(&c->view);lqb_stock_free(&c->original);lqb_plan_free(&c->plan);memset(c,0,sizeof *c);}}
