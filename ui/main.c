@@ -5169,7 +5169,8 @@ int main(int argc, char **argv){
             npmenu_set(vs.have_track ? &vs : NULL, vplaying, ui_current_thumb_src());
         }
         /* spin the vinyl only while it's the visible, playing, lit Now Playing */
-        ui_vinyl_spin(vplaying && screen_current()==SCR_NOWPLAYING && bl_state==0);
+        ui_vinyl_spin(vplaying && screen_current()==SCR_NOWPLAYING && bl_state==0 && !ui_np_fsart_active());
+        ui_np_immersive_spin(vplaying && screen_current()==SCR_NOWPLAYING && bl_state==0);
         /* spin while the saver is visible, the screen is on, AND audio is actually
          * playing - a real platter stops when paused. `playing` (position advancing)
          * is the reliable signal; it freezes the vinyl ~1.6s after pause/stop. The saver
