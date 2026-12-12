@@ -56,16 +56,18 @@ static int has_col(sqlite3 *d,const char *name){
     while((rc=sqlite3_step(s))==SQLITE_ROW){const unsigned char *n=sqlite3_column_text(s,1);if(n && !sqlite3_stricmp((const char*)n,name))found=1;}
     sqlite3_finalize(s);return rc==SQLITE_DONE?found:-1;
 }
-int lqs_stage(const char *db,const lq_view *q,const lqb_stock *o,const lqb_plan *p,int shuffle,int head_only,int probe,int slot_idle){
+static int stage_range(const char *db,const lq_view *q,const lqb_stock *o,const lqb_plan *p,
+                       const lqb_stock *guard,int shuffle,size_t first,size_t count,int probe,int slot_idle){
     if(!db || !q || !q->items || !q->n || q->n>LQ_LIMIT || !o || !o->base || !o->order || !o->n || o->n>LQB_STOCK_LIMIT || o->current>=o->n ||
        !p || !p->rows || !p->n || p->n>LQB_STOCK_LIMIT || p->revision!=q->revision || !p->rows[0].manual || p->rows[0].index!=0 ||
-       (shuffle!=0 && shuffle!=1) || (head_only!=0 && head_only!=1) || (probe!=0 && probe!=1) || (!probe && !slot_idle))return LQ_INVALID;
+       !guard || !guard->base || !guard->order || !guard->n || guard->n>LQB_STOCK_LIMIT || guard->current>=guard->n ||
+       !count || first>=p->n || count>p->n-first ||
+       (shuffle!=0 && shuffle!=1) || (probe!=0 && probe!=1) || (!probe && !slot_idle))return LQ_INVALID;
     sqlite3 *d=0;sqlite3_stmt *s=0,*ins=0;int result=LQ_ERROR,rc;
-    size_t count=head_only?1:p->n;
     if(sqlite3_open_v2(db,&d,SQLITE_OPEN_READWRITE,0)!=SQLITE_OK)goto done;
     sqlite3_busy_timeout(d,0);sqlite3_extended_result_codes(d,1);
     if(!exec(d,"BEGIN IMMEDIATE"))goto done;
-    result=stock_matches(d,o,shuffle);if(result!=LQ_OK)goto done;
+    result=stock_matches(d,guard,shuffle);if(result!=LQ_OK)goto done;
     result=LQ_ERROR;
     /* Only the existing diskOS-owned slot may be replaced. Do not adopt a
      * conflicting registry entry, an orphaned membership or another seq-0 slot. */
@@ -92,7 +94,7 @@ int lqs_stage(const char *db,const lq_view *q,const lqb_stock *o,const lqb_plan 
         "INSERT INTO CUSTOM_PLAYLIST(PLAYLIST_ID,PATH,NAME,TITLE,ALBUM,ARTIST,GENRE,DISC,TRACK,IS_CUE,IS_ISO,IS_DSD,OFFSET,DURATION,ALBUM_ARTIST) SELECT " SLOT_TEXT ",PATH,NAME,TITLE,ALBUM,ARTIST,GENRE,DISC,TRACK,IS_CUE,IS_ISO,IS_DSD,OFFSET,CASE WHEN DURATION>0 THEN DURATION ELSE 86400000 END,ALBUM_ARTIST FROM SONG WHERE ID=?1"))goto done;
     for(size_t i=0;i<count;i++){
         const char *path;int tr,flags;
-        if(!ref_key(q,o,&p->rows[i],&path,&tr,&flags)){result=LQ_INVALID;goto done;}
+        if(!ref_key(q,o,&p->rows[first+i],&path,&tr,&flags)){result=LQ_INVALID;goto done;}
         if(sqlite3_reset(s)!=SQLITE_OK || sqlite3_bind_text(s,1,path,-1,SQLITE_TRANSIENT)!=SQLITE_OK || sqlite3_bind_int(s,2,tr)!=SQLITE_OK ||
            sqlite3_bind_int(s,3,!!(flags&1))!=SQLITE_OK || sqlite3_bind_int(s,4,!!(flags&2))!=SQLITE_OK)goto done;
         rc=sqlite3_step(s);if(rc!=SQLITE_ROW){if(rc==SQLITE_DONE)result=LQ_STALE;goto done;}
@@ -109,7 +111,7 @@ int lqs_stage(const char *db,const lq_view *q,const lqb_stock *o,const lqb_plan 
     size_t i=0;
     while((rc=sqlite3_step(s))==SQLITE_ROW){
         const char *path;int tr,flags;
-        if(i>=count || !ref_key(q,o,&p->rows[i],&path,&tr,&flags) || !key(s,0,path,tr,flags)){result=LQS_UNSUPPORTED;goto done;}
+        if(i>=count || !ref_key(q,o,&p->rows[first+i],&path,&tr,&flags) || !key(s,0,path,tr,flags)){result=LQS_UNSUPPORTED;goto done;}
         i++;
     }
     if(rc!=SQLITE_DONE)goto done;
@@ -120,4 +122,26 @@ done:
     sqlite3_finalize(s);sqlite3_finalize(ins);
     if(d){if(!sqlite3_get_autocommit(d))exec(d,"ROLLBACK");sqlite3_close(d);}
     return result;
+}
+
+int lqs_stage(const char *db,const lq_view *q,const lqb_stock *o,const lqb_plan *p,int shuffle,int head_only,int probe,int slot_idle){
+    if(!p || (head_only!=0 && head_only!=1))return LQ_INVALID;
+    return stage_range(db,q,o,p,o,shuffle,0,head_only?1:p->n,probe,slot_idle);
+}
+/* Attempt the complete remaining window first. A constraint/order mismatch
+ * alone permits smaller windows; lock, missing song, stale guard or IO error
+ * must stop immediately. Each attempt is atomic and rechecks the live list.
+ * Bound the extra work after a failed large copy (64,32,...,1). No dedup. */
+int lqs_stage_segment(const char *db,const lq_view *q,const lqb_stock *o,const lqb_plan *p,
+                      const lqb_stock *guard,int shuffle,size_t first,int probe,int slot_idle,size_t *staged){
+    if(!staged)return LQ_INVALID;
+    *staged=0;
+    if(!p || first>=p->n)return LQ_INVALID;
+    size_t count=p->n-first;
+    for(;;){
+        int rc=stage_range(db,q,o,p,guard,shuffle,first,count,probe,slot_idle);
+        if(rc==LQ_OK){*staged=count;return rc;}
+        if(rc!=LQS_UNSUPPORTED || count==1)return rc;
+        count=count>128?64:count/2;
+    }
 }

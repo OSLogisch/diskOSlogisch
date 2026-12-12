@@ -90,11 +90,12 @@ int lqb_make_plan(const lq_view *q,const lqb_stock *s,int include_current,lqb_pl
     }
     *out=p;return LQ_OK;
 }
-int lqb_verify_at(const lqb_plan *p,const lq_view *q,const lqb_stock *original,const lqb_stock *actual,size_t index){
+int lqb_verify_segment(const lqb_plan *p,const lq_view *q,const lqb_stock *original,const lqb_stock *actual,size_t first,size_t count,size_t index){
     if(!p || !p->rows || !p->n || !q || !q->items || p->revision!=q->revision || !original || !original->base ||
-       !actual || !actual->base || !actual->order || actual->n!=p->n || index>=p->n || actual->current!=index || !p->rows[0].manual)return 0;
-    for(size_t i=0;i<p->n;i++){
-        const lqb_ref *r=&p->rows[i];const char *path;int track,flags;
+       !actual || !actual->base || !actual->order || !count || first>=p->n || count>p->n-first ||
+       actual->n!=count || index>=count || actual->current!=index || !p->rows[0].manual)return 0;
+    for(size_t i=0;i<count;i++){
+        const lqb_ref *r=&p->rows[first+i];const char *path;int track,flags;
         if(r->manual){
             if(r->index>=q->n || q->items[r->index].occurrence!=r->occurrence)return 0;
             const lq_song *m=&q->items[r->index].song;path=m->path;track=m->track;flags=m->flags;
@@ -106,6 +107,9 @@ int lqb_verify_at(const lqb_plan *p,const lq_view *q,const lqb_stock *original,c
         if(actual->order[i]!=i || x->id<=0 || !path || !x->path || strcmp(path,x->path) || track!=x->track || flags!=x->flags)return 0;
     }
     return actual->base[index].id;
+}
+int lqb_verify_at(const lqb_plan *p,const lq_view *q,const lqb_stock *original,const lqb_stock *actual,size_t index){
+    return p?lqb_verify_segment(p,q,original,actual,0,p->n,index):0;
 }
 int lqb_verify_plan(const lqb_plan *p,const lq_view *q,const lqb_stock *original,const lqb_stock *actual){
     return lqb_verify_at(p,q,original,actual,0);

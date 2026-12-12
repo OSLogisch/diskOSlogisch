@@ -35,8 +35,38 @@ int main(void){
     assert(scalar(d,"SELECT count(*) FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000 AND PATH='/old'")==1);
     assert(lqs_stage(file,&q,&o,&p,1,1,1,0)==LQ_OK);
     assert(scalar(d,"SELECT count(*) FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000 AND PATH='/old'")==1);
+    /* With stock UNIQUE and index-driven ordering, retain the whole logical
+     * sequence and copy smaller windows. Probe must not touch the old slot. */
+    size_t staged=99;
+    assert(lqs_stage_segment(file,&q,&o,&p,&o,1,0,1,0,&staged)==LQ_OK && staged==1);
+    assert(scalar(d,"SELECT count(*) FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000 AND PATH='/old'")==1);
+    assert(lqs_stage_segment(file,&q,&o,&p,&o,1,0,0,0,&staged)==LQ_INVALID && !staged);
+    assert(lqs_stage_segment(file,&q,&o,&p,&o,1,0,0,1,&staged)==LQ_OK && staged==1);
+    /* Test adapter emulates stock copying the staged list. No device claim. */
+    sql(d,"DELETE FROM LIST_SONG_0;INSERT INTO LIST_SONG_0(PATH,TRACK,IS_CUE,IS_ISO) SELECT PATH,TRACK,IS_CUE,IS_ISO FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000;");
+    lqb_stock live={0};assert(lqb_capture(file,0,1,"/z",&live)==LQ_OK);
+    assert(lqb_verify_segment(&p,&q,&o,&live,0,1,0)==1);
+    assert(!lqb_verify_segment(&p,&q,&o,&live,2,1,0));
+    assert(!lqb_verify_segment(&p,&q,&o,&live,0,2,0));
+    assert(!lqb_verify_segment(&p,&q,&o,&live,3,1,0));
+    assert(lqs_stage_segment(file,&q,&o,&p,&o,1,1,0,1,&staged)==LQ_STALE && !staged);
+    assert(lqs_stage_segment(file,&q,&o,&p,&live,0,1,0,1,&staged)==LQ_OK && staged==1);
+    assert(p.rows[0].occurrence==5 && p.rows[1].occurrence==6 && p.rows[2].occurrence==2);
+    assert(lqb_verify_segment(&p,&q,&o,&live,1,1,0)==1); /* identical song, different logical occurrence */
+    assert(lqs_stage_segment(file,&q,&o,&p,&live,0,2,0,1,&staged)==LQ_OK && staged==1);
+    sql(d,"DELETE FROM LIST_SONG_0;INSERT INTO LIST_SONG_0(PATH,TRACK,IS_CUE,IS_ISO) SELECT PATH,TRACK,IS_CUE,IS_ISO FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000;");
+    lqb_stock_free(&live);assert(lqb_capture(file,0,1,"/a",&live)==LQ_OK);
+    assert(lqb_verify_segment(&p,&q,&o,&live,2,1,0)==1);
+    assert(lqs_stage_segment(file,&q,&o,&p,&live,0,3,1,0,&staged)==LQ_INVALID && !staged);
+    lqb_stock_free(&live);
+    assert(scalar(d,"SELECT count(*) FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=7 AND PATH='/user'")==1);
+    sql(d,"DELETE FROM LIST_SONG_0;INSERT INTO LIST_SONG_0 VALUES(1,'/z',2,1,0),(2,'/a',0,0,0);DELETE FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000;INSERT INTO CUSTOM_PLAYLIST(PLAYLIST_ID,PATH,TRACK) VALUES(-1000,'/old',0);");
     q.n=1;lqb_plan_free(&p);assert(lqb_make_plan(&q,&o,0,&p)==LQ_OK);
     assert(lqs_stage(file,&q,&o,&p,1,0,1,0)==LQS_UNSUPPORTED); /* index sorts /a before /z */
+    assert(lqs_stage_segment(file,&q,&o,&p,&o,1,0,1,0,&staged)==LQ_OK && staged==1);
+    sql(d,"BEGIN EXCLUSIVE");
+    assert(lqs_stage_segment(file,&q,&o,&p,&o,1,0,1,0,&staged)==LQ_ERROR && !staged);
+    sql(d,"ROLLBACK");
     sql(d,"DROP INDEX cp_key;INSERT INTO SONG SELECT 3,PATH,NAME,TITLE,ALBUM,ARTIST,GENRE,DISC,TRACK,IS_CUE,IS_ISO,IS_DSD,OFFSET,DURATION,ALBUM_ARTIST,IS_M3U,M3U_PATH FROM SONG WHERE ID=2;");
     assert(lqs_stage(file,&q,&o,&p,1,1,0,1)==LQ_STALE);
     sql(d,"DELETE FROM SONG WHERE ID=3;BEGIN EXCLUSIVE;");assert(lqs_stage(file,&q,&o,&p,1,1,0,1)==LQ_ERROR);sql(d,"ROLLBACK;");

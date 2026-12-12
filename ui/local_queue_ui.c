@@ -39,7 +39,7 @@ static struct {
     lq_view result_view;
     lql_anchor anchor,previous;
     unsigned submitted_at;
-    size_t stock_count,remaining,planned;
+    size_t stock_count,remaining,planned,staged;
     int phase; uint64_t serial; lqc *controller;
 } job;
 static atomic_int done;
@@ -190,7 +190,7 @@ static void *worker(void *unused){
                             unsigned ticket=mdb_reserved_slot_claim();
                             if(!ticket)job.result=LQ_STALE;
                             else{
-                                job.result=lqs_stage(SONG_DB,&v,&stock,&plan,job.anchor.mode==1,0,1,0);
+                                job.result=lqs_stage_segment(SONG_DB,&v,&stock,&plan,&stock,job.anchor.mode==1,0,1,0,&job.staged);
                                 mdb_reserved_slot_release(ticket);
                             }
                         }
@@ -262,8 +262,9 @@ static void finished(lv_timer_t *t){
         if(job.result==LQ_OK && (!local() || !ui_queue_live_anchor(&now) || !cache_ok ||
            !lql_same(&job.anchor,&now) || cache.revision!=job.revision))job.result=LQ_STALE;
         if(job.result==LQ_OK){
-            char msg[128];snprintf(msg,sizeof msg,"Order check passed: %zu tracks; %zu manual + %zu remaining",
-                job.stock_count,job.planned-job.remaining,job.remaining);
+            char msg[128];
+            if(job.staged<job.planned)snprintf(msg,sizeof msg,"First section fits: %zu of %zu tracks. More sections needed.",job.staged,job.planned);
+            else snprintf(msg,sizeof msg,"Order check passed: %zu manual + %zu remaining",job.planned-job.remaining,job.remaining);
             ui_toast(msg);
         }else ui_toast(job.result==LQS_UNSUPPORTED?"Player cannot preserve this queue order":job.result==LQ_FULL?"Player list too large for queue":job.result==LQ_INVALID?"Add a track to the queue first":"Player or library changed - try again");
     }else if(job.op!=J_READ){

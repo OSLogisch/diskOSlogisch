@@ -18,6 +18,11 @@ void lqb_plan_free(lqb_plan *p);
 /* Verify the entire sequential materialized list, not just its first path.
  * Returns the verified first row ID or 0 if the player reordered/deduplicated. */
 int lqb_verify_plan(const lqb_plan *p,const lq_view *q,const lqb_stock *original,const lqb_stock *actual);
+/* Verify one contiguous window of the immutable logical plan. first is the
+ * absolute plan offset; index is the relative player row within that window.
+ * The original snapshot stays alive even after LIST_SONG_0 is replaced. */
+int lqb_verify_segment(const lqb_plan *p,const lq_view *q,const lqb_stock *original,const lqb_stock *actual,
+                       size_t first,size_t count,size_t index);
 /* Full materialized-list verification at any exact occurrence. */
 int lqb_verify_at(const lqb_plan *p,const lq_view *q,const lqb_stock *original,const lqb_stock *actual,size_t index);
 enum { LQB_WAIT=0,LQB_STARTED=1,LQB_ABORT=-1,LQB_TIMEOUT=-2 };

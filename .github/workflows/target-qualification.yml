@@ -45,10 +45,10 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/queue-target"
           docker run --rm -u "$(id -u):$(id -g)" \
-            -v "$PWD/ui:/src" -v "$RUNNER_TEMP/target-inputs:/inputs:ro" \
+            -v "$PWD:/repo" -w /repo/ui -v "$RUNNER_TEMP/target-inputs:/inputs:ro" \
             -v "$RUNNER_TEMP/queue-target:/output" diskos-ui-builder sh -euxc '
               "${CROSS}gcc" -std=gnu11 -Os -static -I. -DSQLITE_THREADSAFE=1 -DSQLITE_OMIT_LOAD_EXTENSION tools/queue_slot_trace.c sqlite3.c -pthread -lm -o /output/queue-slot-trace
-              make -j2 CROSS="$CROSS" HB_CROSS="$HB_CROSS" STOCK_AV_HEADERS=/inputs/ffmpeg-4.2.2.tar.xz STOCK_SYSROOT=/inputs/stock-v257 DEP_OUT=/src/.build-deps mq_ui
+              make -j2 CROSS="$CROSS" HB_CROSS="$HB_CROSS" STOCK_AV_HEADERS=/inputs/ffmpeg-4.2.2.tar.xz STOCK_SYSROOT=/inputs/stock-v257 DEP_OUT=/repo/ui/.build-deps mq_ui
               cp mq_ui mq_ui.manifest /output/
               "${CROSS}readelf" -h -A /output/mq_ui
               "${CROSS}readelf" -h -A /output/queue-slot-trace
