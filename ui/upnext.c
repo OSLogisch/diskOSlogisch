@@ -160,8 +160,7 @@ static void un_row_cb(lv_event_t *e){
     if(ui_queue_jump(g_un_rows[i].ord) == 0) screen_return_to(SCR_NOWPLAYING);
 }
 
-static void un_add_row(int i){
-    const mdb_qrow_t *q = &g_un_rows[i];
+static void un_add_data(const mdb_qrow_t *q,int i){
     int cur = (i == 0);
     lv_obj_t *r = lv_button_create(g_un_list);
     lv_obj_remove_style_all(r);
@@ -171,7 +170,7 @@ static void un_add_row(int i){
     lv_obj_set_style_bg_opa(r, cur ? LV_OPA_COVER : LV_OPA_50, 0);
     lv_obj_set_style_bg_color(r, TC(RAISED_PRESSED), LV_STATE_PRESSED);
     lv_obj_clear_flag(r, LV_OBJ_FLAG_SCROLLABLE);
-    if(!g_un_logical || cur){
+    if(i>=0 && (!g_un_logical || cur)){
         ui_on(r, un_edit_open, LV_EVENT_LONG_PRESSED, (void *)(intptr_t)i, "upnext.edit", UI_CORE);
         ui_on(r, un_row_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i, "upnext.un_row", UI_CORE);
     }else lv_obj_clear_flag(r,LV_OBJ_FLAG_CLICKABLE);
@@ -212,6 +211,7 @@ static void un_add_row(int i){
     }
 }
 
+static void un_add_row(int i){un_add_data(&g_un_rows[i],i);}
 static void un_footer(void){
     if(g_un_mode == 2) return;                                  /* Repeat One: the caption already says it */
     if(g_un_logical && g_un_more<0){un_note("Preparing original list...");return;}
@@ -251,6 +251,16 @@ static void un_show(int n, int mode){   /* n rows are read: caption, the first s
     g_un_fill_i = 0;
     if(!g_un_cast && lqui_enabled() && n>0){
         un_add_row(0);g_un_fill_i=1;
+        if(g_un_logical){
+            int forward=lqui_live_forward_count();
+            if(forward>0){
+                un_note("From playback history");
+                for(int k=0;k<forward;k++){
+                    mdb_qrow_t row;
+                    if(lqui_live_forward_row(k,&row))un_add_data(&row,-1);
+                }
+            }
+        }
         if(lqui_section(g_un_list)){
             if(g_un_logical){if(n>1 || g_un_more>0)un_note("Next from original list");}
             else un_note("Player's current list");

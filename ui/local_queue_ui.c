@@ -69,7 +69,40 @@ static int live_retired;
 static lqb_tail_row *live_tail;
 static size_t live_tail_count,live_tail_total,live_tail_remaining;
 static int live_tail_known;
+static lqb_tail_row live_forward[LQC_HISTORY_LIMIT-1];
+static size_t live_forward_count;
 int lqui_live_active(void){return live!=NULL;}
+int lqui_live_forward_count(void){return live?(int)live_forward_count:0;}
+int lqui_live_forward_row(int index,mdb_qrow_t *out){
+    if(!live || !out || index<0 || (size_t)index>=live_forward_count)return 0;
+    const lqb_tail_row *r=&live_forward[index];memset(out,0,sizeof *out);
+    snprintf(out->title,sizeof out->title,"%s",r->title);
+    snprintf(out->artist,sizeof out->artist,"%s",r->artist);
+    out->dur_ms=r->dur_ms;return 1;
+}
+/* Publish only after the owner has received worker completion. During
+ * a pending dispatch, continue showing the last confirmed replay cursor. */
+static int publish_forward(void){
+    size_t n=0;
+    if(live->replay_active && live->history && live->status==LQC_WINDOW_WAIT &&
+       live->history_cursor<live->history_count){
+        n=live->history_count-live->history_cursor-1;
+        if(n>LQC_HISTORY_LIMIT-1)n=LQC_HISTORY_LIMIT-1;
+    }
+    int changed=n!=live_forward_count;
+    for(size_t i=0;i<n;i++){
+        const lq_song *song=&live->history[live->history_cursor+1+i].song;
+        lqb_tail_row row={0};
+        const char *base=strrchr(song->path,'/');base=base?base+1:song->path;
+        snprintf(row.title,sizeof row.title,"%s",song->title[0]?song->title:base);
+        snprintf(row.artist,sizeof row.artist,"%s",song->artist);
+        row.dur_ms=song->dur_ms;
+        if(i>=live_forward_count || strcmp(row.title,live_forward[i].title) ||
+           strcmp(row.artist,live_forward[i].artist) || row.dur_ms!=live_forward[i].dur_ms)changed=1;
+        live_forward[i]=row;
+    }
+    live_forward_count=n;return changed;
+}
 /* Owner-published display data only; never dereference the controller
  * while an asynchronous worker has it. Original IDs are NOT jump IDs. */
 int lqui_live_tail(mdb_qrow_t *out,int cap,int *more){
@@ -589,6 +622,7 @@ static void finish_live(void){
             status,live->error,live->wire_state,live->index);
     lqc_destroy(live);free(live);live=NULL;live_runner.controller=NULL;
     free(live_tail);live_tail=NULL;live_tail_count=live_tail_total=live_tail_remaining=0;live_tail_known=0;
+    live_forward_count=0;
     if(screen_current()==SCR_UPNEXT && local())upnext_manual_changed();
     if(status<0 && local())ui_toast("Queue stopped - saved songs retained");
 }
@@ -618,6 +652,8 @@ static void live_complete(void){
         (!cache_ok || !lqp_view_equal(&cache,&live->view))))
         lqr_cancel(&live_runner);
     lqr_complete(&live_runner,phase,serial,lv_tick_get());
+    if(!live_runner.pending && live->held && live->status==LQC_WINDOW_WAIT)
+        changed|=publish_forward();
     if(!live_runner.pending && live->held && live_tail_known){
         size_t remaining=lqb_tail_remaining(&live->plan,live->index);
         if(remaining<=live_tail_remaining && remaining!=live_tail_remaining){
@@ -965,7 +1001,7 @@ int lqui_section(lv_obj_t *parent){
     lv_obj_set_style_text_font(heading,TF(UI_14),0);lv_obj_set_style_text_color(heading,TC(TEXT_MUTED),0);kit_section(heading);
     if(cache_ok)for(size_t i=0;i<cache.n && i<3;i++)track_row(box,i,0);
     button(box,cache_ok && cache.n?"Edit Queue":"View Queue",editor_cb,NULL);
-    lv_obj_t *note=indic_label_create(box);lv_label_set_text(note,live?"Manual songs play first":ui_queue_slot_qualified()?"Manual songs play next":"Saved only - playback off");
+    lv_obj_t *note=indic_label_create(box);lv_label_set_text(note,live?(live_forward_count?"After playback history":"Manual songs play first"):ui_queue_slot_qualified()?"Manual songs play next":"Saved only - playback off");
     lv_label_set_long_mode(note,LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_font(note,TF(UI_12),0);lv_obj_set_style_text_color(note,TC(TEXT_MUTED),0);
     lv_obj_set_width(note,244);lv_obj_set_style_text_align(note,LV_TEXT_ALIGN_CENTER,0);
