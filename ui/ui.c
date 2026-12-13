@@ -76,7 +76,7 @@ static lv_obj_t *fsart_vinyl_layer, *fsart_scrim;
 static uint32_t *fsart_vinyl_pixels;
 static lv_image_dsc_t fsart_vinyl_dsc;
 static int fsart_art_d;
-static int fsart_vinyl = 1;
+static int fsart_mode = IMM_COVER_VINYL;
 static int fsart_metadata_visible = 1;
 static int fsart_tracking, fsart_dragging, fsart_moved, fsart_edge, fsart_anchor, fsart_seek_ready;
 static int fsart_sx, fsart_sy, fsart_last_angle;
@@ -710,7 +710,8 @@ static void fsart_spin_cb(void *var, int32_t v){
 }
 
 void ui_np_immersive_spin(int want){
-    want = !!(want && fsart_on && fsart_immersive && fsart_rotatable && fsart_img && !fsart_dragging);
+    want = !!(want && fsart_on && fsart_immersive && fsart_rotatable && fsart_img && !fsart_dragging &&
+              immersive_cover_rotates(fsart_mode));
     if(want == fsart_spinning) return;
     fsart_spinning = want;
     if(!want){
@@ -735,6 +736,7 @@ static void fsart_open(int immersive){
     if(screen_current() != SCR_NOWPLAYING || !ui_screen_backlight_on()) return;   /* a deferred open after leaving NP */
     if(immersive && !fsart_local()) return;
     fsart_immersive = immersive;
+    if(immersive) fsart_mode = immersive_cover_mode(cfg_get_int("immersive_cover_mode", IMM_COVER_VINYL));
     fsart_metadata_visible = 1;
     fsart_metadata_apply();
     lv_image_set_rotation(fsart_img, 0);
@@ -784,7 +786,11 @@ static void fsart_vinyl_release(void){
 
 static void fsart_style(void){
     if(!fsart_vinyl_layer) return;
-    int vinyl = fsart_on && fsart_immersive && fsart_vinyl && fsart_rotatable && fsart_vinyl_prepare();
+    int vinyl = fsart_on && fsart_immersive && fsart_mode==IMM_COVER_VINYL && fsart_rotatable && fsart_vinyl_prepare();
+    if(fsart_immersive && !immersive_cover_rotates(fsart_mode)){
+        ui_np_immersive_spin(0);
+        if(fsart_img && lv_image_get_rotation(fsart_img)!=0) lv_image_set_rotation(fsart_img,0);
+    }
     if(vinyl) lv_obj_remove_flag(fsart_vinyl_layer, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(fsart_vinyl_layer, LV_OBJ_FLAG_HIDDEN);
     if(fsart_rotatable && fsart_art_d > 0){
@@ -793,7 +799,7 @@ static void fsart_style(void){
         int d = vinyl ? IMM_VINYL_LABEL_DIAMETER : 360;
         lv_image_set_scale(fsart_img, (d * 256 + fsart_art_d / 2) / fsart_art_d);
     }
-    /* Artwork is not a theme surface. Both immersive modes need the same
+    /* Artwork is not a theme surface. All immersive modes need the same
      * guaranteed dark scrim and light foreground even in light/custom themes.
      * Keep the active theme's font roles and the original static overlay. */
     int on_art=fsart_on && fsart_immersive && fsart_rotatable;
@@ -856,7 +862,7 @@ void ui_np_immersive_move(int x, int y){
     }
     fsart_last_angle = angle;
     fsart_units = immersive_clamp_units(fsart_units + (int64_t)delta * fsart_duration, fsart_duration);
-    if(fsart_rotatable && fsart_img){
+    if(fsart_rotatable && fsart_img && immersive_cover_rotates(fsart_mode)){
         int angle_now = lv_image_get_rotation(fsart_img);
         lv_image_set_rotation(fsart_img, (angle_now + delta + 3600) % 3600);
     }
@@ -890,8 +896,10 @@ void ui_np_immersive_release(int x, int y, int back_swipe){
             fsart_metadata_visible = !fsart_metadata_visible;
             fsart_metadata_apply();
         }else{
-            fsart_vinyl = !fsart_vinyl;
+            fsart_mode = immersive_cover_next(fsart_mode);
             fsart_style();
+            /* A deliberate tap, not an animation tick: one durable setting write. */
+            cfg_set_int("immersive_cover_mode", fsart_mode);
         }
     }
     ui_np_immersive_cancel();
@@ -1905,7 +1913,7 @@ static void fsart_reload_img(void){
         fsart_geometry(COVER_D, 256);                  /* a file BMP is not transformed: shown at its own size */
         lv_image_set_src(fsart_img, cover_src);
     }
-    if(!fsart_immersive || !fsart_rotatable) lv_image_set_rotation(fsart_img, 0);
+    if(!fsart_immersive || !fsart_rotatable || !immersive_cover_rotates(fsart_mode)) lv_image_set_rotation(fsart_img, 0);
     fsart_style();
 }
 
