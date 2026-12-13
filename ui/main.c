@@ -1432,6 +1432,13 @@ static int book_session_active(void);   /* fwd: an audiobook is the active playb
  * reconnect replay records its automatic enqueue below. */
 static int g_mode_applied = -2;
 static lqm_debt g_queue_mode_debt; /* only a qualified mode override can create debt */
+static int queue_mode_persist(void *ctx,int marker){
+    (void)ctx;return cfg_set_int("queue_mode_debt",marker);
+}
+static void queue_mode_restore_accepted(void){
+    if(!lqm_restore_accepted(&g_queue_mode_debt,queue_mode_persist,NULL))
+        fprintf(stderr,"queue mode: recovery marker remains pending\n");
+}
 /* Cast slice 14a: while the Cast facade owns playback (playback_source() != LOCAL) no library selection may start the Disc's
  * own audio on top of the receiver. Every public start path below checks this FIRST - before any DB or reserved-slot write
  * and before any /player frame (0100 / 0102 / 0657 / 0666 via modes_local_init) - and fails closed with a toast. This is a
@@ -1461,7 +1468,8 @@ static int send_play_mode(int mode){
     char m[16]; snprintf(m, sizeof m, "0102000C%04X", mode & 0xFFFF);
     int rc = ipc_send_cmd(m);
     g_mode_applied = (rc == 0 && mode >= 0 && mode <= 4) ? mode : -1;
-    if(g_mode_applied>=0)lqm_mode_accepted(&g_queue_mode_debt);
+    /* A temporary book Single or incidental mode command is not a
+     * handback. Only an explicit preference/new music list clears debt. */
     return rc;
 }
 /* The mode the player is using now, -1 if unknown. A UI restart under a still-running player (crash respawn, deploy)
@@ -1470,7 +1478,7 @@ static int send_play_mode(int mode){
  * saved PLAY_MODE. */
 int ui_play_mode_now(void){
     if(g_mode_applied >= 0) return g_mode_applied;
-    if(book_session_active()) return -1;
+    if(book_session_active() || g_queue_mode_debt.pending) return -1;
     int wm = cfg_get_int("work_mode", -1);
     if(wm < 0) return mdb_sysconfig_play_mode();
     if(g_mode_applied == -2 && wm <= 4) return wm;
@@ -1522,7 +1530,10 @@ static void audio_restore_tick(void){
         case 1: tag = fw_gain_tag(); managed = v >= 0 && tag != NULL; v = !!v; break;
         case 2: tag = "0653"; managed = v >= 0 && v <= 5; break;
         case 3: tag = "0718"; managed = v >= 0 && v <= 2; break;
-        case 4: tag = "0102"; if(book_session_active()) v = 4; managed = v >= 0 && v <= 4; break;
+        case 4: tag = "0102";
+            if(book_session_active()) v = 4;
+            else if(g_queue_mode_debt.pending){managed=0;break;} /* do not reshuffle retained copy on UI recovery */
+            managed = v >= 0 && v <= 4; break;
         case 5: tag = "0684"; managed = v >= 0 && v <= 2; break;
         case 6: tag = "0647"; managed = v >= 0; v = !!v; break;
         case 7: tag = "0711"; managed = v >= 10; if(v > 120) v = 120; break;
@@ -2076,6 +2087,7 @@ const char *ui_output_blocked(void){
 static int queue_mode_now(int passive,unsigned generation,unsigned tx){
     static lqp_mode fallback;
     if(g_mode_applied>=0){fallback.valid=0;return g_mode_applied;}
+    if(g_queue_mode_debt.pending){fallback.valid=0;return -1;}
     int wm=cfg_get_int("work_mode",-1);
     if(wm>=0){fallback.valid=0;return g_mode_applied==-2 && wm<=4?wm:-1;}
     if(!passive)return mdb_sysconfig_play_mode_quick();
@@ -2175,6 +2187,10 @@ static int queue_live_send(const lql_anchor *guard,unsigned slot_ticket,unsigned
        guard->library!=ipc_library_epoch() || guard->media!=sd_io_media_generation())return 0;
     if(st.path_seq!=guard->path_seq ||
        (st.pos_seq!=guard->pos_seq && !lql_position_fresh(st.pos_seq,guard->pos_seq)))return 0;
+    /* Persist BEFORE the first sequential-mode frame. If storage is
+     * unavailable, refuse; never leave a forgotten temporary override.
+     * IPC revalidates the anchor again after the potentially slow write. */
+    if(!lqm_before_override(&g_queue_mode_debt,fresh.mode,queue_mode_persist,NULL))return 0;
     int mode_result=LQM_UNTOUCHED;
     int rc=ipc_queue_start_mode_guarded(&st,tx,after,explicit_next,fresh.mode,&mode_result);
     lqm_note(&g_queue_mode_debt,fresh.mode,mode_result);
@@ -2256,7 +2272,10 @@ static int ui_play_list_ex(int list_type, const char *name, int pos1, int build_
      * the tail merely because the last manual occurrence was acknowledged.
      * This branch is dormant unless a qualified queue override was sent. */
     int restore=lqm_restore_target(&g_queue_mode_debt,cfg_get_int("work_mode",-1));
-    if(restore>=0 && send_play_mode(restore)!=0){ui_toast("Couldn't restore play mode");return 0;}   /* the frame must hold the WHOLE name (a type-7 artist+album name is up to ~2x160 chars) */
+    if(restore>=0){
+        if(send_play_mode(restore)!=0){ui_toast("Couldn't restore play mode");return 0;}
+        queue_mode_restore_accepted();
+    }   /* the frame must hold the WHOLE name (a type-7 artist+album name is up to ~2x160 chars) */
     char f[420];
     int sent = 0;
     ui_note_transport_sent();
@@ -2333,7 +2352,10 @@ int ui_play_playlist(long pid, int pos){
     int n = mdb_reserved_slot_set_playlist_claimed(pid,ticket);
     if(n <= 0){ mdb_reserved_slot_release(ticket); ui_toast("Couldn't prepare playlist - try again"); return 0; }
     g_book_single_mode = 0;                                 /* not a book */
-    send_play_mode(cfg_get_int("work_mode", 0));  /* set the music play-mode explicitly - a song-row tap in a playlist does not, and a prior book left Single */
+    /* A pending queue override is restored by ui_play_list_ex using
+     * the saved preference OR original mode. Don't send a conflicting
+     * default just before that handback. */
+    if(!g_queue_mode_debt.pending)send_play_mode(cfg_get_int("work_mode", 0));
     if(ui_get_source_mode() == 0 && !g_route_mac[0]) ipc_send_cmd("0657000C0008");  /* local work-mode: a type-5 play from an idle player needs it (same as a book) */
     if(pos < 1) pos = 1;
     int ppos = mdb_reserved_slot_player_pos(pid, pos);      /* the tapped row in the player's read of the slot */
@@ -2379,7 +2401,7 @@ int ui_play_plan(mdb_plan_t *plan, int song_id){
         int pos = mdb_plan_pos(plan, song_id);
         if(pos < 1){ mdb_reserved_slot_release(ticket); ui_toast("Couldn't find that song"); return 0; }
         g_book_single_mode = 0;
-        send_play_mode(cfg_get_int("work_mode", 0));
+        if(!g_queue_mode_debt.pending)send_play_mode(cfg_get_int("work_mode", 0));
         if(ui_get_source_mode() == 0 && !g_route_mac[0]) ipc_send_cmd("0657000C0008");
         int started=ui_play_list_ex(5, "", pos, -1);
         mdb_reserved_slot_release(ticket);
@@ -2753,8 +2775,9 @@ void ui_set_workmode(int mode){
      * through here, so the NP icon / Settings / Tune (all read cfg) can't drift from the
      * mode the player is actually using. Redundant cfg_set_int() at other call sites are
      * harmless. */
-    cfg_set_int("work_mode", mode);
+    int preference_saved=cfg_set_int("work_mode", mode);
     int rc = send_play_mode(mode);
+    if(rc==0 && preference_saved==0)queue_mode_restore_accepted();
     fprintf(stderr,"workmode %d -> 0102000C%04X (rc=%d)\n", mode, mode, rc); fflush(stderr);
 }
 
@@ -4982,6 +5005,7 @@ int main(int argc, char **argv){
         fprintf(stderr,"fbpan try %d failed, retry\n",i); fflush(stderr); usleep(250000); }
     if(!fbok){ fprintf(stderr,"fbpan failed (gave up)\n"); return 1; }
     cfg_load();
+    lqm_recover(&g_queue_mode_debt,cfg_get_int("queue_mode_debt",0));
     (void)route_state_restore();  /* restore the live player's route before BT-off/disconnect handlers run */
     fontft_init();
     theme_init();   /* the palette for this run: before any screen is built */

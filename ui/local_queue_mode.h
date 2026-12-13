@@ -21,8 +21,8 @@ static inline int lqm_send_start(int original_mode,int (*send)(void *,const char
  * at a deliberately new list, or on an explicit user mode selection.
  * Debt is independent of the controller/slot lifetime and survives a
  * partial send; no periodic work. A known new user preference wins.
- * On a UI restart this process-local debt is lost; a persistent recovery
- * contract is required before enabling mode override on hardware. */
+ * The owner persists a conservative recovery marker BEFORE sending a
+ * temporary override. A marker is not proof of what stock applied. */
 typedef struct { int pending,original; } lqm_debt;
 static inline void lqm_note(lqm_debt *d,int original,int result){
     if(original==1 && (result==LQM_UNKNOWN || result==LQM_SEQUENTIAL)){
@@ -34,4 +34,21 @@ static inline int lqm_restore_target(const lqm_debt *d,int preference){
     return preference>=0 && preference<=4?preference:d->original;
 }
 static inline void lqm_mode_accepted(lqm_debt *d){d->pending=0;}
+/* A conservative write-ahead marker: an interrupted send or UI restart
+ * never loses the original preference. A failed write prohibits override.
+ * A failed clear retains debt, even if the accepted restore was successful.
+ * The callback must return 0 only for a durable write. */
+static inline void lqm_recover(lqm_debt *d,int marker){
+    *d=(lqm_debt){.pending=marker==1,.original=1};
+}
+static inline int lqm_before_override(lqm_debt *d,int original,int (*persist)(void *,int),void *ctx){
+    if(original==0)return 1;
+    if(original!=1 || !persist || persist(ctx,1)!=0)return 0;
+    d->pending=1;d->original=original;return 1;
+}
+static inline int lqm_restore_accepted(lqm_debt *d,int (*persist)(void *,int),void *ctx){
+    if(!d->pending)return 1;
+    if(!persist || persist(ctx,0)!=0)return 0;
+    lqm_mode_accepted(d);return 1;
+}
 #endif

@@ -8,6 +8,12 @@ static int send(void *ctx,const char *frame){
     wire *w=ctx;assert(w->n<2);w->frames[w->n++]=frame;
     return w->n==w->fail?-1:0;
 }
+typedef struct {int value,fail,writes;} journal;
+static int persist(void *ctx,int marker){
+    journal *j=ctx;j->writes++;
+    if(j->fail)return -1;
+    j->value=marker;return 0;
+}
 int main(void){
     wire w={0};int result=9;
     assert(lqm_send_start(0,send,&w,&result)==0 && w.n==1 && result==LQM_UNTOUCHED);
@@ -24,5 +30,15 @@ int main(void){
     lqm_note(&debt,0,LQM_UNTOUCHED);assert(debt.pending);
     lqm_mode_accepted(&debt);assert(lqm_restore_target(&debt,1)==-1);
     lqm_note(&debt,1,LQM_SEQUENTIAL);assert(lqm_restore_target(&debt,0)==0);
-    puts("queue mode: ordered wire pair, partial failures and restoration debt passed");return 0;
+    journal j={0};lqm_recover(&debt,j.value);assert(!debt.pending);
+    assert(lqm_before_override(&debt,0,persist,&j) && !j.writes);
+    j.fail=1;assert(!lqm_before_override(&debt,1,persist,&j) && !debt.pending && !j.value);
+    j.fail=0;assert(lqm_before_override(&debt,1,persist,&j) && debt.pending && j.value==1);
+    /* Process dies before/during send; recovery must still owe the restore. */
+    lqm_recover(&debt,j.value);assert(lqm_restore_target(&debt,-1)==1);
+    assert(lqm_restore_target(&debt,4)==4); /* latest preference wins */
+    j.fail=1;assert(!lqm_restore_accepted(&debt,persist,&j) && debt.pending && j.value==1);
+    j.fail=0;assert(lqm_restore_accepted(&debt,persist,&j) && !debt.pending && !j.value);
+    lqm_recover(&debt,j.value);assert(!debt.pending);
+    puts("queue mode: ordered wire pair, partial failures, persistent recovery and restoration debt passed");return 0;
 }

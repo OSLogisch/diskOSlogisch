@@ -29,12 +29,22 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install extraction tools
         run: |
-          sudo apt-get update && sudo apt-get install -y squashfs-tools openssl
+          sudo apt-get update && sudo apt-get install -y squashfs-tools openssl binutils-mipsel-linux-gnu
           python3 -m pip install -r requirements.txt
       - name: Verify official V2.57 and locate stock SQL consumers
         run: |
           python3 ui/tools/prepare-target-inputs.py "$RUNNER_TEMP/stock-inputs"
           python3 ui/tools/stock-slot-locate.py "$RUNNER_TEMP/stock-inputs/stock-v257/usr/bin/mq_player"
+      - name: Inspect pinned stock list-copy and registry call sites
+        run: |
+          player="$RUNNER_TEMP/stock-inputs/stock-v257/usr/bin/mq_player"
+          # Exact pinned V2.57 only. Small windows around previously located
+          # SQL consumers; direct calls and branch targets, not proof of EOF.
+          for range in 0x439140:0x439530 0x4926c0:0x492880 0x495900:0x495af0 0x496300:0x4964b0; do
+            echo "Stock candidate ${range}"
+            mipsel-linux-gnu-objdump -d --start-address="${range%:*}" --stop-address="${range#*:}" "$player"
+          done
+          echo "Independent reader lifetime still unqualified."
   target-build:
     runs-on: ubuntu-24.04
     timeout-minutes: 180
