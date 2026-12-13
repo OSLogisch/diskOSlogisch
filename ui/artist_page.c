@@ -59,7 +59,7 @@ static int indexed,waiting,mode;
 static unsigned ac_gen;
 static uint64_t page_lib,page_media;
 static atomic_uint generation;
-static atomic_int done;
+static atomic_int done,job_cancel;
 static pthread_t worker;
 static int busy;
 static struct {
@@ -109,7 +109,8 @@ static void make_card(ap_card *c,lv_obj_t *p,int x,int y,int w,int h,int radius)
     lv_obj_clear_flag(c->im,LV_OBJ_FLAG_CLICKABLE);lv_obj_add_flag(c->im,LV_OBJ_FLAG_HIDDEN);
 }
 static int job_current(void){
-    return job.gen==atomic_load_explicit(&generation,memory_order_acquire) &&
+    return !atomic_load_explicit(&job_cancel,memory_order_acquire) &&
+        job.gen==atomic_load_explicit(&generation,memory_order_acquire) &&
         job.lib==ipc_library_epoch() && job.media==sd_io_generation() && sd_io_allowed();
 }
 static uint8_t *read_sprite(const char *path,int w,int is_portrait,int radius){
@@ -187,13 +188,18 @@ static void remember(void){
 void artist_page_clear(void){
     if(!page)return;
     remember();atomic_fetch_add_explicit(&generation,1,memory_order_release);
-    if(busy)art_spec_cancel();
+    if(busy && !atomic_exchange_explicit(&job_cancel,1,memory_order_acq_rel))art_spec_cancel();
     drop(&portrait);
     for(int i=0;i<AP_ROWS;i++){
         for(int j=0;j<AP_CARDS;j++)drop(&rows[i].cards[j]);
         free(rows[i].keys);memset(&rows[i],0,sizeof rows[i]);
     }
     memset(&portrait,0,sizeof portrait);page=parent=sections=status=NULL;indexed=waiting=0;
+}
+/* LVGL sends DELETE before deleting children, including on a full theme/UI
+ * rebuild. Detach sprite descriptors and invalidate any worker before that. */
+static void page_deleted(lv_event_t *e){
+    if(lv_event_get_target(e)==page)artist_page_clear();
 }
 static void row_render(int row){
     ap_row *r=&rows[row];if(!r->n)return;
@@ -291,7 +297,8 @@ void artist_page_build(lv_obj_t *list,const char *name){
     if(strcmp(saved_artist,name) || saved_mode!=mode){saved_y=0;memset(saved_valid,0,sizeof saved_valid);}
     snprintf(artist,sizeof artist,"%s",name);parent=list;
     page_lib=ipc_library_epoch();page_media=sd_io_media_generation();
-    page=panel(list,286,LV_SIZE_CONTENT);lv_obj_set_flex_flow(page,LV_FLEX_FLOW_COLUMN);
+    page=panel(list,286,LV_SIZE_CONTENT);lv_obj_add_event_cb(page,page_deleted,LV_EVENT_DELETE,NULL);
+    lv_obj_set_flex_flow(page,LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(page,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_row(page,6,0);
     lv_obj_t *header=panel(page,286,92);
@@ -329,20 +336,29 @@ static void submit(int row,int slot,ap_card *card){
     job.radius=row<0?AP_PORTRAIT/2:theme_coverflow_radius()*AP_W/AP_SRC;
     if(job.radius<0)job.radius=0;
     if(job.radius>AP_W/2)job.radius=AP_W/2;
+    if(row>=0)job.radius=job.radius*job.w/AP_W;
     if(row<0)snprintf(job.name,sizeof job.name,"%s",artist);
     else{
-        if(!mdb_ui_read_begin())return;
+        if(!mdb_ui_read_begin()){card->retry_at=lv_tick_get()+2000u;return;}
         int ids[6];int n=mdb_album_key_song_ids(&rows[row].keys[card->idx],ids,6);
         if(n>6)n=6;
-        for(int i=0;i<n;i++)if(mdb_song_path(ids[i],job.paths[job.n],TRACK_PATH_MAX)>0)job.n++;
+        int retry=n<0;
+        for(int i=0;i<n;i++){
+            int found=mdb_song_path(ids[i],job.paths[job.n],TRACK_PATH_MAX);
+            if(found>0)job.n++;else if(found<0)retry=1;
+        }
         mdb_ui_read_end();
-        if(n<0)return;
+        if(retry){card->retry_at=lv_tick_get()+2000u;return;}
+        if(!job.n){card->asked=1;return;}
     }
+    atomic_store_explicit(&job_cancel,0,memory_order_release);
     atomic_store_explicit(&done,0,memory_order_relaxed);
     if(pthread_create(&worker,NULL,load,NULL)==0){busy=1;card->asked=1;}
     else card->retry_at=lv_tick_get()+2000u;
 }
 void artist_page_poll(int lit){
+    int visible_page=page && lit && screen_current()==SCR_LIBRARY;
+    if(busy && !visible_page && !atomic_exchange_explicit(&job_cancel,1,memory_order_acq_rel))art_spec_cancel();
     if(busy && atomic_load_explicit(&done,memory_order_acquire)){
         pthread_join(worker,NULL);busy=0;
         if(page && job.gen==atomic_load_explicit(&generation,memory_order_acquire)){
@@ -355,7 +371,7 @@ void artist_page_poll(int lit){
         }
         free(job.pixels);job.pixels=NULL;
     }
-    if(!page || !lit || screen_current()!=SCR_LIBRARY || !sd_io_allowed())return;
+    if(!visible_page || !sd_io_allowed())return;
     if(page_lib!=ipc_library_epoch() || page_media!=sd_io_media_generation()){
         library_refresh();return;
     }

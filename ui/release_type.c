@@ -84,7 +84,13 @@ int release_flac_read(FILE *fp,enum release_kind *out){
             if(!comments(fp,len,&k))return 0;
             kind=release_merge(kind,k);
         }else if(fseek(fp,(long)len,SEEK_CUR)!=0)return 0;
-        if(last){*out=kind;return 1;}
+        if(last){
+            /* fseek can succeed beyond EOF, e.g. a truncated final picture,
+             * padding, or oversized comment. Probe its last byte before
+             * letting the persistent index trust this metadata. */
+            if(len && (fseek(fp,-1,SEEK_CUR)!=0 || fgetc(fp)==EOF))return 0;
+            *out=kind;return 1;
+        }
     }
     return 0;
 }

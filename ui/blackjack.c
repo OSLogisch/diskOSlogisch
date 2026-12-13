@@ -80,7 +80,10 @@ static void refresh(void){
     if(game.hands==2){
         lv_obj_clear_flag(second_score,LV_OBJ_FLAG_HIDDEN);lv_obj_clear_flag(second_cards,LV_OBJ_FLAG_HIDDEN);
         hand(second_score,second_cards,&game.second,1,playing);
-    }else{lv_obj_add_flag(second_score,LV_OBJ_FLAG_HIDDEN);lv_obj_add_flag(second_cards,LV_OBJ_FLAG_HIDDEN);}
+    }else{
+        lv_obj_add_flag(second_score,LV_OBJ_FLAG_HIDDEN);lv_obj_add_flag(second_cards,LV_OBJ_FLAG_HIDDEN);
+        while(lv_spangroup_get_span_count(second_cards))lv_spangroup_delete_span(second_cards,lv_spangroup_get_child(second_cards,0));
+    }
     lv_label_set_text(result,playing?game.hands==2?(game.active?"Play hand 2":"Play hand 1"):"Hit, stand or split":
         game.result==BJ_MIXED?"Round complete":game.result==BJ_PUSH?"Push":game.result==BJ_WIN?"You win":"Dealer wins");
     /* Never use the accent to mean win: a red theme is not a loss. */
@@ -132,4 +135,4 @@ void blackjack_create(lv_obj_t *root){
     split=button(bj_body,194,167,78,"Split",3);deal=button(bj_body,85,219,130,"New hand",2);
 }
 lv_obj_t *blackjack_scroller(void){return bj_body;}
-void blackjack_open(void){if(!started)new_round();screen_show(SCR_BLACKJACK);}
+void blackjack_open(void){if(!started)new_round();else refresh();screen_show(SCR_BLACKJACK);}

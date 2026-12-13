@@ -34,6 +34,14 @@ int main(void){
     assert(release_flac(f)==RELEASE_UNKNOWN);fclose(f);
     f=tmpfile();assert(f);fwrite("bad!",1,4,f);rewind(f);
     assert(release_flac(f)==RELEASE_UNKNOWN);fclose(f);
+    /* Seeking past a truncated final metadata block must not cache Unknown. */
+    f=tmpfile();assert(f);fwrite("fLaC",1,4,f);header(f,0,34);
+    for(int i=0;i<34;i++)fputc(0,f);
+    header(f,0x86,4000);fputc(0,f);rewind(f);
+    enum release_kind k=RELEASE_ALBUM;assert(!release_flac_read(f,&k) && k==RELEASE_UNKNOWN);fclose(f);
+    f=tmpfile();assert(f);fwrite("fLaC",1,4,f);header(f,0x80,34);
+    for(int i=0;i<34;i++)fputc(0,f);
+    rewind(f);assert(release_flac_read(f,&k) && k==RELEASE_UNKNOWN);fclose(f);
     puts("release types: explicit tags, secondary types, conflicting and malformed FLAC metadata passed");
     return 0;
 }

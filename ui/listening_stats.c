@@ -93,6 +93,11 @@ static void start(const track_state_t *s){
     snprintf(rec.meta.artist,sizeof rec.meta.artist,"%s",s->artist);
     snprintf(rec.meta.album,sizeof rec.meta.album,"%s",s->album);
 }
+/* Track metadata usually stays identical for thousands of main-loop passes.
+ * Avoid formatting/copying it repeatedly while music is playing. */
+static void update_meta(char *dst,size_t cap,const char *src){
+    if(src[0] && strncmp(dst,src,cap-1))snprintf(dst,cap,"%s",src);
+}
 void listening_stats_tick(const track_state_t *s,int playing,unsigned now,unsigned epoch){
     if(pending_n)persist(now);
     if(s && (!s->player_confirmed || s->provisional)){
@@ -108,9 +113,9 @@ void listening_stats_tick(const track_state_t *s,int playing,unsigned now,unsign
     if(!music)return;
     if(!rec.active)start(s);
     if(s->duration_ms>0)rec.duration=s->duration_ms;
-    if(s->title[0])snprintf(rec.meta.title,sizeof rec.meta.title,"%s",s->title);
-    if(s->artist[0])snprintf(rec.meta.artist,sizeof rec.meta.artist,"%s",s->artist);
-    if(s->album[0])snprintf(rec.meta.album,sizeof rec.meta.album,"%s",s->album);
+    update_meta(rec.meta.title,sizeof rec.meta.title,s->title);
+    update_meta(rec.meta.artist,sizeof rec.meta.artist,s->artist);
+    update_meta(rec.meta.album,sizeof rec.meta.album,s->album);
     if(!s->pos_seq || s->pos_seq==s->path_seq || (unsigned)(s->pos_seq-s->path_seq)>=0x80000000u){
         rec.clock.valid=0;return;
     }

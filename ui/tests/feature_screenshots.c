@@ -192,7 +192,8 @@ static void render_features(void){
     lv_obj_t *game_root=lv_obj_create(root);lv_obj_remove_style_all(game_root);
     lv_obj_set_size(game_root,360,360);blackjack_create(game_root);
     lv_obj_send_event(tile,LV_EVENT_CLICKED,NULL);assert(active_screen==SCR_BLACKJACK);
-    root=fresh();blackjack_create(root);
+    root=fresh();blackjack_create(root);blackjack_open();
+    assert(lv_spangroup_get_span_count(player_cards)>0);
     uint8_t deck[52]={7,12,20,6,35,49,11,4}; /* 8 spades, 8 hearts; 10 diamonds, J clubs */
     bj_deal(&game,deck);refresh();
     assert(lv_spangroup_get_span_count(dealer_cards)==3);
@@ -241,7 +242,9 @@ static void render_features(void){
     sample(&portrait,AP_PORTRAIT,AP_PORTRAIT,7,1);
     capture("artist-top");lv_obj_scroll_to_y(scroll,185,LV_ANIM_OFF);capture("artist-albums-eps");
     lv_obj_scroll_to_y(scroll,365,LV_ANIM_OFF);capture("artist-eps-singles");
-    artist_page_clear();
+    lv_obj_delete(page); /* implicit teardown (e.g. UI rebuild) */
+    assert(!page && !parent && !portrait.pixels);
+    for(int i=0;i<AP_ROWS;i++)assert(!rows[i].keys && !rows[i].cards[1].pixels);
     puts("feature layout and navigation checks passed");
 }
 

@@ -58,6 +58,8 @@ static void store_close(rc_store *s,int commit){
 static void store_open(rc_store *s){
     if(sqlite3_open_v2(RC_CACHE_PATH,&s->db,SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE|SQLITE_OPEN_NOMUTEX,NULL)!=SQLITE_OK){store_close(s,0);return;}
     sqlite3_busy_timeout(s->db,0);
+    /* Bound the disposable cache's SQLite page cache on the small player. */
+    sqlite3_exec(s->db,"PRAGMA cache_size=-256",NULL,NULL,NULL);
     if(sqlite3_exec(s->db,"CREATE TABLE IF NOT EXISTS TAGS(PATH TEXT PRIMARY KEY,DEV INTEGER,INO INTEGER,SIZE INTEGER,"
         "MT INTEGER,MN INTEGER,CT INTEGER,CN INTEGER,KIND INTEGER NOT NULL);",NULL,NULL,NULL)!=SQLITE_OK ||
         sqlite3_prepare_v2(s->db,"SELECT KIND FROM TAGS WHERE PATH=? AND DEV=? AND INO=? AND SIZE=? AND MT=? AND MN=? AND CT=? AND CN=?",-1,&s->get,NULL)!=SQLITE_OK ||
@@ -107,7 +109,7 @@ static int read_type(rc_store *store,const char *path,enum release_kind *kind){
     if(n<5 || strcasecmp(path+n-5,".flac"))return 1;
     if(!sd_io_begin())return 0;
     if(!current()){sd_io_end();return 0;}
-    struct stat before,opened,after;
+    struct stat before,opened,after;int save=0;
     if(stat(path,&before)==0 && S_ISREG(before.st_mode)){
         if(!store_get(store,path,&before,kind)){
             int fd=open(path,O_RDONLY|O_NONBLOCK|O_CLOEXEC);
@@ -122,13 +124,17 @@ static int read_type(rc_store *store,const char *path,enum release_kind *kind){
                     int parsed=release_flac_read(f,kind);
                     int stable=parsed && fstat(fd,&after)==0 && same_file(&opened,&after);
                     fclose(f);
-                    if(stable && current())store_put(store,path,&after,*kind);
+                    if(stable && current())save=1;
                     else *kind=RELEASE_UNKNOWN;
                 }else close(fd);
             }
         }
     }
-    sd_io_end();return current();
+    sd_io_end();
+    /* SQLite writes are internal flash work, not SD I/O. Release the lease
+     * before updating the cache so USB/card ownership is not delayed. */
+    if(save && current())store_put(store,path,&after,*kind);
+    return current();
 }
 static void *build(void *unused){
     (void)unused;
@@ -153,7 +159,8 @@ static void *build(void *unused){
         snprintf(k.owner,sizeof k.owner,"%s",owner);snprintf(k.album,sizeof k.album,"%s",album);
         if(!nr || !rc_key_equal(&rows[nr-1].key,&k)){
             if(nr==rcap){size_t nc=rcap?rcap*2:64;
-                if(nc>RC_MAX_TRACKS){ok=0;break;}
+                if(nr>=RC_MAX_TRACKS){ok=0;break;}
+                if(nc>RC_MAX_TRACKS)nc=RC_MAX_TRACKS;
                 rc_release *p=realloc(rows,nc*sizeof *rows);if(!p){ok=0;break;}rows=p;rcap=nc;}
             rows[nr++]=(rc_release){.key=k};
         }
@@ -181,6 +188,7 @@ static void *build(void *unused){
     free(tracks);
     if(ok && current()){
         if(nr>1)qsort(rows,nr,sizeof *rows,cmp);
+        if(nr && nr<rcap){rc_release *p=realloc(rows,nr*sizeof *rows);if(p)rows=p;}
         result=rows;result_n=(int)nr;
     }else{free(rows);result=NULL;result_n=-1;}
     atomic_store_explicit(&done,1,memory_order_release);ui_notify(UI_WAKE_ART);return NULL;
