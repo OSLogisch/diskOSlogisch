@@ -4823,7 +4823,7 @@ static int sender_keys(void){
         if(source==PB_SRC_LOCAL && lqui_enabled() && ui_queue_slot_qualified() &&
            lqe_key_may_navigate(ev[i].type,ev[i].code,ev[i].value,
               cfg_get_int("key_single",-1),cfg_get_int("key_double",-1),cfg_get_int("key_long",-1)))
-            ipc_note_external_navigation();
+            lqui_external_navigation(ipc_note_external_navigation());
         power_note_input();
         g_volume_keys++;
         if(relay && (source == PB_SRC_AIRPLAY || source == PB_SRC_CAST)){

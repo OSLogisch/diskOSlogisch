@@ -777,6 +777,10 @@ static int live_copy_next(void *ctx,const lqc_sample *s,unsigned *after){
        s->e.library!=ipc_library_epoch() || s->e.media!=sd_io_media_generation())return 0;
     return ipc_queue_copy_next_guarded(&raw,tx,after)==0;
 }
+void lqui_external_navigation(unsigned after){
+    if(!live || busy || live_runner.pending || live_runner.cancelled || !local())return;
+    (void)lqc_copy_external_navigation(live,after);
+}
 int lqui_transport_next(void){
     if(!local() || !ui_queue_slot_qualified())return 0;
     if(live){

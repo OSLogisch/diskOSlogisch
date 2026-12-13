@@ -986,5 +986,36 @@ int main(void){
         assert(count(q)==(size_t)dirty && f.sends==sends+4);
         lqc_destroy(&c);
     }
+    /* Physical gestures never generate a second command. No change
+     * leaves the current ACK alive; exact next consumes only after
+     * confirmation. A skipped ordinal or unrelated hard epoch cancels. */
+    for(int action=0;action<3;action++){
+        reset(&f,q);sends=f.sends;
+        sql(f.db,"UPDATE LIST_SONG_0 SET POS_ID=ID,SONG_TYPE=1");
+        assert(lq_snapshot(q,&edit)==LQ_OK);
+        assert(lq_clear(q,edit.revision)==LQ_OK);lq_view_free(&edit);
+        lq_song pair[2]={{.path="/x"},{.path="/y"}};
+        assert(lq_snapshot(q,&edit)==LQ_OK);
+        assert(lq_add(q,edit.revision,pair,2,0)==LQ_OK);lq_view_free(&edit);
+        assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK && lqc_enable_segments(&c)==LQ_OK &&
+               lqc_set_window_end(&c,ended)==LQ_OK && lqc_enable_dynamic(&c)==LQ_OK &&
+               lqc_set_window_next(&c,idle_next)==LQ_OK && lqc_enable_history(&c)==LQ_OK &&
+               lqc_enable_tail_end(&c)==LQ_OK && lqc_enable_editable_tail(&c)==LQ_OK &&
+               lqc_require_source_id(&c)==LQ_OK && lqc_prefer_copy(&c)==LQ_OK);
+        assert(lqc_start_full(&c,0,1000)==LQC_PENDING && !c.dynamic);
+        confirmed(&c,&f,1500,1,"/x",LQC_PLAYING);
+        if(action==2)f.s.e.transport++; /* unobserved hard action */
+        unsigned after=++f.s.e.transport;
+        assert(lqc_copy_external_navigation(&c,after)==(action!=2));
+        if(action==0){
+            progress(&f);assert(lqc_poll(&c,3000)==LQC_PLAYING && count(q)==1);
+            confirmed(&c,&f,3500,2,"/y",LQC_TAIL_WAIT);
+            assert(!count(q));
+        }else if(action==1){
+            arrive(&f,3,"/c");progress(&f);
+            assert(lqc_poll(&c,3000)==LQC_CANCELLED && count(q)==1);
+        }else assert(lqc_poll(&c,3000)==LQC_CANCELLED && count(q)==1);
+        assert(f.sends==sends+1);lqc_destroy(&c);
+    }
     lq_close(q);sqlite3_close(f.db);unlink(db);unlink(store);puts("full-plan and multi-window continuation tests passed");return 0;
 }

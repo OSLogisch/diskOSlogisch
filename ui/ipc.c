@@ -1642,14 +1642,16 @@ void ipc_battery_stop_end(void){
 }
 /* A physical play/pause press the player handles itself (V2.57 x2000_key reader in main.c; V2.40 has no reader, so a
  * press there is not seen). It restarts the QUIET clock like a frame diskOS sends. */
-static void note_external_transport(int same_track){
+static unsigned note_external_transport(int same_track){
     pthread_mutex_lock(&g_tx_mu);
     lqe_note_external(&g_queue_epoch,&g_queue_soft,same_track);
+    unsigned after=lqe_read(&g_queue_epoch);
     g_transport_wire_ms=receiver_now_ms(); g_transport_wire_have=1;
     pthread_mutex_unlock(&g_tx_mu);
+    return after;
 }
-void ipc_note_external_transport(void){note_external_transport(1);}
-void ipc_note_external_navigation(void){note_external_transport(0);}
+void ipc_note_external_transport(void){(void)note_external_transport(1);}
+unsigned ipc_note_external_navigation(void){return note_external_transport(0);}
 /* Under g_recov_mu (and g_mu): the stamped frame or key press was QUIET ago or more, measured at `at`. */
 static int battery_quiet_since_locked(uint64_t at){
     pthread_mutex_lock(&g_tx_mu);

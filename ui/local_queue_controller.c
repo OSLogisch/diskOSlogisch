@@ -752,6 +752,18 @@ static int arm_next(lqc *c,unsigned now){
     a.pre_token=c->last_token;a.pre_seq=c->last_seq;a.at=now;a.result=LQB_WAIT;
     c->ack=a;c->status=LQC_PENDING;return 1;
 }
+int lqc_copy_external_navigation(lqc *c,unsigned after){
+    if(!c || !c->held || c->preview || c->dynamic || !c->prefer_copy || c->copy_dirty ||
+       (c->status!=LQC_PLAYING && c->status!=LQC_TAIL_WAIT) ||
+       c->ack.result!=LQB_STARTED || c->index>=c->plan.n ||
+       c->index>=c->window_first+c->window_count ||
+       after!=c->ack.transport+1u)return 0;
+    /* A possible volume gesture may not change the track at all. Retain
+     * following rather than arm a timeout or guess the direction. If
+     * stock advances, the existing exact ordinal/path ACK decides it. */
+    c->ack.transport=after;
+    return 1;
+}
 int lqc_copy_next(lqc *c,unsigned now,int (*send_next)(void *,const lqc_sample *,unsigned *)){
     if(!c || !send_next || !c->held || c->preview || c->dynamic ||
        c->copy_dirty ||

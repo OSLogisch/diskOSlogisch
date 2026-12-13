@@ -367,3 +367,7 @@ A successful saved edit during an acknowledged native batch no longer stops or r
 ### Previous across native and editable playback
 
 An acknowledged native batch now supports Previous without abandoning its queue, including when a durable edit is waiting to be applied. The controller verifies the existing copied ordinal, stages the previous acknowledged history entry, and switches to editable following. Forward history is replayed without consuming saved entries; only after history is exhausted does the latest saved queue take precedence. The existing three-second restart behavior applies to native copies too. Explicit Next with no remaining target at the last native row preserves the history/session instead of sending stock Next. No hardware interception is implied by this UI integration.
+
+### Native physical navigation
+
+The existing nonexclusive V2.57 key reader reports a possible stock track gesture and its exact hard epoch to a clean, acknowledged copy controller. This does not synthesize a command. A gesture with no track change leaves the current acknowledgement valid; a real next row goes through ordinary exact ordinal and playback verification; an unexpected row or unrelated hard epoch cancels without removing entries. Lost evdev events still revoke the session and are not reported as a gesture. Editable windows, dirty copies and physical Previous still lack a queue-owned physical dispatcher. Real hardware event ordering remains unverified.
