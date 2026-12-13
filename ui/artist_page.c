@@ -261,11 +261,13 @@ static void build_rows(const rc_release *all,int n){
     if(!mdb_ui_read_begin()){lv_label_set_text(status,"Library busy - reopen");waiting=0;return;}
     int m=mdb_artist_release_keys(artist,&matches);mdb_ui_read_end();
     if(m<0){lv_label_set_text(status,"Library busy - reopen");waiting=0;return;}
+    int incomplete=0;
     for(int i=0;i<AP_ROWS;i++){
         ap_row *r=&rows[i];int count=0;
         for(int j=0;m>0 && j<n;j++)if(rc_matches(&all[j],kinds[i]) && bsearch(&all[j].key,matches,(size_t)m,sizeof *matches,ap_key_cmp))count++;
         if(!count)continue;
-        r->keys=malloc((size_t)count*sizeof *r->keys);if(!r->keys)continue;
+        r->keys=malloc((size_t)count*sizeof *r->keys);
+        if(!r->keys){incomplete=1;continue;}
         for(int j=0;j<n;j++)if(rc_matches(&all[j],kinds[i]) && bsearch(&all[j].key,matches,(size_t)m,sizeof *matches,ap_key_cmp))
             r->keys[r->n++]=all[j].key;
         if(saved_valid[i])for(int j=0;j<r->n;j++)if(rc_key_equal(&r->keys[j],&saved_key[i])){r->cur=j;break;}
@@ -287,7 +289,8 @@ static void build_rows(const rc_release *all,int n){
         row_render(i);
     }
     free(matches);waiting=0;indexed=1;
-    if(lv_obj_get_child_count(sections)>1)lv_obj_add_flag(status,LV_OBJ_FLAG_HIDDEN);
+    if(incomplete)lv_label_set_text(status,"Some releases unavailable - reopen");
+    else if(lv_obj_get_child_count(sections)>1)lv_obj_add_flag(status,LV_OBJ_FLAG_HIDDEN);
     else lv_label_set_text(status,"No releases found");
     kit_pass(lv_obj_get_parent(parent));
     lv_obj_update_layout(parent);lv_obj_scroll_to_y(parent,saved_y,LV_ANIM_OFF);
