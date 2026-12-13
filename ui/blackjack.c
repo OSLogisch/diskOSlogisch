@@ -63,7 +63,7 @@ static void enabled(lv_obj_t *b,int on){if(on)lv_obj_clear_state(b,LV_STATE_DISA
 static void hand(lv_obj_t *score,lv_obj_t *row,const bj_hand *h,int i,int playing){
     char b[64];int active=playing && game.active==i;
     snprintf(b,sizeof b,"%s%s | %d%s%s",active?"> ":"",game.hands==1?"You":i?"Hand 2":"Hand 1",bj_value(h),
-        playing?(game.done[i]?" | Stand":""):" | ",playing?"":outcome(game.hand_result[i]));
+        playing?(game.done[i]?(bj_value(h)>21?" | Bust":bj_value(h)==21?" | 21":" | Done"):""):" | ",playing?"":outcome(game.hand_result[i]));
     lv_label_set_text(score,b);
     /* Suit red is independent of the accent. A neutral score, explicit > and
      * text underline identify the active hand even if both reds are equal. */
