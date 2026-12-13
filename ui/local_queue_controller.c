@@ -496,15 +496,17 @@ int lqc_continue_begin(lqc *c){
 static int replan_window(lqc *c,const lqb_stock *guard){
     lq_view view={0};lqb_plan plan={0};size_t staged=0;
     c->continuation_no_target=0;
-    int rc=lq_snapshot(c->queue,&view);
-    if(rc==LQ_OK && view.revision==INT64_MAX && view.n)rc=LQ_INVALID;
-    /* The strict editable adapter can reuse its immutable logical plan
-     * until a durable edit really occurs. Avoid allocating/copying the
-     * entire remaining original suffix on every natural transition. */
-    lq_view expected;
-    if(rc==LQ_OK && c->editable_tail && expected_view(c,&expected)==LQ_OK &&
-       lqp_view_equal(&view,&expected)){
-        lq_view_free(&view);
+    /* Most transitions have no new edit. Validate the borrowed suffix
+     * directly; allocate a replacement view only on a genuine mismatch. */
+    int rc=LQ_STALE;
+    if(c->editable_tail){
+        rc=check_queue(c);
+        if(rc!=LQ_OK && rc!=LQ_STALE)return rc;
+    }
+    if(rc==LQ_OK){
+        lq_view expected;
+        if(expected_view(c,&expected)!=LQ_OK ||
+           (expected.revision==INT64_MAX && expected.n))return LQ_INVALID;
         if(c->index==c->plan.n){
             c->continuation_no_target=c->continuation_next;
             return LQ_OK; /* preserve the actual acknowledged window */
@@ -518,6 +520,8 @@ static int replan_window(lqc *c,const lqb_stock *guard){
         }
         return rc;
     }
+    rc=lq_snapshot(c->queue,&view);
+    if(rc==LQ_OK && view.revision==INT64_MAX && view.n)rc=LQ_INVALID;
     if(rc==LQ_OK)rc=lqb_replan_suffix(&view,&c->original,&c->plan,c->index,&plan);
     if(rc==LQ_OK)rc=lq_matches(c->queue,&view);
     if(rc==LQ_OK && !plan.n && c->editable_tail && c->continuation_next){

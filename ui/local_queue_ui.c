@@ -808,10 +808,12 @@ void lqui_watch_tick(unsigned now,const track_state_t *report,int playing){
         }
         else if(!busy && !live_runner.pending){
             if(live->status==LQC_WINDOW_WAIT){
-                /* The same 250 ms cadence as ACK polling is sufficient;
-                 * do not take three IPC locks and copy a track snapshot
-                 * on every unrelated LVGL wake during a whole song. */
-                if(now-live->poll_at>=250u){
+                /* React immediately to fresh player evidence, with
+                 * a bounded fallback for delayed independent proof.
+                 * No full IPC snapshot on every unrelated LVGL wake. */
+                int fresh=report && lqp_report_changed(&watch_report,
+                    report->player_generation,report->seq,ipc_queue_epoch(),playing);
+                if(fresh || now-live->poll_at>=250u){
                     live->poll_at=now;
                     lqr_continue(&live_runner);
                 }
