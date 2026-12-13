@@ -1,0 +1,87 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include "../release_catalog.h"
+#include <sqlite3.h>
+#include <assert.h>
+#include <stdatomic.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+static atomic_uint_fast64_t library=1,media=1;
+static atomic_int allowed=1,leases=0;
+uint64_t ipc_library_epoch(void){return atomic_load(&library);}
+uint64_t sd_io_media_generation(void){return atomic_load(&media);}
+int sd_io_allowed(void){return atomic_load(&allowed);}
+int sd_io_begin(void){if(!sd_io_allowed())return 0;atomic_fetch_add(&leases,1);return 1;}
+void sd_io_end(void){assert(atomic_fetch_sub(&leases,1)==1);}
+static void le(FILE *f,unsigned n){for(int i=0;i<4;i++)fputc((int)((n>>(8*i))&255),f);}
+static void header(FILE *f,unsigned type,unsigned n){fputc((int)type,f);fputc((int)(n>>16),f);fputc((int)(n>>8),f);fputc((int)n,f);}
+static void tags(const char *path,const char *tag){
+    FILE *f=fopen(path,"wb");assert(f);
+    fwrite("fLaC",1,4,f);header(f,0,34);for(int i=0;i<34;i++)fputc(0,f);
+    unsigned n=(unsigned)strlen(tag);header(f,0x84,12+n);le(f,0);le(f,1);le(f,n);fwrite(tag,1,n,f);
+    assert(fclose(f)==0);
+}
+static void row(sqlite3 *db,const char *owner,const char *album,const char *path,int disc){
+    sqlite3_stmt *s=NULL;
+    assert(sqlite3_prepare_v2(db,"INSERT INTO SONG(ALBUM_ARTIST,ARTIST,ALBUM,PATH,DISC) VALUES(?1,NULL,?2,?3,?4)",-1,&s,NULL)==SQLITE_OK);
+    if(owner)sqlite3_bind_text(s,1,owner,-1,SQLITE_STATIC);else sqlite3_bind_null(s,1);
+    sqlite3_bind_text(s,2,album,-1,SQLITE_STATIC);sqlite3_bind_text(s,3,path,-1,SQLITE_STATIC);sqlite3_bind_int(s,4,disc);
+    assert(sqlite3_step(s)==SQLITE_DONE);sqlite3_finalize(s);
+}
+static int ready(const rc_release **r){
+    for(int i=0;i<3000;i++){
+        int n=release_catalog_get(r);if(n!=-2)return n;usleep(1000);
+    }
+    assert(!"worker did not finish");return -1;
+}
+static const rc_release *find(const rc_release *r,int n,const char *owner,const char *album){
+    mdb_album_key_t k={0};k.owner_null=!owner;
+    snprintf(k.owner,sizeof k.owner,"%s",owner?owner:"");snprintf(k.album,sizeof k.album,"%s",album);
+    for(int i=0;i<n;i++)if(rc_key_equal(&r[i].key,&k))return &r[i];
+    assert(!"release not found");return NULL;
+}
+int main(void){
+    char dir[]="/tmp/diskos-rc-files-XXXXXX";assert(mkdtemp(dir));
+    char p[4][160];
+    for(int i=0;i<4;i++)snprintf(p[i],sizeof p[i],"%s/%d.flac",dir,i);
+    tags(p[0],"RELEASETYPE=album");tags(p[1],"MUSICBRAINZ_ALBUMTYPE=EP");
+    tags(p[2],"RELEASETYPE=single");tags(p[3],"TITLE=No type");
+    unlink(RC_DB_PATH);sqlite3 *db=NULL;assert(sqlite3_open(RC_DB_PATH,&db)==SQLITE_OK);
+    assert(sqlite3_exec(db,"CREATE TABLE SONG(ALBUM_ARTIST TEXT,ARTIST TEXT,ALBUM TEXT,PATH TEXT,DISC INT)",NULL,NULL,NULL)==SQLITE_OK);
+    row(db,"Artist A","Shared",p[0],1);row(db,"Artist A","Shared",p[0],2);
+    row(db,"Artist B","Shared",p[1],1);
+    row(db,"Artist A","Single",p[2],1);
+    row(db,"Artist A","Conflict",p[1],1);row(db,"Artist A","Conflict",p[2],1);
+    row(db,NULL,"Unknown",p[3],1);row(db,"","Unknown",p[2],1);
+    row(db,"Artist A","MP3","/not-opened.mp3",1);
+    row(db,"Artist A","Book","/book.m4b",1);
+    row(db,"Artist A","",p[0],1);
+    sqlite3_close(db);
+    const rc_release *r=NULL;
+    assert(release_catalog_get(&r)==-2);
+    int n=ready(&r);assert(n==7 && !atomic_load(&leases));
+    const rc_release *a=find(r,n,"Artist A","Shared"),*b=find(r,n,"Artist B","Shared");
+    assert(a->kind==RELEASE_ALBUM && a->count==2 && b->kind==RELEASE_EP);
+    assert(find(r,n,"Artist A","Single")->kind==RELEASE_SINGLE);
+    assert(find(r,n,"Artist A","Conflict")->kind==RELEASE_CONFLICT);
+    assert(rc_matches(find(r,n,"Artist A","Conflict"),RELEASE_UNKNOWN));
+    assert(find(r,n,NULL,"Unknown")->kind==RELEASE_UNKNOWN);
+    assert(find(r,n,"","Unknown")->kind==RELEASE_SINGLE);
+    assert(find(r,n,"Artist A","MP3")->kind==RELEASE_UNKNOWN);
+    assert(release_catalog_get(&r)==7); /* same generation, no extra scan */
+    tags(p[1],"RELEASETYPE=album");atomic_fetch_add(&library,1);
+    assert(release_catalog_get(&r)==-2);n=ready(&r);
+    assert(n==7 && find(r,n,"Artist B","Shared")->kind==RELEASE_ALBUM);
+    atomic_fetch_add(&media,1);atomic_store(&allowed,0);
+    assert(release_catalog_get(&r)==-1 && !r);
+    atomic_store(&allowed,1);assert(release_catalog_get(&r)==-2);
+    n=ready(&r);assert(n==7 && !atomic_load(&leases));
+    for(int i=0;i<4;i++)unlink(p[i]);
+    rmdir(dir);unlink(RC_DB_PATH);
+    atomic_fetch_add(&media,1);
+    assert(release_catalog_get(&r)==-2);assert(ready(&r)==-1 && !r);
+    puts("release catalogue: exact owners, multi-disc, conflicts, unknown, generation and SD gating passed");
+    return 0;
+}

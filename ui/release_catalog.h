@@ -9,7 +9,7 @@ static inline int rc_key_equal(const mdb_album_key_t *a,const mdb_album_key_t *b
     return a->owner_null==b->owner_null && !strcmp(a->owner,b->owner) && !strcmp(a->album,b->album);
 }
 static inline int rc_matches(const rc_release *r,int kind){
-    return r->kind==kind || (kind==RELEASE_UNKNOWN && r->kind==RELEASE_CONFLICT);
+    return (int)r->kind==kind || (kind==RELEASE_UNKNOWN && r->kind==RELEASE_CONFLICT);
 }
 /* Main-thread API: -2 building, -1 failed, otherwise number of rows.
  * Returned data is borrowed until the next get/poll. */

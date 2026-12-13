@@ -3,15 +3,17 @@
 The stock song catalogue does not expose a reliable primary release type.
 The initial native FLAC reader recognises RELEASETYPE and MUSICBRAINZ_ALBUMTYPE
 without decoding audio. Conflicts and missing metadata remain distinct from a
-known type. This reader is not yet wired into the library.
+known type. The reader now feeds a one-shot, generation-fenced FLAC catalogue.
+Albums, EPs, Singles and Unclassified are available as separate native Cover
+Flow entries. All Releases retains the original unfiltered browser.
 
-- Index release metadata off the UI thread under the existing SD lease.
-  Cache by raw album-owner/album identity and media generation, not just
-  album title. Verify conflicting tags across tracks; never split a multi-disc
-  release. Other audio formats and optional user overrides need explicit support.
-- Add Albums, EPs and Singles categories using the filtered, keyed catalogue.
-  Unknown or conflicting releases remain visible, not silently classified or lost.
-  Reuse the stock exact-album play plans for playback and queue actions.
+- Implemented: off-UI indexing with short per-file SD leases, exact album-owner
+  identity, media/library generation checks, and conflict merging across tracks.
+  The current cache is in RAM; persistent metadata caching, other audio formats
+  and optional user overrides remain open.
+- Implemented: filtered categories, unknown/conflicting releases, native exact
+  album play plans, and exact track lists with existing queue actions. Entries
+  without a usable album key remain in the unfiltered Songs/All Releases views.
 - The artist page should preserve existing artist/album-artist grouping and
   offer All Songs, Play All, Shuffle and an artist image. Use a real local
   artist image or an opt-in cached online image; use initials when unavailable.

@@ -81,8 +81,12 @@ listening_stats_test: listening_stats_test.c ../listening_stats_logic.h
 release_type_test: release_type_test.c ../release_type.c ../release_type.h
 	$(CC) $(CFLAGS) -Werror ../release_type.c $< -o $@
 
+release_catalog_test: release_catalog_test.c ../release_catalog.c ../release_catalog.h ../release_type.c ../release_type.h
+	$(CC) $(CFLAGS) -Werror -D_GNU_SOURCE -DRC_DB_PATH='"/tmp/diskos-release-catalog-test.db"' ../release_catalog.c ../release_type.c $< -pthread -lsqlite3 -o $@
+
 .PHONY: run clean
-run: release_type_test listening_stats_test blackjack_test local_queue_mode_test local_queue_epoch_test local_queue_lease_test local_queue_perf_test local_queue_watch_test local_queue_boundary_test reserved_slot_gate_test local_queue_follow_test local_queue_live_test menu_row_layout_test config_test playstate_test immersive_scrub_test immersive_vinyl_test albumwall_round_test playlist_cover_test local_queue_test local_queue_bridge_test local_queue_slot_test local_queue_controller_test local_queue_actions_test
+run: release_catalog_test release_type_test listening_stats_test blackjack_test local_queue_mode_test local_queue_epoch_test local_queue_lease_test local_queue_perf_test local_queue_watch_test local_queue_boundary_test reserved_slot_gate_test local_queue_follow_test local_queue_live_test menu_row_layout_test config_test playstate_test immersive_scrub_test immersive_vinyl_test albumwall_round_test playlist_cover_test local_queue_test local_queue_bridge_test local_queue_slot_test local_queue_controller_test local_queue_actions_test
+	./release_catalog_test
 	./release_type_test
 	./listening_stats_test
 	./blackjack_test
@@ -113,7 +117,7 @@ run: release_type_test listening_stats_test blackjack_test local_queue_mode_test
 
 clean:
 	rm -rf .touch-build
-	rm -f release_type_test listening_stats_test blackjack_test local_queue_mode_test local_queue_epoch_test local_queue_lease_test local_queue_perf_test local_queue_watch_test local_queue_boundary_test reserved_slot_gate_test local_queue_follow_test local_queue_live_test menu_row_layout_test config_test playstate_test immersive_scrub_test immersive_vinyl_test albumwall_round_test playlist_cover_test local_queue_test local_queue_bridge_test local_queue_slot_test local_queue_controller_test local_queue_actions_test
+	rm -f release_catalog_test release_type_test listening_stats_test blackjack_test local_queue_mode_test local_queue_epoch_test local_queue_lease_test local_queue_perf_test local_queue_watch_test local_queue_boundary_test reserved_slot_gate_test local_queue_follow_test local_queue_live_test menu_row_layout_test config_test playstate_test immersive_scrub_test immersive_vinyl_test albumwall_round_test playlist_cover_test local_queue_test local_queue_bridge_test local_queue_slot_test local_queue_controller_test local_queue_actions_test
 
 # Real native LVGL input harness; kept separate from lightweight logic tests.
 TOUCH_DIR := .touch-build

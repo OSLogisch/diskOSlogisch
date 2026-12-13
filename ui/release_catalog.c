@@ -17,6 +17,9 @@
 /* Snapshot paths quickly, release the SQLite read transaction, then read
  * FLAC metadata on a one-shot worker. Never hold a card lease between files.
  * Keep the result in RAM only for the current media/library generation. */
+#ifndef RC_DB_PATH
+#define RC_DB_PATH "/usr/data/fiio/db/song.db"
+#endif
 #define RC_PATH_BYTES (12u*1024u*1024u)
 #define RC_MAX_TRACKS 100000u
 typedef struct { char *path; size_t release; } rc_track;
@@ -57,7 +60,7 @@ static void *build(void *unused){
     sqlite3 *d=NULL;sqlite3_stmt *s=NULL;
     rc_release *rows=NULL;rc_track *tracks=NULL;
     size_t nr=0,nt=0,rcap=0,tcap=0,bytes=0;
-    int ok=current() && sqlite3_open_v2("/usr/data/fiio/db/song.db",&d,SQLITE_OPEN_READONLY|SQLITE_OPEN_NOMUTEX,NULL)==SQLITE_OK;
+    int ok=current() && sqlite3_open_v2(RC_DB_PATH,&d,SQLITE_OPEN_READONLY|SQLITE_OPEN_NOMUTEX,NULL)==SQLITE_OK;
     if(ok){
         sqlite3_busy_timeout(d,150);
         ok=sqlite3_prepare_v2(d,"SELECT COALESCE(ALBUM_ARTIST,ARTIST) O,ALBUM,PATH FROM SONG "
