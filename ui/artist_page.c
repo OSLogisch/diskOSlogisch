@@ -38,6 +38,7 @@ typedef struct {
     lv_image_dsc_t desc;
     uint8_t *pixels;
     int idx,asked;
+    uint32_t retry_at;
 } ap_card;
 typedef struct {
     lv_obj_t *body,*label,*counter;
@@ -83,12 +84,13 @@ static lv_obj_t *text(lv_obj_t *p,const char *s,int w,int size,int muted){
 }
 static lv_obj_t *panel(lv_obj_t *p,int w,int h){
     lv_obj_t *o=lv_obj_create(p);lv_obj_remove_style_all(o);lv_obj_set_size(o,w,h);
-    lv_obj_clear_flag(o,LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_CLICKABLE);return o;
+    lv_obj_clear_flag(o,LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_CLICKABLE);kit_keep(o);return o;
 }
 static void drop(ap_card *c){
     if(c->im){lv_image_set_src(c->im,NULL);lv_obj_add_flag(c->im,LV_OBJ_FLAG_HIDDEN);}
     if(c->blank)lv_obj_clear_flag(c->blank,LV_OBJ_FLAG_HIDDEN);
-    lv_image_cache_drop(&c->desc);free(c->pixels);c->pixels=NULL;memset(&c->desc,0,sizeof c->desc);c->asked=0;
+    if(c->pixels)lv_image_cache_drop(&c->desc);
+    free(c->pixels);c->pixels=NULL;memset(&c->desc,0,sizeof c->desc);c->asked=0;c->retry_at=0;
 }
 static void install(ap_card *c,uint8_t *pixels,int w,int h){
     drop(c);c->pixels=pixels;c->asked=1;
@@ -343,15 +345,17 @@ static void submit(int row,int slot,ap_card *card){
     }
     atomic_store_explicit(&done,0,memory_order_relaxed);
     if(pthread_create(&worker,NULL,load,NULL)==0){busy=1;card->asked=1;}
+    else card->retry_at=lv_tick_get()+2000u;
 }
 void artist_page_poll(int lit){
     if(busy && atomic_load_explicit(&done,memory_order_acquire)){
         pthread_join(worker,NULL);busy=0;
-        if(page && job_current()){
+        if(page && job.gen==atomic_load_explicit(&generation,memory_order_acquire)){
             ap_card *c=job.row<0?&portrait:&rows[job.row].cards[job.slot];
             if(c->idx==job.idx && c->im){
-                if(job.pixels){install(c,job.pixels,job.w,job.portrait?AP_PORTRAIT:AP_H);job.pixels=NULL;}
-                else c->asked=job.retry?0:1;
+                int valid=job_current();
+                if(valid && job.pixels){install(c,job.pixels,job.w,job.portrait?AP_PORTRAIT:AP_H);job.pixels=NULL;}
+                else {c->asked=valid && !job.retry;c->retry_at=c->asked?0:lv_tick_get()+2000u;}
             }
         }
         free(job.pixels);job.pixels=NULL;
@@ -368,12 +372,13 @@ void artist_page_poll(int lit){
     if(busy)return;
     unsigned g=artcache_gen();
     if(g!=ac_gen){ac_gen=g;for(int i=0;i<AP_ROWS;i++)for(int j=0;j<AP_CARDS;j++)if(!rows[i].cards[j].pixels)rows[i].cards[j].asked=0;}
-    if(!portrait.asked && visible(portrait.blank)){submit(-1,0,&portrait);return;}
+    uint32_t now=lv_tick_get();
+    if(!portrait.asked && (!portrait.retry_at || (int32_t)(now-portrait.retry_at)>=0) && visible(portrait.blank)){submit(-1,0,&portrait);return;}
     if(!indexed)return;
     static const int order[]={1,0,2};
     for(int i=0;i<AP_ROWS;i++)if(rows[i].n && visible(rows[i].body))
         for(int k=0;k<AP_CARDS;k++){
             int j=order[k];ap_card *c=&rows[i].cards[j];
-            if(c->idx>=0 && c->idx<rows[i].n && !c->asked){submit(i,j,c);return;}
+            if(c->idx>=0 && c->idx<rows[i].n && !c->asked && (!c->retry_at || (int32_t)(now-c->retry_at)>=0)){submit(i,j,c);return;}
         }
 }

@@ -300,11 +300,9 @@ static void group_play_cb(lv_event_t *e){
     int kind = (g_view==VIEW_ALBUMS)?1:(g_view==VIEW_GENRES)?3:2;
     int lt   = (kind==1)?3:(kind==3)?10:2;   /* 3=album, 10=genre, 2=artist */
     ui_set_workmode(0);                        /* sequential */
-    if(lt == 2 && !g_gnames[gi][0]){
-        if(!missing_artist_play(-1)) return;
-    } else if(lt == 2 && mdb_artist_mode()){          /* Artists by album artist: through the artist plan, or nothing */
+    if(lt == 2){          /* Both artist grouping modes use their exact displayed membership. */
         mdb_plan_t plan; int ok = 0;
-        if(!mdb_artist_plan(g_gnames[gi], &plan)){ ui_toast("Couldn't play that list"); return; }
+        if(!mdb_artist_view_plan(g_gnames[gi], &plan)){ ui_toast("Couldn't play that list"); return; }
         ok = ui_play_plan(&plan, plan.ids[0]); mdb_plan_free(&plan);
         if(!ok) return;                        /* refused or not sent: ui_play_plan already said why; stay on the list */
     } else if(!ui_play_list(lt, g_gnames[gi], 1)) return;
@@ -393,7 +391,7 @@ static void scope_song_cb(lv_event_t *e){
     int i = row_slot_index(lv_event_get_user_data(e));
     if(i < 0) return;
     int id = (g_view==VIEW_MOSTPLAYED || g_view==VIEW_RECENT) ? g_favs[i].id : g_buf[i]->id;
-    if(!scope_play_album(g_scope_album, id)) return;   /* refused / not sent: already toasted, stay on the list */
+    if(!(g_keyed?keyed_play(id):scope_play_album(g_scope_album,id)))return;   /* refused / not sent: already toasted, stay on the list */
     screen_show(SCR_NOWPLAYING);
 }
 static void scope_album_play_cb(lv_event_t *e){   /* long-press an album row: play it now (as the Albums list does) */
