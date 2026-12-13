@@ -121,6 +121,10 @@ int lqc_begin_after(lqc *c,const lqc_sample *previous);
  * UI binding until stock slot/transport ownership is qualified. */
 int lqc_begin_next(lqc *c,const lqc_sample *requested);
 int lqc_prepare_worker(lqc *c); /* read-only capture and plan */
+/* Explicit Next preview only, after preparation, on the same worker.
+ * Caller holds the process-local writer ticket and SD lease. Every
+ * stock materialization attempt rolls back; no player command. */
+int lqc_probe_prepared(const lqc *c,lqs_probe_summary *out);
 int lqc_authorize_stage(lqc *c); /* owner rechecks boundary */
 int lqc_stage_worker(lqc *c); /* stage and revalidate queue under lease */
 int lqc_dispatch_prepared(lqc *c,unsigned now); /* owner only, no SQLite */

@@ -292,5 +292,17 @@ int main(void){
     f.s.e.playing=0;
     assert(lqc_dispatch_prepared(&c,49000)==LQC_REFUSED && count(q)==1 && !f.leased && f.sends==sends);
     lqc_destroy(&c);
+    /* The real Check Player path: the ordinary-file Next planner, with
+     * a rollback-only stock probe, before owner publication. */
+    f.s=requested;
+    assert(lq_snapshot(q,&v)==LQ_OK);rev=v.revision;lq_view_free(&v);
+    assert(lqc_init_deferred(&c,store,file,&ops,&f,1,rev)==LQ_OK);
+    lqs_probe_summary probe={0};
+    assert(lqc_probe_prepared(&c,&probe)==LQ_INVALID);
+    assert(lqc_begin_next(&c,&requested)==LQC_PREPARING && work(&c,0)==LQC_PREPARED && !c.queue);
+    assert(lqc_probe_prepared(&c,&probe)==LQ_OK && probe.checked==c.plan.n && c.plan.n==2);
+    assert(lqc_authorize_stage(&c)==LQC_PREVIEW_DONE && !f.leased && f.sends==sends && count(q)==1);
+    assert(lqc_dispatch_prepared(&c,49100)==LQC_REFUSED);
+    lqc_destroy(&c);
     lq_close(q);sqlite3_close(d);unlink(file);unlink(store);puts("local queue controller tests passed");return 0;
 }

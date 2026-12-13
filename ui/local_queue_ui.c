@@ -42,6 +42,7 @@ static struct {
     unsigned submitted_at;
     size_t stock_count,remaining,planned;
     lqs_probe_summary probe;
+    int probe_rc;
     int phase; uint64_t serial; lqc *controller;
 } job;
 static atomic_int done;
@@ -202,6 +203,15 @@ static void *worker(void *unused){
          * owns the controller. SD lease protects stock reads. */
         if(sd_io_begin()){
             job.result=lqr_work(job.controller,job.phase);
+            if(job.result==LQC_PREPARED && job.phase==LQR_PREPARE && job.controller->explicit_next){
+                /* Exercise exactly the prepared Next plan; never stage
+                 * durably or invoke a player command in preview. */
+                unsigned ticket=mdb_reserved_slot_claim();
+                if(ticket){
+                    job.probe_rc=lqc_probe_prepared(job.controller,&job.probe);
+                    mdb_reserved_slot_release(ticket);
+                }else job.probe_rc=LQ_STALE;
+            }
             sd_io_end();
         }else job.result=LQC_REFUSED;
         goto finished;
@@ -295,6 +305,16 @@ finished:
     free(job.group);job.group=NULL;
     atomic_store_explicit(&done,1,memory_order_release);return NULL;
 }
+static void probe_notice(int rc,const lqs_probe_summary *probe,size_t planned,unsigned elapsed){
+    if(rc==LQ_OK){
+        char msg[128];
+        if(probe->checked<planned)snprintf(msg,sizeof msg,"Partial check: %zu/%zu tracks, %zu sections. More untested.",probe->checked,planned,probe->windows);
+        else snprintf(msg,sizeof msg,"Order check: %zu tracks fit in %zu section%s. Preview only.",planned,probe->windows,probe->windows==1?"":"s");
+        fprintf(stderr,"queue plan probe: checked=%zu planned=%zu windows=%zu first=%zu elapsed=%u ms (rollback only)\n",
+                probe->checked,planned,probe->windows,probe->first,elapsed);
+        ui_toast(msg);
+    }else ui_toast(rc==LQS_UNSUPPORTED?"Player cannot preserve this queue order":rc==LQ_FULL?"Player list too large for queue":rc==LQ_INVALID?"Add a track to the queue first":"Player or library changed - try again");
+}
 static void finished(lv_timer_t *t){
     if(!atomic_load_explicit(&done,memory_order_acquire))return;
     lv_timer_delete(t);busy=0;
@@ -310,7 +330,16 @@ static void finished(lv_timer_t *t){
                !ui_queue_live_anchor(&now) || !lql_same(&shadow_anchor,&now))
                 lqr_cancel(&shadow_runner);
             lqr_complete(&shadow_runner,phase,serial,lv_tick_get());
-            if(!shadow_runner.pending)finish_shadow();
+            if(!shadow_runner.pending){
+                int explicit_next=shadow->explicit_next;
+                if(explicit_next){
+                    int rc=shadow->status==LQC_PREVIEW_DONE?job.probe_rc:
+                           shadow->error==LQ_OK?LQ_STALE:shadow->error;
+                    probe_notice(rc,&job.probe,shadow->plan.n,(unsigned)(lv_tick_get()-job.submitted_at));
+                }
+                finish_shadow();
+                if(explicit_next && screen_current()==SCR_UPNEXT && local() && !modal)editor();
+            }
         }
         return;
     }
@@ -337,14 +366,7 @@ static void finished(lv_timer_t *t){
         lql_anchor now;
         if(job.result==LQ_OK && (!local() || !ui_queue_live_anchor(&now) || !cache_ok ||
            !lql_same(&job.anchor,&now) || cache.revision!=job.revision))job.result=LQ_STALE;
-        if(job.result==LQ_OK){
-            char msg[128];
-            if(job.probe.checked<job.planned)snprintf(msg,sizeof msg,"Partial check: %zu/%zu tracks, %zu sections. More untested.",job.probe.checked,job.planned,job.probe.windows);
-            else snprintf(msg,sizeof msg,"Order check: %zu tracks fit in %zu section%s. Preview only.",job.planned,job.probe.windows,job.probe.windows==1?"":"s");
-            fprintf(stderr,"queue plan probe: checked=%zu planned=%zu windows=%zu first=%zu elapsed=%u ms (rollback only)\n",
-                    job.probe.checked,job.planned,job.probe.windows,job.probe.first,(unsigned)(lv_tick_get()-job.submitted_at));
-            ui_toast(msg);
-        }else ui_toast(job.result==LQS_UNSUPPORTED?"Player cannot preserve this queue order":job.result==LQ_FULL?"Player list too large for queue":job.result==LQ_INVALID?"Add a track to the queue first":"Player or library changed - try again");
+        probe_notice(job.result,&job.probe,job.planned,(unsigned)(lv_tick_get()-job.submitted_at));
     }else if(job.op!=J_READ){
         const char *msg=job.result==LQ_OK?(job.op==J_NEXT?"Saved at front":job.op==J_ADD?"Added to saved queue":job.op==J_CLEAR?"Queue cleared":job.op==J_REMOVE?"Removed from queue":"Queue reordered"):
             job.result==LQ_FULL?"Queue is full":job.result==LQ_STALE?"Queue or library changed - try again":"Couldn't update queue";
@@ -415,16 +437,16 @@ static int shadow_schedule(void *ctx,int phase,uint64_t serial,lqc *controller){
 }
 static void finish_shadow(void){
     if(!shadow || shadow_runner.pending)return;
-    fprintf(stderr,"queue boundary runner: state=%d error=%d planned=%zu remaining=%zu elapsed=%u ms (read-only, no send)\n",
-            shadow->status,shadow->error,shadow->plan.n,
-            shadow->original.n?shadow->original.n-shadow->original.current:0,
+    fprintf(stderr,"queue %s runner: state=%d error=%d planned=%zu remaining=%zu elapsed=%u ms (preview, no send)\n",
+            shadow->explicit_next?"Next":"boundary",shadow->status,shadow->error,shadow->plan.n,
+            shadow->original.n?shadow->original.n-shadow->original.current-(shadow->explicit_next?1u:0u):0,
             (unsigned)(lv_tick_get()-shadow_started));
     lqc_destroy(shadow);free(shadow);shadow=NULL;shadow_runner.controller=NULL;
 }
 static int begin_shadow(const lql_anchor *previous,const lql_anchor *current){
     if(shadow || busy || !cache_ok || !cache.n)return 0;
-    lqc_sample prev;
-    if(!lql_sample(previous,&prev) || current->flags)return 0;
+    lqc_sample request;
+    if(!current || current->flags || !lql_sample(previous?previous:current,&request))return 0;
     shadow=calloc(1,sizeof *shadow);if(!shadow)return 0;
     shadow_anchor=*current;shadow_started=lv_tick_get();
     const lqc_ops ops={shadow_acquire,shadow_release,shadow_observe,shadow_send};
@@ -433,7 +455,7 @@ static int begin_shadow(const lql_anchor *previous,const lql_anchor *current){
     }
     if(!shadow_runner.submit)lqr_init(&shadow_runner,shadow,shadow_schedule,NULL);
     else if(!lqr_rebind(&shadow_runner,shadow)){finish_shadow();return 0;}
-    if(!lqr_begin(&shadow_runner,&prev)){finish_shadow();return 0;}
+    if(!(previous?lqr_begin(&shadow_runner,&request):lqr_next(&shadow_runner,&request))){finish_shadow();return 0;}
     return 1;
 }
 static int submit(int op,int reopen){return submit_job(op,reopen,NULL,NULL);}
@@ -575,7 +597,19 @@ static void clear_cb(lv_event_t *e){
     ui_dialog_t d=dialog("Clear the saved queue?");modal_kind=2;
     danger(d.content,"Clear Queue",edit_action,(void*)(intptr_t)J_CLEAR);footer(&d,"Cancel",back_editor);ui_dialog_finalize(&d);
 }
-static void probe_cb(lv_event_t *e){(void)e;if(local() && submit(J_PROBE,1))lqui_close();}
+static void probe_cb(lv_event_t *e){
+    (void)e;lql_anchor anchor;
+    if(!local())return;
+    if(busy){ui_toast("Queue is busy - try again");return;}
+    if(!cache_ok || !cache.n || !ui_queue_live_anchor(&anchor) || !anchor.playing){
+        ui_toast("Play local music in order or shuffle first");return;
+    }
+    /* Ordinary files use the real explicit-Next coordinator. CUE/ISO
+     * retain the legacy order-only test until subtrack IPC is qualified. */
+    int started=anchor.flags?submit(J_PROBE,1):begin_shadow(NULL,&anchor);
+    if(started)lqui_close();
+    else if(!anchor.flags)ui_toast("Player or library changed - try again");
+}
 static void page_cb(lv_event_t *e){
     if(busy || drag.row || !local() || !cache_ok)return;
     intptr_t dir=(intptr_t)lv_event_get_user_data(e);

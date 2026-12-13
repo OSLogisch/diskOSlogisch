@@ -216,6 +216,12 @@ int lqc_prepare_worker(lqc *c){
     if(c->preview)lqc_close_owned(c);
     return worker_result(c,rc,LQC_PREPARED);
 }
+int lqc_probe_prepared(const lqc *c,lqs_probe_summary *out){
+    if(!out)return LQ_INVALID;
+    *out=(lqs_probe_summary){0};
+    if(!c || !c->preview || !c->explicit_next || !c->held || c->status!=LQC_PREPARED)return LQ_INVALID;
+    return lqs_probe_plan(c->db,&c->view,&c->original,&c->plan,c->original_mode==1,LQS_PROBE_WINDOWS,out);
+}
 static int owner_boundary(lqc *c,lqc_sample *fresh){
     if(!observe(c,fresh) || !same(&c->before,fresh) ||
        fresh->e.path_seq!=c->before.e.path_seq ||
