@@ -132,7 +132,7 @@ int main(void){
     assert(count(q)==1);
     if(c.status==LQC_WINDOW_WAIT){next_window(&r,&sched,&f,4500);row=1;offset=c.window_first;}else row++;
     assert(offset+(size_t)row-1==2);
-    confirmed(&c,&f,5000,row,"/y",c.window_first+c.window_count==c.plan.n?LQC_DRAINED:
+    confirmed(&c,&f,5000,row,"/y",
         c.index+1==c.window_first+c.window_count?LQC_WINDOW_WAIT:LQC_PLAYING);
     assert(!count(q));
     if(c.status!=LQC_DRAINED){
@@ -146,12 +146,17 @@ int main(void){
     assert(c.status==LQC_DRAINED && !f.held && !count(q));lqc_destroy(&c);
     /* A changed durable suffix cannot be staged; proof disappearing after
      * staging cannot cause a send. Neither case consumes another item. */
-    for(int changed=0;changed<2;changed++){
+    for(int changed=0;changed<3;changed++){
         reset(&f,q);sends=f.sends;
         assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK && lqc_enable_segments(&c)==LQ_OK && lqc_set_window_end(&c,ended)==LQ_OK);
         assert(lqc_start_full(&c,0,1000)==LQC_PENDING);
         confirmed(&c,&f,1500,1,"/x",LQC_WINDOW_WAIT);
         f.s.e.playing=0;f.ended=1;
+        if(changed==2){
+            f.s.e.transport++;
+            assert(lqc_continue_begin(&c)==LQC_CANCELLED && !f.held && count(q)==2 && f.sends==sends+1);
+            lqc_destroy(&c);continue;
+        }
         assert(lqc_continue_begin(&c)==LQC_CONTINUING);
         if(changed){lq_view edit={0};assert(lq_snapshot(q,&edit)==LQ_OK);assert(lq_move(q,edit.revision,edit.items[1].occurrence,0)==LQ_OK);lq_view_free(&edit);}
         assert(lqc_continue_worker(&c)==(changed?LQC_PREPARE_FAILED:LQC_CONTINUED));
@@ -159,5 +164,22 @@ int main(void){
         assert(lqc_continue_dispatch(&c,3000)==(changed?LQC_REFUSED:LQC_CANCELLED));
         assert(count(q)==2 && f.sends==sends+1 && !f.held);lqc_destroy(&c);
     }
+    /* Final copied window contains the last manual and original tail.
+     * A verified manual start alone cannot claim that the tail resumed. */
+    reset(&f,q);lq_view sorted={0};assert(lq_snapshot(q,&sorted)==LQ_OK);
+    assert(lq_clear(q,sorted.revision)==LQ_OK);
+    lq_song pair[2]={{.path="/x"},{.path="/a"}};
+    assert(lq_add(q,sorted.revision+1,pair,2,0)==LQ_OK);lq_view_free(&sorted);
+    sql(f.db,"DELETE FROM LIST_SONG_3;INSERT INTO LIST_SONG_3 VALUES(1,1),(2,2),(3,3);");
+    sends=f.sends;
+    assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK && lqc_enable_segments(&c)==LQ_OK && lqc_set_window_end(&c,ended)==LQ_OK);
+    assert(lqc_start_full(&c,0,1000)==LQC_PENDING && c.window_count==1);
+    confirmed(&c,&f,1500,1,"/x",LQC_WINDOW_WAIT);
+    sched=(scheduled){0};lqr_init(&r,&c,schedule,&sched);next_window(&r,&sched,&f,3000);
+    assert(c.window_first==1 && c.window_count==3);
+    confirmed(&c,&f,3500,1,"/a",LQC_PLAYING);
+    assert(!count(q) && f.held);
+    confirmed(&c,&f,4500,2,"/b",LQC_DRAINED);
+    assert(!count(q) && !f.held && f.sends==sends+2);lqc_destroy(&c);
     lq_close(q);sqlite3_close(f.db);unlink(db);unlink(store);puts("full-plan and multi-window continuation tests passed");return 0;
 }

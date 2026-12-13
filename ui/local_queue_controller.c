@@ -206,7 +206,13 @@ static int finish_persist(lqc *c,int rc){
          * stage/send or release until the owner decides how to continue. */
         c->status=LQC_WINDOW_WAIT;c->error=LQ_OK;return c->status;
     }
-    if(c->index>=c->view.n && c->window_first+c->window_count==c->plan.n)return stop(c,LQC_DRAINED,LQ_OK);
+    if(c->index>=c->view.n && c->window_first+c->window_count==c->plan.n){
+        /* After a real split, prove the first original-tail row actually
+         * started, not merely that it was included in the last copy.
+         * Preserve the established one-copy handoff for unsplit sessions. */
+        if(!c->window_first || c->index>c->view.n || c->index==c->plan.n)
+            return stop(c,LQC_DRAINED,LQ_OK);
+    }
     /* The next durable revision is exactly one greater (lq_confirm_head).
      * Keep the original view and plan immutable for occurrence verification. */
     c->status=LQC_PLAYING;c->error=LQ_OK;
@@ -231,6 +237,12 @@ static int end_sample(lqc *c,lqc_sample *s){
 int lqc_continue_begin(lqc *c){
     if(!c || !c->held || c->preview || !c->segmented || c->status!=LQC_WINDOW_WAIT ||
        c->index>=c->plan.n || c->index!=c->window_first+c->window_count)return LQC_REFUSED;
+    lqc_sample current;
+    if(!observe(c,&current))return stop(c,LQC_CANCELLED,LQ_ERROR);
+    if(!epochs(c,&current) || current.mode!=0 ||
+       (usable(&current) && (current.e.token!=c->last_token || current.e.row_id!=c->ack.row ||
+                             strcmp(current.path,c->ack.target.song.path))))
+        return stop(c,LQC_CANCELLED,LQ_STALE);
     if(!end_sample(c,&c->before))return c->status;
     c->status=LQC_CONTINUING;return c->status;
 }
