@@ -19,6 +19,9 @@ int ui_queue_watch_anchor(lql_anchor *out);
  * Sequential mode only, no mode or preference change, no UI caller yet. */
 /* A process-local ticket or equal DB snapshot is not stock consumption proof. */
 int ui_queue_slot_qualified(void);
+/* Independent consumption proof for the exact retired writer claim and
+ * dispatch serial. Deliberately false until hardware qualification. */
+int ui_queue_slot_released(unsigned ticket,uint64_t attempt);
 int ui_queue_live_send(const lql_anchor *guard,unsigned slot_ticket,unsigned *after);
 int ui_queue_live_send_next(const lql_anchor *guard,unsigned slot_ticket,unsigned *after);
 /* Explicitly separate mode-changing entry, still behind the closed gate. */

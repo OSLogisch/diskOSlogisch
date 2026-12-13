@@ -5,6 +5,9 @@
 #include "musicdb.h"
 #include "ipc.h"
 int lqui_enabled(void);
+/* 0: ordinary stock Next; 1: admitted async queue Next; -1: refused.
+ * The hardware qualification gate is closed by default. */
+int lqui_transport_next(void);
 void lqui_song_menu(const mdb_song_t *song);
 void lqui_group_menu(const mdb_song_t *const *songs,int n,const char *title);
 void lqui_playlist_menu(long pid,const mdb_playlist_display_t *songs,int n,const char *title);

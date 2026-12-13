@@ -17,6 +17,7 @@
 #include "receiver_progress.h"
 #include "wifi.h"
 #include "playback.h"
+#include "local_queue_ui.h"
 #include "musicdb.h"   /* persistent per-song accent cache */
 #include "bookmeta.h"
 #include "books.h"
@@ -608,6 +609,10 @@ static int transport_local(const char *cmd)
             ui_book_user_seeked(tgt);
             return 0;
         }
+    }
+    if(is_next){
+        int queue=lqui_transport_next();
+        if(queue!=0)return queue>0?0:-1;
     }
     ui_note_transport_sent();
     if(ipc_send_cmd(cmd) < 0){ ui_toast("Player busy - try again"); return -1; }

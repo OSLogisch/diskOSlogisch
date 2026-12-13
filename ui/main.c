@@ -2116,6 +2116,7 @@ int ui_queue_watch_anchor(lql_anchor *out){return queue_live_anchor(out,1);}
  * firmware and a real lease provider can fence its readers. Neither a
  * timeout nor a matching LIST_SONG_0 is a qualification. */
 int ui_queue_slot_qualified(void){return 0;}
+int ui_queue_slot_released(unsigned ticket,uint64_t attempt){(void)ticket;(void)attempt;return 0;}
 static int queue_live_send(const lql_anchor *guard,unsigned slot_ticket,unsigned *after,int explicit_next,int allow_mode_override){
     lql_anchor fresh;
     if(!ui_queue_slot_qualified() || !guard || !after || !mdb_reserved_slot_held(slot_ticket) || !ui_queue_live_anchor(&fresh) ||

@@ -58,6 +58,15 @@ static lqc *shadow;
 static lqr shadow_runner;
 static lql_anchor shadow_anchor;
 static unsigned shadow_started;
+/* Real batch adapter: deliberately unreachable until independent stock
+ * lifetime qualification is implemented. One owner, same worker as preview. */
+static lqc *live;
+static lqr live_runner;
+static unsigned live_ticket;
+static uint64_t live_attempt;
+static int live_retired;
+static void finish_live(void);
+static void live_complete(void);
 static int start_worker(void);
 static void finish_shadow(void);
 static lv_obj_t *modal,*page_prev,*page_next;
@@ -203,7 +212,9 @@ static void *worker(void *unused){
          * owns the controller. SD lease protects stock reads. */
         if(sd_io_begin()){
             job.result=lqr_work(job.controller,job.phase);
-            if(job.result==LQC_PREPARED && job.phase==LQR_PREPARE && job.controller->explicit_next){
+            if(job.phase==LQR_SAVE && job.result==LQC_SAVED && job.controller->error==LQ_OK)
+                job.read_ok=lq_snapshot(job.controller->queue,&job.result_view)==LQ_OK;
+            if(job.result==LQC_PREPARED && job.phase==LQR_PREPARE && job.controller->preview && job.controller->explicit_next){
                 /* Exercise exactly the prepared Next plan; never stage
                  * durably or invoke a player command in preview. */
                 unsigned ticket=mdb_reserved_slot_claim();
@@ -319,6 +330,7 @@ static void finished(lv_timer_t *t){
     if(!atomic_load_explicit(&done,memory_order_acquire))return;
     lv_timer_delete(t);busy=0;
     if(job.op==J_CONTROLLER){
+        if(live && job.controller==live){live_complete();return;}
         /* Save phase/cookie before completion: lqr may schedule its next
          * worker and overwrite job. No pending worker is touched here. */
         int phase=job.phase;uint64_t serial=job.serial;
@@ -383,7 +395,7 @@ static void finished(lv_timer_t *t){
     }else if(modal_kind==2)lqui_close();
 }
 static int submit_job(int op,int reopen,const lql_anchor *previous,const lql_anchor *current){
-    if(busy){if(op!=J_READ)ui_toast("Queue is busy - try again");return 0;}
+    if(busy || live){if(op!=J_READ)ui_toast("Queue is busy - try again");return 0;}
     memset(&job,0,sizeof job);job.op=op;job.reopen=reopen;job.submitted_at=lv_tick_get();
     if(op==J_READ){load_attempted=1;load_attempt=job.submitted_at;}
     if(op==J_BOUNDARY){
@@ -444,7 +456,7 @@ static void finish_shadow(void){
     lqc_destroy(shadow);free(shadow);shadow=NULL;shadow_runner.controller=NULL;
 }
 static int begin_shadow(const lql_anchor *previous,const lql_anchor *current){
-    if(shadow || busy || !cache_ok || !cache.n)return 0;
+    if(shadow || live || busy || !cache_ok || !cache.n)return 0;
     lqc_sample request;
     if(!current || current->flags || !lql_sample(previous?previous:current,&request))return 0;
     shadow=calloc(1,sizeof *shadow);if(!shadow)return 0;
@@ -458,11 +470,141 @@ static int begin_shadow(const lql_anchor *previous,const lql_anchor *current){
     if(!(previous?lqr_begin(&shadow_runner,&request):lqr_next(&shadow_runner,&request))){finish_shadow();return 0;}
     return 1;
 }
+/* The stock lifetime oracle is separate from the process writer claim.
+ * The gate is intentionally closed. No setting can override it. */
+static void live_release_proven(void){
+    if(live_retired && live_ticket && ui_queue_slot_released(live_ticket,live_attempt)){
+        mdb_reserved_slot_release(live_ticket);live_ticket=0;live_retired=0;
+    }
+}
+static int live_acquire(void *ctx){
+    (void)ctx;
+    if(!local() || busy || shadow || !cache_ok || !cache.n ||
+       live_ticket || live_attempt==UINT64_MAX || !ui_queue_slot_qualified())return 0;
+    live_ticket=mdb_reserved_slot_claim();
+    if(!live_ticket)return 0;
+    if(!ui_queue_slot_qualified()){
+        mdb_reserved_slot_release(live_ticket);live_ticket=0;return 0;
+    }
+    return 1;
+}
+static void live_release(void *ctx){(void)ctx; /* retirement owns the writer ticket */}
+static int live_observe(void *ctx,lqc_sample *sample){
+    (void)ctx;lql_anchor a;
+    return local() && live_ticket && !live_retired && mdb_reserved_slot_held(live_ticket) &&
+           ui_queue_live_anchor(&a) && lql_sample(&a,sample);
+}
+static int live_legacy_send(void *ctx,const lqc_sample *s,const char *frame,unsigned *after){
+    (void)ctx;(void)s;(void)frame;(void)after;return 0;
+}
+static int live_send_intent(void *ctx,const lqc_sample *s,int intent,unsigned *after){
+    (void)ctx;lql_anchor a;
+    if(!s || !after || (intent!=LQC_INTENT_NEXT && intent!=LQC_INTENT_BOUNDARY) ||
+       !local() || !live_ticket || live_retired || live_attempt==UINT64_MAX ||
+       !ui_queue_slot_qualified() || !mdb_reserved_slot_held(live_ticket))return 0;
+    a=(lql_anchor){.generation=s->e.generation,.transport=s->e.transport,.token=s->e.token,
+        .library=s->e.library,.media=s->e.media,.mode=s->mode,.row_id=s->e.row_id,
+        .flags=s->e.flags,.playing=s->e.playing,.pos_seq=s->e.pos_seq,.path_seq=s->e.path_seq,
+        .position_ms=s->e.position_ms,.duration_ms=s->duration_ms};
+    memcpy(a.path,s->path,sizeof a.path);
+    ++live_attempt;
+    return ui_queue_live_send_mode(&a,live_ticket,after,intent==LQC_INTENT_NEXT);
+}
+static void live_retire(void *ctx,int status,int wire,unsigned gen,unsigned before,unsigned after,uint64_t token){
+    (void)ctx;(void)status;(void)gen;(void)before;(void)after;(void)token;
+    if(!live_ticket)return;
+    if(wire==LQC_WIRE_NONE){
+        mdb_reserved_slot_release(live_ticket);live_ticket=0;
+    }else{
+        /* Accepted, failed or ACKed: none proves the stock reader is done. */
+        live_retired=1;live_release_proven();
+    }
+}
+static int live_schedule(void *ctx,int phase,uint64_t serial,lqc *controller){
+    (void)ctx;
+    if(busy || !live || controller!=live || phase==LQR_NONE || phase==LQR_CONTINUE)return 0;
+    memset(&job,0,sizeof job);job.op=J_CONTROLLER;job.phase=phase;job.serial=serial;job.controller=controller;
+    return start_worker();
+}
+static void finish_live(void){
+    if(!live || live_runner.pending || live->held)return;
+    int status=live->status;
+    fprintf(stderr,"queue live batch: terminal=%d error=%d wire=%d consumed=%zu\n",
+            status,live->error,live->wire_state,live->index);
+    lqc_destroy(live);free(live);live=NULL;live_runner.controller=NULL;
+    if(status<0 && local())ui_toast("Queue stopped - saved songs retained");
+}
+static void live_complete(void){
+    int phase=job.phase;uint64_t serial=job.serial;
+    /* Snapshot is produced by the SAVE worker, after the durable delete.
+     * Publish it even when cancellation arrived during that worker. */
+    int changed=0;
+    if(phase==LQR_SAVE && job.result==LQC_SAVED && live->error==LQ_OK){
+        if(job.read_ok){
+            changed=!cache_ok || !lqp_view_equal(&cache,&job.result_view);
+            if(changed)cache_publication++;
+            lq_view_free(&cache);cache=job.result_view;memset(&job.result_view,0,sizeof job.result_view);
+            cache_ok=1;
+        }else{if(cache_ok)cache_publication++;cache_ok=0;changed=1;}
+    }
+    lq_view_free(&job.result_view);
+    if(job.result==LQC_REFUSED || !local() || !ui_queue_slot_qualified() ||
+       (phase==LQR_PREPARE && live->status==LQC_PREPARED &&
+        (!cache_ok || !lqp_view_equal(&cache,&live->view))))
+        lqr_cancel(&live_runner);
+    lqr_complete(&live_runner,phase,serial,lv_tick_get());
+    if(changed && screen_current()==SCR_UPNEXT && local()){
+        int reopen=modal_kind==2;if(reopen)lqui_close();
+        upnext_manual_changed();if(reopen && !modal)editor();
+    }
+    finish_live();
+}
+static int begin_live(const lql_anchor *previous,const lql_anchor *current){
+    if(!ui_queue_slot_qualified() || live || shadow || busy || live_ticket ||
+       !cache_ok || !cache.n || !current || current->flags)return 0;
+    lqc_sample request;
+    if(!lql_sample(previous?previous:current,&request))return 0;
+    live=calloc(1,sizeof *live);if(!live)return 0;
+    const lqc_ops ops={live_acquire,live_release,live_observe,live_legacy_send};
+    /* Batch only: no partial staging, end or dynamic rewrites without
+     * the independent end/idle oracle. Preserve the captured tail. */
+    if(lqc_init_deferred(live,LQ_DEFAULT_DB,SONG_DB,&ops,NULL,0,cache.revision)!=LQ_OK ||
+       lqc_set_transport(live,live_send_intent,live_retire)!=LQ_OK){
+        lqc_destroy(live);free(live);live=NULL;return 0;
+    }
+    if(!live_runner.submit)lqr_init(&live_runner,live,live_schedule,NULL);
+    else if(!lqr_rebind(&live_runner,live)){finish_live();return 0;}
+    if(!(previous?lqr_begin(&live_runner,&request):lqr_next(&live_runner,&request))){
+        finish_live();return 0;
+    }
+    return 1;
+}
+int lqui_transport_next(void){
+    if(!local() || !ui_queue_slot_qualified())return 0;
+    if(live){
+        /* Never inject a second play command into an admitted worker.
+         * Once batch playback is acknowledged, ordinary Next remains stock
+         * navigation; cancel follow rather than delete unverified entries. */
+        if(live_runner.pending || live->status==LQC_PENDING){
+            ui_toast("Queue is starting - try again");return -1;
+        }
+        lqr_cancel(&live_runner);finish_live();return 0;
+    }
+    lql_anchor a;
+    if(!cache_ok || !cache.n || !ui_queue_live_anchor(&a))return 0;
+    return begin_live(NULL,&a)?1:0;
+}
 static int submit(int op,int reopen){return submit_job(op,reopen,NULL,NULL);}
 void lqui_refresh(void){if(local() && !busy)submit(J_READ,0);}
 /* Preview only: load the saved queue on startup without visiting Up Next.
  * A busy/corrupt store is retried slowly, never on every player report. */
 void lqui_watch_tick(unsigned now,const track_state_t *report,int playing){
+    if(live){
+        if(!local() || !ui_queue_slot_qualified())lqr_cancel(&live_runner);
+        else if(!live_runner.pending)lqr_poll(&live_runner,now);
+        finish_live();return;
+    }
+    live_release_proven();
     if(!local()){if(modal)lqui_close();lqw_reset(&boundary_watch);watch_report.valid=0;return;}
     if(!cache_ok){
         lqw_reset(&boundary_watch);watch_report.valid=0;
@@ -485,7 +627,9 @@ void lqui_watch_tick(unsigned now,const track_state_t *report,int playing){
     lql_anchor current,previous;
     if(!ui_queue_watch_anchor(&current)){lqw_feed(&boundary_watch,NULL,now,NULL);return;}
     if(lqw_feed(&boundary_watch,&current,now,&previous) && !busy && !modal && screen_current()!=SCR_UPNEXT){
-        if(!current.flags && !previous.flags)begin_shadow(&previous,&current);
+        if(!current.flags && !previous.flags){
+            if(!begin_live(&previous,&current))begin_shadow(&previous,&current);
+        }
         else submit_job(J_BOUNDARY,0,&previous,&current);
     }
 }
@@ -600,7 +744,7 @@ static void clear_cb(lv_event_t *e){
 static void probe_cb(lv_event_t *e){
     (void)e;lql_anchor anchor;
     if(!local())return;
-    if(busy){ui_toast("Queue is busy - try again");return;}
+    if(busy || live){ui_toast("Queue is busy - try again");return;}
     if(!cache_ok || !cache.n || !ui_queue_live_anchor(&anchor) || !anchor.playing){
         ui_toast("Play local music in order or shuffle first");return;
     }
