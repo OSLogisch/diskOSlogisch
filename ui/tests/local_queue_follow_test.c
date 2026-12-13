@@ -125,6 +125,40 @@ int main(void){
     confirmed(&c,&f,2500,2,"/x",LQC_PLAYING);
     confirmed(&c,&f,3500,3,"/y",LQC_DRAINED);
     assert(!f.held && count(q)==0 && f.sends==sends+1);lqc_destroy(&c);
+    /* Optional mode handback: the copied shuffled tail remains sequential
+     * until its final row is confirmed and a separate end is proved. */
+    reset(&f,q);sends=f.sends;
+    assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK);
+    assert(lqc_enable_tail_end(&c)==LQ_INVALID);
+    assert(lqc_enable_segments(&c)==LQ_OK && lqc_set_window_end(&c,ended)==LQ_OK &&
+           lqc_enable_tail_end(&c)==LQ_OK);
+    assert(lqc_start_full(&c,0,1000)==LQC_PENDING && c.window_count==5);
+    confirmed(&c,&f,1500,1,"/x",LQC_PLAYING);
+    confirmed(&c,&f,2500,2,"/x",LQC_PLAYING);
+    confirmed(&c,&f,3500,3,"/y",LQC_TAIL_WAIT);
+    assert(!count(q) && f.held && c.tail_row==5);
+    arrive(&f,4,"/c");progress(&f);
+    assert(lqc_poll_begin(&c,5000)==LQC_TAIL_WAIT); /* no worker on intermediate tail */
+    progress(&f);assert(lqc_poll(&c,5500)==LQC_TAIL_WAIT);
+    confirmed(&c,&f,6000,5,"/b",LQC_WINDOW_WAIT);
+    f.s.e.playing=0;assert(lqc_continue_begin(&c)==LQC_WINDOW_WAIT);
+    f.ended=1;assert(lqc_continue_begin(&c)==LQC_CONTINUING);
+    assert(lqc_continue_worker(&c)==LQC_CONTINUED);
+    assert(lqc_continue_dispatch(&c,7500)==LQC_TAIL_ENDED);
+    assert(!f.held && !count(q) && f.sends==sends+1);lqc_destroy(&c);
+    /* The same path cannot masquerade as the final copied row. An
+     * intervening user transport cancels without mode-handback signal. */
+    reset(&f,q);sends=f.sends;
+    assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK && lqc_enable_segments(&c)==LQ_OK &&
+        lqc_set_window_end(&c,ended)==LQ_OK && lqc_enable_tail_end(&c)==LQ_OK);
+    assert(lqc_start_full(&c,0,1000)==LQC_PENDING);
+    confirmed(&c,&f,1500,1,"/x",LQC_PLAYING);
+    confirmed(&c,&f,2500,2,"/x",LQC_PLAYING);
+    confirmed(&c,&f,3500,3,"/y",LQC_TAIL_WAIT);
+    arrive(&f,4,"/b");progress(&f);
+    assert(lqc_poll(&c,5000)==LQC_TAIL_WAIT);
+    f.s.e.transport++;
+    assert(lqc_poll(&c,5500)==LQC_CANCELLED && !f.held && f.sends==sends+1);lqc_destroy(&c);
     /* A unique manual prefix may fit even though the combined stock tail
      * cannot retain order. Do not report drained when that tail is absent. */
     reset(&f,q);lq_view single={0};assert(lq_snapshot(q,&single)==LQ_OK);

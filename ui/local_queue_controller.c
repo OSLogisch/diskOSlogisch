@@ -126,6 +126,10 @@ int lqc_set_window_end(lqc *c,int (*fn)(void *,const lqc_sample *)){
  * unchanged unless the adapter explicitly opts into segmented starts.
  * If a full copy fails order/uniqueness, don't put a partial stock tail in
  * the first window: manual ACKs then identify a clean continuation cursor. */
+int lqc_enable_tail_end(lqc *c){
+    if(!c || c->status!=LQC_READY || c->held || c->preview || !c->segmented || !c->window_end)return LQ_INVALID;
+    c->track_tail=1;return LQ_OK;
+}
 int lqc_enable_dynamic(lqc *c){
     if(!c || c->status!=LQC_READY || c->held || c->preview ||
        !c->segmented || !c->window_end)return LQ_INVALID;
@@ -262,13 +266,20 @@ static int finish_persist(lqc *c,int rc){
     c->last_token=c->ack.token;c->last_seq=c->ack.last_seq;
     c->index++;
     if(c->segmented && c->index==c->window_first+c->window_count &&
-       (c->index<c->plan.n || (c->dynamic && c->index<=c->view.n))){
+       (c->index<c->plan.n || c->track_tail || (c->dynamic && c->index<=c->view.n))){
         /* The last track of this window has STARTED, not finished. Preserve
          * the original context and remaining occurrences; no automatic
          * stage/send or release until the owner decides how to continue. */
         c->status=LQC_WINDOW_WAIT;c->error=LQ_OK;return c->status;
     }
     if(c->index>=c->view.n && c->window_first+c->window_count==c->plan.n){
+        if(c->track_tail){
+            /* All remaining rows are stock tail, already copied. Remember
+             * the final actual row ID from verified copy, not a guessed
+             * logical index; intermediate tracks require no worker. */
+            if(c->tail_row<=0)return stop(c,LQC_CANCELLED,LQ_STALE);
+            c->status=LQC_TAIL_WAIT;c->error=LQ_OK;return c->status;
+        }
         /* After a real split, prove the first original-tail row actually
          * started, not merely that it was included in the last copy.
          * Preserve the established one-copy handoff for unsplit sessions. */
@@ -302,7 +313,7 @@ static int window_proof(lqc *c,const lqc_sample *s,int next){
 }
 static int window_ready(const lqc *c){
     return c && c->held && !c->preview && c->segmented && c->status==LQC_WINDOW_WAIT &&
-        c->index<=c->plan.n && (c->dynamic || c->index<c->plan.n) &&
+        c->index<=c->plan.n && (c->dynamic || c->track_tail || c->index<c->plan.n) &&
         c->index==c->window_first+c->window_count;
 }
 static int next_same(const lqc_sample *a,const lqc_sample *b){
@@ -370,6 +381,11 @@ int lqc_continue_worker(lqc *c){
         if(rc==LQ_OK)rc=replan_window(c,&guard);
         lqb_stock_free(&guard);return worker_result(c,rc,LQC_CONTINUED);
     }
+    if(rc==LQ_OK && c->track_tail && c->index==c->plan.n){
+        /* The entire original tail has ended; verify the retained stock
+         * window but do not rewrite it or send another command. */
+        lqb_stock_free(&guard);return worker_result(c,LQ_OK,LQC_CONTINUED);
+    }
     if(rc==LQ_OK){
         /* Prefer the whole remaining suffix. A partial window keeps the
          * absolute cursor, including any original-tail rows it contains. */
@@ -388,7 +404,9 @@ int lqc_continue_dispatch(lqc *c,unsigned now){
     if(!observe(c,&fresh) || !window_proof(c,&fresh,c->continuation_next) ||
        !(c->continuation_next?next_same(&c->before,&fresh):same(&c->before,&fresh)))
         return stop(c,LQC_CANCELLED,LQ_STALE);
-    if(c->dynamic && !c->plan.n)return stop(c,c->continuation_next?LQC_NO_TARGET:LQC_DRAINED,LQ_OK);
+    if(c->dynamic && !c->plan.n)
+        return stop(c,c->continuation_next?LQC_NO_TARGET:c->track_tail?LQC_TAIL_ENDED:LQC_DRAINED,LQ_OK);
+    if(c->track_tail && c->index==c->plan.n)return stop(c,LQC_TAIL_ENDED,LQ_OK);
     return dispatch(c,&fresh,now,c->continuation_next?LQC_INTENT_NEXT:LQC_INTENT_END);
 }
 static int arm_next(lqc *c,unsigned now){
@@ -413,7 +431,8 @@ static int apply_ack(lqc *c,const lqc_sample *s,unsigned now){
 }
 int lqc_poll_begin(lqc *c,unsigned now){
     if(!c)return LQC_REFUSED;
-    int following=c->follow && c->held && c->status==LQC_PLAYING;
+    int tail_wait=c->track_tail && c->status==LQC_TAIL_WAIT;
+    int following=c->follow && c->held && (c->status==LQC_PLAYING || tail_wait);
     if((c->status!=LQC_PENDING && !following) || now-c->poll_at<250u)return c->status;
     c->poll_at=now;lqc_sample a;
     if(!observe(c,&a))return stop(c,LQC_CANCELLED,LQ_ERROR);
@@ -425,6 +444,16 @@ int lqc_poll_begin(lqc *c,unsigned now){
             if(newer(a.e.pos_seq,c->last_seq) && newer(a.e.pos_seq,a.e.path_seq))c->last_seq=a.e.pos_seq;
             return c->status; /* no timeout while the current track plays */
         }
+        if(tail_wait){
+            if(a.e.row_id!=c->tail_row)return c->status;
+            const lqb_ref *last=&c->plan.rows[c->plan.n-1];
+            if(last->manual || last->index>=c->original.n)return stop(c,LQC_CANCELLED,LQ_STALE);
+            const lqb_row *row=&c->original.base[last->index];
+            if(strcmp(a.path,row->path) || a.e.flags!=row->flags ||
+               (a.e.track!=row->track && !(a.e.track==-1 && !a.e.flags)))
+                return stop(c,LQC_CANCELLED,LQ_STALE);
+            c->index=c->plan.n-1;
+        }
         if(!arm_next(c,now))return stop(c,LQC_CANCELLED,LQ_STALE);
     }
     if(c->follow && c->index>0 && a.mode!=0)return stop(c,LQC_CANCELLED,LQ_STALE);
@@ -432,7 +461,7 @@ int lqc_poll_begin(lqc *c,unsigned now){
     if(usable(&a) && a.mode==0 && a.e.token!=c->ack.pre_token && a.e.playing &&
        a.e.position_ms>=0 && lq_boundary_fresh(a.e.pos_seq,a.e.path_seq) && now-c->ack.at<LQB_ACK_MS){
         c->before=a;c->before.e.path=c->before.path;
-        c->verified_row=0;c->verified_wrong=0;
+        c->verified_row=0;c->verified_wrong=0;c->verified_last_row=0;
         c->status=LQC_VERIFYING;return c->status;
     }
     return apply_ack(c,&a,now);
@@ -444,6 +473,8 @@ int lqc_poll_worker(lqc *c){
     if(lqb_capture(c->db,0,a->e.row_id,a->path,&actual)==LQ_OK){
         size_t relative=c->index-c->window_first;
         c->verified_row=lqb_verify_segment(&c->plan,&c->view,&c->original,&actual,c->window_first,c->window_count,relative);
+        if(c->track_tail && c->verified_row && actual.n)
+            c->verified_last_row=actual.base[actual.order[actual.n-1]].id;
         c->verified_wrong=c->follow && actual.current!=relative &&
             lqb_verify_segment(&c->plan,&c->view,&c->original,&actual,c->window_first,c->window_count,actual.current)==a->e.row_id;
     }
@@ -459,6 +490,7 @@ int lqc_poll_finish(lqc *c,unsigned now){
         if(c->verified_wrong)return stop(c,LQC_CANCELLED,LQ_STALE);
         if(c->verified_row==fresh.e.row_id){
             fresh.e.verified_row=c->verified_row;
+            if(c->track_tail)c->tail_row=c->verified_last_row;
             /* Full plan and exact row/path were verified on the worker.
              * Only ordinary-file metadata may be filled from that proof. */
             if(fresh.e.track==-1 && !fresh.e.flags && !c->ack.target.song.flags)
@@ -480,7 +512,7 @@ int lqc_save_finish(lqc *c){
 int lqc_poll(lqc *c,unsigned now){
     if(!c)return LQC_REFUSED;
     /* Never steal an in-flight asynchronous job. */
-    if(c->status!=LQC_PENDING && c->status!=LQC_PLAYING)return c->status;
+    if(c->status!=LQC_PENDING && c->status!=LQC_PLAYING && c->status!=LQC_TAIL_WAIT)return c->status;
     int state=lqc_poll_begin(c,now);
     if(state==LQC_VERIFYING){lqc_poll_worker(c);state=lqc_poll_finish(c,now);}
     if(state==LQC_SAVING){lqc_save_worker(c);state=lqc_save_finish(c);}
