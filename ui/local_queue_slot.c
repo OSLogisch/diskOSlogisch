@@ -61,17 +61,20 @@ static int has_col(sqlite3 *d,const char *name){
     sqlite3_finalize(s);return rc==SQLITE_DONE?found:-1;
 }
 static int stage_range(const char *db,const lq_view *q,const lqb_stock *o,const lqb_plan *p,
-                       const lqb_stock *guard,int shuffle,size_t first,size_t count,int probe,int slot_idle){
+                       const lqb_stock *guard,int shuffle,size_t first,size_t count,int probe,int slot_idle,
+                       lqs_fence fence,void *ctx){
     if(!db || !q || (q->n && !q->items) || q->n>LQ_LIMIT || !o || !o->base || !o->order || !o->n || o->n>LQB_STOCK_LIMIT || o->current>=o->n ||
        !p || !p->rows || !p->n || p->n>LQB_STOCK_LIMIT || p->revision!=q->revision || (q->n ? (!p->rows[0].manual || p->rows[0].index!=0) : p->rows[0].manual) ||
        !guard || !guard->base || !guard->order || !guard->n || guard->n>LQB_STOCK_LIMIT || guard->current>=guard->n ||
        !count || first>=p->n || count>p->n-first ||
        (shuffle!=0 && shuffle!=1) || (probe!=0 && probe!=1) || (!probe && !slot_idle))return LQ_INVALID;
+    if(fence && !fence(ctx))return LQ_STALE;
     sqlite3 *d=0;sqlite3_stmt *s=0,*ins=0;int result=LQ_ERROR,rc;
     if(sqlite3_open_v2(db,&d,SQLITE_OPEN_READWRITE,0)!=SQLITE_OK)goto done;
     sqlite3_busy_timeout(d,0);sqlite3_extended_result_codes(d,1);
     if(!exec(d,"BEGIN IMMEDIATE"))goto done;
     result=stock_matches(d,guard,shuffle);if(result!=LQ_OK)goto done;
+    if(fence && !fence(ctx)){result=LQ_STALE;goto done;}
     result=LQ_ERROR;
     /* Only the existing diskOS-owned slot may be replaced. Do not adopt a
      * conflicting registry entry, an orphaned membership or another seq-0 slot. */
@@ -95,6 +98,7 @@ static int stage_range(const char *db,const lq_view *q,const lqb_stock *o,const 
      * their previous conservative probe. No ALTER/trigger/schema writes. */
     int ranked=m3u && nc && tc;
     if(ranked && !at)goto done;
+    if(fence && !fence(ctx)){result=LQ_STALE;goto done;}
     if(!exec(d,"DELETE FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=" SLOT_TEXT))goto done;
     /* Exact identity and real metadata, including cue offset and M3U fields.
      * A track absent from SONG (e.g. a playlist-only entry) is refused for now. */
@@ -105,6 +109,8 @@ static int stage_range(const char *db,const lq_view *q,const lqb_stock *o,const 
         "INSERT INTO CUSTOM_PLAYLIST(PLAYLIST_ID,PATH,NAME,TITLE,ALBUM,ARTIST,GENRE,DISC,TRACK,IS_CUE,IS_ISO,IS_DSD,OFFSET,DURATION,ALBUM_ARTIST,IS_M3U,M3U_PATH) SELECT " SLOT_TEXT ",PATH,NAME,TITLE,ALBUM,ARTIST,GENRE,DISC,TRACK,IS_CUE,IS_ISO,IS_DSD,OFFSET,CASE WHEN DURATION>0 THEN DURATION ELSE 86400000 END,ALBUM_ARTIST,IFNULL(IS_M3U,0),IFNULL(M3U_PATH,'') FROM SONG WHERE ID=?1":
         "INSERT INTO CUSTOM_PLAYLIST(PLAYLIST_ID,PATH,NAME,TITLE,ALBUM,ARTIST,GENRE,DISC,TRACK,IS_CUE,IS_ISO,IS_DSD,OFFSET,DURATION,ALBUM_ARTIST) SELECT " SLOT_TEXT ",PATH,NAME,TITLE,ALBUM,ARTIST,GENRE,DISC,TRACK,IS_CUE,IS_ISO,IS_DSD,OFFSET,CASE WHEN DURATION>0 THEN DURATION ELSE 86400000 END,ALBUM_ARTIST FROM SONG WHERE ID=?1"))goto done;
     for(size_t i=0;i<count;i++){
+        /* Bounded check cost for large lists, independent of SQL schema. */
+        if(fence && !(i%32u) && !fence(ctx)){result=LQ_STALE;goto done;}
         const char *path;int tr,flags;
         if(!ref_key(q,o,&p->rows[first+i],&path,&tr,&flags)){result=LQ_INVALID;goto done;}
         if(sqlite3_reset(s)!=SQLITE_OK || sqlite3_bind_text(s,1,path,-1,SQLITE_TRANSIENT)!=SQLITE_OK || sqlite3_bind_int(s,2,tr)!=SQLITE_OK ||
@@ -154,6 +160,7 @@ static int stage_range(const char *db,const lq_view *q,const lqb_stock *o,const 
     if(rc!=SQLITE_DONE)goto done;
     if(i!=count){result=LQS_UNSUPPORTED;goto done;}
     sqlite3_finalize(s);s=0;
+    if(fence && !fence(ctx)){result=LQ_STALE;goto done;}
     if(exec(d,probe?"ROLLBACK":"COMMIT"))result=LQ_OK;
 done:
     sqlite3_finalize(s);sqlite3_finalize(ins);
@@ -161,28 +168,36 @@ done:
     return result;
 }
 
-int lqs_stage(const char *db,const lq_view *q,const lqb_stock *o,const lqb_plan *p,int shuffle,int head_only,int probe,int slot_idle){
+int lqs_stage_fenced(const char *db,const lq_view *q,const lqb_stock *o,const lqb_plan *p,int shuffle,int head_only,int probe,int slot_idle,lqs_fence fence,void *ctx){
     if(!q || !q->n || !p || (head_only!=0 && head_only!=1))return LQ_INVALID;
-    return stage_range(db,q,o,p,o,shuffle,0,head_only?1:p->n,probe,slot_idle);
+    return stage_range(db,q,o,p,o,shuffle,0,head_only?1:p->n,probe,slot_idle,fence,ctx);
+}
+int lqs_stage(const char *db,const lq_view *q,const lqb_stock *o,const lqb_plan *p,int shuffle,int head_only,int probe,int slot_idle){
+    return lqs_stage_fenced(db,q,o,p,shuffle,head_only,probe,slot_idle,NULL,NULL);
 }
 /* Attempt the complete remaining window first. A constraint/order mismatch
  * alone permits smaller windows; lock, missing song, stale guard or IO error
  * must stop immediately. Each attempt is atomic and rechecks the live list.
  * Bound the extra work after a failed large copy (64,32,...,1). No dedup. */
-int lqs_stage_segment(const char *db,const lq_view *q,const lqb_stock *o,const lqb_plan *p,
-                      const lqb_stock *guard,int shuffle,size_t first,int probe,int slot_idle,size_t *staged){
+int lqs_stage_segment_fenced(const char *db,const lq_view *q,const lqb_stock *o,const lqb_plan *p,
+                      const lqb_stock *guard,int shuffle,size_t first,int probe,int slot_idle,size_t *staged,
+                      lqs_fence fence,void *ctx){
     if(!staged)return LQ_INVALID;
     *staged=0;
     if(!p || first>=p->n)return LQ_INVALID;
     size_t count=p->n-first;
     for(;;){
-        int rc=stage_range(db,q,o,p,guard,shuffle,first,count,probe,slot_idle);
+        int rc=stage_range(db,q,o,p,guard,shuffle,first,count,probe,slot_idle,fence,ctx);
         if(rc==LQ_OK){*staged=count;return rc;}
         if(rc!=LQS_UNSUPPORTED || count==1)return rc;
         count=count>128?64:count/2;
     }
 }
 
+int lqs_stage_segment(const char *db,const lq_view *q,const lqb_stock *o,const lqb_plan *p,
+                      const lqb_stock *guard,int shuffle,size_t first,int probe,int slot_idle,size_t *staged){
+    return lqs_stage_segment_fenced(db,q,o,p,guard,shuffle,first,probe,slot_idle,staged,NULL,NULL);
+}
 int lqs_probe_plan(const char *db,const lq_view *q,const lqb_stock *o,
                    const lqb_plan *p,int shuffle,size_t max_windows,lqs_probe_summary *out){
     if(!out)return LQ_INVALID;

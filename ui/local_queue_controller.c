@@ -186,17 +186,24 @@ int lqc_set_window_next(lqc *c,int (*fn)(void *,const lqc_sample *)){
     if(!c || c->status!=LQC_READY || c->held || c->preview || !c->dynamic || !fn)return LQ_INVALID;
     c->window_next=fn;return LQ_OK;
 }
+int lqc_set_stage_fence(lqc *c,int (*fn)(void *,const lqc_sample *)){
+    if(!c || c->status!=LQC_READY || c->held || c->preview || !fn)return LQ_INVALID;
+    c->stage_fence=fn;return LQ_OK;
+}
+static int stage_permitted(void *ctx){
+    lqc *c=ctx;return !c->stage_fence || c->stage_fence(c->ctx,&c->before);
+}
 static int stage_follow(lqc *c){
     if(c->dynamic){
-        int rc=lqs_stage(c->db,&c->view,&c->original,&c->plan,c->original_mode==1,1,0,1);
+        int rc=lqs_stage_fenced(c->db,&c->view,&c->original,&c->plan,c->original_mode==1,1,0,1,stage_permitted,c);
         if(rc==LQ_OK)c->window_count=1;
         return rc;
     }
-    int rc=lqs_stage(c->db,&c->view,&c->original,&c->plan,c->original_mode==1,0,0,1);
+    int rc=lqs_stage_fenced(c->db,&c->view,&c->original,&c->plan,c->original_mode==1,0,0,1,stage_permitted,c);
     if(rc==LQ_OK)c->window_count=c->plan.n;
     else if(rc==LQS_UNSUPPORTED && c->follow && c->segmented){
         lqb_plan prefix=c->plan;prefix.n=c->view.n;
-        rc=lqs_stage_segment(c->db,&c->view,&c->original,&prefix,&c->original,c->original_mode==1,0,0,1,&c->window_count);
+        rc=lqs_stage_segment_fenced(c->db,&c->view,&c->original,&prefix,&c->original,c->original_mode==1,0,0,1,&c->window_count,stage_permitted,c);
     }
     return rc;
 }
@@ -211,10 +218,11 @@ static int start(lqc *c,int include_current,unsigned now,int follow,const lqc_sa
     if(rc!=LQ_OK)return stop(c,LQC_REFUSED,rc);
     if(!observe(c,&fresh) || !same(&before,&fresh))return stop(c,LQC_REFUSED,LQ_STALE);
     if(previous && !lq_boundary_early(&fresh))return stop(c,LQC_REFUSED,LQ_STALE);
+    c->before=before;c->before.e.path=c->before.path;
     rc=stage_follow(c);
     if(rc==LQS_UNSUPPORTED && !follow){
         if(!observe(c,&fresh) || !same(&before,&fresh))return stop(c,LQC_REFUSED,LQ_STALE);
-        c->head_only=1;rc=lqs_stage(c->db,&c->view,&c->original,&c->plan,before.mode==1,1,0,1);
+        c->head_only=1;rc=lqs_stage_fenced(c->db,&c->view,&c->original,&c->plan,before.mode==1,1,0,1,stage_permitted,c);
         if(rc==LQ_OK)c->window_count=1;
     }
     if(rc!=LQ_OK)return stop(c,LQC_REFUSED,rc);
@@ -467,8 +475,8 @@ static int replan_window(lqc *c,const lqb_stock *guard){
     if(rc==LQ_OK && plan.n){
         if(view.n){
             lqb_plan prefix=plan;prefix.n=1;
-            rc=lqs_stage_segment(c->db,&view,&c->original,&prefix,guard,0,0,0,1,&staged);
-        }else rc=lqs_stage_segment(c->db,&view,&c->original,&plan,guard,0,0,0,1,&staged);
+            rc=lqs_stage_segment_fenced(c->db,&view,&c->original,&prefix,guard,0,0,0,1,&staged,stage_permitted,c);
+        }else rc=lqs_stage_segment_fenced(c->db,&view,&c->original,&plan,guard,0,0,0,1,&staged,stage_permitted,c);
         if(rc==LQ_OK){
             rc=lq_snapshot(c->queue,&check);
             if(rc==LQ_OK && !lqp_view_equal(&view,&check))rc=LQ_STALE;
@@ -504,7 +512,7 @@ static int replay_verify(const lqc *c,size_t at,const lqb_stock *actual){
 static int replay_stage(lqc *c,const lqb_stock *guard){
     replay_view v;size_t staged=0;
     if(!replay_view_at(c,c->replay_target,&v))return LQ_INVALID;
-    int rc=lqs_stage_segment(c->db,&v.empty,&v.stock,&v.plan,guard,0,0,0,1,&staged);
+    int rc=lqs_stage_segment_fenced(c->db,&v.empty,&v.stock,&v.plan,guard,0,0,0,1,&staged,stage_permitted,c);
     if(rc==LQ_OK && staged!=1)return LQ_ERROR;
     if(rc==LQ_OK){c->replay_active=1;c->replanned=1;}
     return rc;
@@ -531,7 +539,7 @@ int lqc_continue_worker(lqc *c){
     if(rc==LQ_OK){
         /* Prefer the whole remaining suffix. A partial window keeps the
          * absolute cursor, including any original-tail rows it contains. */
-        rc=lqs_stage_segment(c->db,&c->view,&c->original,&c->plan,&guard,0,c->index,0,1,&staged);
+        rc=lqs_stage_segment_fenced(c->db,&c->view,&c->original,&c->plan,&guard,0,c->index,0,1,&staged,stage_permitted,c);
         if(rc==LQ_OK)rc=check_queue(c);
     }
     lqb_stock_free(&guard);

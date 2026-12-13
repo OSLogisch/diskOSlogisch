@@ -64,6 +64,7 @@ static unsigned shadow_started;
 static lqc *live;
 static lqr live_runner;
 static unsigned live_ticket;
+static atomic_int live_stage_revoked;
 static uint64_t live_attempt;
 static int live_retired;
 static lqb_tail_row *live_tail;
@@ -570,6 +571,17 @@ static int live_acquire(void *ctx){
     return 1;
 }
 static void live_release(void *ctx){(void)ctx; /* retirement owns the writer ticket */}
+/* Worker reads only the immutable admitted anchor, owner-held ticket
+ * (not released until the worker completes), atomic revocation and
+ * thread-safe generation getters. Never use LVGL or local() here. */
+static int live_stage_fence(void *ctx,const lqc_sample *s){
+    (void)ctx;
+    return !atomic_load_explicit(&live_stage_revoked,memory_order_acquire) &&
+        mdb_reserved_slot_held(live_ticket) && ipc_queue_epoch()==s->e.transport &&
+        ipc_generation()==s->e.generation && ipc_library_epoch()==s->e.library &&
+        sd_io_media_generation()==s->e.media && ipc_queue_epoch()==s->e.transport &&
+        !atomic_load_explicit(&live_stage_revoked,memory_order_acquire);
+}
 static int live_observe(void *ctx,lqc_sample *sample){
     (void)ctx;lql_anchor a;
     if(!local() || !live_ticket || live_retired || !mdb_reserved_slot_held(live_ticket))return 0;
@@ -706,7 +718,8 @@ static int begin_live(const lql_anchor *previous,const lql_anchor *current,int e
     /* Full batch fallback until repeated-window proof is separately
      * qualified. Dynamic windows allow Spotify-style live edits. */
     if(lqc_init_deferred(live,LQ_DEFAULT_DB,SONG_DB,&ops,NULL,0,cache.revision)!=LQ_OK ||
-       lqc_set_transport(live,live_send_intent,live_retire)!=LQ_OK){
+       lqc_set_transport(live,live_send_intent,live_retire)!=LQ_OK ||
+       lqc_set_stage_fence(live,live_stage_fence)!=LQ_OK){
         lqc_destroy(live);free(live);live=NULL;return 0;
     }
     if(ui_queue_dynamic_qualified() &&
@@ -716,6 +729,7 @@ static int begin_live(const lql_anchor *previous,const lql_anchor *current,int e
         lqc_set_handback(live,live_handback)!=LQ_OK)){
         lqc_destroy(live);free(live);live=NULL;return 0;
     }
+    atomic_store_explicit(&live_stage_revoked,0,memory_order_release);
     if(!live_runner.submit)lqr_init(&live_runner,live,live_schedule,NULL);
     else if(!lqr_rebind(&live_runner,live)){finish_live();return 0;}
     if(!(end?lqr_end(&live_runner,&request):previous?lqr_begin(&live_runner,&request):lqr_next(&live_runner,&request))){
@@ -773,7 +787,10 @@ void lqui_refresh(void){if(local() && !busy)submit(J_READ,0);}
  * A busy/corrupt store is retried slowly, never on every player report. */
 void lqui_watch_tick(unsigned now,const track_state_t *report,int playing){
     if(live){
-        if(!local() || !ui_queue_slot_qualified())lqr_cancel(&live_runner);
+        if(!local() || !ui_queue_slot_qualified()){
+            atomic_store_explicit(&live_stage_revoked,1,memory_order_release);
+            lqr_cancel(&live_runner);
+        }
         else if(!busy && !live_runner.pending){
             if(live->status==LQC_WINDOW_WAIT){
                 /* No worker unless an independently qualified end exists.

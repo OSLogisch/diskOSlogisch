@@ -12,6 +12,7 @@ typedef struct {sqlite3 *db;lqc_sample s;int held,sends,releases,ended;
     rsg_gate gate;lql_lease lease;
     int intent,retire_count,retire_status,wire,fail_wire,idle;
     int modern,handbacks,fail_handback;
+    unsigned fence_calls,fence_deny;
     unsigned wire_gen,wire_before,wire_after;uint64_t wire_token;
 } fake;
 static void sql(sqlite3 *d,const char *s){assert(sqlite3_exec(d,s,0,0,0)==SQLITE_OK);}
@@ -52,6 +53,10 @@ static int idle_next(void *v,const lqc_sample *s){fake *f=v;return f->held && f-
 static int handback(void *v,const lqc_sample *s){
     fake *f=v;assert(f->held && f->ended && !s->e.playing);f->handbacks++;
     return !f->fail_handback;
+}
+static int worker_fence(void *v,const lqc_sample *s){
+    fake *f=v;return f->held && s->e.transport==f->s.e.transport &&
+        ++f->fence_calls<f->fence_deny;
 }
 static void reset(fake *f,lq *q){
     f->ended=0;f->idle=0;
@@ -517,5 +522,20 @@ int main(void){
         assert(c.handback_result==(failure==2?0:failure==1?-1:1));
         lqc_destroy(&c);
     }
+    /* Revoke a real continuation worker at its last check. The original
+     * copied row and saved queue survive; no follow-up command is sent. */
+    reset(&f,q);sends=f.sends;f.fence_calls=0;f.fence_deny=100;
+    assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK && lqc_enable_segments(&c)==LQ_OK &&
+        lqc_set_window_end(&c,ended)==LQ_OK && lqc_enable_dynamic(&c)==LQ_OK &&
+        lqc_set_stage_fence(&c,worker_fence)==LQ_OK);
+    assert(lqc_start_full(&c,0,1000)==LQC_PENDING);
+    confirmed(&c,&f,1500,1,"/x",LQC_WINDOW_WAIT);
+    assert(count(q)==2);
+    f.fence_calls=0;f.fence_deny=5;f.s.e.playing=0;f.ended=1;
+    sched=(scheduled){0};lqr_init(&r,&c,schedule,&sched);
+    assert(lqr_continue(&r));complete(&r,&sched,3000);
+    assert(c.status==LQC_REFUSED && c.error==LQ_STALE && !f.held &&
+        count(q)==2 && f.sends==sends+1 && f.fence_calls==5);
+    lqc_destroy(&c);
     lq_close(q);sqlite3_close(f.db);unlink(db);unlink(store);puts("full-plan and multi-window continuation tests passed");return 0;
 }

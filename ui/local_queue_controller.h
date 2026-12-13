@@ -52,6 +52,7 @@ typedef struct {
     int replay_active,replay_pending;
     int track_tail,verified_last_row,tail_row;
     int (*handback)(void *,const lqc_sample *);
+    int (*stage_fence)(void *,const lqc_sample *); /* worker-safe revocation check */
     int handback_result; /* 0 not requested, 1 accepted, -1 refused */
     int (*window_next)(void *,const lqc_sample *); /* independent idle-slot proof while playing */
     int wire_state,wire_intent;
@@ -116,6 +117,10 @@ int lqc_enable_tail_end(lqc *c);
 /* Optional owner-only mode handback after independently verified final EOF,
  * before releasing the lease. A failed restore is not a playback retry. */
 int lqc_set_handback(lqc *c,int (*fn)(void *,const lqc_sample *));
+/* Additional revocation checks INSIDE every live staging transaction,
+ * including replay and smaller-window retries. No LVGL or UI callbacks
+ * on this path; does not replace independent stock-reader ownership. */
+int lqc_set_stage_fence(lqc *c,int (*fn)(void *,const lqc_sample *));
 /* True only when the entire remaining original suffix is already copied.
  * The UI may return to the ordinary stock list or abandon follow for edits. */
 int lqc_tail_handoff(const lqc *c);

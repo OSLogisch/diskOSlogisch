@@ -9,6 +9,10 @@
 #include <unistd.h>
 static void sql(sqlite3 *d,const char *s){assert(sqlite3_exec(d,s,0,0,0)==SQLITE_OK);}
 static int scalar(sqlite3 *d,const char *s){sqlite3_stmt *q=0;assert(sqlite3_prepare_v2(d,s,-1,&q,0)==SQLITE_OK);assert(sqlite3_step(q)==SQLITE_ROW);int n=sqlite3_column_int(q,0);sqlite3_finalize(q);return n;}
+typedef struct {unsigned calls,deny;} test_fence;
+static int allow_stage(void *v){
+    test_fence *f=v;return ++f->calls<f->deny;
+}
 int main(void){
     char file[]="/tmp/diskos-lqs-XXXXXX";int fd=mkstemp(file);assert(fd>=0);close(fd);
     sqlite3 *d=0;assert(sqlite3_open(file,&d)==SQLITE_OK);
@@ -101,6 +105,16 @@ int main(void){
     assert(lqb_make_plan(&q,&o,0,&p)==LQ_OK);
     assert(lqs_stage(file,&q,&o,&p,0,0,1,0)==LQ_OK);
     assert(scalar(d,"SELECT count(*) FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000")==1); /* rollback */
+    /* Revoke before open, after capture, before deletion, mid-transaction
+     * and immediately before commit. Every cancellation rolls back. */
+    for(unsigned deny=1;deny<=5;deny++){
+        test_fence f={.deny=deny};size_t n=99;
+        assert(lqs_stage_segment_fenced(file,&q,&o,&p,&o,0,0,0,1,&n,allow_stage,&f)==LQ_STALE);
+        assert(!n && f.calls==deny);
+        assert(scalar(d,"SELECT count(*) FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000")==1);
+        assert(scalar(d,"SELECT count(*) FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000 AND PATH='/z'")==1);
+        assert(scalar(d,"SELECT count(*) FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=7 AND PATH='/user'")==1);
+    }
     assert(lqs_stage(file,&q,&o,&p,0,0,0,1)==LQ_OK);
     assert(scalar(d,"SELECT count(*) FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000 AND typeof(TITLE_CODE)='blob' AND typeof(NAME_CODE)='blob'")==2);
     sqlite3_stmt *ranked=0;

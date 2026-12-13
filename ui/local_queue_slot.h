@@ -3,6 +3,16 @@
 #define DISKOS_LOCAL_QUEUE_SLOT_H
 #include "local_queue_bridge.h"
 #define LQS_UNSUPPORTED (-5)
+/* Worker-safe, non-mutating cancellation check. False revokes permission
+ * to continue the transaction; it does NOT independently prove idle.
+ * The caller must already own the qualified stock-reader lease. */
+typedef int (*lqs_fence)(void *);
+int lqs_stage_fenced(const char *db,const lq_view *q,const lqb_stock *original,
+                     const lqb_plan *p,int shuffle,int head_only,int probe,int slot_idle,
+                     lqs_fence fence,void *ctx);
+int lqs_stage_segment_fenced(const char *db,const lq_view *q,const lqb_stock *original,
+                     const lqb_plan *p,const lqb_stock *guard,int shuffle,size_t first,
+                     int probe,int slot_idle,size_t *staged,lqs_fence fence,void *ctx);
 /* Stage the known type-5, seq-0 reserved slot, never the live player tables.
  * probe=1 always rolls back. A real write requires the caller to hold exclusive
  * ownership of local transport and prove the reserved slot is idle; no UI hook
