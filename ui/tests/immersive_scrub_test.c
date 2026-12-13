@@ -2,6 +2,15 @@
 #include "../immersive_scrub.h"
 #include <assert.h>
 int main(void){
+    assert(immersive_cover_next(IMM_COVER_VINYL)==IMM_COVER_SPIN);
+    assert(immersive_cover_next(IMM_COVER_SPIN)==IMM_COVER_STATIC);
+    assert(immersive_cover_next(IMM_COVER_STATIC)==IMM_COVER_VINYL);
+    assert(immersive_cover_mode(-1)==IMM_COVER_VINYL);
+    assert(immersive_cover_mode(3)==IMM_COVER_VINYL);
+    assert(immersive_cover_mode(999)==IMM_COVER_VINYL);
+    assert(immersive_cover_rotates(IMM_COVER_VINYL));
+    assert(immersive_cover_rotates(IMM_COVER_SPIN));
+    assert(!immersive_cover_rotates(IMM_COVER_STATIC));
     assert(immersive_angle(300,180)==0);
     assert(immersive_angle(180,300)==900);
     assert(immersive_angle(60,180)==1800);
