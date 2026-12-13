@@ -17,6 +17,21 @@ static inline int lqm_send_start(int original_mode,int (*send)(void *,const char
     }
     return send(ctx,"0100001000000005");
 }
+/* Restore a pending preference immediately before a deliberately new
+ * list, under the same sender lock. Mode and play are separate stock
+ * frames, so a partial success must be visible and retain recovery debt. */
+static inline int lqm_send_replacement(int mode,const char *play,
+                                       int (*send)(void *,const char *),void *ctx,int *mode_result){
+    static const char *const modes[]={"0102000C0000","0102000C0001",
+        "0102000C0002","0102000C0003","0102000C0004"};
+    if(!mode_result)return -1;
+    *mode_result=LQM_UNTOUCHED;
+    if(mode<0 || mode>4 || !play || !send)return -1;
+    *mode_result=LQM_UNKNOWN;
+    if(send(ctx,modes[mode])!=0)return -1;
+    *mode_result=mode;
+    return send(ctx,play);
+}
 /* Restoring shuffle on the copied tail would reshuffle it. Restore only
  * at a deliberately new list, or on an explicit user mode selection.
  * Debt is independent of the controller/slot lifetime and survives a

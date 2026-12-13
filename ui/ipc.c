@@ -1839,6 +1839,23 @@ int ipc_queue_start_mode_guarded(const track_state_t *before,unsigned transport,
     if(explicit_next!=0 && explicit_next!=1){if(mode_result)*mode_result=LQM_UNTOUCHED;return IPC_SEND_DEFERRED;}
     return queue_start_guarded(before,transport,after,explicit_next,original_mode,mode_result);
 }
+/* Explicit new-list playback while a temporary queue mode is owed.
+ * Same recovery/TX serialization as queue dispatch; no automatic retry
+ * of the pair and no intermediate frame from another sender. */
+int ipc_queue_replace_mode(int mode,const char *play,int *mode_result){
+    if(mode_result)*mode_result=LQM_UNTOUCHED;
+    if(!mode_result || !play || strncmp(play,"0100",4) || mode<0 || mode>4)return -1;
+    pthread_mutex_lock(&g_recov_mu);pthread_mutex_lock(&g_tx_mu);
+    int rc=IPC_SEND_DEFERRED;
+    if(g_confirmed && !g_rx_reopen && !g_battery_stop.active &&
+       g_local_publication.state==LOCAL_OPEN){
+        unsigned generation=g_generation;
+        g_transport_seq++;
+        rc=lqm_send_replacement(mode,play,queue_pair_send,&generation,mode_result);
+    }
+    pthread_mutex_unlock(&g_tx_mu);pthread_mutex_unlock(&g_recov_mu);
+    return rc;
+}
 int ipc_send_cmd(const char*frame){
     /* Capture intent before sending: a toggle of externally playing audio is
      * Pause and must not become a deferred position restore. */

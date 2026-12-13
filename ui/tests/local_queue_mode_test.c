@@ -23,6 +23,17 @@ int main(void){
     w=(wire){.fail=1};assert(lqm_send_start(1,send,&w,&result)==-1 && w.n==1 && result==LQM_UNKNOWN);
     w=(wire){.fail=2};assert(lqm_send_start(1,send,&w,&result)==-1 && w.n==2 && result==LQM_SEQUENTIAL);
     w=(wire){0};assert(lqm_send_start(2,send,&w,&result)==-1 && !w.n && result==LQM_UNTOUCHED);
+    const char *replacement="0100001000000001";
+    for(int mode=0;mode<=4;mode++){
+        w=(wire){0};
+        assert(lqm_send_replacement(mode,replacement,send,&w,&result)==0 && w.n==2 && result==mode);
+        assert(w.frames[0][11]=='0'+mode && !strcmp(w.frames[1],replacement));
+        w=(wire){.fail=1};
+        assert(lqm_send_replacement(mode,replacement,send,&w,&result)==-1 && w.n==1 && result==LQM_UNKNOWN);
+        w=(wire){.fail=2};
+        assert(lqm_send_replacement(mode,replacement,send,&w,&result)==-1 && w.n==2 && result==mode);
+    }
+    w=(wire){0};assert(lqm_send_replacement(5,replacement,send,&w,&result)==-1 && !w.n && result==LQM_UNTOUCHED);
     lqm_debt debt={0};assert(lqm_restore_target(&debt,1)==-1);
     lqm_note(&debt,0,LQM_UNTOUCHED);assert(!debt.pending);
     lqm_note(&debt,1,LQM_UNKNOWN);assert(debt.pending);

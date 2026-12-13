@@ -2302,10 +2302,7 @@ static int ui_play_list_ex(int list_type, const char *name, int pos1, int build_
      * the tail merely because the last manual occurrence was acknowledged.
      * This branch is dormant unless a qualified queue override was sent. */
     int restore=lqm_restore_target(&g_queue_mode_debt,cfg_get_int("work_mode",-1));
-    if(restore>=0){
-        if(send_play_mode(restore)!=0){ui_toast("Couldn't restore play mode");return 0;}
-        queue_mode_restore_accepted();
-    }   /* the frame must hold the WHOLE name (a type-7 artist+album name is up to ~2x160 chars) */
+    /* the frame must hold the WHOLE name (a type-7 artist+album name is up to ~2x160 chars) */
     char f[420];
     int sent = 0;
     ui_note_transport_sent();
@@ -2330,7 +2327,16 @@ static int ui_play_list_ex(int list_type, const char *name, int pos1, int build_
         snprintf(f, sizeof f, "0100%04X%04X%04X%s",
                  8 + datalen, (build_idx >= 0 ? build_idx : pos1-1) & 0xFFFF, list_type & 0xFFFF, name);
         track_state_t cur; ipc_get_state(&cur);   /* snapshot BEFORE the send: the player's reply may already update the state */
-        if(ipc_send_cmd(f) == 0){
+        int rc;
+        if(restore>=0){
+            int mode_result=LQM_UNTOUCHED;
+            rc=ipc_queue_replace_mode(restore,f,&mode_result);
+            if(mode_result!=LQM_UNTOUCHED)g_mode_applied=mode_result;
+            /* Do not clear recovery after only the first frame: a failed
+             * play leaves the previous list and the restoration unresolved. */
+            if(rc==0)queue_mode_restore_accepted();
+        }else rc=ipc_send_cmd(f);
+        if(rc == 0){
             sent = 1;
             play_note_sent();
             fprintf(stderr,"play(build) type=%d pos=%d name='%s' -> %s\n", list_type, pos1, name, f);
@@ -2806,6 +2812,9 @@ void ui_set_workmode(int mode){
      * mode the player is actually using. Redundant cfg_set_int() at other call sites are
      * harmless. */
     int preference_saved=cfg_set_int("work_mode", mode);
+    if(g_queue_mode_debt.pending && preference_saved!=0){
+        ui_toast("Couldn't save play mode - try again");return;
+    }
     int rc = send_play_mode(mode);
     if(rc==0 && preference_saved==0)queue_mode_restore_accepted();
     fprintf(stderr,"workmode %d -> 0102000C%04X (rc=%d)\n", mode, mode, rc); fflush(stderr);

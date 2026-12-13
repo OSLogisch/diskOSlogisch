@@ -106,6 +106,9 @@ int ipc_queue_start_next_guarded(const track_state_t *before,unsigned transport,
 int ipc_queue_start_end_guarded(const track_state_t *before,unsigned transport,unsigned *after);
 /* Mode-only handback after separately qualified natural EOF. No play frame. */
 int ipc_queue_restore_mode_guarded(const track_state_t *before,unsigned transport,int mode);
+/* Explicit replacement only: restore mode and send the new list as a
+ * serialized pair. Caller retains debt unless both frames are accepted. */
+int ipc_queue_replace_mode(int mode,const char *play,int *mode_result);
 int ipc_queue_start_end_mode_guarded(const track_state_t *before,unsigned transport,unsigned *after,int original_mode,int *mode_result);
 /* Future qualified shuffle handoff: sequential mode then fixed play,
  * under one guard/TX lock. mode_result reports the partial wire outcome
