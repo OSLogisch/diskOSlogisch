@@ -875,7 +875,7 @@ int main(void){
     }
     /* Edit a live native batch: current row is never restarted; explicit
      * Next or the next early stock row changes to the new durable order. */
-    for(int advanced=0;advanced<=1;advanced++){
+    for(int advanced=0;advanced<=2;advanced++){
         reset(&f,q);sends=f.sends;
         sql(f.db,"UPDATE LIST_SONG_0 SET POS_ID=ID,SONG_TYPE=1");
         assert(lq_snapshot(q,&edit)==LQ_OK);
@@ -899,6 +899,16 @@ int main(void){
         assert(f.sends==sends+1 && count(q)==2 && lqc_window_editable(&c));
         sched=(scheduled){0};lqr_init(&r,&c,schedule,&sched);
         if(advanced){
+            if(advanced==2){
+                /* A possible volume gesture must not cancel an edited
+                 * copy. A later physical Next should replan exactly
+                 * once, without consuming the stale copied song. */
+                assert(lqc_copy_external_navigation(&c,++f.s.e.transport));
+                progress(&f);
+                assert(!lqr_poll(&r,2250) && c.status==LQC_PLAYING && c.copy_dirty);
+                assert(f.sends==sends+1 && count(q)==2);
+                assert(lqc_copy_external_navigation(&c,++f.s.e.transport));
+            }
             arrive(&f,2,"/y");
             assert(!lqr_poll(&r,2750) && c.status==LQC_PLAYING && c.copy_dirty);
             progress(&f);
@@ -907,6 +917,7 @@ int main(void){
         assert(r.pending==LQR_CONTINUE);
         complete(&r,&sched,3100);
         assert(c.status==LQC_PENDING && c.dynamic && !c.copy_dirty && f.sends==sends+2);
+        assert(count(q)==2); /* stale copied /y has not consumed the queue */
         confirmed(&c,&f,3500,1,"/a",LQC_WINDOW_WAIT);
         assert(count(q)==1 && c.plan.n==4);
         lqc_destroy(&c);

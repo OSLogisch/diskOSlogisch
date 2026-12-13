@@ -764,14 +764,15 @@ static int arm_next(lqc *c,unsigned now){
 }
 int lqc_copy_external_navigation(lqc *c,unsigned after){
     if(!c || !c->held || c->preview || c->dynamic || !c->prefer_copy ||
-       (c->copy_dirty && !c->copy_back) ||
        (c->status!=LQC_PLAYING && c->status!=LQC_TAIL_WAIT && c->status!=LQC_WINDOW_WAIT) ||
        c->ack.result!=LQB_STARTED || !c->index || c->index>c->plan.n ||
        c->index>c->window_first+c->window_count ||
        after!=c->ack.transport+1u)return 0;
     /* A possible volume gesture may not change the track at all. Retain
      * following rather than arm a timeout or guess the direction. If
-     * stock advances, the existing exact ordinal/path ACK decides it. */
+     * stock advances, the existing exact ordinal/path ACK decides it.
+     * For an edited copy at the frontier, the existing replan worker
+     * verifies the stale next row before applying the new durable order. */
     c->ack.transport=after;c->copy_nav=1;
     return 1;
 }

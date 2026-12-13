@@ -383,3 +383,7 @@ Fresh IPC reports now bypass the 250 ms owner polling delay when playback is awa
 ### Preserve the copy when the user changes Shuffle
 
 Once a queue dispatch is accepted, its applied mode is tracked as Sequential even when no override frame was needed. A mode selection while that session owns the copy now saves the desired mode and a recovery marker atomically, without sending a mode-changing frame that would reorder/repeat the active list. The desired mode is applied at verified final EOF or a deliberately new list. The legacy shuffle marker is still recognized; new markers retain all five possible desired modes across restart. Settings delegates the mode preference write to this owner (books retain their separate preference-only handling). This intentionally defers mode changes during an owned queue; hardware application of the restored mode is still unverified.
+
+### Physical Next after editing a native copy
+
+A potential stock navigation gesture at the frontier of a dirty Copy-first batch now advances the controller's observed transport epoch instead of cancelling the session. A volume-only gesture leaves the current row untouched. If stock advances to the exact old next row, the existing copy-replan path stages the updated manual queue and confirms the newly requested occurrence before consuming it. This does not intercept the physical key, guarantee gapless audio, or implement physical Previous at a dirty frontier or physical navigation in single-row Editable windows. Device validation remains required.
