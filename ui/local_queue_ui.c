@@ -644,13 +644,14 @@ static int live_window_end(void *ctx,const lqc_sample *s){
     (void)ctx;return ui_queue_slot_qualified() && live_ticket && !live_retired &&
         ui_queue_window_qualified(live_ticket,live_attempt,s,LQC_INTENT_END);
 }
-static int live_handback(void *ctx,const lqc_sample *s){
+static int live_handback(void *ctx,const lqc_sample *s,int intent){
     (void)ctx;
-    if(!live_ticket || live_retired || live_attempt==UINT64_MAX)return 0;
+    if(!live_ticket || live_retired || live_attempt==UINT64_MAX ||
+       (intent==LQC_INTENT_KEY_STOP && !live_window_key_stop(NULL,s)))return 0;
     /* A possible mode command can itself touch stock state. Invalidate
      * older release evidence conservatively, even on refusal. */
     uint64_t prior=live_attempt++;
-    return ui_queue_restore_mode_end(s,live_ticket,prior);
+    return ui_queue_restore_mode_end(s,live_ticket,prior,intent);
 }
 static int live_send_intent(void *ctx,const lqc_sample *s,int intent,unsigned *after){
     (void)ctx;lql_anchor a;
@@ -865,7 +866,9 @@ void lqui_external_navigation(unsigned after,int track_direction,uint64_t presse
     live_key.direction=0;
     int copy=lqc_copy_external_navigation(live,after);
     if(copy){
-        if(track_direction>0 || live->index!=live->window_first+1 || live->copy_back)return;
+        int at_edge=track_direction<0?live->index==live->window_first+1:
+            track_direction>0 && live->index==live->plan.n && live->status==LQC_WINDOW_WAIT;
+        if(!at_edge || live->copy_back)return;
     }else if(!lqc_editable_external_navigation(live,after))return;
     track_state_t raw;unsigned serial;uint64_t received_ms;
     lqc_sample s;
@@ -978,7 +981,7 @@ void lqui_watch_tick(unsigned now,const track_state_t *report,int playing){
                 report->player_generation,report->seq,epoch,playing);
             if(live_key.direction && !live_initial_key_stop){
                 if(epoch!=live_key.epoch || now-live_key.at>1500u)live_key.direction=0;
-                else if(fresh){
+                else if(fresh || now-live->poll_at>=250u){
                     lqc_sample stopped;
                     if(ui_queue_follow_sample(&stopped) && live_window_key_stop(NULL,&stopped) &&
                        lqr_key_stop(&live_runner,live_key.direction,live_key.position))return;

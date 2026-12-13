@@ -166,7 +166,7 @@ int lqc_enable_tail_end(lqc *c){
     if(!c || c->status!=LQC_READY || c->held || c->preview || !c->segmented || !c->window_end)return LQ_INVALID;
     c->track_tail=1;return LQ_OK;
 }
-int lqc_set_handback(lqc *c,int (*fn)(void *,const lqc_sample *)){
+int lqc_set_handback(lqc *c,int (*fn)(void *,const lqc_sample *,int intent)){
     if(!c || c->status!=LQC_READY || c->held || c->preview || !c->track_tail || !fn)return LQ_INVALID;
     c->handback=fn;return LQ_OK;
 }
@@ -595,7 +595,9 @@ int lqc_continue_key_stop_begin(lqc *c,int direction,long prior_position){
      * anchor. Continue from the verified stopped row via logical history. */
     int first_copy=direction<0 && !c->dynamic && c->prefer_copy && lqc_window_editable(c) &&
         c->index==c->window_first+1 && !c->copy_back;
-    if(!editable && !first_copy)return LQC_REFUSED;
+    int last_copy=direction>0 && !c->dynamic && c->prefer_copy && window_ready(c) &&
+        c->index==c->plan.n && !c->copy_back;
+    if(!editable && !first_copy && !last_copy)return LQC_REFUSED;
     if(!observe(c,&c->before))return stop(c,LQC_CANCELLED,LQ_ERROR);
     if(!epochs(c,&c->before) || c->before.mode!=0)return stop(c,LQC_CANCELLED,LQ_STALE);
     if(!key_stop_proof(c,&c->before))return c->status;
@@ -664,7 +666,7 @@ static int replan_window(lqc *c,const lqb_stock *guard){
         return LQ_OK;
     }
     if(rc==LQ_OK && plan.n){
-        if(c->copy_replan){
+        if(c->copy_replan || (c->continuation_key_stop && c->prefer_copy)){
             /* Like the initial copy, let stock advance natively after
              * the edit whenever the complete new suffix is representable. */
             rc=stage_copy(c,&view,&plan,guard,0);
@@ -777,8 +779,8 @@ int lqc_continue_worker(lqc *c){
     if(rc==LQ_OK){c->window_first=c->index;c->window_count=staged;}
     return worker_result(c,rc,LQC_CONTINUED);
 }
-static int tail_ended(lqc *c,const lqc_sample *fresh){
-    if(c->handback)c->handback_result=c->handback(c->ctx,fresh)?1:-1;
+static int tail_ended(lqc *c,const lqc_sample *fresh,int intent){
+    if(c->handback)c->handback_result=c->handback(c->ctx,fresh,intent)?1:-1;
     return stop(c,LQC_TAIL_ENDED,LQ_OK);
 }
 static int arm_next(lqc *c,unsigned now);
@@ -811,7 +813,7 @@ int lqc_continue_dispatch(lqc *c,unsigned now){
         if(!c->plan.n && !c->replay_active){
             /* Clear removed every remaining occurrence. Stock has
              * already advanced to a stale row; pause only that identity. */
-            if(c->copy_eof)return tail_ended(c,&fresh);
+            if(c->copy_eof)return tail_ended(c,&fresh,LQC_INTENT_END);
             if(!c->copy_pause || !c->copy_pause(c->ctx,&fresh))
                 return stop(c,LQC_REFUSED,LQ_ERROR);
             return stop(c,LQC_DRAINED,LQ_OK);
@@ -829,15 +831,18 @@ int lqc_continue_dispatch(lqc *c,unsigned now){
          * a stock Next. Preserve history, mode debt and the possibility
          * of new edits until independently confirmed natural EOF. */
         c->continuation_no_target=0;c->error=LQ_OK;
+        /* Stock has already stopped on physical Next. A retained
+         * mid-track STOP will never become natural EOF. */
+        if(key_stop)return tail_ended(c,&fresh,LQC_INTENT_KEY_STOP);
         return c->status=LQC_WINDOW_WAIT;
     }
     if(!c->replay_active && c->dynamic && !c->plan.n){
-        if(!c->continuation_next && c->track_tail)return tail_ended(c,&fresh);
+        if(!c->continuation_next && c->track_tail)return tail_ended(c,&fresh,LQC_INTENT_END);
         return stop(c,c->continuation_next?LQC_NO_TARGET:LQC_DRAINED,LQ_OK);
     }
     if(!c->replay_active && c->track_tail && c->index==c->plan.n){
         if(c->continuation_next)return stop(c,LQC_NO_TARGET,LQ_OK);
-        return tail_ended(c,&fresh);
+        return tail_ended(c,&fresh,LQC_INTENT_END);
     }
     return dispatch(c,&fresh,now,key_stop?LQC_INTENT_KEY_STOP:
                     c->continuation_next?LQC_INTENT_NEXT:LQC_INTENT_END);

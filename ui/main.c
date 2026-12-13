@@ -2214,7 +2214,8 @@ int ui_queue_window_qualified(unsigned ticket,uint64_t attempt,const lqc_sample 
         (intent==LQC_INTENT_KEY_STOP || s->e.position_ms>=s->duration_ms-LQ_BOUNDARY_END_MS) &&
         lql_position_fresh(s->e.pos_seq,s->e.path_seq);
 }
-int ui_queue_restore_mode_end(const lqc_sample *guard,unsigned ticket,uint64_t attempt){
+int ui_queue_restore_mode_end(const lqc_sample *guard,unsigned ticket,uint64_t attempt,int intent){
+    if(intent!=LQC_INTENT_END && intent!=LQC_INTENT_KEY_STOP)return 0;
     int mode=lqm_restore_target(&g_queue_mode_debt,cfg_get_int("work_mode",-1));
     if(mode<0)return 1; /* no override, no command or write */
     lqc_sample fresh;
@@ -2226,7 +2227,7 @@ int ui_queue_restore_mode_end(const lqc_sample *guard,unsigned ticket,uint64_t a
        fresh.e.transport!=guard->e.transport || fresh.e.library!=guard->e.library ||
        fresh.e.media!=guard->e.media || fresh.e.path_seq!=guard->e.path_seq ||
        strcmp(fresh.path,guard->path) ||
-       !ui_queue_window_qualified(ticket,attempt,&fresh,LQC_INTENT_END))return 0;
+       !ui_queue_window_qualified(ticket,attempt,&fresh,intent))return 0;
     track_state_t st;unsigned tx;
     if(!ipc_queue_identity(&st,&tx) || tx!=fresh.e.transport ||
        st.player_generation!=fresh.e.generation || st.playback_token!=fresh.e.token ||

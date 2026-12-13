@@ -11,7 +11,7 @@
 typedef struct {sqlite3 *db;lqc_sample s;int held,sends,releases,ended;
     rsg_gate gate;lql_lease lease;
     int intent,retire_count,retire_status,wire,fail_wire,idle;
-    int modern,handbacks,fail_handback,source_ids;
+    int modern,handbacks,fail_handback,source_ids,handback_intent;
     unsigned fence_calls,fence_deny;
     unsigned wire_gen,wire_before,wire_after;uint64_t wire_token;
 } fake;
@@ -59,8 +59,8 @@ static void lease_retire(void *v,int status,int wire,unsigned gen,unsigned befor
 }
 static int ended(void *v,const lqc_sample *s){fake *f=v;return f->held && f->ended && !s->e.playing;}
 static int idle_next(void *v,const lqc_sample *s){fake *f=v;return f->held && f->idle && s->e.playing;}
-static int handback(void *v,const lqc_sample *s){
-    fake *f=v;assert(f->held && f->ended && !s->e.playing);f->handbacks++;
+static int handback(void *v,const lqc_sample *s,int intent){
+    fake *f=v;assert(f->held && f->ended && !s->e.playing);f->handbacks++;f->handback_intent=intent;
     return !f->fail_handback;
 }
 static int worker_fence(void *v,const lqc_sample *s){
@@ -1188,5 +1188,40 @@ int main(void){
     confirmed(&c,&f,7500,1,"/a",LQC_WINDOW_WAIT);
     assert(!count(q) && !c.dynamic && f.sends==sends+3);
     lqc_destroy(&c);
+    /* Last-row physical Next: late edit or confirmed stopped handback. */
+    for(int copy=0;copy<2;copy++)for(int late=0;late<2;late++){
+        reset(&f,q);sends=f.sends;int handbacks=f.handbacks;f.fail_handback=0;
+        sql(f.db,"UPDATE LIST_SONG_0 SET POS_ID=ID,SONG_TYPE=1");
+        f.s.mode=0;f.s.e.row_id=3;strcpy(f.s.path,"/c");
+        assert(lq_snapshot(q,&edit)==LQ_OK);assert(lq_clear(q,edit.revision)==LQ_OK);lq_view_free(&edit);
+        assert(lq_snapshot(q,&edit)==LQ_OK);assert(lq_add(q,edit.revision,final_pair,1,0)==LQ_OK);lq_view_free(&edit);
+        assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK && lqc_enable_segments(&c)==LQ_OK &&
+            lqc_set_window_end(&c,ended)==LQ_OK && lqc_enable_dynamic(&c)==LQ_OK &&
+            lqc_set_window_next(&c,idle_next)==LQ_OK && lqc_set_window_key_stop(&c,ended)==LQ_OK &&
+            lqc_enable_history(&c)==LQ_OK && lqc_enable_tail_end(&c)==LQ_OK &&
+            lqc_enable_editable_tail(&c)==LQ_OK && lqc_require_source_id(&c)==LQ_OK &&
+            lqc_set_handback(&c,handback)==LQ_OK);
+        if(copy)assert(lqc_prefer_copy(&c)==LQ_OK);
+        assert(lqc_start_full(&c,0,1000)==LQC_PENDING);
+        confirmed(&c,&f,1500,1,"/x",LQC_WINDOW_WAIT);
+        assert(!count(q) && c.index==c.plan.n);
+        if(late){
+            assert(lq_snapshot(q,&edit)==LQ_OK);assert(lq_add(q,edit.revision,&final_pair[1],1,0)==LQ_OK);lq_view_free(&edit);
+            if(copy){assert(lq_snapshot(q,&edit)==LQ_OK && lqc_copy_edited(&c,&edit));lq_view_free(&edit);}
+        }
+        f.s.duration_ms=10000;f.s.e.position_ms=500;
+        ++f.s.e.transport;
+        assert(copy?lqc_copy_external_navigation(&c,f.s.e.transport):lqc_editable_external_navigation(&c,f.s.e.transport));
+        sched=(scheduled){0};lqr_init(&r,&c,schedule,&sched);
+        f.s.e.playing=0;assert(!lqr_key_stop(&r,1,500));
+        f.ended=1;assert(lqr_key_stop(&r,1,500));complete(&r,&sched,3000);
+        if(late){
+            assert(c.status==LQC_PENDING && count(q)==1 && f.sends==sends+2);
+            assert(c.wire_intent==LQC_INTENT_KEY_STOP && f.handbacks==handbacks);
+            confirmed(&c,&f,3500,1,"/y",LQC_WINDOW_WAIT);assert(!count(q));
+        }else assert(c.status==LQC_TAIL_ENDED && !f.held && !count(q) &&
+            f.sends==sends+1 && f.handbacks==handbacks+1 && f.handback_intent==LQC_INTENT_KEY_STOP);
+        lqc_destroy(&c);
+    }
     lq_close(q);sqlite3_close(f.db);unlink(db);unlink(store);puts("full-plan and multi-window continuation tests passed");return 0;
 }

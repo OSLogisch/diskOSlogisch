@@ -60,7 +60,7 @@ typedef struct {
     size_t history_count,history_cursor,replay_target;
     int replay_active,replay_pending;
     int track_tail,verified_last_row,tail_row;
-    int (*handback)(void *,const lqc_sample *);
+    int (*handback)(void *,const lqc_sample *,int intent);
     int (*stage_fence)(void *,const lqc_sample *); /* worker-safe revocation check */
     int handback_result; /* 0 not requested, 1 accepted, -1 refused */
     int (*window_next)(void *,const lqc_sample *); /* independent idle-slot proof while playing */
@@ -139,7 +139,7 @@ int lqc_set_window_end(lqc *c,int (*window_end)(void *,const lqc_sample *));
 int lqc_enable_tail_end(lqc *c);
 /* Optional owner-only mode handback after independently verified final EOF,
  * before releasing the lease. A failed restore is not a playback retry. */
-int lqc_set_handback(lqc *c,int (*fn)(void *,const lqc_sample *));
+int lqc_set_handback(lqc *c,int (*fn)(void *,const lqc_sample *,int intent));
 /* Additional revocation checks INSIDE every live staging transaction,
  * including replay and smaller-window retries. No LVGL or UI callbacks
  * on this path; does not replace independent stock-reader ownership. */
