@@ -13,6 +13,12 @@ int lqs_stage_fenced(const char *db,const lq_view *q,const lqb_stock *original,
 int lqs_stage_segment_fenced(const char *db,const lq_view *q,const lqb_stock *original,
                      const lqb_plan *p,const lqb_stock *guard,int shuffle,size_t first,
                      int probe,int slot_idle,size_t *staged,lqs_fence fence,void *ctx);
+/* V2.57 strict single-row dispatch: return the exact committed source
+ * ID, not a second read of the slot. Requires modern stock identity
+ * columns and the same qualified reader lease as all other writes. */
+int lqs_stage_one_identified(const char *db,const lq_view *q,const lqb_stock *original,
+                            const lqb_plan *p,const lqb_stock *guard,int shuffle,size_t first,
+                            int slot_idle,int *source_id,lqs_fence fence,void *ctx);
 /* Stage the known type-5, seq-0 reserved slot, never the live player tables.
  * probe=1 always rolls back. A real write requires the caller to hold exclusive
  * ownership of local transport and prove the reserved slot is idle; no UI hook

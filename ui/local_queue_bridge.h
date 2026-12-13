@@ -7,7 +7,14 @@
 /* Read-only copy of the stock queue in one SQLite transaction. order contains
  * indices into base, in the actual play order (including shuffle). */
 typedef struct { int id, track, flags; char *path; } lqb_row;
-typedef struct { size_t n, current; lqb_row *base; size_t *order; } lqb_stock;
+/* V2.57 copies CUSTOM_PLAYLIST.ID to POS_ID, separately from the
+ * active row's ID. Older schemas may not publish these columns. */
+typedef struct { int64_t id,type; } lqb_source;
+typedef struct { size_t n, current; lqb_row *base; size_t *order; lqb_source *sources; } lqb_stock;
+static inline int lqb_copy_is(const lqb_stock *s,int source_id){
+    return s && s->n==1 && s->sources && source_id>0 &&
+        s->sources[0].id==source_id && s->sources[0].type==5;
+}
 int lqb_capture(const char *db,int shuffle,int current_id,const char *path,lqb_stock *out);
 /* Only on the background live worker: bounded wait for a stock DB write.
  * The owner must still revalidate playback after returning. */

@@ -9,7 +9,7 @@
 void lqb_stock_free(lqb_stock *s){
     if(!s)return;
     if(s->base)for(size_t i=0;i<s->n;i++)free(s->base[i].path);
-    free(s->base);free(s->order);memset(s,0,sizeof *s);
+    free(s->base);free(s->order);free(s->sources);memset(s,0,sizeof *s);
 }
 static size_t find_id(const lqb_stock *s,int id){
     size_t lo=0,hi=s->n;
@@ -33,7 +33,12 @@ int lqb_capture_wait(const char *db,int shuffle,int current_id,const char *path,
     if(n>LQB_STOCK_LIMIT){result=LQ_FULL;goto done;}
     s.n=(size_t)n;s.base=calloc(s.n,sizeof *s.base);s.order=calloc(s.n,sizeof *s.order);
     if(!s.base || !s.order)goto done;
-    if(sqlite3_prepare_v2(d,"SELECT ID,PATH,IFNULL(TRACK,0),IFNULL(IS_CUE,0),IFNULL(IS_ISO,0) FROM LIST_SONG_0 ORDER BY ID",-1,&st,0)!=SQLITE_OK)goto done;
+    if(sqlite3_prepare_v2(d,"SELECT ID,PATH,IFNULL(TRACK,0),IFNULL(IS_CUE,0),IFNULL(IS_ISO,0),POS_ID,SONG_TYPE FROM LIST_SONG_0 ORDER BY ID",-1,&st,0)==SQLITE_OK){
+        s.sources=calloc(s.n,sizeof *s.sources);if(!s.sources)goto done;
+    }else{
+        sqlite3_finalize(st);st=0;
+        if(sqlite3_prepare_v2(d,"SELECT ID,PATH,IFNULL(TRACK,0),IFNULL(IS_CUE,0),IFNULL(IS_ISO,0) FROM LIST_SONG_0 ORDER BY ID",-1,&st,0)!=SQLITE_OK)goto done;
+    }
     size_t i=0;
     while((step=sqlite3_step(st))==SQLITE_ROW){
         if(i>=s.n)goto done;
@@ -44,6 +49,10 @@ int lqb_capture_wait(const char *db,int shuffle,int current_id,const char *path,
            (flags && !track) || !p || len<=0 || len>=LQ_PATH || memchr(p,0,(size_t)len))goto done;
         lqb_row *r=&s.base[i];r->path=malloc((size_t)len+1);if(!r->path)goto done;
         memcpy(r->path,p,(size_t)len);r->path[len]=0;r->id=(int)id;r->track=(int)track;r->flags=flags;
+        if(s.sources){
+            s.sources[i].id=sqlite3_column_type(st,5)==SQLITE_INTEGER?sqlite3_column_int64(st,5):-1;
+            s.sources[i].type=sqlite3_column_type(st,6)==SQLITE_INTEGER?sqlite3_column_int64(st,6):-1;
+        }
         s.order[i]=i;i++;
     }
     if(step!=SQLITE_DONE || i!=s.n)goto done;

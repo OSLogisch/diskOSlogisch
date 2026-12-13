@@ -11,7 +11,7 @@
 typedef struct {sqlite3 *db;lqc_sample s;int held,sends,releases,ended;
     rsg_gate gate;lql_lease lease;
     int intent,retire_count,retire_status,wire,fail_wire,idle;
-    int modern,handbacks,fail_handback;
+    int modern,handbacks,fail_handback,source_ids;
     unsigned fence_calls,fence_deny;
     unsigned wire_gen,wire_before,wire_after;uint64_t wire_token;
 } fake;
@@ -29,7 +29,8 @@ static int send(void *v,const lqc_sample *s,const char *frame,unsigned *epoch){
         assert(sqlite3_prepare_v2(f->db,"CREATE TEMP TABLE copied AS " LQSO_QUERY,-1,&copy,NULL)==SQLITE_OK);
         assert(sqlite3_bind_int(copy,1,5)==SQLITE_OK && sqlite3_bind_int(copy,2,-1000)==SQLITE_OK);
         assert(sqlite3_step(copy)==SQLITE_DONE);sqlite3_finalize(copy);
-        sql(f->db,"INSERT INTO LIST_SONG_0(PATH,TRACK,IS_CUE,IS_ISO) SELECT PATH,TRACK,IS_CUE,IS_ISO FROM copied ORDER BY rowid;DROP TABLE temp.copied;");
+        if(f->source_ids)sql(f->db,"INSERT INTO LIST_SONG_0(PATH,TRACK,IS_CUE,IS_ISO,POS_ID,SONG_TYPE) SELECT PATH,TRACK,IS_CUE,IS_ISO,ID,5 FROM copied ORDER BY rowid;DROP TABLE temp.copied;");
+        else sql(f->db,"INSERT INTO LIST_SONG_0(PATH,TRACK,IS_CUE,IS_ISO) SELECT PATH,TRACK,IS_CUE,IS_ISO FROM copied ORDER BY rowid;DROP TABLE temp.copied;");
     }else sql(f->db,"DELETE FROM LIST_SONG_0;INSERT INTO LIST_SONG_0(PATH,TRACK,IS_CUE,IS_ISO) SELECT PATH,TRACK,IS_CUE,IS_ISO FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000;");
     f->s.mode=0;f->ended=0;*epoch=++f->s.e.transport;return 1;
 }
@@ -684,7 +685,7 @@ int main(void){
         assert(c.window_count==1 && c.plan.rows==unchanged_plan &&
                c.index==2 && c.plan.n==3 && lqb_tail_remaining(&c.plan,c.index)==1);
         confirmed(&c,&f,10750,1,"/b",LQC_WINDOW_WAIT);
-        assert(lqr_editable(&r) && c.history_count==6 && f.sends==sends+7);
+        assert(lqr_editable(&r) && c.history_count==6 && f.sends==sends+7 && !lqc_tail_handoff(&c));
         f.s.e.playing=0;f.ended=0;assert(!lqr_continue(&r));
         f.ended=1;assert(lqr_continue(&r));complete(&r,&sched,12000);
         assert(c.status==LQC_TAIL_ENDED && !f.held && !count(q) &&
@@ -757,6 +758,40 @@ int main(void){
     assert(lqr_continue(&r));complete(&r,&sched,3000);
     assert(c.status==LQC_REFUSED && c.error==LQ_STALE && !f.held &&
         count(q)==2 && f.sends==sends+1 && f.fence_calls==5);
+    lqc_destroy(&c);
+    /* Exercise the exact V2.57 source projection in the strict live
+     * controller. Identical /x, row 1 and fresh IPC progress alone are
+     * insufficient if stock still exposes the previous copy. */
+    reset(&f,q);sends=f.sends;
+    sql(f.db,"ALTER TABLE LIST_SONG_0 ADD COLUMN POS_ID INTEGER;ALTER TABLE LIST_SONG_0 ADD COLUMN SONG_TYPE INTEGER;"
+             "UPDATE LIST_SONG_0 SET POS_ID=ID,SONG_TYPE=1;");
+    f.source_ids=1;assert(f.modern);
+    assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK && lqc_require_source_id(&c)==LQ_INVALID);
+    assert(lqc_enable_segments(&c)==LQ_OK && lqc_set_window_end(&c,ended)==LQ_OK &&
+           lqc_enable_dynamic(&c)==LQ_OK && lqc_set_window_next(&c,idle_next)==LQ_OK &&
+           lqc_enable_history(&c)==LQ_OK && lqc_enable_tail_end(&c)==LQ_OK &&
+           lqc_enable_editable_tail(&c)==LQ_OK && lqc_require_source_id(&c)==LQ_OK);
+    assert(lqc_start_full(&c,0,1000)==LQC_PENDING);
+    int source1=c.source_id;assert(source1>0);
+    confirmed(&c,&f,1500,1,"/x",LQC_WINDOW_WAIT);assert(count(q)==2);
+    sched=(scheduled){0};lqr_init(&r,&c,schedule,&sched);
+    next_window(&r,&sched,&f,3000);
+    int source2=c.source_id;assert(source2>source1);
+    char change[128];snprintf(change,sizeof change,"UPDATE LIST_SONG_0 SET POS_ID=%d",source1);sql(f.db,change);
+    arrive(&f,1,"/x");progress(&f);
+    assert(lqc_poll(&c,3250)==LQC_PENDING);progress(&f);
+    assert(lqc_poll(&c,3500)==LQC_PENDING && count(q)==2);
+    snprintf(change,sizeof change,"UPDATE LIST_SONG_0 SET POS_ID=%d,SONG_TYPE=1",source2);sql(f.db,change);
+    progress(&f);assert(lqc_poll(&c,3750)==LQC_PENDING && count(q)==2);
+    sql(f.db,"UPDATE LIST_SONG_0 SET SONG_TYPE=5");
+    progress(&f);assert(lqc_poll(&c,4000)==LQC_PENDING);
+    progress(&f);assert(lqc_poll(&c,4250)==LQC_WINDOW_WAIT && count(q)==1);
+    assert(c.history_count==3 && f.sends==sends+2);
+    /* A changed source after acknowledgement revokes continuation even
+     * though the path and active row ordinal still match. */
+    snprintf(change,sizeof change,"UPDATE LIST_SONG_0 SET POS_ID=%d",source1);sql(f.db,change);
+    f.s.e.playing=0;f.ended=1;assert(lqr_continue(&r));complete(&r,&sched,5000);
+    assert(c.status==LQC_REFUSED && c.error==LQ_STALE && !f.held && count(q)==1 && f.sends==sends+2);
     lqc_destroy(&c);
     lq_close(q);sqlite3_close(f.db);unlink(db);unlink(store);puts("full-plan and multi-window continuation tests passed");return 0;
 }

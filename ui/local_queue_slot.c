@@ -23,9 +23,16 @@ static int key(sqlite3_stmt *s,int col,const char *path,int track,int flags){
  * including shuffled order. Never stage against a stale/rebuilt context. */
 static int stock_matches(sqlite3 *d,const lqb_stock *o,int shuffle){
     sqlite3_stmt *s=0;size_t i=0;int rc,result=LQ_ERROR;
-    if(!prep(d,&s,"SELECT ID,PATH,IFNULL(TRACK,0),IFNULL(IS_CUE,0),IFNULL(IS_ISO,0) FROM LIST_SONG_0 ORDER BY ID"))goto done;
+    if(!prep(d,&s,o->sources?
+        "SELECT ID,PATH,IFNULL(TRACK,0),IFNULL(IS_CUE,0),IFNULL(IS_ISO,0),POS_ID,SONG_TYPE FROM LIST_SONG_0 ORDER BY ID":
+        "SELECT ID,PATH,IFNULL(TRACK,0),IFNULL(IS_CUE,0),IFNULL(IS_ISO,0) FROM LIST_SONG_0 ORDER BY ID"))goto done;
     while((rc=sqlite3_step(s))==SQLITE_ROW){
         if(i>=o->n || sqlite3_column_int64(s,0)!=o->base[i].id || !key(s,1,o->base[i].path,o->base[i].track,o->base[i].flags)){result=LQ_STALE;goto done;}
+        if(o->sources &&
+           (o->sources[i].id!=(sqlite3_column_type(s,5)==SQLITE_INTEGER?sqlite3_column_int64(s,5):-1) ||
+            o->sources[i].type!=(sqlite3_column_type(s,6)==SQLITE_INTEGER?sqlite3_column_int64(s,6):-1))){
+            result=LQ_STALE;goto done;
+        }
         i++;
     }
     if(rc!=SQLITE_DONE)goto done;
@@ -77,7 +84,8 @@ static int wait_busy(void *v,int attempts){
 }
 static int stage_range(const char *db,const lq_view *q,const lqb_stock *o,const lqb_plan *p,
                        const lqb_stock *guard,int shuffle,size_t first,size_t count,int probe,int slot_idle,
-                       lqs_fence fence,void *ctx,stage_busy *busy){
+                       lqs_fence fence,void *ctx,stage_busy *busy,int *source_id){
+    if(source_id)*source_id=0;
     if(!db || !q || (q->n && !q->items) || q->n>LQ_LIMIT || !o || !o->base || !o->order || !o->n || o->n>LQB_STOCK_LIMIT || o->current>=o->n ||
        !p || !p->rows || !p->n || p->n>LQB_STOCK_LIMIT || p->revision!=q->revision || (q->n ? (!p->rows[0].manual || p->rows[0].index!=0) : p->rows[0].manual) ||
        !guard || !guard->base || !guard->order || !guard->n || guard->n>LQB_STOCK_LIMIT || guard->current>=guard->n ||
@@ -115,6 +123,7 @@ static int stage_range(const char *db,const lq_view *q,const lqb_stock *o,const 
      * their previous conservative probe. No ALTER/trigger/schema writes. */
     int ranked=m3u && nc && tc;
     if(ranked && !at)goto done;
+    if(source_id && (!ranked || !guard->sources || count!=1 || probe)){result=LQS_UNSUPPORTED;goto done;}
     /* Stock copies CUSTOM_PLAYLIST.ID into LIST_SONG_0.POS_ID.
      * Deleting the highest SQLite INTEGER PRIMARY KEY can reuse its ID
      * on the next insert. Two consecutive copies of the very same song
@@ -127,6 +136,10 @@ static int stage_range(const char *db,const lq_view *q,const lqb_stock *o,const 
        sqlite3_step(s)!=SQLITE_ROW)goto done;
     first_id=sqlite3_column_int64(s,0);
     sqlite3_finalize(s);s=0;
+    /* A retired slot may already have been removed by another stock
+     * action. Do not recycle a source ID still in the active list. */
+    if(guard->sources)for(size_t i=0;i<guard->n;i++)
+        if(guard->sources[i].id>first_id)first_id=guard->sources[i].id;
     if(first_id<0 || first_id>INT_MAX-(sqlite3_int64)count){result=LQ_FULL;goto done;}
     ++first_id;
     if(fence && !fence(ctx)){result=LQ_STALE;goto done;}
@@ -196,7 +209,10 @@ static int stage_range(const char *db,const lq_view *q,const lqb_stock *o,const 
     if(i!=count){result=LQS_UNSUPPORTED;goto done;}
     sqlite3_finalize(s);s=0;
     if(fence && !fence(ctx)){result=LQ_STALE;goto done;}
-    if(exec(d,probe?"ROLLBACK":"COMMIT"))result=LQ_OK;
+    if(exec(d,probe?"ROLLBACK":"COMMIT")){
+        result=LQ_OK;
+        if(source_id)*source_id=(int)first_id;
+    }
 done:
     sqlite3_finalize(s);sqlite3_finalize(ins);
     if(d){if(!sqlite3_get_autocommit(d))exec(d,"ROLLBACK");sqlite3_close(d);}
@@ -206,7 +222,14 @@ done:
 int lqs_stage_fenced(const char *db,const lq_view *q,const lqb_stock *o,const lqb_plan *p,int shuffle,int head_only,int probe,int slot_idle,lqs_fence fence,void *ctx){
     if(!q || !q->n || !p || (head_only!=0 && head_only!=1))return LQ_INVALID;
     stage_busy busy={fence,ctx,LQB_LIVE_WAIT_MS,0};
-    return stage_range(db,q,o,p,o,shuffle,0,head_only?1:p->n,probe,slot_idle,fence,ctx,&busy);
+    return stage_range(db,q,o,p,o,shuffle,0,head_only?1:p->n,probe,slot_idle,fence,ctx,&busy,NULL);
+}
+int lqs_stage_one_identified(const char *db,const lq_view *q,const lqb_stock *o,const lqb_plan *p,
+                            const lqb_stock *guard,int shuffle,size_t first,int slot_idle,
+                            int *source_id,lqs_fence fence,void *ctx){
+    if(!source_id)return LQ_INVALID;
+    stage_busy busy={fence,ctx,LQB_LIVE_WAIT_MS,0};
+    return stage_range(db,q,o,p,guard,shuffle,first,1,0,slot_idle,fence,ctx,&busy,source_id);
 }
 int lqs_stage(const char *db,const lq_view *q,const lqb_stock *o,const lqb_plan *p,int shuffle,int head_only,int probe,int slot_idle){
     return lqs_stage_fenced(db,q,o,p,shuffle,head_only,probe,slot_idle,NULL,NULL);
@@ -224,7 +247,7 @@ int lqs_stage_segment_fenced(const char *db,const lq_view *q,const lqb_stock *o,
     size_t count=p->n-first;
     stage_busy busy={fence,ctx,LQB_LIVE_WAIT_MS,0};
     for(;;){
-        int rc=stage_range(db,q,o,p,guard,shuffle,first,count,probe,slot_idle,fence,ctx,&busy);
+        int rc=stage_range(db,q,o,p,guard,shuffle,first,count,probe,slot_idle,fence,ctx,&busy,NULL);
         if(rc==LQ_OK){*staged=count;return rc;}
         if(rc!=LQS_UNSUPPORTED || count==1)return rc;
         count=count>128?64:count/2;

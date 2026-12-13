@@ -45,6 +45,7 @@ typedef struct {
     int segmented; /* explicit opt-in, qualified test adapter only for now */
     int dynamic,replanned; /* one manual track per qualified window */
     int editable_tail; /* retain a replan checkpoint at every original-tail song */
+    int require_source_id,source_id; /* committed V2.57 one-row source identity */
     int continuation_next,continuation_no_target; /* explicit Next at an empty suffix keeps the current window */
     /* Bounded session history; replay is never a durable manual occurrence.
      * The main plan/cursor remain intact during one-song history windows. */
@@ -107,6 +108,9 @@ int lqc_enable_dynamic(lqc *c);
  * dynamic mode and tail-end tracking; trades native batch transitions for
  * editable checkpoints without abandoning the captured order/history. */
 int lqc_enable_editable_tail(lqc *c);
+/* V2.57 strict adapter: require the exact staged source ID and SONG_TYPE
+ * in the stock copy, in addition to the normal playback acknowledgement. */
+int lqc_require_source_id(lqc *c);
 /* Optional independently qualified adapter. A true window_end must prove
  * natural end-of-list (not pause/stop/repeat), retained confirmed last-row
  * identity, and safe consumption of the reserved slot. No time heuristic.

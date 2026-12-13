@@ -73,6 +73,7 @@ static int prepare_plan(lqc *c,const lqc_sample *before,int include_current,cons
     rc=lqb_capture_wait(c->db,before->mode==1,before->e.row_id,before->path,&c->original,
                         !c->preview && c->stage_fence?LQB_LIVE_WAIT_MS:0);
     if(rc!=LQ_OK)return rc;
+    if(c->require_source_id && !c->original.sources)return LQ_STALE;
     const lqb_row *anchor=&c->original.base[c->original.order[c->original.current]];
     if(!lq_boundary_track_matches(before,anchor))return LQ_STALE;
     if(previous && !lq_boundary_forward(previous,before,&c->original))return LQ_STALE;
@@ -173,7 +174,7 @@ int lqc_set_handback(lqc *c,int (*fn)(void *,const lqc_sample *)){
     c->handback=fn;return LQ_OK;
 }
 int lqc_tail_handoff(const lqc *c){
-    return c && c->held && c->track_tail && !c->replay_active &&
+    return c && c->held && c->track_tail && !c->editable_tail && !c->replay_active &&
         c->index>=c->view.n && c->plan.n>c->view.n &&
         c->window_first+c->window_count==c->plan.n &&
         (c->status==LQC_TAIL_WAIT || c->status==LQC_WINDOW_WAIT);
@@ -187,6 +188,10 @@ int lqc_enable_editable_tail(lqc *c){
     if(!c || c->status!=LQC_READY || c->held || c->preview ||
        !c->dynamic || !c->track_tail)return LQ_INVALID;
     c->editable_tail=1;return LQ_OK;
+}
+int lqc_require_source_id(lqc *c){
+    if(!c || c->status!=LQC_READY || c->held || c->preview || !c->editable_tail)return LQ_INVALID;
+    c->require_source_id=1;return LQ_OK;
 }
 int lqc_enable_history(lqc *c){
     if(!c || c->status!=LQC_READY || c->held || c->preview || !c->dynamic || c->history)return LQ_INVALID;
@@ -204,12 +209,22 @@ int lqc_set_stage_fence(lqc *c,int (*fn)(void *,const lqc_sample *)){
 static int stage_permitted(void *ctx){
     lqc *c=ctx;return !c->stage_fence || c->stage_fence(c->ctx,&c->before);
 }
-static int stage_follow(lqc *c){
-    if(c->dynamic){
-        int rc=lqs_stage_fenced(c->db,&c->view,&c->original,&c->plan,c->original_mode==1,1,0,1,stage_permitted,c);
-        if(rc==LQ_OK)c->window_count=1;
+static int stage_one(lqc *c,const lq_view *q,const lqb_stock *o,const lqb_plan *p,
+                     const lqb_stock *guard,int shuffle,size_t first,size_t *staged){
+    *staged=0;
+    if(first>=p->n)return LQ_INVALID;
+    if(c->require_source_id){
+        int source=0;
+        int rc=lqs_stage_one_identified(c->db,q,o,p,guard,shuffle,first,1,&source,stage_permitted,c);
+        if(rc==LQ_OK){c->source_id=source;*staged=1;}
         return rc;
     }
+    lqb_plan prefix=*p;prefix.n=first+1;
+    return lqs_stage_segment_fenced(c->db,q,o,&prefix,guard,shuffle,first,0,1,staged,stage_permitted,c);
+}
+static int stage_follow(lqc *c){
+    if(c->dynamic)
+        return stage_one(c,&c->view,&c->original,&c->plan,&c->original,c->original_mode==1,0,&c->window_count);
     int rc=lqs_stage_fenced(c->db,&c->view,&c->original,&c->plan,c->original_mode==1,0,0,1,stage_permitted,c);
     if(rc==LQ_OK)c->window_count=c->plan.n;
     else if(rc==LQS_UNSUPPORTED && c->follow && c->segmented){
@@ -498,9 +513,7 @@ static int replan_window(lqc *c,const lqb_stock *guard){
             return LQ_OK; /* preserve the actual acknowledged window */
         }
         if(c->index>c->plan.n)return LQ_INVALID;
-        lqb_plan prefix=c->plan;prefix.n=c->index+1;
-        rc=lqs_stage_segment_fenced(c->db,&c->view,&c->original,&prefix,guard,
-                                    0,c->index,0,1,&staged,stage_permitted,c);
+        rc=stage_one(c,&c->view,&c->original,&c->plan,guard,0,c->index,&staged);
         if(rc==LQ_OK && staged!=1)rc=LQ_ERROR;
         if(rc==LQ_OK)rc=check_queue(c);
         if(rc==LQ_OK){
@@ -525,8 +538,7 @@ static int replan_window(lqc *c,const lqb_stock *guard){
         if(view.n || c->editable_tail){
             /* Keep the current song intact and make every following
              * boundary editable, including the original suffix. */
-            lqb_plan prefix=plan;prefix.n=1;
-            rc=lqs_stage_segment_fenced(c->db,&view,&c->original,&prefix,guard,0,0,0,1,&staged,stage_permitted,c);
+            rc=stage_one(c,&view,&c->original,&plan,guard,0,0,&staged);
         }else rc=lqs_stage_segment_fenced(c->db,&view,&c->original,&plan,guard,0,0,0,1,&staged,stage_permitted,c);
         if(rc==LQ_OK){
             rc=lq_snapshot(c->queue,&check);
@@ -563,7 +575,7 @@ static int replay_verify(const lqc *c,size_t at,const lqb_stock *actual){
 static int replay_stage(lqc *c,const lqb_stock *guard){
     replay_view v;size_t staged=0;
     if(!replay_view_at(c,c->replay_target,&v))return LQ_INVALID;
-    int rc=lqs_stage_segment_fenced(c->db,&v.empty,&v.stock,&v.plan,guard,0,0,0,1,&staged,stage_permitted,c);
+    int rc=stage_one(c,&v.empty,&v.stock,&v.plan,guard,0,0,&staged);
     if(rc==LQ_OK && staged!=1)return LQ_ERROR;
     if(rc==LQ_OK){c->replay_active=1;c->replanned=1;}
     return rc;
@@ -574,6 +586,7 @@ int lqc_continue_worker(lqc *c){
     int rc=c->dynamic?LQ_OK:check_queue(c);lqb_stock guard={0};size_t staged=0;
     if(rc==LQ_OK)rc=lqb_capture_wait(c->db,0,c->before.e.row_id,c->before.path,&guard,
                                      c->stage_fence?LQB_LIVE_WAIT_MS:0);
+    if(rc==LQ_OK && c->require_source_id && !lqb_copy_is(&guard,c->source_id))rc=LQ_STALE;
     if(rc==LQ_OK && !(c->replay_active?replay_verify(c,c->history_cursor,&guard):
         lqb_verify_segment(&c->plan,&c->view,&c->original,&guard,
             c->window_first,c->window_count,c->index-c->window_first-1)))rc=LQ_STALE;
@@ -704,6 +717,10 @@ int lqc_poll_worker(lqc *c){
     if(lqb_capture_wait(c->db,0,a->e.row_id,a->path,&actual,
                         c->stage_fence?LQB_LIVE_WAIT_MS:0)==LQ_OK){
         size_t relative=c->index-c->window_first;
+        if(c->require_source_id && !lqb_copy_is(&actual,c->source_id)){
+            /* Identical path/row from an old copy is not this dispatch. */
+            lqb_stock_free(&actual);return c->status=LQC_VERIFIED;
+        }
         if(c->replay_active)c->verified_row=replay_verify(c,c->replay_target,&actual);
         else c->verified_row=lqb_verify_segment(&c->plan,&c->view,&c->original,&actual,c->window_first,c->window_count,relative);
         if(c->track_tail && c->verified_row && actual.n)
