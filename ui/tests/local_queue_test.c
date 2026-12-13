@@ -7,6 +7,46 @@
 #include <string.h>
 #include <unistd.h>
 static lq_view view(lq *q){lq_view v;assert(lq_snapshot(q,&v)==LQ_OK);return v;}
+/* Deterministic edit stress against an independent ordered occurrence
+ * model. Many paths intentionally repeat; a path is not an occurrence. */
+static unsigned rng=0x3c717d19u;
+static unsigned draw(void){rng^=rng<<13;rng^=rng>>17;rng^=rng<<5;return rng;}
+static void stress(lq *q,const lq_song *songs){
+    int64_t model[64]={0},last=0;size_t n=0;
+    for(unsigned step=0;step<1200;step++){
+        lq_view before=view(q);assert(before.n==n);
+        for(size_t i=0;i<n;i++)assert(before.items[i].occurrence==model[i]);
+        unsigned op=draw()%8;
+        int64_t want_rev=before.revision;
+        if(!n || (op<4 && n<64)){
+            int front=op&1;size_t at=front?0:n;
+            assert(lq_add(q,before.revision,&songs[draw()%2],1,front)==LQ_OK);
+            lq_view after=view(q);assert(after.n==n+1);
+            int64_t id=after.items[at].occurrence;assert(id>last);last=id;
+            if(front)memmove(model+1,model,n*sizeof *model);
+            model[at]=id;n++;want_rev++;lq_view_free(&after);
+        }else if(op==4 || op==5){
+            size_t from=draw()%n,to=draw()%n;int64_t id=model[from];
+            assert(lq_edit(q,&before,LQ_EDIT_MOVE,id,to)==LQ_OK);
+            if(from!=to){
+                if(from<to)memmove(model+from,model+from+1,(to-from)*sizeof *model);
+                else memmove(model+to+1,model+to,(from-to)*sizeof *model);
+                model[to]=id;want_rev++;
+            }
+        }else if(op==6){
+            size_t at=draw()%n;
+            assert(lq_edit(q,&before,LQ_EDIT_REMOVE,model[at],0)==LQ_OK);
+            memmove(model+at,model+at+1,(n-at-1)*sizeof *model);n--;want_rev++;
+        }else{
+            assert(lq_confirm_item(q,before.revision,&before.items[0])==LQ_OK);
+            memmove(model,model+1,(n-1)*sizeof *model);n--;want_rev++;
+        }
+        lq_view_free(&before);
+        lq_view after=view(q);assert(after.n==n && after.revision==want_rev);
+        for(size_t i=0;i<n;i++)assert(after.items[i].occurrence==model[i]);
+        lq_view_free(&after);
+    }
+}
 int main(void){
     char path[]="/tmp/diskos-lq-XXXXXX";int fd=mkstemp(path);assert(fd>=0);close(fd);
     lq *q=0;assert(lq_open(&q,path)==LQ_OK);
@@ -86,6 +126,7 @@ int main(void){
     assert(lq_open_readonly(&ro,missing)==LQ_ERROR && !ro && access(missing,F_OK)!=0);
     v=view(q);assert(lq_edit(q,&v,LQ_EDIT_MOVE,v.items[0].occurrence,0)==LQ_OK);
     assert(lq_edit(q,&v,LQ_EDIT_CLEAR,0,0)==LQ_OK);lq_view_free(&v);lq_close(q);
-    assert(lq_open(&q,path)==LQ_OK);v=view(q);assert(v.n==0 && v.revision==9);lq_view_free(&v);lq_close(q);
+    assert(lq_open(&q,path)==LQ_OK);v=view(q);assert(v.n==0 && v.revision==9);lq_view_free(&v);
+    stress(q,initial);lq_close(q);
     unlink(path);puts("local queue tests passed");return 0;
 }

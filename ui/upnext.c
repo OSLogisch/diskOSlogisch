@@ -374,6 +374,13 @@ void upnext_open(void){ screen_show(SCR_UPNEXT); }
 
 /* Cosmetic row construction waits in darkness; queue/scan ownership is unchanged. */
 void upnext_fill_sync(int lit){
+    /* The watch serves only the on-screen representation. The live queue
+     * has its own IPC-driven observer, so darkness never needs this timer. */
+    if(g_un_watch){
+        if(screen_current()!=SCR_UPNEXT){un_edit_close();lv_timer_delete(g_un_watch);g_un_watch=NULL;}
+        else if(!lit)lv_timer_pause(g_un_watch);
+        else if(lv_timer_get_paused(g_un_watch)){lv_timer_ready(g_un_watch);lv_timer_resume(g_un_watch);}
+    }
     if(!g_un_fill)return;
     if(!lit || screen_current()!=SCR_UPNEXT)lv_timer_pause(g_un_fill);
     else if(lv_timer_get_paused(g_un_fill)){lv_timer_ready(g_un_fill);lv_timer_resume(g_un_fill);}

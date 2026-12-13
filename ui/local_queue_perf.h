@@ -11,6 +11,13 @@ static inline int lqp_report_changed(lqp_report *r,unsigned generation,unsigned 
     if(r->valid && r->generation==generation && r->seq==seq && r->transport==transport && r->playing==playing)return 0;
     *r=(lqp_report){generation,seq,transport,playing,1};return 1;
 }
+/* A failed saved-queue load must not keep waking the player. Preview is
+ * retried on explicit open, live admission retains a bounded slow retry.
+ * Visible editor failures can recover sooner. Unsigned subtraction also
+ * handles the 32-bit LVGL tick wrap. */
+static inline int lqp_load_due(int attempted,unsigned now,unsigned at,int visible,int live_enabled){
+    return !attempted || (visible?now-at>=5000u:live_enabled && now-at>=30000u);
+}
 /* Fallback stock mode is a short-lived hint for passive diagnostics ONLY.
  * A failed read is cached briefly too. Explicit checks and sends re-read. */
 typedef struct { unsigned generation,transport,at; int mode,valid; } lqp_mode;

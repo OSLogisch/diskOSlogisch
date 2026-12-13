@@ -10,6 +10,11 @@ int main(void){
     assert(lqp_report_changed(&r,1,11,5,0));
     assert(lqp_report_changed(&r,1,11,6,0));
     assert(lqp_report_changed(&r,2,11,6,0));
+    assert(lqp_load_due(0,0,0,0,0));
+    assert(!lqp_load_due(1,UINT32_MAX,0,0,0)); /* inactive preview: explicit open only */
+    assert(!lqp_load_due(1,4999,0,1,0));assert(lqp_load_due(1,5000,0,1,0));
+    assert(!lqp_load_due(1,29999,0,0,1));assert(lqp_load_due(1,30000,0,0,1));
+    assert(!lqp_load_due(1,100,UINT32_MAX-100,0,1));
     lqp_mode m={0};assert(lqp_mode_due(&m,1,5,0));
     lqp_mode_store(&m,1,5,100,1);
     assert(!lqp_mode_due(&m,1,5,5099));assert(lqp_mode_due(&m,1,5,5100));
