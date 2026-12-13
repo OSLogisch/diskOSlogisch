@@ -27,7 +27,7 @@
 
 #define SONG_DB "/usr/data/fiio/db/song.db"
 #define PAGE LQP_EDITOR_PAGE
-enum { J_READ, J_NEXT, J_ADD, J_MOVE, J_REMOVE, J_CLEAR, J_PROBE, J_BOUNDARY, J_CONTROLLER };
+enum { J_READ, J_NEXT, J_ADD, J_MOVE, J_REMOVE, J_CLEAR, J_PROBE, J_CONTROLLER };
 static struct {
     int op,result,read_ok,reopen,single;
     int64_t revision,occurrence;
@@ -38,9 +38,9 @@ static struct {
     size_t count;
     int64_t pid;
     lq_view result_view;
-    lql_anchor anchor,previous;
+    lql_anchor anchor;
     unsigned submitted_at;
-    size_t stock_count,remaining,planned;
+    size_t planned;
     lqs_probe_summary probe;
     int probe_rc;
     int phase; uint64_t serial; lqc *controller;
@@ -54,7 +54,7 @@ static unsigned load_attempt;
 static int load_attempted;
 static lq_view cache;
 static uint64_t cache_publication,edit_publication;
-/* One short-lived shadow session, allocated only at a natural boundary. */
+/* Explicit user-requested order check only; never runs during playback by itself. */
 static lqc *shadow;
 static lqr shadow_runner;
 static lql_anchor shadow_anchor;
@@ -298,7 +298,7 @@ static void *worker(void *unused){
         }else job.result=LQC_REFUSED;
         goto finished;
     }
-    if(job.op==J_READ || job.op==J_PROBE || job.op==J_BOUNDARY){
+    if(job.op==J_READ || job.op==J_PROBE){
         job.result=lq_open_readonly(&q,LQ_DEFAULT_DB);
         /* A first-run read of a missing store is an empty queue, not a
          * reason to create a database or begin an initialization write. */
@@ -324,7 +324,7 @@ static void *worker(void *unused){
             sd_io_end();
         }
         free(songs);
-    }else if(job.op==J_PROBE || job.op==J_BOUNDARY){
+    }else if(job.op==J_PROBE){
         lq_view v={0};lqb_stock stock={0};lqb_plan plan={0};
         job.result=lq_snapshot(q,&v);
         if(job.result==LQ_OK && !v.n)job.result=LQ_INVALID;
@@ -339,22 +339,10 @@ static void *worker(void *unused){
                     if(r->flags!=job.anchor.flags || job.anchor.library!=ipc_library_epoch() ||
                        job.anchor.media!=sd_io_media_generation())job.result=LQ_STALE;
                     else{
-                        int boundary=job.op==J_BOUNDARY;
-                        /* Live IPC lacks the subtrack number. The shadow check
-                         * uses exact adjacent stock row IDs, path and flags;
-                         * this is not sufficient to authorize live dispatch. */
-                        if(boundary){
-                            if(!stock.current)job.result=LQ_STALE;
-                            else{
-                                const lqb_row *prev=&stock.base[stock.order[stock.current-1]];
-                                if(prev->id!=job.previous.row_id || prev->flags!=job.previous.flags ||
-                                   strcmp(prev->path,job.previous.path))job.result=LQ_STALE;
-                            }
-                        }
-                        if(job.result==LQ_OK)job.result=lqb_make_plan(&v,&stock,boundary,&plan);
+                        job.result=lqb_make_plan(&v,&stock,0,&plan);
                         /* Qualify the exact type-5 insertion order on this firmware.
                          * This transaction ALWAYS rolls back, even on success. */
-                        if(job.result==LQ_OK && !boundary){
+                        if(job.result==LQ_OK){
                             unsigned ticket=mdb_reserved_slot_claim();
                             if(!ticket)job.result=LQ_STALE;
                             else{
@@ -367,7 +355,7 @@ static void *worker(void *unused){
                 sd_io_end();
             }
         }
-        if(job.result==LQ_OK){job.stock_count=stock.n;job.remaining=stock.n-stock.current-(job.op==J_BOUNDARY?0u:1u);job.planned=plan.n;}
+        if(job.result==LQ_OK)job.planned=plan.n;
         if(job.op==J_PROBE && job.result==LQ_OK){
             job.read_ok=lq_snapshot(q,&job.result_view)==LQ_OK;
             if(!job.read_ok || !lqp_view_equal(&v,&job.result_view))job.result=LQ_STALE;
@@ -376,11 +364,9 @@ static void *worker(void *unused){
     }else if(job.op==J_MOVE)job.result=lq_move(q,job.revision,job.occurrence,job.to);
     else if(job.op==J_REMOVE)job.result=lq_remove(q,job.revision,job.occurrence);
     else if(job.op==J_CLEAR)job.result=lq_clear(q,job.revision);
-    if(job.op!=J_BOUNDARY){
-        if(!job.read_ok)job.read_ok=lq_snapshot(q,&job.result_view)==LQ_OK;
-        if(job.op==J_PROBE && job.result==LQ_OK &&
-           (!job.read_ok || job.result_view.revision!=job.revision))job.result=LQ_STALE;
-    }
+    if(!job.read_ok)job.read_ok=lq_snapshot(q,&job.result_view)==LQ_OK;
+    if(job.op==J_PROBE && job.result==LQ_OK &&
+       (!job.read_ok || job.result_view.revision!=job.revision))job.result=LQ_STALE;
     if(job.op==J_READ && !job.read_ok)job.result=LQ_ERROR;
     lq_close(q);
 finished:
@@ -426,14 +412,6 @@ static void finished(lv_timer_t *t){
         }
         return;
     }
-    if(job.op==J_BOUNDARY){
-        lql_anchor now;
-        if(job.result==LQ_OK && (!local() || !cache_ok || cache.revision!=job.revision ||
-           !ui_queue_live_anchor(&now) || !lql_same(&job.anchor,&now) || !lqw_valid(&now) || now.position_ms>LQ_BOUNDARY_START_MS ||
-           now.duration_ms-now.position_ms<=LQ_BOUNDARY_REMAIN_MS))job.result=LQ_STALE;
-        fprintf(stderr,"queue boundary shadow: result=%d planned=%zu remaining=%zu elapsed=%u ms (no player command)\n",job.result,job.planned,job.remaining,(unsigned)(lv_tick_get()-job.submitted_at));
-        return; /* no UI rebuild or durable edit for an observation */
-    }
     if(job.op==J_READ && job.read_ok && cache_ok && lqp_view_equal(&cache,&job.result_view)){
         lq_view_free(&job.result_view);return; /* unchanged view: no LVGL rebuild */
     }
@@ -465,8 +443,8 @@ static void finished(lv_timer_t *t){
         if(reopen && !modal)editor();
     }else if(modal_kind==2)lqui_close();
 }
-static int submit_job(int op,int reopen,const lql_anchor *previous,const lql_anchor *current){
-    if(edits_blocked() || (live && (op==J_PROBE || op==J_BOUNDARY))){
+static int submit_job(int op,int reopen){
+    if(edits_blocked() || (live && op==J_PROBE)){
         if(op!=J_READ)ui_toast("Queue is busy - try again");return 0;
     }
     /* The complete original suffix is already playing in stock order.
@@ -476,10 +454,6 @@ static int submit_job(int op,int reopen,const lql_anchor *previous,const lql_anc
                    !lqr_editable(&live_runner) && op!=J_READ;
     memset(&job,0,sizeof job);job.op=op;job.reopen=reopen;job.submitted_at=lv_tick_get();
     if(op==J_READ){load_attempted=1;load_attempt=job.submitted_at;}
-    if(op==J_BOUNDARY){
-        if(!previous || !current || !cache_ok || !cache.n)return 0;
-        job.previous=*previous;job.anchor=*current;job.revision=cache.revision;
-    }
     if(op==J_PROBE){
         if(!cache_ok || !cache.n || !ui_queue_live_anchor(&job.anchor)){
             ui_toast("Play local music in order or shuffle first");return 0;
@@ -490,7 +464,7 @@ static int submit_job(int op,int reopen,const lql_anchor *previous,const lql_anc
         job.selected=selection;job.library=selection_library;job.media=selection_media;job.count=group_count?group_count:1;job.pid=group_pid;job.single=group_single;
         if(group_count){job.group=malloc(group_count*sizeof *job.group);if(!job.group){ui_toast("Out of memory");return 0;}memcpy(job.group,group_selection,group_count*sizeof *job.group);}
     }
-    else if(op!=J_PROBE && op!=J_BOUNDARY){job.revision=edit_revision;job.occurrence=edit_occ;job.to=edit_index;}
+    else if(op!=J_PROBE){job.revision=edit_revision;job.occurrence=edit_occ;job.to=edit_index;}
     if(relinquish){
         lqr_cancel(&live_runner);finish_live();
         lqw_reset(&boundary_watch);watch_report.valid=0;
@@ -499,7 +473,7 @@ static int submit_job(int op,int reopen,const lql_anchor *previous,const lql_anc
 }
 static int start_worker(void){
     lv_timer_t *t=lv_timer_create(finished,80,NULL);
-    if(!t){free(job.group);job.group=NULL;if(job.op!=J_CONTROLLER && job.op!=J_BOUNDARY && job.op!=J_READ)ui_toast("Queue unavailable");return 0;}
+    if(!t){free(job.group);job.group=NULL;if(job.op!=J_CONTROLLER && job.op!=J_READ)ui_toast("Queue unavailable");return 0;}
     atomic_store_explicit(&done,0,memory_order_relaxed);busy=1;
     pthread_t th;pthread_attr_t attr;
     int rc=pthread_attr_init(&attr);
@@ -509,7 +483,7 @@ static int start_worker(void){
         if(!rc)rc=pthread_create(&th,&attr,worker,NULL);
         pthread_attr_destroy(&attr);
     }
-    if(rc){busy=0;free(job.group);job.group=NULL;lv_timer_delete(t);if(job.op!=J_CONTROLLER && job.op!=J_BOUNDARY && job.op!=J_READ)ui_toast("Queue unavailable");return 0;}
+    if(rc){busy=0;free(job.group);job.group=NULL;lv_timer_delete(t);if(job.op!=J_CONTROLLER && job.op!=J_READ)ui_toast("Queue unavailable");return 0;}
     return 1;
 }
 /* The actual owner/worker path is exercised in read-only mode. Acquire
@@ -537,10 +511,10 @@ static void finish_shadow(void){
             (unsigned)(lv_tick_get()-shadow_started));
     lqc_destroy(shadow);free(shadow);shadow=NULL;shadow_runner.controller=NULL;
 }
-static int begin_shadow(const lql_anchor *previous,const lql_anchor *current){
+static int begin_shadow(const lql_anchor *current){
     if(shadow || live || busy || !cache_ok || !cache.n)return 0;
     lqc_sample request;
-    if(!current || current->flags || !lql_sample(previous?previous:current,&request))return 0;
+    if(!current || current->flags || !lql_sample(current,&request))return 0;
     shadow=calloc(1,sizeof *shadow);if(!shadow)return 0;
     shadow_anchor=*current;shadow_started=lv_tick_get();
     const lqc_ops ops={shadow_acquire,shadow_release,shadow_observe,shadow_send};
@@ -549,7 +523,7 @@ static int begin_shadow(const lql_anchor *previous,const lql_anchor *current){
     }
     if(!shadow_runner.submit)lqr_init(&shadow_runner,shadow,shadow_schedule,NULL);
     else if(!lqr_rebind(&shadow_runner,shadow)){finish_shadow();return 0;}
-    if(!(previous?lqr_begin(&shadow_runner,&request):lqr_next(&shadow_runner,&request))){finish_shadow();return 0;}
+    if(!lqr_next(&shadow_runner,&request)){finish_shadow();return 0;}
     return 1;
 }
 /* The stock lifetime oracle is separate from the process writer claim.
@@ -796,7 +770,7 @@ int lqui_transport_previous(void){
     if(lqr_window_previous(&live_runner,&request))return 1;
     finish_live();ui_toast("Queue not ready - try again");return -1;
 }
-static int submit(int op,int reopen){return submit_job(op,reopen,NULL,NULL);}
+static int submit(int op,int reopen){return submit_job(op,reopen);}
 void lqui_refresh(void){if(local() && !busy)submit(J_READ,0);}
 /* Preview only: load the saved queue on startup without visiting Up Next.
  * A busy/corrupt store is retried slowly, never on every player report. */
@@ -829,15 +803,17 @@ void lqui_watch_tick(unsigned now,const track_state_t *report,int playing){
         if(!busy && (!load_attempted || now-load_attempt>=5000u))submit(J_READ,0);
         return;
     }
-    int qualified=ui_queue_slot_qualified();
+    /* Preview is a saved queue and explicit order check, not a perpetual
+     * simulation of a feature that cannot send playback commands. */
+    if(!ui_queue_slot_qualified()){lqw_reset(&boundary_watch);watch_report.valid=0;return;}
     /* An in-flight first Add/Play Next may publish a nonempty cache only
      * after the natural boundary. Keep watching during that edit. */
-    int adding=qualified && busy && (job.op==J_NEXT || job.op==J_ADD);
+    int adding=busy && (job.op==J_NEXT || job.op==J_ADD);
     if(!cache.n && !adding){lqw_reset(&boundary_watch);watch_report.valid=0;return;}
     if(!report)return;
     unsigned epoch=ipc_queue_epoch();
     int changed=lqp_report_changed(&watch_report,report->player_generation,report->seq,epoch,playing);
-    if(!changed && !(qualified && boundary_watch.pending && !busy))return;
+    if(!changed && !(boundary_watch.pending && !busy))return;
     /* Invalidate even during a metadata gap; an explicit Previous, pause
      * or mode change must not bridge the old near-end observation. */
     lqw_fence(&boundary_watch,report->player_generation,epoch);
@@ -850,7 +826,7 @@ void lqui_watch_tick(unsigned now,const track_state_t *report,int playing){
     }
     lql_anchor current,previous;
     if(!ui_queue_watch_anchor(&current)){lqw_feed(&boundary_watch,NULL,now,NULL);return;}
-    if(qualified && ui_queue_dynamic_qualified() &&
+    if(ui_queue_dynamic_qualified() &&
        lqw_end_candidate(&boundary_watch,&current,now)){
         if(busy){
             if(!boundary_watch.pending)lqw_defer(&boundary_watch,&boundary_watch.last,&current,now,1);
@@ -862,10 +838,10 @@ void lqui_watch_tick(unsigned now,const track_state_t *report,int playing){
     }
     int hit=changed && lqw_feed(&boundary_watch,&current,now,&previous);
     if(busy){
-        if(qualified && hit)lqw_defer(&boundary_watch,&previous,&current,now,0);
+        if(hit)lqw_defer(&boundary_watch,&previous,&current,now,0);
         return;
     }
-    if(qualified && boundary_watch.pending){
+    if(boundary_watch.pending){
         if(hit)boundary_watch.pending=0; /* prefer the newest real transition */
         else {
             int deferred=lqw_take(&boundary_watch,&current,now,&previous);
@@ -875,13 +851,9 @@ void lqui_watch_tick(unsigned now,const track_state_t *report,int playing){
             }else hit=deferred==1;
         }
     }
-    if(hit && (qualified || (!modal && screen_current()!=SCR_UPNEXT))){
-        if(qualified && drag.row)drag_reset(1);
-        if(!current.flags && !previous.flags){
-            if(begin_live(&previous,&current,0))lqw_reset(&boundary_watch);
-            else begin_shadow(&previous,&current);
-        }
-        else submit_job(J_BOUNDARY,0,&previous,&current);
+    if(hit && !current.flags && !previous.flags){
+        if(drag.row)drag_reset(1);
+        if(begin_live(&previous,&current,0))lqw_reset(&boundary_watch);
     }
 }
 static void song_action(lv_event_t *e){
@@ -1001,7 +973,7 @@ static void probe_cb(lv_event_t *e){
     }
     /* Ordinary files use the real explicit-Next coordinator. CUE/ISO
      * retain the legacy order-only test until subtrack IPC is qualified. */
-    int started=anchor.flags?submit(J_PROBE,1):begin_shadow(NULL,&anchor);
+    int started=anchor.flags?submit(J_PROBE,1):begin_shadow(&anchor);
     if(started)lqui_close();
     else if(!anchor.flags)ui_toast("Player or library changed - try again");
 }
