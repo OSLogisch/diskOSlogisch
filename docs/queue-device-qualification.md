@@ -71,38 +71,41 @@ The standalone database trace above cannot see raw A2 stop/unload reports or phy
 
 The recorder does not enable live queue dispatch, alter stock DBs or prove that independent stock readers are idle. It captures the real evidence needed to separate EOF from pause/explicit skip and check raw source-ID/token mapping. Normal UI launches without the marker do not open a trace file or schedule extra work.
 
-## Opt-in live playback experiment (V2.57 only)
+## Opt-in live playback on V2.57
 
-After comparing Disco's `ui/queue.c` (`play_copy`, `queue_tick`) and `ui/musicdb.c` (`mdb_queue_slot_set`), the developer build now exposes an actual live adapter. **This is not a production release.** It adopts Disco's device-tested copy assumption rather than claiming independently proven reader lifetime. Use short expendable ordinary FLACs, back up the device, and start with sequential playback. Do not use a valuable unsaved playlist as the test context.
+Select **Settings > Library > Browsing > Queue Playback (test) > Copy first (test)**.
+For a developer hot-deploy, writing `copy` to `/tmp/diskos-queue-live.enable`
+before the UI starts selects the same adapter. Choose **Editable (test)** or
+write `editable` to exercise single-row playback directly. The selection is
+session-only. Remove the marker and reboot to return to the normal UI.
 
-With the preview UI artifact verified as above, use SSH to create the volatile marker **before** hot-deploying its `mq_ui` (or restarting that UI):
+Copy first follows the approach in
+[Disco's `play_copy` and `queue_tick`](https://github.com/zmd22/diskos-disco/blob/464b343a16dab9cb44ee2bef92d2c0736d5af016/ui/queue.c).
+It hands the queue and captured stock suffix to the stock player together.
+DiskOSlogisch verifies the ordered source IDs, active ordinal and playback
+progress before removing a saved occurrence. On an edit, it applies the
+latest order at the next checkpoint and uses another native copy when the
+entire suffix fits. A repeated occurrence that the playlist schema cannot
+represent uses identified single-row playback. Those windows require a new
+player load at each transition.
 
-```sh
-printf 'copy\n' > /tmp/diskos-queue-live.enable
-```
+V2.57's dispatch tables at `0x6db9b0` and `0x6dba00` and setters at
+`0x4f1a9c`, `0x4f1b30` and `0x4f1bc4` identify the configured action
+for each gesture. The UI observes the input and checks the resulting report.
+The stock player handles the physical gesture. A retained STOP can
+continue the queue at the end of the original list or a single-row window.
+Disco's first automatic transition waits until stock has advanced, so a
+brief fragment of the original successor can be audible before takeover.
 
-Enable Settings > Library > Browsing > Queue Preview. Start A from a normal album with B/C after it, add a distinct X and Y, then tap touchscreen Next. Expected order: X, Y, B, C. Repeat from A without tapping Next: the stock player may briefly start B before X, as in Disco. Check the durable queue after actual playback starts, not just a successful send. The full copy path does not support repeated occurrences in the same stock list or editing while that batch is active. Its existing native controller rejects unsupported order instead of silently deduplicating. Shuffle preference is restored on a deliberately new list or explicit mode selection; the copied tail stays in captured order.
+### Tests requiring a Disc
 
-A second explicit experiment uses `printf 'editable\n' > /tmp/diskos-queue-live.enable` before restarting the UI. This enables the already tested dynamic one-row controller (duplicates, edits, history, explicit Next/Previous). It requires a retained complete raw stopped A2 near EOF and the exact staged source-ID projection; if stock unloads the identity, continuation may stop. It is not gapless and physical Next/Previous still belong to stock. Try copy first; collect the optional IPC log if either fails. An ambiguous failed dispatch may quarantine the reserved slot until a new confirmed identity or player generation; a UI restart also clears the experimental process claim. Never kill mq_player or manually edit its DB to recover.
+| Exercise | Verify on V2.57 |
+|---|---|
+| Physical transport | With short ordinary tracks, exercise press, double press and long press in both directions in mixed configurations. Include the original list's final row, the first native copied row, an editable duplicate, and a press during a queue edit. Check volume-only gestures at the volume limits. Capture A2 and A103 around STOP, same-row restart or unload. |
+| Audio transitions | Play consecutive tracks from a continuous recording in a native batch, across the first automatic takeover and after reordering. Listen for the original successor, measure audible gaps, and compare copy-first and single-row windows. |
+| Shuffle and player lifetime | Start in Shuffle, queue tracks, change the mode during the copy and let the final track finish. Repeat with a UI restart and with deliberately selecting a new album or audiobook. Verify the captured suffix, the restored preference, audiobook Single mode, the type-5 source projection and whether stock readers revisit the slot after copying. |
 
-To disable either experiment, remove the marker and reboot. The marker is in /tmp, not persistent settings; no normal launch automatically enables live playback. The existing developer hot-deploy helper does not flash firmware. Do not report successful firmware operation until these steps are actually exercised on the device.
-
-In copy mode, touchscreen Next while a manual batch is already playing now sends one guarded native Next within the existing stock copy. It keeps following the next occurrence instead of cancelling the controller. Test X -> Y by tapping Next during X as well as by allowing natural advance. Previous and physical gestures still have the limitations stated above.
-
-Update: copy now automatically falls back to editable windows on structural batch refusal and supports retained last-track EOF. An ordinary full batch remains read-only during its manual portion. Use editable for live editing tests. Unloaded EOF is still an unresolved hardware case.
-
-### Easier activation from the UI
-
-A developer build can now enable playback directly: Settings > Library > Browsing > Queue Playback (test) > Copy first (test) or Editable (test). No SSH marker and no separate Queue Preview switch is needed for this selection. This is only an in-memory session choice, not a saved preference. It is refused while a queue worker/session or reserved-slot claim is active. Switching off disables the live adapter; the independent Queue Preview setting controls saved-only editing. The original optional /tmp marker still selects a mode on launch for diagnostic workflows. With no marker, UI restart returns to Off.
-
-Update: Copy first accepts edits during an acknowledged batch and replans at explicit Next, an early stock transition or retained final EOF. It becomes editable for the remainder of that session. Clear with no remaining logical tracks requests a guarded pause if stock already started an old row; that row may briefly be audible and remains loaded in stock. This is not a hardware-verified stop/unload operation. Until the copy is updated, Previous is refused rather than replaying removed queue entries. Test prepend, reorder, clear, natural advance and Next separately.
-
-Update: Previous is available on acknowledged native copies even after an edit. Under three seconds it replays the previous acknowledged history entry and switches to editable following; after three seconds it restarts the current track. Forward playback returns through history before applying the current saved queue. Test both edited and unedited native batches.
-
-Update: In a clean native copy, physical Previous to an already acknowledged copied row can now be tracked as native history, with forward replay before the saved queue. Test from the second manual song, including an edit made while replaying the first. The first copied row has no preceding native row for the original anchor; physical Previous there remains dependent on stock. No hardware result is implied.
-
-Update: change Shuffle during an accepted queue session. The selected preference should be saved, but the captured order should stay sequential until verified EOF or a deliberately new list. The UI says when the mode is deferred. Test Shuffle -> Sequential and Sequential -> Shuffle, including a UI restart and a new album selection. A failed durable preference write must not trigger a stock mode frame.
-
-### Editable physical retained-stop experiment
-
-In Editable (including Copy-first fallback), a hardware track gesture in the acknowledged single-row window no longer automatically invalidates the queue. If all three volume-key actions are set to Switch track, a classified press can arm a short observation of a fresh, matching raw A2 STOP. On that evidence the existing staged continuation loads the next logical entry or the Previous history entry (restart current at/after three seconds). No native Next/Previous is injected. A paused report, volume-only event, lost identity, unobserved hard epoch, or already-stopped pre-key report cannot authorize this path. Mixed assignments only retain the current queue checkpoint; they do not arm a skip. This is conditional on actual V2.57 key/STOP behavior and is not hardware-validated. Test both directions with all three gestures set to Switch track, then restore your preferred key configuration. The stock player still owns physical keys; same-row restart, unloaded STOP and a report arriving before the observer can arm are not covered by this experiment.
+Live playback remains opt-in until the V2.57 copy assumptions and actual
+EOF/key reports are qualified on the device. The IPC recorder above is
+useful for checking ordering and identity. Measure audio transitions with
+the recorder disabled.

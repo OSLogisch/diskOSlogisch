@@ -11,9 +11,16 @@ typedef struct { int id, track, flags; char *path; } lqb_row;
  * active row's ID. Older schemas may not publish these columns. */
 typedef struct { int64_t id,type; } lqb_source;
 typedef struct { size_t n, current; lqb_row *base; size_t *order; lqb_source *sources; } lqb_stock;
+static inline int lqb_copy_matches(const lqb_stock *s,int source_id,size_t count){
+    if(!s || !s->sources || !s->order || source_id<=0 || !count || s->n!=count)return 0;
+    for(size_t i=0;i<count;i++){
+        size_t row=s->order[i];
+        if(row>=s->n || s->sources[row].id!=(int64_t)source_id+(int64_t)i || s->sources[row].type!=5)return 0;
+    }
+    return 1;
+}
 static inline int lqb_copy_is(const lqb_stock *s,int source_id){
-    return s && s->n==1 && s->sources && source_id>0 &&
-        s->sources[0].id==source_id && s->sources[0].type==5;
+    return lqb_copy_matches(s,source_id,1);
 }
 int lqb_capture(const char *db,int shuffle,int current_id,const char *path,lqb_stock *out);
 /* Only on the background live worker: bounded wait for a stock DB write.

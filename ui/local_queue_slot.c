@@ -130,7 +130,7 @@ static int stage_range(const char *db,const lq_view *q,const lqb_stock *o,const 
      * their previous conservative probe. No ALTER/trigger/schema writes. */
     int ranked=m3u && nc && tc;
     if(ranked && !at)goto done;
-    if(source_id && (!ranked || !guard->sources || count!=1 || probe)){result=LQS_UNSUPPORTED;goto done;}
+    if(source_id && (!ranked || !guard->sources || probe)){result=LQS_UNSUPPORTED;goto done;}
     /* Stock copies CUSTOM_PLAYLIST.ID into LIST_SONG_0.POS_ID.
      * Deleting the highest SQLite INTEGER PRIMARY KEY can reuse its ID
      * on the next insert. Two consecutive copies of the very same song
@@ -231,12 +231,17 @@ int lqs_stage_fenced(const char *db,const lq_view *q,const lqb_stock *o,const lq
     stage_busy busy={fence,ctx,LQB_LIVE_WAIT_MS,0};
     return stage_range(db,q,o,p,o,shuffle,0,head_only?1:p->n,probe,slot_idle,fence,ctx,&busy,NULL);
 }
+int lqs_stage_identified(const char *db,const lq_view *q,const lqb_stock *o,const lqb_plan *p,
+                        const lqb_stock *guard,int shuffle,size_t first,size_t count,int slot_idle,
+                        int *source_id,lqs_fence fence,void *ctx){
+    if(!source_id)return LQ_INVALID;
+    stage_busy busy={fence,ctx,LQB_LIVE_WAIT_MS,0};
+    return stage_range(db,q,o,p,guard,shuffle,first,count,0,slot_idle,fence,ctx,&busy,source_id);
+}
 int lqs_stage_one_identified(const char *db,const lq_view *q,const lqb_stock *o,const lqb_plan *p,
                             const lqb_stock *guard,int shuffle,size_t first,int slot_idle,
                             int *source_id,lqs_fence fence,void *ctx){
-    if(!source_id)return LQ_INVALID;
-    stage_busy busy={fence,ctx,LQB_LIVE_WAIT_MS,0};
-    return stage_range(db,q,o,p,guard,shuffle,first,1,0,slot_idle,fence,ctx,&busy,source_id);
+    return lqs_stage_identified(db,q,o,p,guard,shuffle,first,1,slot_idle,source_id,fence,ctx);
 }
 int lqs_stage(const char *db,const lq_view *q,const lqb_stock *o,const lqb_plan *p,int shuffle,int head_only,int probe,int slot_idle){
     return lqs_stage_fenced(db,q,o,p,shuffle,head_only,probe,slot_idle,NULL,NULL);

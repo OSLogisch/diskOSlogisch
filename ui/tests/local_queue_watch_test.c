@@ -3,6 +3,12 @@
 #include <assert.h>
 #include <stdio.h>
 int main(void){
+    assert(lq_key_report_after(10000,10001,5,5)); /* report processed before evdev */
+    assert(!lq_key_report_after(10000,9999,4,5)); /* stale STOP */
+    assert(!lq_key_report_after(10000,11501,4,5));
+    assert(!lq_key_report_after(0,10001,5,5));
+    assert(lq_key_report_after(0,10001,~0u,0));  /* serial wrap */
+
     lql_anchor a={.generation=1,.transport=2,.library=3,.media=4,.token=5,.mode=0,.row_id=1,.playing=1,.pos_seq=99,.path_seq=90,.position_ms=9800,.duration_ms=10000,.path="/a"};
     lql_anchor b=a;b.token++;b.row_id++;b.path_seq=100;b.pos_seq=101;b.position_ms=200;strcpy(b.path,"/b");
     lqw w={0};lql_anchor prev;

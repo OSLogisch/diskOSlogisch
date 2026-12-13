@@ -30,15 +30,23 @@ int main(void){
     assert(lqe_read(&e)==before+2 && lqe_read(&soft)==1);
     lqe_note_external(&e,&soft,0);
     assert(lqe_read(&e)==before+3 && lqe_read(&soft)==1);
-    const unsigned gestures[]={251,252,263,262,266,267};
-    for(unsigned i=0;i<sizeof gestures/sizeof gestures[0];i++){
-        assert(!lqe_key_may_navigate(1,gestures[i],1,1,1,1));
-        assert(lqe_key_may_navigate(1,gestures[i],1,0,1,1));
-        assert(lqe_key_may_navigate(1,gestures[i],2,1,-1,1));
-        assert(!lqe_key_may_navigate(1,gestures[i],0,0,0,0));
-        assert(!lqe_key_may_navigate(0,gestures[i],1,0,0,0));
+    const unsigned gestures[][2]={{252,251},{267,266},{262,263}};
+    for(unsigned settings=0;settings<8;settings++){
+        int single=settings&1,dbl=(settings>>1)&1,lng=(settings>>2)&1;
+        for(unsigned gesture=0;gesture<3;gesture++){
+            int volume=(settings>>gesture)&1;
+            for(int i=0;i<2;i++){
+                unsigned code=gestures[gesture][i];
+                int expected=volume?0:i?-1:1;
+                assert(lqe_key_navigation(1,code,1,single,dbl,lng)==expected);
+                assert(lqe_key_navigation(1,code,2,single,dbl,lng)==expected);
+                assert(!lqe_key_navigation(1,code,0,single,dbl,lng));
+                assert(!lqe_key_navigation(0,code,1,single,dbl,lng));
+                assert(!lqe_key_navigation(1,code,1,-1,-1,-1));
+            }
+        }
     }
-    assert(!lqe_key_may_navigate(1,250,1,0,0,0));
+    assert(!lqe_key_navigation(1,250,1,0,0,0));
     atomic_store(&e.value,UINT_MAX);lqe_bump(&e);assert(lqe_read(&e)==0);
     puts("queue transport epoch: navigation, mode, route, external intent and wrap passed");
     return 0;

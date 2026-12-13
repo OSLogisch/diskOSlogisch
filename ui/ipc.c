@@ -1387,16 +1387,25 @@ unsigned ipc_generation(void){
 /* Read-only readiness evidence: complete numeric A2 from this queue generation.
  * A2 0=playing, 1=paused, 2=stopped (V2.57 0x4248c0..0x4249f0).
  * Do not substitute presentation state or a position frame for this report. */
-int ipc_resume_snapshot(track_state_t *out, unsigned *serial, unsigned *toggle, unsigned *after_report){
+static int resume_snapshot(track_state_t *out, unsigned *serial, unsigned *toggle,
+                           unsigned *after_report, uint64_t *received_ms){
     pthread_mutex_lock(&g_recov_mu);
     pthread_mutex_lock(&g_mu);
     *out=g_a2_report; *serial=g_a2_serial;
-    *toggle=g_resume_toggle; *after_report=g_resume_after_report;
+    if(toggle)*toggle=g_resume_toggle;
+    if(after_report)*after_report=g_resume_after_report;
+    if(received_ms)*received_ms=g_a2_report_ms;
     int valid=g_confirmed && !g_rx_reopen && out->player_generation==g_generation &&
         out->playback_token==g_state.playback_token;
     pthread_mutex_unlock(&g_mu);
     pthread_mutex_unlock(&g_recov_mu);
     return valid;
+}
+int ipc_resume_snapshot(track_state_t *out, unsigned *serial, unsigned *toggle, unsigned *after_report){
+    return resume_snapshot(out,serial,toggle,after_report,NULL);
+}
+int ipc_queue_raw_report(track_state_t *out,unsigned *serial,uint64_t *received_ms){
+    return resume_snapshot(out,serial,NULL,NULL,received_ms);
 }
 /* Serial of the last complete stopped/unloaded -> loaded playing transition.
  * Kept at receipt so two replies between UI ticks cannot hide the edge. */
@@ -1797,7 +1806,15 @@ static int queue_snapshot(track_state_t *out,unsigned *transport,unsigned *soft,
     if(ok){
         pthread_mutex_lock(&g_tx_mu);
         *out=g_state;*transport=lqe_read(&g_queue_epoch);
-        if(soft)*soft=lqe_read(&g_queue_soft);
+        /* A fresh complete STOP is stronger queue evidence than the
+         * UI's 1.6 s position-inference grace period. */
+        if(soft){
+            *soft=lqe_read(&g_queue_soft);
+            out->state=a2_report_loaded() && g_a2_report.player_generation==g_generation &&
+                g_a2_report.playback_token==out->playback_token && g_a2_report.pos_id_valid &&
+                g_a2_report.pos_id==out->pos_id && !strcmp(g_a2_report.path,out->path)
+                ? g_a2_report.state : -1;
+        }
         pthread_mutex_unlock(&g_tx_mu);
     }
     pthread_mutex_unlock(&g_mu);pthread_mutex_unlock(&g_recov_mu);

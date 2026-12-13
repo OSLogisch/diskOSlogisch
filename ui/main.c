@@ -2124,7 +2124,7 @@ static int queue_live_anchor(lql_anchor *out,int passive){
     out->generation=st.player_generation;out->transport=tx;out->token=st.playback_token;
     out->soft_epoch=soft;out->soft_valid=1;
     out->library=library;out->media=media;out->mode=mode;out->row_id=st.pos_id;
-    out->flags=(st.is_cue?1:0)|(st.is_sacd?2:0);out->playing=ui_is_playing();
+    out->flags=(st.is_cue?1:0)|(st.is_sacd?2:0);out->playing=st.state!=2 && ui_is_playing();
     out->pos_seq=st.pos_seq;out->path_seq=st.path_seq;
     out->position_ms=st.position_ms;out->duration_ms=st.duration_ms;
     memcpy(out->path,st.path,strlen(st.path)+1);
@@ -2153,7 +2153,7 @@ int ui_queue_follow_sample(lqc_sample *out){
     if(st.path_unavailable || !st.path[0] || mdb_is_book_path(st.path) ||
        st.is_cue || st.is_sacd || strlen(st.path)>=sizeof a.path)return 0;
     a.row_id=st.pos_id;a.pos_seq=st.pos_seq;a.path_seq=st.path_seq;
-    a.position_ms=st.position_ms;a.duration_ms=st.duration_ms;a.playing=ui_is_playing();
+    a.position_ms=st.position_ms;a.duration_ms=st.duration_ms;a.playing=st.state!=2 && ui_is_playing();
     memcpy(a.path,st.path,strlen(st.path)+1);
     return lql_sample(&a,out);
 }
@@ -2340,7 +2340,7 @@ static uint32_t g_book_noadopt_until = 0;  /* after an explicit play, don't let 
 /* build_idx: the 0100 start index sent when the list is (re)built; -1 = the 0-based position (pos1-1). A jump
  * inside the already-loaded list always uses pos1. */
 /* Returns 1 if the play frame was sent, 0 if it was refused or the send failed. */
-static int ui_play_list_ex(int list_type, const char *name, int pos1, int build_idx){
+static int play_list_mode(int list_type, const char *name, int pos1, int build_idx, int book){
     if(cast_on() && build_idx < 0 && cast_list_type(list_type)) return cast_select_list(list_type, name, pos1, 0);   /* Cast 14e2 */
     if(local_start_refuse()) return 0;   /* Cast 14a: first, before any other check, write or frame */
     if(modes_output_busy()){ ui_toast("Switching output - try again"); return 0; }   /* an output switch (0666 re-init) is in flight or recovering */
@@ -2352,17 +2352,15 @@ static int ui_play_list_ex(int list_type, const char *name, int pos1, int build_
     ui_cancel_book_resume();   /* a new list play supersedes any pending audiobook resume seek */
     ui_disarm_book_eoc();      /* explicit navigation disarms any end-of-chapter sleep (so a later path change can only be an auto-rollover) */
     g_book_noadopt_until = lv_tick_get() + 4000;   /* the player may still report the OLD book while this play loads -> don't adopt it */
-    if(list_type != 5 && g_book_single_mode){   /* leaving book playback for music -> restore the user's play-mode (a book forced Single) */
-        send_play_mode(cfg_get_int("work_mode", 0));
-        g_book_single_mode = 0;
-    }
     if(pos1 < 1) pos1 = 1;
     if(!name) name = "";
     if(strlen(name) >= 380){ ui_toast("Couldn't play that list"); return 0; }
     /* A deliberately new list abandons the copied tail. Do not reshuffle
      * the tail merely because the last manual occurrence was acknowledged.
      * This branch is dormant unless a qualified queue override was sent. */
-    int restore=lqm_restore_target(&g_queue_mode_debt,cfg_get_int("work_mode",-1));
+    int preference=cfg_get_int("work_mode",-1);
+    int restore=book?-1:lqm_restore_target(&g_queue_mode_debt,preference);
+    if(!book && restore<0 && g_book_single_mode)restore=preference>=0 && preference<=4?preference:0;
     /* the frame must hold the WHOLE name (a type-7 artist+album name is up to ~2x160 chars) */
     char f[420];
     int sent = 0;
@@ -2398,6 +2396,7 @@ static int ui_play_list_ex(int list_type, const char *name, int pos1, int build_
             if(rc==0)queue_mode_restore_accepted();
         }else rc=ipc_send_cmd(f);
         if(rc == 0){
+            if(!book)g_book_single_mode=0;
             sent = 1;
             play_note_sent();
             fprintf(stderr,"play(build) type=%d pos=%d name='%s' -> %s\n", list_type, pos1, name, f);
@@ -2412,6 +2411,9 @@ static int ui_play_list_ex(int list_type, const char *name, int pos1, int build_
     }
     fflush(stderr);
     return sent;
+}
+static int ui_play_list_ex(int list_type, const char *name, int pos1, int build_idx){
+    return play_list_mode(list_type,name,pos1,build_idx,0);
 }
 int ui_play_list(int list_type, const char *name, int pos1){ return ui_play_list_ex(list_type, name, pos1, -1); }
 /* Single-track return from a remote source. No competing diskOS slot writer
@@ -2689,7 +2691,7 @@ int ui_play_book(const char *path, long resume_ms){
     }
     if(send_play_mode(4) != 0){ mdb_reserved_slot_release(ticket); ui_toast("Couldn't start book"); return 0; }   /* Single play-mode is REQUIRED for clean EOF isolation; if it can't be set, don't start the book unguarded */
     g_book_single_mode = 1;                                 /* remember to restore the music mode on the next music play */
-    int started=ui_play_list(5, "", 1);                      /* isolated type-5 queue */
+    int started=play_list_mode(5,"",1,-1,1);                  /* isolated type-5 queue */
     mdb_reserved_slot_release(ticket);
     if(!started)return 0;
     g_play_pending = 0;                                     /* a book owns its own load-confirmation via the book session (book_tick's deadline), not the music-scope playback-start monitor - which false-fires when re-tapping the already-current book (path unchanged) */
@@ -4779,7 +4781,7 @@ static void beam_playpause_key(void){
     }
 }
 static int sender_keys(void){
-    static int dropped, tried, fence; static unsigned attempt;
+    static int dropped, tried, fence, monotonic_keys; static unsigned attempt;
     static uint32_t retry_at;
     static pb_source last_source;
     pb_source source = playback_source();
@@ -4801,6 +4803,10 @@ static int sender_keys(void){
                 int got = fgets(name, sizeof name, f) != NULL; fclose(f);
                 if(!got || (strcmp(name, "x2000_key\n") && strcmp(name, "x2000_key"))) continue;
                 snprintf(path, sizeof path, "/dev/input/event%d", i); g_key_fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+                if(g_key_fd>=0){
+                    int clock_id=CLOCK_MONOTONIC;
+                    monotonic_keys=ioctl(g_key_fd,EVIOCSCLOCKID,&clock_id)==0;
+                }
             }
         }
     }
@@ -4842,11 +4848,10 @@ static int sender_keys(void){
          * older boundary evidence even if the ensuing A2 is delayed. */
         if(source==PB_SRC_LOCAL && lqui_enabled() && ui_queue_slot_qualified()){
             int single=cfg_get_int("key_single",-1),dbl=cfg_get_int("key_double",-1),lng=cfg_get_int("key_long",-1);
-            if(lqe_key_may_navigate(ev[i].type,ev[i].code,ev[i].value,single,dbl,lng)){
-                /* Only the all-track configuration proves the action
-                 * without guessing the stock gesture-to-setting mapping. */
-                int track_dir=ev[i].value==1 && single==0 && dbl==0 && lng==0?direction:0;
-                lqui_external_navigation(ipc_note_external_navigation(),track_dir);
+            int track_dir=lqe_key_navigation(ev[i].type,ev[i].code,ev[i].value,single,dbl,lng);
+            if(track_dir){
+                uint64_t pressed_ms=monotonic_keys?(uint64_t)ev[i].sec*1000+ev[i].usec/1000:0;
+                lqui_external_navigation(ipc_note_external_navigation(),track_dir,pressed_ms);
             }
         }
         power_note_input();

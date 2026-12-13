@@ -122,6 +122,8 @@ int ipc_queue_start_mode_guarded(const track_state_t *before,unsigned transport,
                                  int explicit_next,int original_mode,int *mode_result);
 /* Read-only complete A2 plus last accepted user toggle epoch and its A2 boundary.
  * Raw reply state 0=playing, 1=paused. Short replies carry have_track=0. */
+/* Raw A2 receipt time in CLOCK_MONOTONIC milliseconds, like evdev after EVIOCSCLOCKID. */
+int ipc_queue_raw_report(track_state_t *out,unsigned *serial,uint64_t *received_ms);
 int ipc_resume_snapshot(track_state_t *out, unsigned *serial, unsigned *toggle, unsigned *after_report);
 /* Battery drain owns transport until end. Poll uses complete A2 newer than ownership and quiet after the last
  * stamped frame, toggles at most once for confirmed playing, and returns 1 only with settled stop evidence (or a

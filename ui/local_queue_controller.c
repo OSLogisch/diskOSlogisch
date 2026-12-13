@@ -237,10 +237,25 @@ static int stage_one(lqc *c,const lq_view *q,const lqb_stock *o,const lqb_plan *
     lqb_plan prefix=*p;prefix.n=first+1;
     return lqs_stage_segment_fenced(c->db,q,o,&prefix,guard,shuffle,first,0,1,staged,stage_permitted,c);
 }
+static int stage_copy(lqc *c,const lq_view *q,const lqb_plan *plan,const lqb_stock *guard,int shuffle){
+    for(size_t i=0;i<plan->n;i++){
+        const lqb_ref *ref=&plan->rows[i];
+        if(ref->manual ? q->items[ref->index].song.flags : c->original.base[ref->index].flags)
+            return LQS_UNSUPPORTED;
+    }
+    int source=0;
+    int rc=lqs_stage_identified(c->db,q,&c->original,plan,guard,shuffle,0,plan->n,1,
+                                &source,stage_permitted,c);
+    if(rc==LQ_OK){c->source_id=source;c->require_source_id=1;}
+    return rc;
+}
 static int stage_follow(lqc *c){
     if(c->dynamic)
         return stage_one(c,&c->view,&c->original,&c->plan,&c->original,c->original_mode==1,0,&c->window_count);
-    int rc=lqs_stage_fenced(c->db,&c->view,&c->original,&c->plan,c->original_mode==1,0,0,1,stage_permitted,c);
+    if(c->prefer_copy && c->stage_fence && !c->original.sources)return LQS_UNSUPPORTED;
+    int rc=c->prefer_copy && c->original.sources ?
+        stage_copy(c,&c->view,&c->plan,&c->original,c->original_mode==1) :
+        lqs_stage_fenced(c->db,&c->view,&c->original,&c->plan,c->original_mode==1,0,0,1,stage_permitted,c);
     if(rc==LQ_OK)c->window_count=c->plan.n;
     else if(rc==LQS_UNSUPPORTED && c->prefer_copy){
         /* Failed batch transaction rolled back. Do not deduplicate or
@@ -573,8 +588,14 @@ static int key_stop_proof(lqc *c,const lqc_sample *s){
         c->window_key_stop(c->ctx,s);
 }
 int lqc_continue_key_stop_begin(lqc *c,int direction,long prior_position){
-    if(!c || !c->dynamic || !window_ready(c) || c->window_count!=1 ||
-       (direction!=1 && direction!=-1) || prior_position<0 || !c->window_key_stop)return LQC_REFUSED;
+    if(!c || (direction!=1 && direction!=-1) || prior_position<0 || !c->window_key_stop)
+        return LQC_REFUSED;
+    int editable=c->dynamic && window_ready(c) && c->window_count==1;
+    /* The physical first row has no native predecessor for the original
+     * anchor. Continue from the verified stopped row via logical history. */
+    int first_copy=direction<0 && !c->dynamic && c->prefer_copy && lqc_window_editable(c) &&
+        c->index==c->window_first+1 && !c->copy_back;
+    if(!editable && !first_copy)return LQC_REFUSED;
     if(!observe(c,&c->before))return stop(c,LQC_CANCELLED,LQ_ERROR);
     if(!epochs(c,&c->before) || c->before.mode!=0)return stop(c,LQC_CANCELLED,LQ_STALE);
     if(!key_stop_proof(c,&c->before))return c->status;
@@ -643,9 +664,13 @@ static int replan_window(lqc *c,const lqb_stock *guard){
         return LQ_OK;
     }
     if(rc==LQ_OK && plan.n){
-        if(view.n || c->editable_tail){
-            /* Keep the current song intact and make every following
-             * boundary editable, including the original suffix. */
+        if(c->copy_replan){
+            /* Like the initial copy, let stock advance natively after
+             * the edit whenever the complete new suffix is representable. */
+            rc=stage_copy(c,&view,&plan,guard,0);
+            if(rc==LQ_OK){c->dynamic=0;c->editable_tail=0;staged=plan.n;}
+            else if(rc==LQS_UNSUPPORTED)rc=stage_one(c,&view,&c->original,&plan,guard,0,0,&staged);
+        }else if(view.n || c->editable_tail){
             rc=stage_one(c,&view,&c->original,&plan,guard,0,0,&staged);
         }else rc=lqs_stage_segment_fenced(c->db,&view,&c->original,&plan,guard,0,0,0,1,&staged,stage_permitted,c);
         if(rc==LQ_OK)rc=lq_matches(c->queue,&view);
@@ -687,10 +712,10 @@ static int replay_stage(lqc *c,const lqb_stock *guard){
 int lqc_continue_worker(lqc *c){
     if(!c || c->status!=LQC_CONTINUING || !c->held || c->preview)return LQC_REFUSED;
     c->continuation_no_target=0;
-    int rc=(c->dynamic || c->copy_replan)?LQ_OK:check_queue(c);lqb_stock guard={0};size_t staged=0;
+    int rc=(c->dynamic || c->copy_replan || c->continuation_key_stop)?LQ_OK:check_queue(c);lqb_stock guard={0};size_t staged=0;
     if(rc==LQ_OK)rc=lqb_capture_wait(c->db,0,c->before.e.row_id,c->before.path,&guard,
                                      c->stage_fence?LQB_LIVE_WAIT_MS:0);
-    if(rc==LQ_OK && c->require_source_id && !lqb_copy_is(&guard,c->source_id))rc=LQ_STALE;
+    if(rc==LQ_OK && c->require_source_id && !lqb_copy_matches(&guard,c->source_id,c->replay_active?1:c->window_count))rc=LQ_STALE;
     /* A physical Previous (or restart) after an edit may land on an
      * already acknowledged row of the old copy. Verify that row before
      * treating a changed token as the next, now stale, queue target. */
@@ -711,16 +736,21 @@ int lqc_continue_worker(lqc *c){
     if(c->copy_replan){
         if(rc==LQ_OK && !guard.sources)rc=LQS_UNSUPPORTED;
         if(rc==LQ_OK){
+            int require_source_id=c->require_source_id;
             c->dynamic=1;c->editable_tail=1;c->require_source_id=1;
             rc=c->replay_pending?replay_stage(c,&guard):replan_window(c,&guard);
             if(rc==LQ_OK && !c->continuation_no_target){c->copy_back=0;c->copy_nav=0;}
             if(rc==LQ_OK && c->continuation_no_target){
                 /* Explicit Next at an empty edited suffix: leave the
                  * current track and old physical copy intact. */
-                c->dynamic=0;c->editable_tail=0;c->require_source_id=0;
+                c->dynamic=0;c->editable_tail=0;c->require_source_id=require_source_id;
             }
         }
         lqb_stock_free(&guard);return worker_result(c,rc,LQC_CONTINUED);
+    }
+    if(rc==LQ_OK && c->continuation_key_stop && !c->dynamic){
+        c->dynamic=1;c->editable_tail=1;c->require_source_id=1;
+        c->copy_dirty=0;c->copy_nav=0;
     }
     if(c->dynamic){
         if(rc==LQ_OK){
@@ -941,7 +971,7 @@ int lqc_poll_worker(lqc *c){
     if(lqb_capture_wait(c->db,0,a->e.row_id,a->path,&actual,
                         c->stage_fence?LQB_LIVE_WAIT_MS:0)==LQ_OK){
         size_t relative=c->index-c->window_first;
-        if(c->require_source_id && !lqb_copy_is(&actual,c->source_id)){
+        if(c->require_source_id && !lqb_copy_matches(&actual,c->source_id,c->replay_active?1:c->window_count)){
             /* Identical path/row from an old copy is not this dispatch. */
             lqb_stock_free(&actual);return c->status=LQC_VERIFIED;
         }

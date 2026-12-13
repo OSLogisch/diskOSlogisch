@@ -31,15 +31,22 @@ static inline int lqe_soft_frame(const char *f){
     return f && (!strcmp(f,"0201000C0000") ||
         (!strncmp(f,"01030010",8) && strlen(f)==16 && strspn(f+8,"0123456789abcdefABCDEF")==8));
 }
-/* Existing V2.57 kernel gesture codes used by the volume relay. With
- * mixed or unknown stock assignments, a gesture might switch tracks.
- * Do not guess which gesture class is mapped to which setting, or send
- * a second command: the stock player also receives the original event. */
-static inline int lqe_key_may_navigate(unsigned type,unsigned code,int value,
-                                       int single,int double_press,int long_press){
+/* V2.57 mq_player dispatcher tables at 0x6db9b0 and 0x6dba00.
+ * Both call 0x42a198 with action 1 (Next) or 2 (Previous).
+ * The gesture pairs read SYSCONFIG mirror offsets 82, 83 and 84.
+ * Return the direction only for an explicitly known track assignment. */
+static inline int lqe_key_navigation(unsigned type,unsigned code,int value,
+                                     int single,int double_press,int long_press){
     if(type!=1 || (value!=1 && value!=2))return 0;
-    if(single==1 && double_press==1 && long_press==1)return 0;
-    return code==251 || code==252 || code==263 || code==262 || code==266 || code==267;
+    switch(code){
+    case 251: return single==0 ? -1 : 0;
+    case 252: return single==0 ? 1 : 0;
+    case 262: return long_press==0 ? 1 : 0;
+    case 263: return long_press==0 ? -1 : 0;
+    case 266: return double_press==0 ? -1 : 0;
+    case 267: return double_press==0 ? 1 : 0;
+    default: return 0;
+    }
 }
 static inline void lqe_note_external(lqe_epoch *hard,lqe_epoch *soft,int same_track){
     lqe_bump(hard);

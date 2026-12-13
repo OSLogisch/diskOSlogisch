@@ -11,7 +11,7 @@ int lqui_select_experiment(int mode);
 /* 0: ordinary stock Next; 1: admitted async queue Next; -1: refused.
  * The hardware qualification gate is closed by default. */
 int lqui_transport_next(void);
-void lqui_external_navigation(unsigned after,int track_direction); /* observe only; never send */
+void lqui_external_navigation(unsigned after,int track_direction,uint64_t pressed_ms); /* observe only; never send */
 int lqui_transport_previous(void);
 /* Logical, read-only display of the captured original tail while a live
  * session owns playback. more=-1 means preparation has not published it. */

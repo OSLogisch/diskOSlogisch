@@ -13,9 +13,11 @@ int lqs_stage_fenced(const char *db,const lq_view *q,const lqb_stock *original,
 int lqs_stage_segment_fenced(const char *db,const lq_view *q,const lqb_stock *original,
                      const lqb_plan *p,const lqb_stock *guard,int shuffle,size_t first,
                      int probe,int slot_idle,size_t *staged,lqs_fence fence,void *ctx);
-/* V2.57 strict single-row dispatch: return the exact committed source
- * ID, not a second read of the slot. Requires modern stock identity
- * columns and the same qualified reader lease as all other writes. */
+/* The exact committed first source ID, with consecutive IDs in plan order.
+ * Requires the modern stock identity columns and qualified reader lease. */
+int lqs_stage_identified(const char *db,const lq_view *q,const lqb_stock *original,
+                         const lqb_plan *p,const lqb_stock *guard,int shuffle,size_t first,size_t count,
+                         int slot_idle,int *source_id,lqs_fence fence,void *ctx);
 int lqs_stage_one_identified(const char *db,const lq_view *q,const lqb_stock *original,
                             const lqb_plan *p,const lqb_stock *guard,int shuffle,size_t first,
                             int slot_idle,int *source_id,lqs_fence fence,void *ctx);

@@ -68,6 +68,10 @@ int main(void){
     assert(lqm_restore_target(&debt,-1)==4 && p.marker==6);
     p.rc=-2;assert(lqm_defer_preference(&debt,1,persist_pair,&p)==-2);
     assert(lqm_restore_target(&debt,-1)==1 && p.marker==3);
+    lqm_recover(&debt,5); /* deferred Repeat All survives a partial restore/start */
+    assert(lqm_before_override(&debt,1,persist,&j) && j.value==5);
+    lqm_note(&debt,1,LQM_UNKNOWN);
+    assert(lqm_restore_target(&debt,-1)==3);
     lqm_recover(&debt,7);assert(!debt.pending);
     puts("queue mode: ordered wire pair, partial failures, persistent recovery and restoration debt passed");return 0;
 }

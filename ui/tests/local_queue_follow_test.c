@@ -899,6 +899,38 @@ int main(void){
         }
         lqc_destroy(&c);
     }
+    /* The first row of a valid native copy has no stock predecessor.
+     * Physical Previous on a retained STOP can replay the original anchor.
+     * Matching paths with different source IDs never acknowledge the copy. */
+    reset(&f,q);sends=f.sends;
+    sql(f.db,"UPDATE LIST_SONG_0 SET POS_ID=ID,SONG_TYPE=1");
+    assert(lq_snapshot(q,&edit)==LQ_OK);
+    assert(lq_clear(q,edit.revision)==LQ_OK);lq_view_free(&edit);
+    lq_song head={.path="/x"};
+    assert(lq_snapshot(q,&edit)==LQ_OK);
+    assert(lq_add(q,edit.revision,&head,1,0)==LQ_OK);lq_view_free(&edit);
+    assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK && lqc_enable_segments(&c)==LQ_OK &&
+           lqc_set_window_end(&c,ended)==LQ_OK && lqc_set_window_key_stop(&c,ended)==LQ_OK &&
+           lqc_enable_dynamic(&c)==LQ_OK && lqc_set_window_next(&c,idle_next)==LQ_OK &&
+           lqc_enable_history(&c)==LQ_OK && lqc_enable_tail_end(&c)==LQ_OK &&
+           lqc_enable_editable_tail(&c)==LQ_OK && lqc_require_source_id(&c)==LQ_OK &&
+           lqc_prefer_copy(&c)==LQ_OK);
+    assert(lqc_start_full(&c,0,1000)==LQC_PENDING && c.window_count==3);
+    sql(f.db,"UPDATE LIST_SONG_0 SET POS_ID=POS_ID+100 WHERE ID=2");
+    arrive(&f,1,"/x");progress(&f);
+    assert(lqc_poll(&c,1500)==LQC_PENDING);progress(&f);
+    assert(lqc_poll(&c,1750)==LQC_PENDING && count(q)==1);
+    sql(f.db,"UPDATE LIST_SONG_0 SET POS_ID=POS_ID-100 WHERE ID=2");
+    progress(&f);assert(lqc_poll(&c,2000)==LQC_PENDING);
+    progress(&f);assert(lqc_poll(&c,2250)==LQC_TAIL_WAIT && !count(q));
+    sched=(scheduled){0};lqr_init(&r,&c,schedule,&sched);
+    assert(lqc_copy_external_navigation(&c,++f.s.e.transport));
+    f.s.e.playing=0;f.ended=1;
+    assert(lqr_key_stop(&r,-1,900));complete(&r,&sched,2500);
+    assert(c.status==LQC_PENDING && c.dynamic && f.sends==sends+2);
+    confirmed(&c,&f,3000,1,"/a",LQC_WINDOW_WAIT);
+    assert(c.history_cursor==0 && !count(q));
+    lqc_destroy(&c);
     /* Edit a live native batch: current row is never restarted; explicit
      * Next or the next early stock row changes to the new durable order. */
     for(int advanced=0;advanced<=2;advanced++){
@@ -942,10 +974,14 @@ int main(void){
         }else assert(lqr_copy_replan(&r));
         assert(r.pending==LQR_CONTINUE);
         complete(&r,&sched,3100);
-        assert(c.status==LQC_PENDING && c.dynamic && !c.copy_dirty && f.sends==sends+2);
+        assert(c.status==LQC_PENDING && !c.dynamic && !c.copy_dirty && f.sends==sends+2);
         assert(count(q)==2); /* stale copied /y has not consumed the queue */
-        confirmed(&c,&f,3500,1,"/a",LQC_WINDOW_WAIT);
-        assert(count(q)==1 && c.plan.n==4);
+        confirmed(&c,&f,3500,1,"/a",LQC_PLAYING);
+        assert(count(q)==1 && c.plan.n==4 && c.window_count==4);
+        confirmed(&c,&f,4500,2,"/y",LQC_TAIL_WAIT);
+        confirmed(&c,&f,5500,3,"/c",LQC_TAIL_WAIT);
+        confirmed(&c,&f,6500,4,"/b",LQC_WINDOW_WAIT);
+        assert(!count(q) && f.sends==sends+2);
         lqc_destroy(&c);
     }
     /* A new head added at final retained EOF, and clear of a copied
@@ -981,7 +1017,7 @@ int main(void){
         assert(lqr_poll(&r,3000));complete(&r,&sched,3100);
         if(clear)assert(c.status==LQC_DRAINED && !count(q) && !f.s.e.playing && f.sends==sends+1);
         else{
-            assert(c.status==LQC_PENDING && c.dynamic && f.sends==sends+2);
+            assert(c.status==LQC_PENDING && !c.dynamic && f.sends==sends+2);
             confirmed(&c,&f,3500,1,"/y",LQC_WINDOW_WAIT);assert(!count(q));
         }
         lqc_destroy(&c);
@@ -1104,8 +1140,8 @@ int main(void){
         if(dirty){
             sched=(scheduled){0};lqr_init(&r,&c,schedule,&sched);
             assert(lqr_copy_replan(&r));complete(&r,&sched,5500);
-            confirmed(&c,&f,6000,1,"/a",LQC_WINDOW_WAIT);
-            assert(!count(q) && c.dynamic && f.sends==sends+3);
+            confirmed(&c,&f,6000,1,"/a",LQC_TAIL_WAIT);
+            assert(!count(q) && !c.dynamic && f.sends==sends+3);
         }else{
             confirmed(&c,&f,5500,3,"/c",LQC_TAIL_WAIT);
             assert(c.index==3 && f.sends==sends+2);
@@ -1150,7 +1186,7 @@ int main(void){
     assert(!c.copy_back && count(q)==1 && c.index==c.plan.n);
     assert(lqr_copy_replan(&r));complete(&r,&sched,7250);
     confirmed(&c,&f,7500,1,"/a",LQC_WINDOW_WAIT);
-    assert(!count(q) && c.dynamic && f.sends==sends+3);
+    assert(!count(q) && !c.dynamic && f.sends==sends+3);
     lqc_destroy(&c);
     lq_close(q);sqlite3_close(f.db);unlink(db);unlink(store);puts("full-plan and multi-window continuation tests passed");return 0;
 }

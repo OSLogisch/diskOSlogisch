@@ -40,7 +40,7 @@ static inline int lqm_send_replacement(int mode,const char *play,
  * temporary override. A marker is not proof of what stock applied. */
 typedef struct { int pending,original; } lqm_debt;
 static inline void lqm_note(lqm_debt *d,int original,int result){
-    if(original==1 && (result==LQM_UNKNOWN || result==LQM_SEQUENTIAL)){
+    if(!d->pending && original==1 && (result==LQM_UNKNOWN || result==LQM_SEQUENTIAL)){
         d->pending=1;d->original=original;
     }
 }
@@ -72,8 +72,11 @@ static inline int lqm_defer_preference(lqm_debt *d,int mode,
 }
 static inline int lqm_before_override(lqm_debt *d,int original,int (*persist)(void *,int),void *ctx){
     if(original==0)return 1;
-    if(original!=1 || !persist || persist(ctx,1)!=0)return 0;
-    d->pending=1;d->original=original;return 1;
+    if(original!=1 || !persist)return 0;
+    int marker=d->pending && d->original!=1?d->original+2:1;
+    int rc=persist(ctx,marker);
+    if((rc==0 || rc==-2) && !d->pending){d->pending=1;d->original=original;}
+    return rc==0;
 }
 static inline int lqm_restore_accepted(lqm_debt *d,int (*persist)(void *,int),void *ctx){
     if(!d->pending)return 1;
