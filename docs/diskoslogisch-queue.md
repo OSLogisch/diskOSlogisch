@@ -337,3 +337,7 @@ Preview no longer launches background shadow controllers, captures the stock pla
 ### Audit: unsupported subtracks must not be sent
 
 The strict live adapter can currently confirm ordinary files only, not CUE/ISO subtracks. It now rejects such a logical target before staging or sending it, even when the unsupported target follows an ordinary track. The saved occurrence remains available rather than playing an unacknowledgeable track and timing out. Native tests cover both CUE and ISO at the head and later in the queue. This is a deliberate capability limitation, not full subtrack support; the explicit preview order check remains available.
+
+### Physical navigation and transition-affecting settings
+
+The stock V2.57 key dispatcher owns the volume-key gestures and can map them to track switches. The existing evdev reader now fences possible physical navigation as a hard transport intent, unlike a confirmed play/pause soft intent. Lost input (SYN_DROPPED or a failed open reader) revokes boundary evidence as well. No duplicate Next/Previous frames are sent. Changing Play Through Folders or the gesture assignments invalidates in-flight transport decisions. Mixed/unknown gesture settings are deliberately conservative until the exact per-gesture mapping is validated. This prevents incorrect queue consumption, but does not intercept the stock track-switch handler; true queue-aware hardware navigation still needs a verified exclusive routing mechanism.

@@ -7,7 +7,8 @@ int main(void){
     lqe_epoch e=LQE_INIT;assert(lqe_read(&e)==0);
     const char *commands[]={"0100001000000005","0102000C0001","0103001000000000",
         "0201000C0000","0201000C0001","0201000C0002","0666000C0002",
-        "0657000C0008","0642000C0000","06b3001D","0806000C0001"};
+        "0657000C0008","0642000C0000","06b3001D","0806000C0001",
+        "0687000C0001","0820000C0000","0821000C0001","0822000C0000"};
     for(unsigned i=0;i<sizeof commands/sizeof commands[0];i++){
         assert(lqe_frame(commands[i]));
         lqe_note_frame(&e,commands[i]);assert(lqe_read(&e)==i+1);
@@ -24,6 +25,20 @@ int main(void){
         assert(lqe_read(&e)==before);
     }
     lqe_bump(&e);assert(lqe_read(&e)==before+1);
+    lqe_epoch soft=LQE_INIT;
+    lqe_note_external(&e,&soft,1);
+    assert(lqe_read(&e)==before+2 && lqe_read(&soft)==1);
+    lqe_note_external(&e,&soft,0);
+    assert(lqe_read(&e)==before+3 && lqe_read(&soft)==1);
+    const unsigned gestures[]={251,252,263,262,266,267};
+    for(unsigned i=0;i<sizeof gestures/sizeof gestures[0];i++){
+        assert(!lqe_key_may_navigate(1,gestures[i],1,1,1,1));
+        assert(lqe_key_may_navigate(1,gestures[i],1,0,1,1));
+        assert(lqe_key_may_navigate(1,gestures[i],2,1,-1,1));
+        assert(!lqe_key_may_navigate(1,gestures[i],0,0,0,0));
+        assert(!lqe_key_may_navigate(0,gestures[i],1,0,0,0));
+    }
+    assert(!lqe_key_may_navigate(1,250,1,0,0,0));
     atomic_store(&e.value,UINT_MAX);lqe_bump(&e);assert(lqe_read(&e)==0);
     puts("queue transport epoch: navigation, mode, route, external intent and wrap passed");
     return 0;

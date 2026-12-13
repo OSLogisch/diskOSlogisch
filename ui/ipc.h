@@ -127,6 +127,7 @@ int ipc_battery_stop_holds(void);
 void ipc_battery_stop_fail(void);
 void ipc_battery_stop_end(void);
 void ipc_note_external_transport(void);   /* physical play/pause press seen by diskOS: restarts the QUIET clock */
+void ipc_note_external_navigation(void);  /* possible physical track switch / lost input: never a soft rebase */
 void ipc_seed_state(const track_state_t *s);  /* startup resume-state seed */
 #ifdef DISKOS_HOST
 /* Renderer input is an explicit player snapshot, including readiness and identity. */

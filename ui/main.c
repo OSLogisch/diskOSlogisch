@@ -54,6 +54,7 @@
 #include "playstate.h"
 #include "playback.h"
 #include "local_queue_live.h"
+#include "local_queue_epoch.h"
 #include "local_queue_mode.h"
 #include "local_queue_perf.h"
 #include "local_queue_ui.h"
@@ -4734,13 +4735,21 @@ static int sender_keys(void){
     if(n < 0 && errno == EAGAIN){ fence = 0; return 1; }
     if(n < 0 && errno == EINTR) return 1;
     if(n <= 0 || n % sizeof ev[0]){
+        /* A missing reader can conceal a stock transport action. Fence
+         * an admitted queue once on loss, not on every failed retry. */
+        if(source==PB_SRC_LOCAL && lqui_enabled() && ui_queue_slot_qualified())
+            ipc_note_external_navigation();
         close(g_key_fd); g_key_fd = -1; dropped = 0; fence = 1;
         retry_at = lv_tick_get() + 5000u;
         return 0;
     }
     for(size_t i = 0; i < (size_t)n/sizeof ev[0]; i++){
         if(ev[i].type == EV_SYN){
-            if(ev[i].code == SYN_DROPPED) dropped = 1;
+            if(ev[i].code == SYN_DROPPED){
+                if(!dropped && source==PB_SRC_LOCAL && lqui_enabled() && ui_queue_slot_qualified())
+                    ipc_note_external_navigation();
+                dropped = 1;
+            }
             else if(ev[i].code == SYN_REPORT) dropped = 0;
             continue;
         }
@@ -4751,6 +4760,13 @@ static int sender_keys(void){
         }
         int direction = sender_key_direction(ev[i].type, ev[i].code, ev[i].value);
         if(dropped || !direction) continue;
+        /* The player owns these gestures; never inject a duplicate
+         * Next/Previous. A potential hardware track switch must revoke
+         * older boundary evidence even if the ensuing A2 is delayed. */
+        if(source==PB_SRC_LOCAL && lqui_enabled() && ui_queue_slot_qualified() &&
+           lqe_key_may_navigate(ev[i].type,ev[i].code,ev[i].value,
+              cfg_get_int("key_single",-1),cfg_get_int("key_double",-1),cfg_get_int("key_long",-1)))
+            ipc_note_external_navigation();
         power_note_input();
         g_volume_keys++;
         if(relay && (source == PB_SRC_AIRPLAY || source == PB_SRC_CAST)){
