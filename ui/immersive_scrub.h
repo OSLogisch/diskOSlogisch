@@ -4,6 +4,17 @@
 #include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
+/* Stable persisted values; invalid configuration defaults to vinyl. */
+enum { IMM_COVER_VINYL=0, IMM_COVER_SPIN=1, IMM_COVER_STATIC=2 };
+static inline int immersive_cover_mode(int mode){
+    return mode>=IMM_COVER_VINYL && mode<=IMM_COVER_STATIC?mode:IMM_COVER_VINYL;
+}
+static inline int immersive_cover_next(int mode){
+    return (immersive_cover_mode(mode)+1)%3;
+}
+static inline int immersive_cover_rotates(int mode){
+    return immersive_cover_mode(mode)!=IMM_COVER_STATIC;
+}
 /* Match the original Now Playing navigation distance and direction.
  * Reserve the left-edge start for Back rather than circular scrubbing. */
 static inline int immersive_back_edge(int x){ return x>=0 && x<64; }
