@@ -65,6 +65,11 @@ int main(void){
     assert(lq_matches(q,&v)==LQ_ERROR);
     assert(sqlite3_exec(other,"UPDATE items SET path='/music/a.flac',title='changed' WHERE pos=0",0,0,0)==SQLITE_OK);
     assert(lq_matches(q,&v)==LQ_STALE); /* same revision, different content */
+    assert(lq_edit(q,&v,LQ_EDIT_MOVE,v.items[0].occurrence,1)==LQ_STALE);
+    assert(lq_edit(q,&v,LQ_EDIT_REMOVE,v.items[0].occurrence,0)==LQ_STALE);
+    assert(lq_edit(q,&v,LQ_EDIT_CLEAR,0,0)==LQ_STALE);
+    lq_view untouched=view(q);assert(untouched.n==v.n && untouched.revision==v.revision);
+    assert(!strcmp(untouched.items[0].song.title,"changed"));lq_view_free(&untouched);
     assert(sqlite3_exec(other,"UPDATE items SET title='A'||char(9)||char(10) WHERE pos=0",0,0,0)==SQLITE_OK);
     assert(lq_matches(q,&v)==LQ_OK);
     assert(sqlite3_exec(other,"BEGIN EXCLUSIVE",0,0,0)==SQLITE_OK);
@@ -79,7 +84,8 @@ int main(void){
     char missing[]="/tmp/diskos-lq-missing-XXXXXX";
     fd=mkstemp(missing);assert(fd>=0);close(fd);assert(unlink(missing)==0);
     assert(lq_open_readonly(&ro,missing)==LQ_ERROR && !ro && access(missing,F_OK)!=0);
-    assert(lq_clear(q,8)==LQ_OK);lq_close(q);
+    v=view(q);assert(lq_edit(q,&v,LQ_EDIT_MOVE,v.items[0].occurrence,0)==LQ_OK);
+    assert(lq_edit(q,&v,LQ_EDIT_CLEAR,0,0)==LQ_OK);lq_view_free(&v);lq_close(q);
     assert(lq_open(&q,path)==LQ_OK);v=view(q);assert(v.n==0 && v.revision==9);lq_view_free(&v);lq_close(q);
     unlink(path);puts("local queue tests passed");return 0;
 }

@@ -386,9 +386,11 @@ static void *worker(void *unused){
             if(!job.read_ok || !lqp_view_equal(&v,&job.result_view))job.result=LQ_STALE;
         }
         lqb_plan_free(&plan);lqb_stock_free(&stock);lq_view_free(&v);
-    }else if(job.op==J_MOVE)job.result=lq_move(q,job.revision,job.occurrence,job.to);
-    else if(job.op==J_REMOVE)job.result=lq_remove(q,job.revision,job.occurrence);
-    else if(job.op==J_CLEAR)job.result=lq_clear(q,job.revision);
+    }else if(job.op==J_MOVE || job.op==J_REMOVE || job.op==J_CLEAR){
+        /* cache is immutable while busy; publish only after worker completion. */
+        int op=job.op==J_MOVE?LQ_EDIT_MOVE:job.op==J_REMOVE?LQ_EDIT_REMOVE:LQ_EDIT_CLEAR;
+        job.result=cache.revision==job.revision?lq_edit(q,&cache,op,job.occurrence,job.to):LQ_STALE;
+    }
     if(!job.read_ok)job.read_ok=lq_snapshot(q,&job.result_view)==LQ_OK;
     if(job.op==J_PROBE && job.result==LQ_OK &&
        (!job.read_ok || job.result_view.revision!=job.revision))job.result=LQ_STALE;
@@ -500,7 +502,12 @@ static int submit_job(int op,int reopen){
         job.selected=selection;job.library=selection_library;job.media=selection_media;job.count=group_count?group_count:1;job.pid=group_pid;job.single=group_single;
         if(group_count){job.group=malloc(group_count*sizeof *job.group);if(!job.group){ui_toast("Out of memory");return 0;}memcpy(job.group,group_selection,group_count*sizeof *job.group);}
     }
-    else if(op!=J_PROBE){job.revision=edit_revision;job.occurrence=edit_occ;job.to=edit_index;}
+    else if(op!=J_PROBE){
+        if(op!=J_READ && (!cache_ok || cache_publication!=edit_publication || cache.revision!=edit_revision)){
+            ui_toast("Queue changed - try again");return 0;
+        }
+        job.revision=edit_revision;job.occurrence=edit_occ;job.to=edit_index;
+    }
     if(relinquish){
         lqr_cancel(&live_runner);finish_live();
         lqw_reset(&boundary_watch);watch_report.valid=0;

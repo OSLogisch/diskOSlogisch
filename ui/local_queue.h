@@ -35,6 +35,10 @@ int lq_add(lq *q,int64_t revision,const lq_song *songs,size_t n,int next);
 int lq_remove(lq *q,int64_t revision,int64_t occurrence);
 int lq_move(lq *q,int64_t revision,int64_t occurrence,size_t to);
 int lq_clear(lq *q,int64_t revision);
+/* UI edits must match the entire published snapshot, including when a
+ * restored database reuses a revision and occurrence IDs. No extra copy. */
+enum { LQ_EDIT_MOVE,LQ_EDIT_REMOVE,LQ_EDIT_CLEAR };
+int lq_edit(lq *q,const lq_view *expected,int op,int64_t occurrence,size_t to);
 /* Only call after verifying the player actually started this occurrence.
  * Requires that it is still the head of the exact observed revision. */
 int lq_confirm_head(lq *q,int64_t revision,int64_t occurrence);

@@ -75,18 +75,18 @@ static int get_text(sqlite3_stmt *s,int col,char *out,size_t cap){
     if(!p || n<0 || (size_t)n>=cap || memchr(p,0,(size_t)n))return 0;
     memcpy(out,p,(size_t)n);out[n]=0;return 1;
 }
-static int snapshot(lq *q,lq_view *out,int materialize,const lq_view *expected){
+/* Caller owns the transaction; the same validator also fences mutations. */
+static int snapshot_read(lq *q,lq_view *out,int materialize,const lq_view *expected){
     if(!q || !out)return LQ_INVALID;
     memset(out,0,sizeof *out);
-    if(!sql(q,"BEGIN"))return LQ_ERROR;
     lq_view v={0};int n=0,rc=stats(q,&v.revision,&n);
-    if(rc!=LQ_OK)return end(q,rc);
+    if(rc!=LQ_OK)return rc;
     if(expected && (expected->revision!=v.revision || expected->n!=(size_t)n))
-        return end(q,LQ_STALE);
+        return LQ_STALE;
     int mismatch=0;
-    if(n && materialize){v.items=calloc((size_t)n,sizeof *v.items);if(!v.items)return end(q,LQ_ERROR);}
+    if(n && materialize){v.items=calloc((size_t)n,sizeof *v.items);if(!v.items)return LQ_ERROR;}
     sqlite3_stmt *s=0;
-    if(!prepare(q,&s,"SELECT occ,pos,path,title,artist,track,flags,dur FROM items ORDER BY pos")){lq_view_free(&v);return end(q,LQ_ERROR);}
+    if(!prepare(q,&s,"SELECT occ,pos,path,title,artist,track,flags,dur FROM items ORDER BY pos")){lq_view_free(&v);return LQ_ERROR;}
     int step;lq_item scratch={0};
     while((step=sqlite3_step(s))==SQLITE_ROW){
         if(v.n>=(size_t)n){rc=LQ_ERROR;break;}
@@ -111,8 +111,15 @@ static int snapshot(lq *q,lq_view *out,int materialize,const lq_view *expected){
     sqlite3_finalize(s);
     if(step!=SQLITE_DONE || v.n!=(size_t)n)rc=LQ_ERROR;
     if(rc==LQ_OK && mismatch)rc=LQ_STALE;
-    rc=end(q,rc);
     if(rc==LQ_OK)*out=v;else lq_view_free(&v);
+    return rc;
+}
+static int snapshot(lq *q,lq_view *out,int materialize,const lq_view *expected){
+    if(!q || !out)return LQ_INVALID;
+    memset(out,0,sizeof *out);
+    if(!sql(q,"BEGIN"))return LQ_ERROR;
+    int rc=end(q,snapshot_read(q,out,materialize,expected));
+    if(rc!=LQ_OK)lq_view_free(out);
     return rc;
 }
 int lq_snapshot(lq *q,lq_view *out){return snapshot(q,out,1,NULL);}
@@ -130,15 +137,21 @@ int lq_validate_revision(lq *q,int64_t *revision){
     if(rc==LQ_OK)*revision=v.revision;
     return rc;
 }
-static int begin(lq *q,int64_t expected,int *n){
+static int begin_checked(lq *q,int64_t expected,int *n,const lq_view *guard){
     if(!q || expected<0)return LQ_INVALID;
     if(!sql(q,"BEGIN IMMEDIATE"))return LQ_ERROR;
     int64_t rev;int rc=stats(q,&rev,n);
     if(rc!=LQ_OK)return end(q,rc);
     if(rev!=expected)return end(q,LQ_STALE);
     if(rev==INT64_MAX)return end(q,LQ_ERROR);
+    if(guard){
+        lq_view scratch;
+        rc=snapshot_read(q,&scratch,0,guard);
+        if(rc!=LQ_OK)return end(q,rc);
+    }
     return LQ_OK;
 }
+static int begin(lq *q,int64_t expected,int *n){return begin_checked(q,expected,n,NULL);}
 static int finish(lq *q,int rc){
     if(rc==LQ_OK){
         int64_t rev;int n;
@@ -199,9 +212,9 @@ static int head_matches(lq *q,const lq_item *item){
     }
     sqlite3_finalize(s);return rc;
 }
-static int remove_at(lq *q,int64_t rev,int64_t occ,int head,const lq_item *expected){
+static int remove_at(lq *q,int64_t rev,int64_t occ,int head,const lq_item *expected,const lq_view *guard){
     if(occ<=0)return LQ_INVALID;
-    int n,from,rc=begin(q,rev,&n);if(rc!=LQ_OK)return rc;
+    int n,from,rc=begin_checked(q,rev,&n,guard);if(rc!=LQ_OK)return rc;
     rc=position(q,occ,&from);
     if(rc!=LQ_OK || (head && from!=0))return end(q,rc==LQ_OK?LQ_STALE:rc);
     if(expected && (rc=head_matches(q,expected))!=LQ_OK)return end(q,rc);
@@ -209,15 +222,15 @@ static int remove_at(lq *q,int64_t rev,int64_t occ,int head,const lq_item *expec
     if(rc==LQ_OK)rc=exec2(q,"UPDATE items SET pos=pos-1 WHERE pos>?1 AND pos<?2",from,n);
     return finish(q,rc);
 }
-int lq_remove(lq *q,int64_t rev,int64_t occ){return remove_at(q,rev,occ,0,NULL);}
-int lq_confirm_head(lq *q,int64_t rev,int64_t occ){return remove_at(q,rev,occ,1,NULL);}
+int lq_remove(lq *q,int64_t rev,int64_t occ){return remove_at(q,rev,occ,0,NULL,NULL);}
+int lq_confirm_head(lq *q,int64_t rev,int64_t occ){return remove_at(q,rev,occ,1,NULL,NULL);}
 int lq_confirm_item(lq *q,int64_t rev,const lq_item *item){
     if(!item || !valid_song(&item->song))return LQ_INVALID;
-    return remove_at(q,rev,item->occurrence,1,item);
+    return remove_at(q,rev,item->occurrence,1,item,NULL);
 }
-int lq_move(lq *q,int64_t rev,int64_t occ,size_t to){
+static int move_at(lq *q,int64_t rev,int64_t occ,size_t to,const lq_view *guard){
     if(occ<=0)return LQ_INVALID;
-    int n,from,rc=begin(q,rev,&n);if(rc!=LQ_OK)return rc;
+    int n,from,rc=begin_checked(q,rev,&n,guard);if(rc!=LQ_OK)return rc;
     if(to>=(size_t)n)return end(q,LQ_INVALID);
     rc=position(q,occ,&from);if(rc!=LQ_OK)return end(q,rc);
     if((size_t)from==to)return end(q,LQ_OK);
@@ -228,8 +241,23 @@ int lq_move(lq *q,int64_t rev,int64_t occ,size_t to){
     if(rc==LQ_OK)rc=exec2(q,"UPDATE items SET pos=?1 WHERE occ=?2",(int64_t)to,occ);
     return finish(q,rc);
 }
-int lq_clear(lq *q,int64_t rev){
-    int n,rc=begin(q,rev,&n);if(rc!=LQ_OK)return rc;
+int lq_move(lq *q,int64_t rev,int64_t occ,size_t to){return move_at(q,rev,occ,to,NULL);}
+static int clear_at(lq *q,int64_t rev,const lq_view *guard){
+    int n,rc=begin_checked(q,rev,&n,guard);if(rc!=LQ_OK)return rc;
     if(!n)return end(q,LQ_OK);
     return finish(q,sql(q,"DELETE FROM items")?LQ_OK:LQ_ERROR);
+}
+
+int lq_clear(lq *q,int64_t rev){return clear_at(q,rev,NULL);}
+int lq_edit(lq *q,const lq_view *expected,int op,int64_t occurrence,size_t to){
+    if(!q || !expected || expected->revision<0 || expected->n>LQ_LIMIT ||
+       (expected->n && !expected->items))return LQ_INVALID;
+    for(size_t i=0;i<expected->n;i++)
+        if(expected->items[i].occurrence<=0 || !valid_song(&expected->items[i].song))return LQ_INVALID;
+    switch(op){
+    case LQ_EDIT_MOVE:return move_at(q,expected->revision,occurrence,to,expected);
+    case LQ_EDIT_REMOVE:return remove_at(q,expected->revision,occurrence,0,NULL,expected);
+    case LQ_EDIT_CLEAR:return clear_at(q,expected->revision,expected);
+    default:return LQ_INVALID;
+    }
 }
