@@ -844,7 +844,8 @@ int main(void){
         sql(f.db,"UPDATE LIST_SONG_0 SET POS_ID=ID,SONG_TYPE=1");
         assert(lq_snapshot(q,&edit)==LQ_OK);
         assert(lq_clear(q,edit.revision)==LQ_OK);lq_view_free(&edit);
-        lq_song songs[2]={{.path="/x"},{.path=duplicate?"/x":"/y"}};
+        lq_song songs[2]={{.path="/x"},{.path="/y"}};
+        if(duplicate)strcpy(songs[1].path,"/x");
         assert(lq_snapshot(q,&edit)==LQ_OK);
         assert(lq_add(q,edit.revision,songs,2,0)==LQ_OK);lq_view_free(&edit);
         assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK && lqc_enable_segments(&c)==LQ_OK &&
