@@ -52,10 +52,36 @@ static int registry(sqlite3 *db,const char **state,sqlite3_int64 *first){
     }
     sqlite3_finalize(s);return rc;
 }
+/* Stock shuffle is a permutation of base row IDs, not a list of paths.
+ * Hash it independently of the current mode. Invalid/missing shuffle
+ * evidence does not invalidate the ordinary stock/slot comparison. */
+static const char *shuffle_snapshot(sqlite3 *db,const sqlite3_int64 *ids,unsigned n,
+                                    unsigned *count,uint64_t *hash){
+    sqlite3_stmt *s=NULL;unsigned char seen[LIMIT]={0};
+    const char *state="unavailable";int rc;
+    if(sqlite3_prepare_v2(db,"SELECT POS_ID FROM LIST_SONG_3 ORDER BY ID",-1,&s,NULL)!=SQLITE_OK)goto done;
+    state="valid";
+    while((rc=sqlite3_step(s))==SQLITE_ROW){
+        if(*count>=LIMIT){state="limit";goto done;}
+        sqlite3_int64 id=sqlite3_column_int64(s,0);
+        ++*count;hash_int(hash,(uint64_t)id);
+        unsigned lo=0,hi=n;
+        while(lo<hi){unsigned m=lo+(hi-lo)/2;if(ids[m]<id)lo=m+1;else hi=m;}
+        if(sqlite3_column_type(s,0)!=SQLITE_INTEGER || lo==n || ids[lo]!=id || seen[lo])state="invalid";
+        else seen[lo]=1;
+    }
+    if(rc!=SQLITE_DONE)state="unavailable";
+    else if(!*count)state="empty";
+    else if(*count!=n)state="invalid";
+done:
+    sqlite3_finalize(s);return state;
+}
 static int sample(const char *path,unsigned i){
-    sqlite3 *db=NULL;sqlite3_stmt *stock=NULL,*slot=NULL;
+    sqlite3 *db=NULL;sqlite3_stmt *stock=NULL,*slot=NULL,*identity=NULL;
     uint64_t start=now_ms(),a=UINT64_C(14695981039346656037),b=a;
-    uint64_t stock_ids=a,slot_ids=a;
+    uint64_t stock_ids=a,slot_ids=a,shuffle_hash=a;
+    sqlite3_int64 ids[LIMIT];unsigned shuffle_count=0;
+    int id_order=1;const char *shuffle="unavailable";
     const char *owner="unknown";sqlite3_int64 first=0;
     unsigned na=0,nb=0;int match=1,ok=0,rc=SQLITE_ERROR;
     const char *reason="sqlite";
@@ -64,30 +90,43 @@ static int sample(const char *path,unsigned i){
     if((rc=sqlite3_exec(db,"BEGIN",NULL,NULL,NULL))!=SQLITE_OK)goto done;
     if((rc=registry(db,&owner,&first))!=SQLITE_OK)goto done;
     if((rc=sqlite3_prepare_v2(db,"SELECT PATH,IFNULL(TRACK,0),IS_CUE,IS_ISO,ID FROM LIST_SONG_0 ORDER BY ID",-1,&stock,NULL))!=SQLITE_OK)goto done;
-    /* Match the existing type-5 query shape; do not impose an extra sort. */
-    if((rc=sqlite3_prepare_v2(db,"SELECT PATH,TRACK,IS_CUE,IS_ISO,ID FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000",-1,&slot,NULL))!=SQLITE_OK)goto done;
-    int ra=sqlite3_step(stock),rb=sqlite3_step(slot);
+    /* Keep the exact stage verifier query shape. Adding ID can change a
+     * covering-index query plan; compare the separate ID projection before
+     * treating its row identities as aligned with the content sequence. */
+    if((rc=sqlite3_prepare_v2(db,"SELECT PATH,TRACK,IS_CUE,IS_ISO FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000",-1,&slot,NULL))!=SQLITE_OK)goto done;
+    if((rc=sqlite3_prepare_v2(db,"SELECT PATH,TRACK,IS_CUE,IS_ISO,ID FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000",-1,&identity,NULL))!=SQLITE_OK)goto done;
+    int ra=sqlite3_step(stock),rb=sqlite3_step(slot),ri=sqlite3_step(identity);
     for(;;){
         if(ra!=SQLITE_ROW && ra!=SQLITE_DONE){rc=ra;goto done;}
         if(rb!=SQLITE_ROW && rb!=SQLITE_DONE){rc=rb;goto done;}
-        if(ra==SQLITE_DONE && rb==SQLITE_DONE)break;
+        if(ri!=SQLITE_ROW && ri!=SQLITE_DONE){rc=ri;goto done;}
+        if(ra==SQLITE_DONE && rb==SQLITE_DONE){if(ri!=SQLITE_DONE)id_order=0;break;}
         if((ra==SQLITE_ROW && ++na>LIMIT)||(rb==SQLITE_ROW && ++nb>LIMIT)){reason="limit";goto done;}
         if((ra==SQLITE_ROW && !row_hash(stock,&a))||(rb==SQLITE_ROW && !row_hash(slot,&b))){reason="invalid-row";goto done;}
-        if(ra==SQLITE_ROW)hash_int(&stock_ids,(uint64_t)sqlite3_column_int64(stock,4));
-        if(rb==SQLITE_ROW)hash_int(&slot_ids,(uint64_t)sqlite3_column_int64(slot,4));
+        if(ra==SQLITE_ROW){
+            ids[na-1]=sqlite3_column_int64(stock,4);
+            if(ids[na-1]<=0 || (na>1 && ids[na-1]<=ids[na-2])){reason="invalid-row";goto done;}
+            hash_int(&stock_ids,(uint64_t)ids[na-1]);
+        }
+        if(rb!=ri || (rb==SQLITE_ROW && !same_row(slot,identity)))id_order=0;
+        if(ri==SQLITE_ROW)hash_int(&slot_ids,(uint64_t)sqlite3_column_int64(identity,4));
         if(ra!=rb || !same_row(stock,slot))match=0;
         if(ra==SQLITE_ROW)ra=sqlite3_step(stock);
         if(rb==SQLITE_ROW)rb=sqlite3_step(slot);
+        if(ri==SQLITE_ROW)ri=sqlite3_step(identity);
     }
+    shuffle=shuffle_snapshot(db,ids,na,&shuffle_count,&shuffle_hash);
     ok=1;
 done:
-    sqlite3_finalize(stock);sqlite3_finalize(slot);
+    sqlite3_finalize(stock);sqlite3_finalize(slot);sqlite3_finalize(identity);
     if(db){if(!sqlite3_get_autocommit(db))sqlite3_exec(db,"ROLLBACK",NULL,NULL,NULL);sqlite3_close(db);}
     if(ok){
         if(nb && (!strcmp(owner,"absent") || !strcmp(owner,"empty")))owner="orphaned";
         printf("sample=%u ms=%" PRIu64 " elapsed=%" PRIu64 " stock=%u slot=%u equal=%d stock_hash=%016" PRIx64 " slot_hash=%016" PRIx64
-               " stock_ids=%016" PRIx64 " slot_ids=%016" PRIx64 " registry=%s first_id=%" PRId64 "\n",
-               i,start,now_ms()-start,na,nb,match&&na>0,a,b,stock_ids,slot_ids,owner,(int64_t)first);
+               " stock_ids=%016" PRIx64 " slot_ids=%016" PRIx64 " registry=%s first_id=%" PRId64
+               " slot_id_order=%d shuffle=%s shuffle_count=%u shuffle_hash=%016" PRIx64 "\n",
+               i,start,now_ms()-start,na,nb,match&&na>0,a,b,stock_ids,slot_ids,owner,(int64_t)first,
+               id_order,shuffle,shuffle_count,shuffle_hash);
     }
     else printf("sample=%u ms=%" PRIu64 " elapsed=%" PRIu64 " unavailable=%s rc=%d\n",i,start,now_ms()-start,reason,rc);
     fflush(stdout);return ok;

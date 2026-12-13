@@ -50,6 +50,7 @@ with tempfile.TemporaryDirectory() as folder:
     before = path.read_bytes()
     original = check(path, "stock=3 slot=3 equal=1")
     assert "registry=owned first_id=-1000" in original.stdout
+    assert "slot_id_order=1 shuffle=unavailable" in original.stdout
     def field(result, name):
         return re.search(r"\b" + name + r"=([0-9a-f]+)", result.stdout).group(1)
     # Same content, different row identities: detect a same-order rebuild.
@@ -64,6 +65,21 @@ with tempfile.TemporaryDirectory() as folder:
     before = path.read_bytes()
     check(path, "registry=owned first_id=-1000")
     assert path.read_bytes() == before
+    # Shuffle evidence is independent of base order and current mode.
+    db.executescript("CREATE TABLE LIST_SONG_3(ID INTEGER PRIMARY KEY, POS_ID INTEGER);"
+                     "INSERT INTO LIST_SONG_3 VALUES(1,1),(2,3),(3,2);")
+    shuffled = check(path, "shuffle=valid shuffle_count=3")
+    db.executescript("UPDATE LIST_SONG_3 SET POS_ID=2 WHERE ID=2;"
+                     "UPDATE LIST_SONG_3 SET POS_ID=3 WHERE ID=3;")
+    sequential = check(path, "shuffle=valid shuffle_count=3")
+    assert field(shuffled, "stock_hash") == field(sequential, "stock_hash")
+    assert field(shuffled, "shuffle_hash") != field(sequential, "shuffle_hash")
+    db.execute("UPDATE LIST_SONG_3 SET POS_ID=2 WHERE ID=3"); db.commit()
+    check(path, "shuffle=invalid shuffle_count=3")
+    db.execute("DELETE FROM LIST_SONG_3 WHERE ID=3"); db.commit()
+    check(path, "shuffle=invalid shuffle_count=2")
+    db.execute("DELETE FROM LIST_SONG_3"); db.commit()
+    check(path, "shuffle=empty shuffle_count=0")
     # Ownership is independent of matching playback content.
     db.execute("UPDATE CUSTOM_PLAYLIST_INDEX SET LIST_NAME='private name'")
     db.commit()

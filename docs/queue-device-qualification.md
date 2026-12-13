@@ -16,7 +16,7 @@ chmod 700 /tmp/queue-slot-trace
 /tmp/queue-slot-trace /usr/data/fiio/db/song.db 120 250
 ```
 
-The command captures 120 snapshots, approximately 30 seconds plus sampling time. It prints counts, sequence hashes, row-ID hashes and reserved-registry state, not music paths or playlist names. You can redirect the local SSH output into a text file instead of copying device logs. If your current firmware lacks Debug Mode or the tool cannot run, stop; do not force an install.
+The command captures 120 snapshots, approximately 30 seconds plus sampling time. It prints counts, sequence hashes, row-ID hashes, reserved-registry state and the independent shuffle permutation, not music paths or playlist names. The `equal` field uses the exact existing stage-verifier query shape; `slot_id_order=0` means the separate ID projection did not align and its identity hash must not be interpreted as the same order. `shuffle=valid` only means that all base row IDs occur exactly once in the stored shuffle list, not that shuffle is currently enabled. You can redirect the local SSH output into a text file instead of copying device logs. If your current firmware lacks Debug Mode or the tool cannot run, stop; do not force an install.
 
 ## Capture scenarios separately
 

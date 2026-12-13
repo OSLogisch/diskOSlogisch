@@ -211,3 +211,7 @@ The V2.57 host locator now includes multiline SQL and relevant FROM/JOIN/REFEREN
 ### Separate transport intent and slot lifetime
 
 The optional qualified adapter receives an explicit natural-boundary, Next or independently proven end intent. The controller records the latest wire attempt before calling the adapter, and reports attempted/accepted/started state on logical retirement, including refused sends, cancellation and timeout. These states are deliberately NOT consumption proof. The independent owner-side lease helper can keep the process writer ticket quarantined across controller destruction, and accepts only an independent proof bound to its exact ticket and latest dispatch serial. An ACK or elapsed time cannot release it. No production proof provider is installed and the live gate remains closed. The registry write check also rejects embedded-NUL names rather than adopting a foreign slot. The pure helper and regression tests do not introduce periodic work.
+
+### Exact device order and independent shuffle evidence
+
+The standalone diagnostic keeps its content comparison on the original stage-verifier SELECT (without ID) and separately compares the ID projection for order alignment. It now reports a bounded hash and validity state for the stored LIST_SONG_3 permutation, independently of the current mode. A missing/invalid shuffle table is explicitly reported rather than silently interpreted as sequential playback. These diagnostics run only on demand, remain read-only, and cannot unlock the live gate.
