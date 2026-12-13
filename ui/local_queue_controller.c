@@ -162,6 +162,16 @@ int lqc_enable_tail_end(lqc *c){
     if(!c || c->status!=LQC_READY || c->held || c->preview || !c->segmented || !c->window_end)return LQ_INVALID;
     c->track_tail=1;return LQ_OK;
 }
+int lqc_set_handback(lqc *c,int (*fn)(void *,const lqc_sample *)){
+    if(!c || c->status!=LQC_READY || c->held || c->preview || !c->track_tail || !fn)return LQ_INVALID;
+    c->handback=fn;return LQ_OK;
+}
+int lqc_tail_handoff(const lqc *c){
+    return c && c->held && c->track_tail && !c->replay_active &&
+        c->index>=c->view.n && c->plan.n>c->view.n &&
+        c->window_first+c->window_count==c->plan.n &&
+        (c->status==LQC_TAIL_WAIT || c->status==LQC_WINDOW_WAIT);
+}
 int lqc_enable_dynamic(lqc *c){
     if(!c || c->status!=LQC_READY || c->held || c->preview ||
        !c->segmented || !c->window_end)return LQ_INVALID;
@@ -526,6 +536,10 @@ int lqc_continue_worker(lqc *c){
     if(rc==LQ_OK){c->window_first=c->index;c->window_count=staged;}
     return worker_result(c,rc,LQC_CONTINUED);
 }
+static int tail_ended(lqc *c,const lqc_sample *fresh){
+    if(c->handback)c->handback_result=c->handback(c->ctx,fresh)?1:-1;
+    return stop(c,LQC_TAIL_ENDED,LQ_OK);
+}
 int lqc_continue_dispatch(lqc *c,unsigned now){
     if(!c)return LQC_REFUSED;
     if(c->status==LQC_PREPARE_FAILED)return stop(c,LQC_REFUSED,c->error);
@@ -534,9 +548,14 @@ int lqc_continue_dispatch(lqc *c,unsigned now){
     if(!observe(c,&fresh) || !window_proof(c,&fresh,c->continuation_next) ||
        !(c->continuation_next?next_same(&c->before,&fresh):same(&c->before,&fresh)))
         return stop(c,LQC_CANCELLED,LQ_STALE);
-    if(!c->replay_active && c->dynamic && !c->plan.n)
-        return stop(c,c->continuation_next?LQC_NO_TARGET:c->track_tail?LQC_TAIL_ENDED:LQC_DRAINED,LQ_OK);
-    if(!c->replay_active && c->track_tail && c->index==c->plan.n)return stop(c,LQC_TAIL_ENDED,LQ_OK);
+    if(!c->replay_active && c->dynamic && !c->plan.n){
+        if(!c->continuation_next && c->track_tail)return tail_ended(c,&fresh);
+        return stop(c,c->continuation_next?LQC_NO_TARGET:LQC_DRAINED,LQ_OK);
+    }
+    if(!c->replay_active && c->track_tail && c->index==c->plan.n){
+        if(c->continuation_next)return stop(c,LQC_NO_TARGET,LQ_OK);
+        return tail_ended(c,&fresh);
+    }
     return dispatch(c,&fresh,now,c->continuation_next?LQC_INTENT_NEXT:LQC_INTENT_END);
 }
 static int arm_next(lqc *c,unsigned now){

@@ -51,6 +51,8 @@ typedef struct {
     size_t history_count,history_cursor,replay_target;
     int replay_active,replay_pending;
     int track_tail,verified_last_row,tail_row;
+    int (*handback)(void *,const lqc_sample *);
+    int handback_result; /* 0 not requested, 1 accepted, -1 refused */
     int (*window_next)(void *,const lqc_sample *); /* independent idle-slot proof while playing */
     int wire_state,wire_intent;
     unsigned wire_generation,wire_before,wire_after;
@@ -111,6 +113,12 @@ int lqc_set_window_end(lqc *c,int (*window_end)(void *,const lqc_sample *));
  * then independently qualified end must still hold after worker return.
  * TAIL_ENDED is distinct from DRAINED (manual queue consumed). */
 int lqc_enable_tail_end(lqc *c);
+/* Optional owner-only mode handback after independently verified final EOF,
+ * before releasing the lease. A failed restore is not a playback retry. */
+int lqc_set_handback(lqc *c,int (*fn)(void *,const lqc_sample *));
+/* True only when the entire remaining original suffix is already copied.
+ * The UI may return to the ordinary stock list or abandon follow for edits. */
+int lqc_tail_handoff(const lqc *c);
 /* Dynamic mode may accept explicit Next while its acknowledged one-song
  * window is still playing, ONLY with an independent idle-slot proof.
  * The adapter must not issue stock Next before admission/dispatch.

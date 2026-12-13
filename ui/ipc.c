@@ -1757,6 +1757,36 @@ int ipc_queue_follow_snapshot(track_state_t *out,unsigned *transport,unsigned *s
 static int queue_pair_send(void *ctx,const char *frame){
     return ipc_send_locked(frame,SEND_USER,*(unsigned *)ctx);
 }
+static int queue_end_report_locked(const track_state_t *before,const track_state_t *s){
+    return before->state==2 && s->state==2 && g_a2_report.state==2 &&
+        a2_report_loaded() && g_a2_report.player_generation==g_generation &&
+        g_a2_report.playback_token==s->playback_token && g_a2_report.pos_id_valid &&
+        g_a2_report.pos_id==s->pos_id && !strcmp(g_a2_report.path,s->path);
+}
+int ipc_queue_restore_mode_guarded(const track_state_t *before,unsigned transport,int mode){
+    if(!before || mode<0 || mode>4)return IPC_SEND_DEFERRED;
+    pthread_mutex_lock(&g_recov_mu);pthread_mutex_lock(&g_mu);pthread_mutex_lock(&g_tx_mu);
+    const track_state_t *s=&g_state;int rc=IPC_SEND_DEFERRED;
+    if(g_confirmed && !g_rx_reopen && !g_battery_stop.active &&
+       g_local_publication.state==LOCAL_OPEN && transport==lqe_read(&g_queue_epoch) &&
+       before->player_generation==g_generation && s->player_generation==g_generation &&
+       before->have_track && s->have_track && before->player_confirmed && s->player_confirmed &&
+       !before->provisional && !s->provisional && !before->path_unavailable && !s->path_unavailable &&
+       before->pos_id_valid && s->pos_id_valid && s->pos_id>0 && s->pos_id==before->pos_id &&
+       s->playback_token==before->playback_token && before->path[0] && !strcmp(s->path,before->path) &&
+       s->is_cue_valid && before->is_cue_valid && s->is_cue==before->is_cue &&
+       s->is_sacd_valid && before->is_sacd_valid && s->is_sacd==before->is_sacd &&
+       s->path_seq==before->path_seq && s->pos_seq && s->pos_seq!=s->path_seq &&
+       (unsigned)(s->pos_seq-s->path_seq)<0x80000000u &&
+       (s->pos_seq==before->pos_seq || (unsigned)(s->pos_seq-before->pos_seq)<0x80000000u) &&
+       queue_end_report_locked(before,s)){
+        char frame[16];snprintf(frame,sizeof frame,"0102000C%04X",mode);
+        unsigned generation=g_generation;
+        rc=queue_pair_send(&generation,frame);
+    }
+    pthread_mutex_unlock(&g_tx_mu);pthread_mutex_unlock(&g_mu);pthread_mutex_unlock(&g_recov_mu);
+    return rc;
+}
 static int queue_start_guarded(const track_state_t *before,unsigned transport,unsigned *after,int intent,int original_mode,int *mode_result){
     if(mode_result)*mode_result=LQM_UNTOUCHED;
     if(!before || !after || !mode_result || (original_mode!=0 && original_mode!=1))return IPC_SEND_DEFERRED;
@@ -1774,10 +1804,7 @@ static int queue_start_guarded(const track_state_t *before,unsigned transport,un
        s->is_sacd_valid && before->is_sacd_valid && s->is_sacd==before->is_sacd &&
        !strcmp(s->path,before->path) && s->pos_seq && s->pos_seq!=s->path_seq &&
        (unsigned)(s->pos_seq-s->path_seq)<0x80000000u &&
-       (intent==2 ? (before->state==2 && s->state==2 &&
-         g_a2_report.state==2 && a2_report_loaded() && g_a2_report.player_generation==g_generation &&
-         g_a2_report.playback_token==s->playback_token && g_a2_report.pos_id_valid &&
-         g_a2_report.pos_id==s->pos_id && !strcmp(g_a2_report.path,s->path)) :
+       (intent==2 ? queue_end_report_locked(before,s) :
          lq_dispatch_position(intent,before->state==0 && s->state==0,s->position_ms,s->duration_ms)) &&
        s->path_seq==before->path_seq &&
        (s->pos_seq==before->pos_seq || (unsigned)(s->pos_seq-before->pos_seq)<0x80000000u)){

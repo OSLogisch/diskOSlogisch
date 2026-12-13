@@ -69,9 +69,10 @@ static int live_retired;
 static lqb_tail_row *live_tail;
 static size_t live_tail_count,live_tail_total,live_tail_remaining;
 static int live_tail_known;
+static int live_stock_tail; /* owner-published complete stock suffix */
 static lqb_tail_row live_forward[LQC_HISTORY_LIMIT-1];
 static size_t live_forward_count;
-int lqui_live_active(void){return live!=NULL;}
+int lqui_live_active(void){return live!=NULL && !live_stock_tail;}
 int lqui_live_forward_count(void){return live?(int)live_forward_count:0;}
 int lqui_live_forward_row(int index,mdb_qrow_t *out){
     if(!live || !out || index<0 || (size_t)index>=live_forward_count)return 0;
@@ -125,7 +126,7 @@ int lqui_live_tail(mdb_qrow_t *out,int cap,int *more){
 static void finish_live(void);
 static void live_complete(void);
 static int edits_blocked(void){
-    return busy || (live && !lqr_editable(&live_runner));
+    return busy || (live && (live_runner.pending || (!live_stock_tail && !lqr_editable(&live_runner))));
 }
 static int start_worker(void);
 static void finish_shadow(void);
@@ -466,6 +467,10 @@ static int submit_job(int op,int reopen,const lql_anchor *previous,const lql_anc
     if(edits_blocked() || (live && (op==J_PROBE || op==J_BOUNDARY))){
         if(op!=J_READ)ui_toast("Queue is busy - try again");return 0;
     }
+    /* The complete original suffix is already playing in stock order.
+     * Relinquish follow for a new manual edit, never discard an unstaged
+     * suffix. The ordinary boundary observer can admit the new queue. */
+    int relinquish=live && live_stock_tail && op!=J_READ;
     memset(&job,0,sizeof job);job.op=op;job.reopen=reopen;job.submitted_at=lv_tick_get();
     if(op==J_READ){load_attempted=1;load_attempt=job.submitted_at;}
     if(op==J_BOUNDARY){
@@ -483,6 +488,10 @@ static int submit_job(int op,int reopen,const lql_anchor *previous,const lql_anc
         if(group_count){job.group=malloc(group_count*sizeof *job.group);if(!job.group){ui_toast("Out of memory");return 0;}memcpy(job.group,group_selection,group_count*sizeof *job.group);}
     }
     else if(op!=J_PROBE && op!=J_BOUNDARY){job.revision=edit_revision;job.occurrence=edit_occ;job.to=edit_index;}
+    if(relinquish){
+        lqr_cancel(&live_runner);finish_live();
+        lqw_reset(&boundary_watch);watch_report.valid=0;
+    }
     return start_worker();
 }
 static int start_worker(void){
@@ -576,6 +585,10 @@ static int live_window_next(void *ctx,const lqc_sample *s){
     (void)ctx;return ui_queue_dynamic_qualified() && live_ticket && !live_retired &&
         ui_queue_window_qualified(live_ticket,live_attempt,s,LQC_INTENT_NEXT);
 }
+static int live_handback(void *ctx,const lqc_sample *s){
+    (void)ctx;return live_ticket && !live_retired &&
+        ui_queue_restore_mode_end(s,live_ticket,live_attempt);
+}
 static int live_send_intent(void *ctx,const lqc_sample *s,int intent,unsigned *after){
     (void)ctx;lql_anchor a;
     if(!s || !after || (intent!=LQC_INTENT_NEXT && intent!=LQC_INTENT_BOUNDARY && intent!=LQC_INTENT_END) ||
@@ -617,14 +630,15 @@ static int live_schedule(void *ctx,int phase,uint64_t serial,lqc *controller){
 }
 static void finish_live(void){
     if(!live || live_runner.pending || live->held)return;
-    int status=live->status;
+    int status=live->status,handback=live->handback_result;
     fprintf(stderr,"queue live batch: terminal=%d error=%d wire=%d consumed=%zu\n",
             status,live->error,live->wire_state,live->index);
     lqc_destroy(live);free(live);live=NULL;live_runner.controller=NULL;
     free(live_tail);live_tail=NULL;live_tail_count=live_tail_total=live_tail_remaining=0;live_tail_known=0;
-    live_forward_count=0;
+    live_forward_count=0;live_stock_tail=0;
     if(screen_current()==SCR_UPNEXT && local())upnext_manual_changed();
     if(status<0 && local())ui_toast("Queue stopped - saved songs retained");
+    else if(handback<0 && local())ui_toast("Play mode restore pending");
 }
 static void live_complete(void){
     int phase=job.phase;uint64_t serial=job.serial;
@@ -652,8 +666,11 @@ static void live_complete(void){
         (!cache_ok || !lqp_view_equal(&cache,&live->view))))
         lqr_cancel(&live_runner);
     lqr_complete(&live_runner,phase,serial,lv_tick_get());
-    if(!live_runner.pending && live->held && live->status==LQC_WINDOW_WAIT)
-        changed|=publish_forward();
+    if(!live_runner.pending && live->held){
+        int stock_tail=lqc_tail_handoff(live);
+        if(stock_tail!=live_stock_tail){live_stock_tail=stock_tail;changed=1;}
+        if(live->status==LQC_WINDOW_WAIT)changed|=publish_forward();
+    }
     if(!live_runner.pending && live->held && live_tail_known){
         size_t remaining=lqb_tail_remaining(&live->plan,live->index);
         if(remaining<=live_tail_remaining && remaining!=live_tail_remaining){
@@ -684,7 +701,8 @@ static int begin_live(const lql_anchor *previous,const lql_anchor *current,int e
     if(ui_queue_dynamic_qualified() &&
        (lqc_enable_segments(live)!=LQ_OK || lqc_set_window_end(live,live_window_end)!=LQ_OK ||
         lqc_enable_dynamic(live)!=LQ_OK || lqc_set_window_next(live,live_window_next)!=LQ_OK ||
-        lqc_enable_history(live)!=LQ_OK)){
+        lqc_enable_history(live)!=LQ_OK || lqc_enable_tail_end(live)!=LQ_OK ||
+        lqc_set_handback(live,live_handback)!=LQ_OK)){
         lqc_destroy(live);free(live);live=NULL;return 0;
     }
     if(!live_runner.submit)lqr_init(&live_runner,live,live_schedule,NULL);
@@ -703,6 +721,7 @@ int lqui_transport_next(void){
         if(busy || live_runner.pending || live->status==LQC_PENDING){
             ui_toast("Queue is starting - try again");return -1;
         }
+        if(live_stock_tail){lqr_cancel(&live_runner);finish_live();return 0;}
         if(live->dynamic && live->status==LQC_WINDOW_WAIT){
             lqc_sample request;
             if(ui_queue_follow_sample(&request) && lqr_window_next(&live_runner,&request))return 1;
@@ -719,7 +738,7 @@ int lqui_transport_previous(void){
     if(busy || live_runner.pending || live->status==LQC_PENDING){
         ui_toast("Queue is starting - try again");return -1;
     }
-    if(!live->dynamic || live->status!=LQC_WINDOW_WAIT){
+    if(live_stock_tail || !live->dynamic || live->status!=LQC_WINDOW_WAIT){
         lqr_cancel(&live_runner);finish_live();return 0;
     }
     lqc_sample request;

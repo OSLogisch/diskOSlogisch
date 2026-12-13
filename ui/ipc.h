@@ -104,6 +104,8 @@ int ipc_queue_start_next_guarded(const track_state_t *before,unsigned transport,
 /* Qualified natural-end caller only. A complete stopped A2 for the same
  * retained identity is an additional guard, not independent EOF proof. */
 int ipc_queue_start_end_guarded(const track_state_t *before,unsigned transport,unsigned *after);
+/* Mode-only handback after separately qualified natural EOF. No play frame. */
+int ipc_queue_restore_mode_guarded(const track_state_t *before,unsigned transport,int mode);
 int ipc_queue_start_end_mode_guarded(const track_state_t *before,unsigned transport,unsigned *after,int original_mode,int *mode_result);
 /* Future qualified shuffle handoff: sequential mode then fixed play,
  * under one guard/TX lock. mode_result reports the partial wire outcome

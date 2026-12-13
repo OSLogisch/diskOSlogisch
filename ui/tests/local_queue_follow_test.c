@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "../local_queue_runner.h"
 #include "../local_queue_lease.h"
+#include "../local_queue_stock_order.h"
 #include "sqlite3.h"
 #include <assert.h>
 #include <stdio.h>
@@ -10,6 +11,7 @@
 typedef struct {sqlite3 *db;lqc_sample s;int held,sends,releases,ended;
     rsg_gate gate;lql_lease lease;
     int intent,retire_count,retire_status,wire,fail_wire,idle;
+    int modern,handbacks,fail_handback;
     unsigned wire_gen,wire_before,wire_after;uint64_t wire_token;
 } fake;
 static void sql(sqlite3 *d,const char *s){assert(sqlite3_exec(d,s,0,0,0)==SQLITE_OK);}
@@ -18,7 +20,16 @@ static void release(void *v){fake *f=v;assert(f->held);f->held=0;f->releases++;}
 static int observe(void *v,lqc_sample *s){fake *f=v;assert(f->held);*s=f->s;return 1;}
 static int send(void *v,const lqc_sample *s,const char *frame,unsigned *epoch){
     fake *f=v;assert(f->held && s->e.token==f->s.e.token && !strcmp(frame,LQC_PLAY_FRAME));f->sends++;
-    sql(f->db,"DELETE FROM LIST_SONG_0;INSERT INTO LIST_SONG_0(PATH,TRACK,IS_CUE,IS_ISO) SELECT PATH,TRACK,IS_CUE,IS_ISO FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000;");
+    if(f->modern){
+        /* Execute the full stock projection and CASE sort, not a simplified
+         * four-column query. Capture it in a temporary table exactly once. */
+        sqlite3_stmt *copy=NULL;
+        sql(f->db,"DELETE FROM LIST_SONG_0;DROP TABLE IF EXISTS temp.copied;");
+        assert(sqlite3_prepare_v2(f->db,"CREATE TEMP TABLE copied AS " LQSO_QUERY,-1,&copy,NULL)==SQLITE_OK);
+        assert(sqlite3_bind_int(copy,1,5)==SQLITE_OK && sqlite3_bind_int(copy,2,-1000)==SQLITE_OK);
+        assert(sqlite3_step(copy)==SQLITE_DONE);sqlite3_finalize(copy);
+        sql(f->db,"INSERT INTO LIST_SONG_0(PATH,TRACK,IS_CUE,IS_ISO) SELECT PATH,TRACK,IS_CUE,IS_ISO FROM copied ORDER BY rowid;DROP TABLE temp.copied;");
+    }else sql(f->db,"DELETE FROM LIST_SONG_0;INSERT INTO LIST_SONG_0(PATH,TRACK,IS_CUE,IS_ISO) SELECT PATH,TRACK,IS_CUE,IS_ISO FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000;");
     f->s.mode=0;f->ended=0;*epoch=++f->s.e.transport;return 1;
 }
 static int lease_acquire(void *v){
@@ -38,6 +49,10 @@ static void lease_retire(void *v,int status,int wire,unsigned gen,unsigned befor
 }
 static int ended(void *v,const lqc_sample *s){fake *f=v;return f->held && f->ended && !s->e.playing;}
 static int idle_next(void *v,const lqc_sample *s){fake *f=v;return f->held && f->idle && s->e.playing;}
+static int handback(void *v,const lqc_sample *s){
+    fake *f=v;assert(f->held && f->ended && !s->e.playing);f->handbacks++;
+    return !f->fail_handback;
+}
 static void reset(fake *f,lq *q){
     f->ended=0;f->idle=0;
     lq_view v={0};assert(lq_snapshot(q,&v)==LQ_OK);
@@ -449,5 +464,43 @@ int main(void){
     confirmed(&c,&f,7250,1,added.path,LQC_WINDOW_WAIT);
     assert(count(q)==2 && c.history_count==3 && c.history_cursor==2);
     lqc_destroy(&c);
+    /* End-to-end controller against stock-shaped sort codes and UNIQUE
+     * constraint, including duplicate manual paths and original shuffle. */
+    sql(f.db,"ALTER TABLE CUSTOM_PLAYLIST ADD COLUMN NAME_CODE TEXT;"
+        "ALTER TABLE CUSTOM_PLAYLIST ADD COLUMN TITLE_CODE TEXT;"
+        "ALTER TABLE CUSTOM_PLAYLIST ADD COLUMN ADD_TIME INTEGER;");
+    f.modern=1;
+    for(int failure=0;failure<3;failure++){
+        reset(&f,q);sends=f.sends;int handbacks=f.handbacks;
+        f.fail_handback=failure==1;
+        assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK && lqc_enable_segments(&c)==LQ_OK &&
+            lqc_set_window_end(&c,ended)==LQ_OK && lqc_enable_dynamic(&c)==LQ_OK &&
+            lqc_set_window_next(&c,idle_next)==LQ_OK && lqc_enable_tail_end(&c)==LQ_OK &&
+            lqc_set_handback(&c,handback)==LQ_OK);
+        assert(lqc_start_full(&c,0,1000)==LQC_PENDING);
+        confirmed(&c,&f,1500,1,"/x",LQC_WINDOW_WAIT);
+        assert(count(q)==2 && !lqc_tail_handoff(&c));
+        sched=(scheduled){0};lqr_init(&r,&c,schedule,&sched);
+        next_window(&r,&sched,&f,3000);
+        confirmed(&c,&f,3250,1,"/x",LQC_WINDOW_WAIT);
+        next_window(&r,&sched,&f,4500);
+        confirmed(&c,&f,4750,1,"/y",LQC_WINDOW_WAIT);
+        assert(!count(q) && !lqc_tail_handoff(&c));
+        next_window(&r,&sched,&f,6000);
+        assert(c.window_count==2); /* exact reversed path order, one copy */
+        confirmed(&c,&f,6250,1,"/c",LQC_TAIL_WAIT);
+        assert(lqc_tail_handoff(&c));
+        confirmed(&c,&f,7500,2,"/b",LQC_WINDOW_WAIT);
+        assert(lqc_tail_handoff(&c));
+        f.s.e.playing=0;assert(!lqr_continue(&r)); /* pause isn't EOF */
+        f.ended=1;assert(lqr_continue(&r));
+        if(failure==2)f.ended=0; /* independent proof lost during worker */
+        complete(&r,&sched,9000);
+        assert(c.status==(failure==2?LQC_CANCELLED:LQC_TAIL_ENDED));
+        assert(!f.held && !count(q) && f.sends==sends+4);
+        assert(f.handbacks==handbacks+(failure!=2));
+        assert(c.handback_result==(failure==2?0:failure==1?-1:1));
+        lqc_destroy(&c);
+    }
     lq_close(q);sqlite3_close(f.db);unlink(db);unlink(store);puts("full-plan and multi-window continuation tests passed");return 0;
 }
