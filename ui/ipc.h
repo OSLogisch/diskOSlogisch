@@ -103,6 +103,8 @@ int ipc_queue_start_guarded(const track_state_t *before,unsigned transport,unsig
 int ipc_queue_start_next_guarded(const track_state_t *before,unsigned transport,unsigned *after);
 /* Exact current identity: one native Next within an acknowledged copy. */
 int ipc_queue_copy_next_guarded(const track_state_t *before,unsigned transport,unsigned *after);
+/* Pause only an exact early stale row after clearing an edited copy. */
+int ipc_queue_copy_pause_guarded(const track_state_t *before,unsigned transport,unsigned *after);
 /* Qualified natural-end caller only. A complete stopped A2 for the same
  * retained identity is an additional guard, not independent EOF proof. */
 int ipc_queue_start_end_guarded(const track_state_t *before,unsigned transport,unsigned *after);

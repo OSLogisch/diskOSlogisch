@@ -73,6 +73,10 @@ static inline int lqr_continue(lqr *r){
     if(!r || !r->controller || r->pending || r->cancelled)return 0;
     return lqc_continue_begin(r->controller)==LQC_CONTINUING && lqr_schedule(r,LQR_CONTINUE);
 }
+static inline int lqr_copy_replan(lqr *r){
+    if(!r || !r->controller || r->pending || r->cancelled)return 0;
+    return lqc_copy_replan_begin(r->controller,1)==LQC_CONTINUING && lqr_schedule(r,LQR_CONTINUE);
+}
 static inline void lqr_cancel(lqr *r){
     if(!r || !r->controller)return;
     r->cancelled=1;
@@ -81,6 +85,7 @@ static inline void lqr_cancel(lqr *r){
 static inline int lqr_poll(lqr *r,unsigned now){
     if(!r || !r->controller || r->pending || r->cancelled)return 0;
     int s=lqc_poll_begin(r->controller,now);
+    if(s==LQC_CONTINUING)return lqr_schedule(r,LQR_CONTINUE);
     if(s==LQC_VERIFYING)return lqr_schedule(r,LQR_VERIFY);
     if(s==LQC_SAVING)return lqr_schedule(r,LQR_SAVE);
     return 0;

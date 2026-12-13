@@ -38,6 +38,10 @@ static int copy_next(void *v,const lqc_sample *s,unsigned *epoch){
     fake *f=v;assert(f->held && s->e.token==f->s.e.token);
     f->sends++;*epoch=++f->s.e.transport;return 1;
 }
+static int copy_pause(void *v,const lqc_sample *s){
+    fake *f=v;assert(f->held && s->e.token==f->s.e.token);
+    f->s.e.playing=0;f->s.e.transport++;return 1;
+}
 static int lease_acquire(void *v){
     fake *f=v;if(!lql_lease_claim(&f->lease,&f->gate,1))return 0;
     assert(acquire(v));return 1;
@@ -867,6 +871,42 @@ int main(void){
             confirmed(&c,&f,2500,2,"/y",LQC_TAIL_WAIT);
             assert(f.sends==sends+1 && !count(q) && lqc_tail_handoff(&c));
         }
+        lqc_destroy(&c);
+    }
+    /* Edit a live native batch: current row is never restarted; explicit
+     * Next or the next early stock row changes to the new durable order. */
+    for(int advanced=0;advanced<=1;advanced++){
+        reset(&f,q);sends=f.sends;
+        sql(f.db,"UPDATE LIST_SONG_0 SET POS_ID=ID,SONG_TYPE=1");
+        assert(lq_snapshot(q,&edit)==LQ_OK);
+        assert(lq_clear(q,edit.revision)==LQ_OK);lq_view_free(&edit);
+        lq_song pair[2]={{.path="/x"},{.path="/y"}};
+        assert(lq_snapshot(q,&edit)==LQ_OK);
+        assert(lq_add(q,edit.revision,pair,2,0)==LQ_OK);lq_view_free(&edit);
+        assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK && lqc_enable_segments(&c)==LQ_OK &&
+               lqc_set_window_end(&c,ended)==LQ_OK && lqc_enable_dynamic(&c)==LQ_OK &&
+               lqc_set_window_next(&c,idle_next)==LQ_OK && lqc_enable_history(&c)==LQ_OK &&
+               lqc_enable_tail_end(&c)==LQ_OK && lqc_enable_editable_tail(&c)==LQ_OK &&
+               lqc_require_source_id(&c)==LQ_OK && lqc_set_copy_pause(&c,copy_pause)==LQ_OK &&
+               lqc_prefer_copy(&c)==LQ_OK);
+        assert(lqc_start_full(&c,0,1000)==LQC_PENDING && !c.dynamic);
+        confirmed(&c,&f,1500,1,"/x",LQC_PLAYING);
+        f.s.duration_ms=5000;f.idle=1;
+        assert(lq_snapshot(q,&edit)==LQ_OK && edit.n==1);
+        lq_song z={.path="/a"};
+        assert(lq_add(q,edit.revision,&z,1,1)==LQ_OK);lq_view_free(&edit);
+        assert(lq_snapshot(q,&edit)==LQ_OK && lqc_copy_edited(&c,&edit));lq_view_free(&edit);
+        assert(f.sends==sends+1 && count(q)==2 && lqc_window_editable(&c));
+        sched=(scheduled){0};lqr_init(&r,&c,schedule,&sched);
+        if(advanced){
+            arrive(&f,2,"/y");progress(&f);
+            assert(lqr_poll(&r,3000));
+        }else assert(lqr_copy_replan(&r));
+        assert(r.pending==LQR_CONTINUE);
+        complete(&r,&sched,3100);
+        assert(c.status==LQC_PENDING && c.dynamic && !c.copy_dirty && f.sends==sends+2);
+        confirmed(&c,&f,3500,1,"/a",LQC_WINDOW_WAIT);
+        assert(count(q)==1 && c.plan.n==4);
         lqc_destroy(&c);
     }
     lq_close(q);sqlite3_close(f.db);unlink(db);unlink(store);puts("full-plan and multi-window continuation tests passed");return 0;

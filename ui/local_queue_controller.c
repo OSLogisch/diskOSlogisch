@@ -197,6 +197,10 @@ int lqc_prefer_copy(lqc *c){
     c->prefer_copy=1;c->dynamic=0;c->editable_tail=0;c->require_source_id=0;
     return LQ_OK;
 }
+int lqc_set_copy_pause(lqc *c,int (*pause)(void *,const lqc_sample *)){
+    if(!c || c->status!=LQC_READY || c->held || c->preview || !pause)return LQ_INVALID;
+    c->copy_pause=pause;return LQ_OK;
+}
 int lqc_enable_history(lqc *c){
     if(!c || c->status!=LQC_READY || c->held || c->preview || !c->dynamic || c->history)return LQ_INVALID;
     c->history=calloc(LQC_HISTORY_LIMIT,sizeof *c->history);
@@ -466,7 +470,38 @@ static int navigation_ready(const lqc *c){
 int lqc_window_editable(const lqc *c){
     /* Every confirmed dynamic checkpoint can replan the latest queue,
      * including a final original-tail row. No pending ACK is editable. */
-    return window_ready(c) && c->dynamic;
+    return (window_ready(c) && c->dynamic) ||
+        (c && c->prefer_copy && !c->dynamic && c->held && !c->preview &&
+         (c->status==LQC_PLAYING || c->status==LQC_TAIL_WAIT));
+}
+int lqc_copy_edited(lqc *c,const lq_view *saved){
+    if(!c || !saved || !c->prefer_copy || c->dynamic || !lqc_window_editable(c))return 0;
+    lq_view expected;
+    if(expected_view(c,&expected)!=LQ_OK)return 0;
+    c->copy_dirty=!lqp_view_equal(saved,&expected);
+    return c->copy_dirty;
+}
+/* Leave the old copy untouched until explicit Next or a new early row.
+ * The worker verifies the exact old copy, including the actual ordinal,
+ * before switching to the editable path. No stale head is consumed. */
+int lqc_copy_replan_begin(lqc *c,int explicit_next){
+    if(!c || !c->copy_dirty || !c->prefer_copy || c->dynamic ||
+       !lqc_window_editable(c))return LQC_REFUSED;
+    lqc_sample current;
+    if(!observe(c,&current))return stop(c,LQC_CANCELLED,LQ_ERROR);
+    rebase_soft(c,&current);
+    if(!epochs(c,&current) || current.mode!=0)return stop(c,LQC_CANCELLED,LQ_STALE);
+    if(!usable(&current))return c->status;
+    int advanced=current.e.token!=c->last_token;
+    if(advanced){
+        if(!lq_boundary_early(&current) || !newer(current.e.pos_seq,c->last_seq))
+            return stop(c,LQC_CANCELLED,LQ_STALE);
+        if(c->index>=c->window_first+c->window_count)return stop(c,LQC_CANCELLED,LQ_STALE);
+    }else if(!explicit_next || !window_identity(c,&current) || !next_anchor(&current))return c->status;
+    if(!c->window_next || !c->window_next(c->ctx,&current))return c->status;
+    c->before=current;c->before.e.path=c->before.path;
+    c->copy_origin_status=c->status;c->copy_replan=1;c->copy_advanced=advanced;
+    c->continuation_next=!advanced;c->status=LQC_CONTINUING;return c->status;
 }
 static int next_same(const lqc_sample *a,const lqc_sample *b){
     return same(a,b) && a->e.path_seq==b->e.path_seq &&
@@ -597,13 +632,26 @@ static int replay_stage(lqc *c,const lqb_stock *guard){
 int lqc_continue_worker(lqc *c){
     if(!c || c->status!=LQC_CONTINUING || !c->held || c->preview)return LQC_REFUSED;
     c->continuation_no_target=0;
-    int rc=c->dynamic?LQ_OK:check_queue(c);lqb_stock guard={0};size_t staged=0;
+    int rc=(c->dynamic || c->copy_replan)?LQ_OK:check_queue(c);lqb_stock guard={0};size_t staged=0;
     if(rc==LQ_OK)rc=lqb_capture_wait(c->db,0,c->before.e.row_id,c->before.path,&guard,
                                      c->stage_fence?LQB_LIVE_WAIT_MS:0);
     if(rc==LQ_OK && c->require_source_id && !lqb_copy_is(&guard,c->source_id))rc=LQ_STALE;
     if(rc==LQ_OK && !(c->replay_active?replay_verify(c,c->history_cursor,&guard):
         lqb_verify_segment(&c->plan,&c->view,&c->original,&guard,
-            c->window_first,c->window_count,c->index-c->window_first-1)))rc=LQ_STALE;
+            c->window_first,c->window_count,c->index-c->window_first-(c->copy_replan && c->copy_advanced?0u:1u))))rc=LQ_STALE;
+    if(c->copy_replan){
+        if(rc==LQ_OK && !guard.sources)rc=LQS_UNSUPPORTED;
+        if(rc==LQ_OK){
+            c->dynamic=1;c->editable_tail=1;c->require_source_id=1;
+            rc=replan_window(c,&guard);
+            if(rc==LQ_OK && c->continuation_no_target){
+                /* Explicit Next at an empty edited suffix: leave the
+                 * current track and old physical copy intact. */
+                c->dynamic=0;c->editable_tail=0;c->require_source_id=0;
+            }
+        }
+        lqb_stock_free(&guard);return worker_result(c,rc,LQC_CONTINUED);
+    }
     if(c->dynamic){
         if(rc==LQ_OK){
             if(c->replay_pending)rc=replay_stage(c,&guard);
@@ -638,6 +686,26 @@ int lqc_continue_dispatch(lqc *c,unsigned now){
     if(c->status==LQC_PREPARE_FAILED)return stop(c,LQC_REFUSED,c->error);
     if(c->status!=LQC_CONTINUED || !c->held || c->preview)return LQC_REFUSED;
     lqc_sample fresh;
+    if(c->copy_replan){
+        if(!observe(c,&fresh) || !next_same(&c->before,&fresh) ||
+           !c->window_next || !c->window_next(c->ctx,&fresh) ||
+           (c->copy_advanced?!lq_boundary_early(&fresh):!next_anchor(&fresh)))
+            return stop(c,LQC_CANCELLED,LQ_STALE);
+        c->copy_replan=0;
+        if(c->continuation_no_target){
+            c->continuation_no_target=0;c->copy_advanced=0;
+            return c->status=c->copy_origin_status;
+        }
+        c->copy_dirty=0;
+        if(!c->plan.n){
+            /* Clear removed every remaining occurrence. Stock has
+             * already advanced to a stale row; pause only that identity. */
+            if(!c->copy_pause || !c->copy_pause(c->ctx,&fresh))
+                return stop(c,LQC_REFUSED,LQ_ERROR);
+            return stop(c,LQC_DRAINED,LQ_OK);
+        }
+        return dispatch(c,&fresh,now,c->copy_advanced?LQC_INTENT_BOUNDARY:LQC_INTENT_NEXT);
+    }
     if(!observe(c,&fresh) || !window_proof(c,&fresh,c->continuation_next) ||
        !(c->continuation_next?next_same(&c->before,&fresh):same(&c->before,&fresh)))
         return stop(c,LQC_CANCELLED,LQ_STALE);
@@ -668,8 +736,9 @@ static int arm_next(lqc *c,unsigned now){
 }
 int lqc_copy_next(lqc *c,unsigned now,int (*send_next)(void *,const lqc_sample *,unsigned *)){
     if(!c || !send_next || !c->held || c->preview || c->dynamic ||
-       c->status!=LQC_PLAYING || c->index>=c->view.n ||
-       c->index>=c->window_first+c->window_count)return 0;
+       c->copy_dirty ||
+       (c->status!=LQC_PLAYING && c->status!=LQC_TAIL_WAIT) ||
+       c->index>=c->plan.n || c->index>=c->window_first+c->window_count)return 0;
     lqc_sample current;
     if(!observe(c,&current)){stop(c,LQC_CANCELLED,LQ_ERROR);return 0;}
     rebase_soft(c,&current);
@@ -705,7 +774,9 @@ int lqc_poll_begin(lqc *c,unsigned now){
     int tail_wait=c->track_tail && c->status==LQC_TAIL_WAIT;
     int following=c->follow && c->held && (c->status==LQC_PLAYING || tail_wait);
     if((c->status!=LQC_PENDING && !following) || now-c->poll_at<250u)return c->status;
-    c->poll_at=now;lqc_sample a;
+    c->poll_at=now;
+    if(c->copy_dirty && following)return lqc_copy_replan_begin(c,0);
+    lqc_sample a;
     if(!observe(c,&a))return stop(c,LQC_CANCELLED,LQ_ERROR);
     if(following)rebase_soft(c,&a);
     if(!epochs(c,&a))return stop(c,LQC_CANCELLED,LQ_STALE);

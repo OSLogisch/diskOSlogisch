@@ -450,6 +450,9 @@ void lqui_deliver(void){
             job.result==LQ_FULL?"Queue is full":job.result==LQ_STALE?"Queue or library changed - try again":"Couldn't update queue";
         ui_toast(msg);
     }
+    if(live && !live_runner.pending && cache_ok && job.result==LQ_OK &&
+       job.op!=J_READ && job.op!=J_PROBE && lqc_copy_edited(live,&cache))
+        live_stock_tail=0;
     if(job.op==J_MOVE && job.result==LQ_OK && cache_ok)page=lqp_page_for(job.to,cache.n);
     if(screen_current()==SCR_UPNEXT && local()){
         /* Rebuild the modal as well as the screen whenever the published
@@ -561,6 +564,17 @@ static void live_release_proven(void){
            raw.provisional || raw.playback_token==retired_token)return;
     }
     mdb_reserved_slot_release(live_ticket);live_ticket=0;live_retired=0;
+}
+static int live_copy_pause(void *ctx,const lqc_sample *s){
+    (void)ctx;
+    track_state_t raw;unsigned tx,after;
+    if(!s || !local() || !mdb_reserved_slot_held(live_ticket) ||
+       !ipc_queue_identity(&raw,&tx) || tx!=s->e.transport ||
+       raw.player_generation!=s->e.generation || raw.playback_token!=s->e.token ||
+       raw.pos_id!=s->e.row_id || raw.path_seq!=s->e.path_seq ||
+       strcmp(raw.path,s->path) || s->e.library!=ipc_library_epoch() ||
+       s->e.media!=sd_io_media_generation())return 0;
+    return ipc_queue_copy_pause_guarded(&raw,tx,&after)==0;
 }
 static int live_acquire(void *ctx){
     (void)ctx;
@@ -740,6 +754,7 @@ static int begin_live(const lql_anchor *previous,const lql_anchor *current,int e
         lqc_enable_history(live)!=LQ_OK || lqc_enable_tail_end(live)!=LQ_OK ||
         lqc_enable_editable_tail(live)!=LQ_OK || lqc_require_source_id(live)!=LQ_OK ||
         lqc_set_handback(live,live_handback)!=LQ_OK ||
+        lqc_set_copy_pause(live,live_copy_pause)!=LQ_OK ||
         (!ui_queue_dynamic_qualified() && lqc_prefer_copy(live)!=LQ_OK)){
         lqc_destroy(live);free(live);live=NULL;return 0;
     }
@@ -773,6 +788,14 @@ int lqui_transport_next(void){
         }
         int tail_navigation=live_stock_tail && live->dynamic && live->history &&
                             live->status==LQC_TAIL_WAIT;
+        if(live->copy_dirty){
+            if(lqr_copy_replan(&live_runner))return 1;
+            finish_live();ui_toast("Queue not ready - try again");return -1;
+        }
+        if(!live->dynamic && live->status==LQC_TAIL_WAIT && live->index<live->plan.n){
+            if(lqc_copy_next(live,lv_tick_get(),live_copy_next))return 1;
+            finish_live();ui_toast("Queue not ready - try again");return -1;
+        }
         if(live_stock_tail && !tail_navigation &&
            (live->status!=LQC_WINDOW_WAIT || !cache_ok || !cache.n)){
             lqr_cancel(&live_runner);finish_live();return 0;
@@ -808,6 +831,11 @@ int lqui_transport_previous(void){
      * the exact current occurrence again before any explicit replay. */
     int tail_navigation=live_stock_tail && live->dynamic && live->history &&
                         live->status==LQC_TAIL_WAIT;
+    if(live->copy_dirty){
+        /* Do not abandon an edited copy and accidentally reintroduce its
+         * removed manual rows as the original list. */
+        ui_toast("Use Next to apply queue edits first");return -1;
+    }
     if(!live->dynamic || (live->status!=LQC_WINDOW_WAIT && !tail_navigation)){
         lqr_cancel(&live_runner);finish_live();return 0;
     }

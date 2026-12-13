@@ -359,3 +359,7 @@ The copy experiment also supports touchscreen Next inside an acknowledged manual
 ### Copy-first hybrid
 
 The copy experiment prefers a native full stock batch. A structural order/uniqueness refusal rolls back and automatically switches to the existing strict editable single-row controller, preserving duplicates. Other errors do not trigger fallback. Both paths now support retained final-track EOF admission and mode handback; an unchanged A103 position may contribute to a candidate when the stopped A2 arrives. Independent raw stopped and exact row checks still apply. Normal full manual batches remain read-only until drained. Actual hardware qualification remains open.
+
+### Editable native copy
+
+A successful saved edit during an acknowledged native batch no longer stops or reloads the current song. The controller marks the old copy dirty, then checks its exact current/next ordinal on explicit Next or the next observed early stock transition. It replans from the original captured suffix (not stale manual rows), switches to strict editable windows, and consumes only confirmed playback. Clearing the entire remaining copy can pause the exact stale early row; explicit Next with no target keeps the current song. Physical actions still use stock's dispatcher and can invalidate the experiment. A late or unverified boundary refuses instead of silently consuming stale entries. Real-device qualification remains required.

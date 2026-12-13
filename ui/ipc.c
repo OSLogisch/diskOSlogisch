@@ -1855,7 +1855,7 @@ static int queue_start_guarded(const track_state_t *before,unsigned transport,un
        !strcmp(s->path,before->path) && s->pos_seq && s->pos_seq!=s->path_seq &&
        (unsigned)(s->pos_seq-s->path_seq)<0x80000000u &&
        (intent==2 ? queue_end_report_locked(before,s) :
-         lq_dispatch_position(intent,before->state==0 && s->state==0,s->position_ms,s->duration_ms)) &&
+         lq_dispatch_position(intent==4?0:intent,before->state==0 && s->state==0,s->position_ms,s->duration_ms)) &&
        s->path_seq==before->path_seq &&
        (s->pos_seq==before->pos_seq || (unsigned)(s->pos_seq-before->pos_seq)<0x80000000u)){
         /* Automatic handoff is restricted to the start of the new track;
@@ -1864,6 +1864,7 @@ static int queue_start_guarded(const track_state_t *before,unsigned transport,un
         g_transport_seq++;
         unsigned generation=g_generation;
         rc=intent==3?queue_pair_send(&generation,"0201000C0001"):
+            intent==4?queue_pair_send(&generation,"0201000C0000"):
             lqm_send_start(original_mode,queue_pair_send,&generation,mode_result);
         if(rc==0)*after=lqe_read(&g_queue_epoch);
     }
@@ -1881,6 +1882,10 @@ int ipc_queue_start_next_guarded(const track_state_t *before,unsigned transport,
 int ipc_queue_copy_next_guarded(const track_state_t *before,unsigned transport,unsigned *after){
     int mode_result;
     return queue_start_guarded(before,transport,after,3,0,&mode_result);
+}
+int ipc_queue_copy_pause_guarded(const track_state_t *before,unsigned transport,unsigned *after){
+    int mode_result;
+    return queue_start_guarded(before,transport,after,4,0,&mode_result);
 }
 int ipc_queue_start_end_guarded(const track_state_t *before,unsigned transport,unsigned *after){
     int mode_result;
