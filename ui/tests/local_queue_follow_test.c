@@ -1086,5 +1086,45 @@ int main(void){
         }
         lqc_destroy(&c);
     }
+    /* Physical Previous at the last copied row, during an edit. The
+     * gesture can be observed before the updated queue is published. */
+    reset(&f,q);sends=f.sends;
+    sql(f.db,"UPDATE LIST_SONG_0 SET POS_ID=ID,SONG_TYPE=1");
+    assert(lq_snapshot(q,&edit)==LQ_OK);
+    assert(lq_clear(q,edit.revision)==LQ_OK);lq_view_free(&edit);
+    lq_song final_pair[2]={{.path="/x"},{.path="/y"}};
+    assert(lq_snapshot(q,&edit)==LQ_OK);
+    assert(lq_add(q,edit.revision,final_pair,2,0)==LQ_OK);lq_view_free(&edit);
+    assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK && lqc_enable_segments(&c)==LQ_OK &&
+           lqc_set_window_end(&c,ended)==LQ_OK && lqc_enable_dynamic(&c)==LQ_OK &&
+           lqc_set_window_next(&c,idle_next)==LQ_OK && lqc_enable_history(&c)==LQ_OK &&
+           lqc_enable_tail_end(&c)==LQ_OK && lqc_enable_editable_tail(&c)==LQ_OK &&
+           lqc_require_source_id(&c)==LQ_OK && lqc_prefer_copy(&c)==LQ_OK);
+    assert(lqc_start_full(&c,0,1000)==LQC_PENDING && !c.dynamic);
+    confirmed(&c,&f,1500,1,"/x",LQC_PLAYING);
+    confirmed(&c,&f,2500,2,"/y",LQC_TAIL_WAIT);
+    confirmed(&c,&f,3500,3,"/c",LQC_TAIL_WAIT);
+    confirmed(&c,&f,4500,4,"/b",LQC_WINDOW_WAIT);
+    assert(c.index==c.plan.n && !count(q));
+    f.s.duration_ms=5000;f.idle=1;
+    assert(lqc_copy_external_navigation(&c,++f.s.e.transport));
+    arrive(&f,3,"/c");progress(&f);
+    assert(lq_snapshot(q,&edit)==LQ_OK);
+    lq_song final_z={.path="/a"};
+    assert(lq_add(q,edit.revision,&final_z,1,1)==LQ_OK);lq_view_free(&edit);
+    assert(lq_snapshot(q,&edit)==LQ_OK && lqc_copy_edited(&c,&edit));lq_view_free(&edit);
+    sched=(scheduled){0};lqr_init(&r,&c,schedule,&sched);
+    assert(lqr_poll(&r,5250));complete(&r,&sched,5250);
+    assert(c.status==LQC_PENDING && c.copy_dirty && f.sends==sends+1);
+    assert(lqc_poll(&c,5250)==LQC_PENDING);
+    progress(&f);assert(lqc_poll(&c,5500)==LQC_PLAYING);
+    assert(c.copy_back==1 && count(q)==1);
+    assert(lqc_copy_next(&c,6000,copy_next));
+    confirmed(&c,&f,6250,4,"/b",LQC_WINDOW_WAIT);
+    assert(!c.copy_back && count(q)==1 && c.index==c.plan.n);
+    assert(lqr_copy_replan(&r));complete(&r,&sched,7250);
+    confirmed(&c,&f,7500,1,"/a",LQC_WINDOW_WAIT);
+    assert(!count(q) && c.dynamic && f.sends==sends+3);
+    lqc_destroy(&c);
     lq_close(q);sqlite3_close(f.db);unlink(db);unlink(store);puts("full-plan and multi-window continuation tests passed");return 0;
 }

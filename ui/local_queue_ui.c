@@ -790,7 +790,12 @@ static int live_copy_next(void *ctx,const lqc_sample *s,unsigned *after){
     return ipc_queue_copy_next_guarded(&raw,tx,after)==0;
 }
 void lqui_external_navigation(unsigned after){
-    if(!live || busy || live_runner.pending || live_runner.cancelled || !local())return;
+    /* A store-only edit worker never owns the controller. Keep the
+     * physical navigation epoch even while it publishes the new queue;
+     * otherwise a simultaneous button press cancels the whole session.
+     * The controller worker remains exclusive until its completion. */
+    if(!live || (busy && job.op==J_CONTROLLER) || live_runner.pending ||
+       live_runner.cancelled || !local())return;
     (void)lqc_copy_external_navigation(live,after);
 }
 int lqui_transport_next(void){
