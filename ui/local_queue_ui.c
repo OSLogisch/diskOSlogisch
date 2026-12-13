@@ -631,9 +631,10 @@ static void live_complete(void){
     }
     finish_live();
 }
-static int begin_live(const lql_anchor *previous,const lql_anchor *current){
+static int begin_live(const lql_anchor *previous,const lql_anchor *current,int end){
     if(!ui_queue_slot_qualified() || live || shadow || busy || live_ticket ||
-       !cache_ok || !cache.n || !current || current->flags)return 0;
+       !cache_ok || !cache.n || !current || current->flags ||
+       (end && !ui_queue_dynamic_qualified()))return 0;
     lqc_sample request;
     if(!lql_sample(previous?previous:current,&request))return 0;
     live=calloc(1,sizeof *live);if(!live)return 0;
@@ -651,7 +652,7 @@ static int begin_live(const lql_anchor *previous,const lql_anchor *current){
     }
     if(!live_runner.submit)lqr_init(&live_runner,live,live_schedule,NULL);
     else if(!lqr_rebind(&live_runner,live)){finish_live();return 0;}
-    if(!(previous?lqr_begin(&live_runner,&request):lqr_next(&live_runner,&request))){
+    if(!(end?lqr_end(&live_runner,&request):previous?lqr_begin(&live_runner,&request):lqr_next(&live_runner,&request))){
         finish_live();return 0;
     }
     return 1;
@@ -674,7 +675,7 @@ int lqui_transport_next(void){
     }
     lql_anchor a;
     if(!cache_ok || !cache.n || !ui_queue_live_anchor(&a))return 0;
-    return begin_live(NULL,&a)?1:0;
+    return begin_live(NULL,&a,0)?1:0;
 }
 static int submit(int op,int reopen){return submit_job(op,reopen,NULL,NULL);}
 void lqui_refresh(void){if(local() && !busy)submit(J_READ,0);}
@@ -709,17 +710,23 @@ void lqui_watch_tick(unsigned now,const track_state_t *report,int playing){
     lqw_fence(&boundary_watch,report->player_generation,epoch);
     /* Only a near-end or early-track report can contribute to a handoff.
      * Avoid identity copies, locks and fallback mode queries mid-song. */
-    if(lqp_midtrack(report->have_track,report->player_confirmed,report->provisional,
+    if((playing || !ui_queue_dynamic_qualified()) &&
+       lqp_midtrack(report->have_track,report->player_confirmed,report->provisional,
                     report->pos_seq,report->path_seq,report->position_ms,report->duration_ms)){
         lqw_reset(&boundary_watch);return;
     }
     lql_anchor current,previous;
     if(!ui_queue_watch_anchor(&current)){lqw_feed(&boundary_watch,NULL,now,NULL);return;}
+    if(ui_queue_dynamic_qualified() && ui_queue_slot_qualified() && !busy &&
+       lqw_end_candidate(&boundary_watch,&current,now)){
+        if(drag.row)drag_reset(1);
+        if(begin_live(NULL,&current,1)){lqw_reset(&boundary_watch);return;}
+    }
     if(lqw_feed(&boundary_watch,&current,now,&previous) && !busy &&
        (ui_queue_slot_qualified() || (!modal && screen_current()!=SCR_UPNEXT))){
         if(ui_queue_slot_qualified() && drag.row)drag_reset(1);
         if(!current.flags && !previous.flags){
-            if(!begin_live(&previous,&current))begin_shadow(&previous,&current);
+            if(!begin_live(&previous,&current,0))begin_shadow(&previous,&current);
         }
         else submit_job(J_BOUNDARY,0,&previous,&current);
     }

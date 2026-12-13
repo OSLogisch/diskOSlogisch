@@ -35,5 +35,13 @@ int main(void){
     assert(!lqw_feed(&w,&a,100,&prev));assert(!lqw_feed(&w,&b,200,&prev));
     lqw_reset(&w);a.position_ms=6000;b.position_ms=LQ_BOUNDARY_START_MS;
     assert(!lqw_feed(&w,&a,100,&prev));assert(lqw_feed(&w,&b,5000,&prev));
+    lqw_reset(&w);a.position_ms=9800;
+    assert(!lqw_feed(&w,&a,100,&prev));
+    lql_anchor ended=a;ended.playing=0;ended.pos_seq++;ended.position_ms=10000;
+    assert(lqw_end_candidate(&w,&ended,200));
+    assert(!lqw_end_candidate(&w,&ended,6000));
+    ended.transport++;assert(!lqw_end_candidate(&w,&ended,200));ended.transport--;
+    ended.row_id++;assert(!lqw_end_candidate(&w,&ended,200));ended.row_id--;
+    ended.playing=1;assert(!lqw_end_candidate(&w,&ended,200));
     puts("queue observation history tests passed");return 0;
 }

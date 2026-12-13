@@ -385,5 +385,39 @@ int main(void){
     assert(f.retire_count==3 && f.wire==LQC_WIRE_STARTED && f.lease.retired);
     lqc_destroy(&c);
     assert(lql_lease_prove_released(&f.lease,f.lease.ticket,f.lease.serial,1));
+    /* Queue at the end of an original album/playlist: no successor token
+     * exists. An independently qualified end starts the manual head and
+     * never puts the finished original row back into the tail. */
+    for(int scenario=0;scenario<5;scenario++){
+        reset(&f,q);sends=f.sends;
+        f.s.mode=scenario==4?1:0;f.s.e.row_id=scenario==1?1:scenario==4?2:3;
+        strcpy(f.s.path,scenario==1?"/a":scenario==4?"/b":"/c");
+        f.s.e.playing=0;f.s.duration_ms=10000;f.s.e.position_ms=10000;
+        f.ended=scenario!=0;lqc_sample terminal=f.s;
+        assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK && lqc_enable_segments(&c)==LQ_OK &&
+            lqc_set_window_end(&c,ended)==LQ_OK && lqc_enable_dynamic(&c)==LQ_OK);
+        sched=(scheduled){0};lqr_init(&r,&c,schedule,&sched);
+        if(scenario==0){
+            assert(!lqr_end(&r,&terminal) && !f.held);
+        }else{
+            assert(lqr_end(&r,&terminal) && !lqr_end(&r,&terminal));
+            complete(&r,&sched,1000);
+            if(scenario==1)assert(c.status==LQC_REFUSED && !f.held);
+            else{
+                assert(c.plan.n==3 && c.initial_end && c.original.current+1==c.original.n);
+                assert(r.pending==LQR_STAGE);
+                if(scenario==2)f.ended=0;
+                complete(&r,&sched,1250);
+                if(scenario==2)assert(c.status==LQC_REFUSED && !f.held);
+                else{
+                    assert(c.status==LQC_PENDING && c.wire_intent==LQC_INTENT_END);
+                    confirmed(&c,&f,1500,1,"/x",LQC_WINDOW_WAIT);
+                    assert(count(q)==2 && f.sends==sends+1);
+                }
+            }
+        }
+        if(scenario<3)assert(count(q)==3 && f.sends==sends);
+        lqc_destroy(&c);
+    }
     lq_close(q);sqlite3_close(f.db);unlink(db);unlink(store);puts("full-plan and multi-window continuation tests passed");return 0;
 }

@@ -54,6 +54,10 @@ static inline int lqr_next(lqr *r,const lqc_sample *requested){
     if(!r || !r->controller || r->pending || r->cancelled)return 0;
     return lqc_begin_next(r->controller,requested)==LQC_PREPARING && lqr_schedule(r,LQR_PREPARE);
 }
+static inline int lqr_end(lqr *r,const lqc_sample *requested){
+    if(!r || !r->controller || r->pending || r->cancelled)return 0;
+    return lqc_begin_end(r->controller,requested)==LQC_PREPARING && lqr_schedule(r,LQR_PREPARE);
+}
 static inline int lqr_editable(const lqr *r){
     return r && r->controller && !r->pending && !r->cancelled && lqc_window_editable(r->controller);
 }

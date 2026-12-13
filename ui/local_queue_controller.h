@@ -34,7 +34,7 @@ typedef struct {
     unsigned poll_at,last_seq,soft_epoch;
     int soft_valid;
     uint64_t last_token;
-    int follow,explicit_next;
+    int follow,explicit_next,initial_end;
     int preview,owns_queue;
     const char *queue_path; int64_t expected_revision;
     lqc_sample before,previous; /* copied owner evidence for split handoff */
@@ -142,6 +142,9 @@ int lqc_begin_after(lqc *c,const lqc_sample *previous);
  * Same lease and asynchronous worker contracts as begin_after. No live
  * UI binding until stock slot/transport ownership is qualified. */
 int lqc_begin_next(lqc *c,const lqc_sample *requested);
+/* Start a saved queue after the LAST original row ends. Requires the
+ * independent EOF/idle oracle, not merely a stopped/paused report. */
+int lqc_begin_end(lqc *c,const lqc_sample *requested);
 int lqc_prepare_worker(lqc *c); /* read-only capture and plan */
 /* Explicit Next preview only, after preparation, on the same worker.
  * Caller holds the process-local writer ticket and SD lease. Every

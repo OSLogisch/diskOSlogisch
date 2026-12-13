@@ -40,7 +40,7 @@ jobs:
           player="$RUNNER_TEMP/stock-inputs/stock-v257/usr/bin/mq_player"
           # Exact pinned V2.57 only. Small windows around previously located
           # SQL consumers; direct calls and branch targets, not proof of EOF.
-          for range in 0x439140:0x439530 0x4926c0:0x492880 0x495900:0x495af0 0x496300:0x4964b0; do
+          for range in 0x439140:0x439530 0x450d80:0x451100 0x4926c0:0x492880 0x495900:0x495af0 0x496300:0x4964b0; do
             echo "Stock candidate ${range}"
             mipsel-linux-gnu-objdump -d --start-address="${range%:*}" --stop-address="${range#*:}" "$player"
           done

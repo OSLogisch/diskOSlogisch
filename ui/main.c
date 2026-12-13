@@ -2159,10 +2159,10 @@ int ui_queue_window_qualified(unsigned ticket,uint64_t attempt,const lqc_sample 
     (void)ticket;(void)attempt;(void)sample;(void)intent;return 0;
 }
 int ui_queue_live_send_end(const lqc_sample *guard,unsigned ticket,uint64_t attempt,unsigned *after){
-    lqc_sample fresh;
+    lqc_sample fresh;lql_anchor anchor;
     if(!guard || !after || !ui_queue_slot_qualified() || !ui_queue_dynamic_qualified() ||
-       !mdb_reserved_slot_held(ticket) || !ui_queue_follow_sample(&fresh) ||
-       !fresh.e.confirmed || fresh.e.playing || fresh.mode!=0 || guard->mode!=0 ||
+       !mdb_reserved_slot_held(ticket) || !ui_queue_live_anchor(&anchor) || !lql_sample(&anchor,&fresh) ||
+       !fresh.e.confirmed || fresh.e.playing || fresh.mode!=guard->mode ||
        guard->e.playing || fresh.e.token!=guard->e.token || fresh.e.row_id!=guard->e.row_id ||
        fresh.e.generation!=guard->e.generation || fresh.e.transport!=guard->e.transport ||
        fresh.e.library!=guard->e.library || fresh.e.media!=guard->e.media ||
@@ -2173,7 +2173,12 @@ int ui_queue_live_send_end(const lqc_sample *guard,unsigned ticket,uint64_t atte
        st.player_generation!=fresh.e.generation || st.playback_token!=fresh.e.token ||
        st.pos_id!=fresh.e.row_id || st.path_seq!=fresh.e.path_seq || strcmp(st.path,fresh.path) ||
        fresh.e.library!=ipc_library_epoch() || fresh.e.media!=sd_io_media_generation())return 0;
-    if(ipc_queue_start_end_guarded(&st,tx,after)!=0)return 0;
+    if(!lqm_before_override(&g_queue_mode_debt,fresh.mode,queue_mode_persist,NULL))return 0;
+    int mode_result=LQM_UNTOUCHED;
+    int rc=ipc_queue_start_end_mode_guarded(&st,tx,after,fresh.mode,&mode_result);
+    lqm_note(&g_queue_mode_debt,fresh.mode,mode_result);
+    if(mode_result!=LQM_UNTOUCHED)g_mode_applied=mode_result;
+    if(rc!=0)return 0;
     ui_note_transport_sent();play_note_sent();return 1;
 }
 static int queue_live_send(const lql_anchor *guard,unsigned slot_ticket,unsigned *after,int explicit_next,int allow_mode_override){

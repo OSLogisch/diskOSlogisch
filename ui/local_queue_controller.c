@@ -52,6 +52,7 @@ static int prepare_plan(lqc *c,const lqc_sample *before,int include_current,cons
     const lqb_row *anchor=&c->original.base[c->original.order[c->original.current]];
     if(!lq_boundary_track_matches(before,anchor))return LQ_STALE;
     if(previous && !lq_boundary_forward(previous,before,&c->original))return LQ_STALE;
+    if(c->initial_end && c->original.current+1!=c->original.n)return LQ_STALE;
     return lqb_make_plan(&c->view,&c->original,include_current,&c->plan);
 }
 int lqc_preview_plan(lq *queue,const char *db,const lqc_sample *previous,
@@ -217,11 +218,30 @@ int lqc_begin_next(lqc *c,const lqc_sample *requested){
         return stop(c,LQC_REFUSED,LQ_STALE);
     c->original_mode=c->before.mode;c->status=LQC_PREPARING;return c->status;
 }
+static int end_anchor(const lqc_sample *s){
+    return s && usable(s) && !s->e.playing && s->mode>=0 && s->mode<=1 &&
+        lq_boundary_fresh(s->e.pos_seq,s->e.path_seq);
+}
+int lqc_begin_end(lqc *c,const lqc_sample *requested){
+    if(!c || c->preview || !c->window_end || c->status!=LQC_READY ||
+       (!c->queue && !c->queue_path) || !requested ||
+       !memchr(requested->path,0,sizeof requested->path) || !end_anchor(requested))return LQC_REFUSED;
+    if(!c->ops.acquire(c->ctx))return stop(c,LQC_REFUSED,LQ_STALE);
+    c->held=1;
+    if(!observe(c,&c->before) || !end_anchor(&c->before) ||
+       !same(requested,&c->before) || requested->e.path_seq!=c->before.e.path_seq ||
+       (requested->e.pos_seq!=c->before.e.pos_seq &&
+        !lq_boundary_fresh(c->before.e.pos_seq,requested->e.pos_seq)) ||
+       !c->window_end(c->ctx,&c->before))return stop(c,LQC_REFUSED,LQ_STALE);
+    c->follow=1;c->initial_end=1;c->original_mode=c->before.mode;
+    c->status=LQC_PREPARING;return c->status;
+}
 int lqc_prepare_worker(lqc *c){
     if(!c || c->status!=LQC_PREPARING || !c->held)return LQC_REFUSED;
     int rc=LQ_OK;
     if(!c->queue)rc=c->preview?lq_open_readonly(&c->queue,c->queue_path):lq_open(&c->queue,c->queue_path);
-    if(rc==LQ_OK)rc=prepare_plan(c,&c->before,!c->explicit_next,c->explicit_next?NULL:&c->previous,c->expected_revision);
+    int skip_current=c->explicit_next || c->initial_end;
+    if(rc==LQ_OK)rc=prepare_plan(c,&c->before,!skip_current,skip_current?NULL:&c->previous,c->expected_revision);
     if(c->preview)lqc_close_owned(c);
     return worker_result(c,rc,LQC_PREPARED);
 }
@@ -235,6 +255,7 @@ static int owner_boundary(lqc *c,lqc_sample *fresh){
     if(!observe(c,fresh) || !same(&c->before,fresh) ||
        fresh->e.path_seq!=c->before.e.path_seq ||
        (fresh->e.pos_seq!=c->before.e.pos_seq && !lq_boundary_fresh(fresh->e.pos_seq,c->before.e.pos_seq)))return 0;
+    if(c->initial_end)return end_anchor(fresh) && c->window_end && c->window_end(c->ctx,fresh);
     return c->explicit_next?next_anchor(fresh):lq_boundary_early(fresh);
 }
 int lqc_authorize_stage(lqc *c){
@@ -259,7 +280,7 @@ int lqc_dispatch_prepared(lqc *c,unsigned now){
     if(c->preview || c->status!=LQC_STAGED || !c->held)return LQC_REFUSED;
     lqc_sample fresh;
     if(!owner_boundary(c,&fresh))return stop(c,LQC_REFUSED,LQ_STALE);
-    return dispatch(c,&fresh,now,c->explicit_next?LQC_INTENT_NEXT:LQC_INTENT_BOUNDARY);
+    return dispatch(c,&fresh,now,c->initial_end?LQC_INTENT_END:c->explicit_next?LQC_INTENT_NEXT:LQC_INTENT_BOUNDARY);
 }
 static int finish_persist(lqc *c,int rc){
     if(rc!=LQ_OK)return stop(c,LQC_SAVE_FAILED,rc);
