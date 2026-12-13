@@ -126,7 +126,8 @@ int lqui_live_tail(mdb_qrow_t *out,int cap,int *more){
 static void finish_live(void);
 static void live_complete(void);
 static int edits_blocked(void){
-    return busy || (live && (live_runner.pending || (!live_stock_tail && !lqr_editable(&live_runner))));
+    return busy || (live && (live_runner.pending ||
+        (!lqr_editable(&live_runner) && !(live_stock_tail && live->status==LQC_TAIL_WAIT))));
 }
 static int start_worker(void);
 static void finish_shadow(void);
@@ -470,7 +471,8 @@ static int submit_job(int op,int reopen,const lql_anchor *previous,const lql_anc
     /* The complete original suffix is already playing in stock order.
      * Relinquish follow for a new manual edit, never discard an unstaged
      * suffix. The ordinary boundary observer can admit the new queue. */
-    int relinquish=live && live_stock_tail && op!=J_READ;
+    int relinquish=live && live_stock_tail && live->status==LQC_TAIL_WAIT &&
+                   !lqr_editable(&live_runner) && op!=J_READ;
     memset(&job,0,sizeof job);job.op=op;job.reopen=reopen;job.submitted_at=lv_tick_get();
     if(op==J_READ){load_attempted=1;load_attempt=job.submitted_at;}
     if(op==J_BOUNDARY){
@@ -586,8 +588,12 @@ static int live_window_next(void *ctx,const lqc_sample *s){
         ui_queue_window_qualified(live_ticket,live_attempt,s,LQC_INTENT_NEXT);
 }
 static int live_handback(void *ctx,const lqc_sample *s){
-    (void)ctx;return live_ticket && !live_retired &&
-        ui_queue_restore_mode_end(s,live_ticket,live_attempt);
+    (void)ctx;
+    if(!live_ticket || live_retired || live_attempt==UINT64_MAX)return 0;
+    /* A possible mode command can itself touch stock state. Invalidate
+     * older release evidence conservatively, even on refusal. */
+    uint64_t prior=live_attempt++;
+    return ui_queue_restore_mode_end(s,live_ticket,prior);
 }
 static int live_send_intent(void *ctx,const lqc_sample *s,int intent,unsigned *after){
     (void)ctx;lql_anchor a;
@@ -667,7 +673,12 @@ static void live_complete(void){
         lqr_cancel(&live_runner);
     lqr_complete(&live_runner,phase,serial,lv_tick_get());
     if(!live_runner.pending && live->held){
-        int stock_tail=lqc_tail_handoff(live);
+        /* Keep stock rendering through transient final-tail ACK reports.
+         * Switch back only after a replan actually stages manual songs. */
+        int stock_tail=live_stock_tail;
+        if(lqc_tail_handoff(live))stock_tail=1;
+        else if(phase==LQR_CONTINUE && live->status==LQC_PENDING &&
+                live->index<live->view.n)stock_tail=0;
         if(stock_tail!=live_stock_tail){live_stock_tail=stock_tail;changed=1;}
         if(live->status==LQC_WINDOW_WAIT)changed|=publish_forward();
     }
@@ -721,7 +732,9 @@ int lqui_transport_next(void){
         if(busy || live_runner.pending || live->status==LQC_PENDING){
             ui_toast("Queue is starting - try again");return -1;
         }
-        if(live_stock_tail){lqr_cancel(&live_runner);finish_live();return 0;}
+        if(live_stock_tail && (live->status!=LQC_WINDOW_WAIT || !cache_ok || !cache.n)){
+            lqr_cancel(&live_runner);finish_live();return 0;
+        }
         if(live->dynamic && live->status==LQC_WINDOW_WAIT){
             lqc_sample request;
             if(ui_queue_follow_sample(&request) && lqr_window_next(&live_runner,&request))return 1;

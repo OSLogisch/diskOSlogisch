@@ -404,7 +404,9 @@ static int window_ready(const lqc *c){
         c->index==c->window_first+c->window_count;
 }
 int lqc_window_editable(const lqc *c){
-    return window_ready(c) && c->dynamic && (c->replay_active || c->index<=c->view.n);
+    /* Every confirmed dynamic checkpoint can replan the latest queue,
+     * including a final original-tail row. No pending ACK is editable. */
+    return window_ready(c) && c->dynamic;
 }
 static int next_same(const lqc_sample *a,const lqc_sample *b){
     return same(a,b) && a->e.path_seq==b->e.path_seq &&

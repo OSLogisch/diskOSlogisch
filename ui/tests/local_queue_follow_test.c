@@ -470,7 +470,7 @@ int main(void){
         "ALTER TABLE CUSTOM_PLAYLIST ADD COLUMN TITLE_CODE TEXT;"
         "ALTER TABLE CUSTOM_PLAYLIST ADD COLUMN ADD_TIME INTEGER;");
     f.modern=1;
-    for(int failure=0;failure<3;failure++){
+    for(int failure=0;failure<4;failure++){
         reset(&f,q);sends=f.sends;int handbacks=f.handbacks;
         f.fail_handback=failure==1;
         assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK && lqc_enable_segments(&c)==LQ_OK &&
@@ -491,7 +491,22 @@ int main(void){
         confirmed(&c,&f,6250,1,"/c",LQC_TAIL_WAIT);
         assert(lqc_tail_handoff(&c));
         confirmed(&c,&f,7500,2,"/b",LQC_WINDOW_WAIT);
-        assert(lqc_tail_handoff(&c));
+        assert(lqc_tail_handoff(&c) && lqr_editable(&r));
+        if(failure==3){
+            /* A new manual song added while the last original track
+             * plays must take priority at Next, not vanish at handback. */
+            assert(lq_snapshot(q,&edit)==LQ_OK);
+            assert(lq_add(q,edit.revision,&added,1,0)==LQ_OK);lq_view_free(&edit);
+            f.s.duration_ms=10000;f.idle=1;request=f.s;
+            assert(lqr_window_next(&r,&request));complete(&r,&sched,9000);
+            assert(c.status==LQC_PENDING && count(q)==1);
+            confirmed(&c,&f,9250,1,added.path,LQC_WINDOW_WAIT);
+            assert(!count(q) && f.handbacks==handbacks && f.sends==sends+5);
+            f.s.e.playing=0;f.ended=1;
+            assert(lqr_continue(&r));complete(&r,&sched,11000);
+            assert(c.status==LQC_TAIL_ENDED && f.handbacks==handbacks+1 && !f.held);
+            lqc_destroy(&c);continue;
+        }
         f.s.e.playing=0;assert(!lqr_continue(&r)); /* pause isn't EOF */
         f.ended=1;assert(lqr_continue(&r));
         if(failure==2)f.ended=0; /* independent proof lost during worker */
