@@ -311,3 +311,7 @@ Consecutive one-row copies of the same song can otherwise recycle the highest de
 ### Stock database contention on real worker transitions
 
 The live background worker now allows up to 300 ms of SQLite BUSY waiting for stock list capture. A fenced write uses a 300 ms shared sleep budget across all candidate windows, checking revocation before and after each short wait. No retry of a play command or a committed transaction, no waiting in the LVGL owner, and rollback-only probes keep their immediate-failure behavior. The native fixture holds a real SQLite exclusive lock and tests release during BUSY, revocation and budget exhaustion; the old reserved row remains unchanged on failure. This is intended to address ordinary stock database contention at a transition, not to qualify the stock reader lifetime.
+
+### Explicit Next at the logical end
+
+In the strict editable-tail adapter, explicit Next with neither a forward history entry nor a pending song is a no-op. It retains the actual materialized window, cursor, history, lease and mode recovery debt; the current song can finish normally, and later edits or Previous remain available. This also covers an emptied queue with a newer revision and the final replay occurrence. A natural end is still required for automatic mode handback. The legacy controller option retains its former NO_TARGET retirement behavior.

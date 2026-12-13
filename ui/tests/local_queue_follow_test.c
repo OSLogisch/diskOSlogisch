@@ -691,6 +691,58 @@ int main(void){
                f.handbacks==handbacks+1 && f.sends==sends+7);
         lqc_destroy(&c);
     }
+    /* Strict live adapter: pressing Next with no target must not lose
+     * the checkpoint, even if the queue was just edited or the current
+     * stock window is a replay. Previous and further edits still work,
+     * and natural end restores the mode exactly once. */
+    for(int edited=0;edited<2;edited++){
+        reset(&f,q);sends=f.sends;int handbacks=f.handbacks;f.fail_handback=0;
+        assert(lq_snapshot(q,&edit)==LQ_OK);assert(lq_clear(q,edit.revision)==LQ_OK);
+        assert(lq_add(q,edit.revision+1,&added,1,0)==LQ_OK);lq_view_free(&edit);
+        f.s.mode=1;f.s.e.row_id=2;strcpy(f.s.path,"/b");
+        assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK && lqc_enable_segments(&c)==LQ_OK &&
+            lqc_set_window_end(&c,ended)==LQ_OK && lqc_enable_dynamic(&c)==LQ_OK &&
+            lqc_set_window_next(&c,idle_next)==LQ_OK && lqc_enable_history(&c)==LQ_OK &&
+            lqc_enable_tail_end(&c)==LQ_OK && lqc_enable_editable_tail(&c)==LQ_OK &&
+            lqc_set_handback(&c,handback)==LQ_OK);
+        assert(lqc_start_full(&c,0,1000)==LQC_PENDING);
+        confirmed(&c,&f,1500,1,"/a",LQC_WINDOW_WAIT);
+        assert(c.index==c.plan.n && !count(q) && c.history_count==2);
+        if(edited){
+            assert(lq_snapshot(q,&edit)==LQ_OK);
+            assert(lq_add(q,edit.revision,&added,1,0)==LQ_OK);lq_view_free(&edit);
+            assert(lq_snapshot(q,&edit)==LQ_OK);
+            assert(lq_clear(q,edit.revision)==LQ_OK);lq_view_free(&edit);
+        }
+        sched=(scheduled){0};lqr_init(&r,&c,schedule,&sched);
+        f.s.duration_ms=10000;f.idle=1;request=f.s;
+        lqb_ref *old_plan=c.plan.rows;
+        for(int i=0;i<2;i++){
+            assert(lqr_window_next(&r,&request));complete(&r,&sched,3000+i*250);
+            assert(c.status==LQC_WINDOW_WAIT && lqr_editable(&r) && c.plan.rows==old_plan &&
+                   c.index==c.plan.n && c.history_count==2 && f.sends==sends+1 &&
+                   f.handbacks==handbacks && f.held && !count(q));
+        }
+        assert(lqr_window_previous(&r,&request));complete(&r,&sched,4500);
+        confirmed(&c,&f,4750,1,"/b",LQC_WINDOW_WAIT);
+        f.s.duration_ms=10000;request=f.s;
+        assert(lqr_window_next(&r,&request));complete(&r,&sched,6000);
+        confirmed(&c,&f,6250,1,"/a",LQC_WINDOW_WAIT);
+        assert(c.replay_active && c.history_cursor==1);
+        f.s.duration_ms=10000;request=f.s;
+        assert(lqr_window_next(&r,&request));complete(&r,&sched,7500);
+        assert(c.replay_active && c.status==LQC_WINDOW_WAIT && f.sends==sends+3);
+        assert(lq_snapshot(q,&edit)==LQ_OK);
+        assert(lq_add(q,edit.revision,&added,1,1)==LQ_OK);lq_view_free(&edit);
+        next_window(&r,&sched,&f,9000);
+        confirmed(&c,&f,9250,1,"/a",LQC_WINDOW_WAIT);
+        assert(!c.replay_active && !count(q) && c.history_count==3);
+        f.s.e.playing=0;f.ended=1;
+        assert(lqr_continue(&r));complete(&r,&sched,11000);
+        assert(c.status==LQC_TAIL_ENDED && f.handbacks==handbacks+1 &&
+               f.sends==sends+4 && !f.held);
+        lqc_destroy(&c);
+    }
     /* Revoke a real continuation worker at its last check. The original
      * copied row and saved queue survive; no follow-up command is sent. */
     reset(&f,q);sends=f.sends;f.fence_calls=0;f.fence_deny=100;

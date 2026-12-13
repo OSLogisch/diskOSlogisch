@@ -45,7 +45,7 @@ typedef struct {
     int segmented; /* explicit opt-in, qualified test adapter only for now */
     int dynamic,replanned; /* one manual track per qualified window */
     int editable_tail; /* retain a replan checkpoint at every original-tail song */
-    int continuation_next;
+    int continuation_next,continuation_no_target; /* explicit Next at an empty suffix keeps the current window */
     /* Bounded session history; replay is never a durable manual occurrence.
      * The main plan/cursor remain intact during one-song history windows. */
     lq_item *history;

@@ -483,6 +483,7 @@ int lqc_continue_begin(lqc *c){
  * while this worker and its dispatch are pending. */
 static int replan_window(lqc *c,const lqb_stock *guard){
     lq_view view={0},check={0};lqb_plan plan={0};size_t staged=0;
+    c->continuation_no_target=0;
     int rc=lq_snapshot(c->queue,&view);
     if(rc==LQ_OK && view.revision==INT64_MAX && view.n)rc=LQ_INVALID;
     /* The strict editable adapter can reuse its immutable logical plan
@@ -492,7 +493,10 @@ static int replan_window(lqc *c,const lqb_stock *guard){
     if(rc==LQ_OK && c->editable_tail && expected_view(c,&expected)==LQ_OK &&
        lqp_view_equal(&view,&expected)){
         lq_view_free(&view);
-        if(c->index==c->plan.n)return LQ_OK; /* no more logical rows */
+        if(c->index==c->plan.n){
+            c->continuation_no_target=c->continuation_next;
+            return LQ_OK; /* preserve the actual acknowledged window */
+        }
         if(c->index>c->plan.n)return LQ_INVALID;
         lqb_plan prefix=c->plan;prefix.n=c->index+1;
         rc=lqs_stage_segment_fenced(c->db,&c->view,&c->original,&prefix,guard,
@@ -509,6 +513,13 @@ static int replan_window(lqc *c,const lqb_stock *guard){
         rc=lq_snapshot(c->queue,&check);
         if(rc==LQ_OK && !lqp_view_equal(&view,&check))rc=LQ_STALE;
         lq_view_free(&check);
+    }
+    if(rc==LQ_OK && !plan.n && c->editable_tail && c->continuation_next){
+        /* No new row was staged. Keep the old plan and cursor, since
+         * they still describe the stock window (or current replay). */
+        c->continuation_no_target=1;
+        lq_view_free(&view);lqb_plan_free(&plan);
+        return LQ_OK;
     }
     if(rc==LQ_OK && plan.n){
         if(view.n || c->editable_tail){
@@ -559,6 +570,7 @@ static int replay_stage(lqc *c,const lqb_stock *guard){
 }
 int lqc_continue_worker(lqc *c){
     if(!c || c->status!=LQC_CONTINUING || !c->held || c->preview)return LQC_REFUSED;
+    c->continuation_no_target=0;
     int rc=c->dynamic?LQ_OK:check_queue(c);lqb_stock guard={0};size_t staged=0;
     if(rc==LQ_OK)rc=lqb_capture_wait(c->db,0,c->before.e.row_id,c->before.path,&guard,
                                      c->stage_fence?LQB_LIVE_WAIT_MS:0);
@@ -568,7 +580,10 @@ int lqc_continue_worker(lqc *c){
     if(c->dynamic){
         if(rc==LQ_OK){
             if(c->replay_pending)rc=replay_stage(c,&guard);
-            else{rc=replan_window(c,&guard);if(rc==LQ_OK)c->replay_active=0;}
+            else{
+                rc=replan_window(c,&guard);
+                if(rc==LQ_OK && !c->continuation_no_target)c->replay_active=0;
+            }
         }
         lqb_stock_free(&guard);return worker_result(c,rc,LQC_CONTINUED);
     }
@@ -599,6 +614,13 @@ int lqc_continue_dispatch(lqc *c,unsigned now){
     if(!observe(c,&fresh) || !window_proof(c,&fresh,c->continuation_next) ||
        !(c->continuation_next?next_same(&c->before,&fresh):same(&c->before,&fresh)))
         return stop(c,LQC_CANCELLED,LQ_STALE);
+    if(c->continuation_no_target){
+        /* Explicit Next at the logical end is a no-op, not a release or
+         * a stock Next. Preserve history, mode debt and the possibility
+         * of new edits until independently confirmed natural EOF. */
+        c->continuation_no_target=0;c->error=LQ_OK;
+        return c->status=LQC_WINDOW_WAIT;
+    }
     if(!c->replay_active && c->dynamic && !c->plan.n){
         if(!c->continuation_next && c->track_tail)return tail_ended(c,&fresh);
         return stop(c,c->continuation_next?LQC_NO_TARGET:LQC_DRAINED,LQ_OK);
