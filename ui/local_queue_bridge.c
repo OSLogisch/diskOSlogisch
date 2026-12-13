@@ -90,10 +90,38 @@ int lqb_make_plan(const lq_view *q,const lqb_stock *s,int include_current,lqb_pl
     }
     *out=p;return LQ_OK;
 }
+int lqb_replan_suffix(const lq_view *q,const lqb_stock *original,
+                      const lqb_plan *old,size_t next,lqb_plan *out){
+    if(!out || out==old)return LQ_INVALID;
+    memset(out,0,sizeof *out);
+    if(!q || (q->n && !q->items) || q->n>LQ_LIMIT || q->revision<0 ||
+       !original || !original->base || !old || !old->rows || !old->n ||
+       old->n>LQB_STOCK_LIMIT || next>old->n)return LQ_INVALID;
+    size_t tail=next;
+    while(tail<old->n && old->rows[tail].manual)tail++;
+    size_t remaining=old->n-tail;
+    if(q->n+remaining>LQB_STOCK_LIMIT)return LQ_FULL;
+    lqb_plan p={.n=q->n+remaining,.revision=q->revision};
+    if(p.n){
+        p.rows=calloc(p.n,sizeof *p.rows);if(!p.rows)return LQ_ERROR;
+    }
+    for(size_t i=0;i<q->n;i++){
+        if(q->items[i].occurrence<=0){lqb_plan_free(&p);return LQ_INVALID;}
+        p.rows[i]=(lqb_ref){1,i,q->items[i].occurrence};
+    }
+    for(size_t i=0;i<remaining;i++){
+        lqb_ref r=old->rows[tail+i];
+        if(r.manual || r.index>=original->n || original->base[r.index].id!=r.occurrence){
+            lqb_plan_free(&p);return LQ_INVALID;
+        }
+        p.rows[q->n+i]=r;
+    }
+    *out=p;return LQ_OK;
+}
 int lqb_verify_segment(const lqb_plan *p,const lq_view *q,const lqb_stock *original,const lqb_stock *actual,size_t first,size_t count,size_t index){
-    if(!p || !p->rows || !p->n || !q || !q->items || p->revision!=q->revision || !original || !original->base ||
+    if(!p || !p->rows || !p->n || !q || (q->n && !q->items) || p->revision!=q->revision || !original || !original->base ||
        !actual || !actual->base || !actual->order || !count || first>=p->n || count>p->n-first ||
-       actual->n!=count || index>=count || actual->current!=index || !p->rows[0].manual)return 0;
+       actual->n!=count || index>=count || actual->current!=index || (q->n ? !p->rows[0].manual : p->rows[0].manual))return 0;
     for(size_t i=0;i<count;i++){
         const lqb_ref *r=&p->rows[first+i];const char *path;int track,flags;
         if(r->manual){

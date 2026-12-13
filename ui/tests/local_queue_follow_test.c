@@ -181,5 +181,50 @@ int main(void){
     assert(!count(q) && f.held);
     confirmed(&c,&f,4500,2,"/b",LQC_DRAINED);
     assert(!count(q) && !f.held && f.sends==sends+2);lqc_destroy(&c);
+    /* Opt-in dynamic windows: change the saved queue after a confirmed
+     * start, without rewriting the still-playing stock list. Keep the
+     * captured shuffled tail, even after clearing all pending entries. */
+    reset(&f,q);sends=f.sends;
+    assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK);
+    assert(lqc_enable_dynamic(&c)==LQ_INVALID);
+    assert(lqc_enable_segments(&c)==LQ_OK && lqc_set_window_end(&c,ended)==LQ_OK && lqc_enable_dynamic(&c)==LQ_OK);
+    assert(lqc_start_full(&c,0,1000)==LQC_PENDING && c.window_count==1);
+    confirmed(&c,&f,1500,1,"/x",LQC_WINDOW_WAIT);
+    lq_view edit={0};assert(lq_snapshot(q,&edit)==LQ_OK);
+    int64_t remaining_x=edit.items[0].occurrence;
+    assert(lq_move(q,edit.revision,edit.items[1].occurrence,0)==LQ_OK);
+    lq_song added={.path="/a"};
+    assert(lq_add(q,edit.revision+1,&added,1,0)==LQ_OK);lq_view_free(&edit);
+    assert(f.sends==sends+1 && count(q)==3);
+    sched=(scheduled){0};lqr_init(&r,&c,schedule,&sched);
+    f.s.e.playing=0;assert(!lqr_continue(&r)); /* pause alone */
+    next_window(&r,&sched,&f,3000);
+    assert(c.window_count==1 && c.plan.n==5 && c.view.items[1].occurrence==remaining_x);
+    confirmed(&c,&f,3500,1,"/y",LQC_WINDOW_WAIT);
+    assert(count(q)==2);
+    assert(lq_snapshot(q,&edit)==LQ_OK);assert(lq_clear(q,edit.revision)==LQ_OK);lq_view_free(&edit);
+    next_window(&r,&sched,&f,4500);
+    assert(!c.view.n && c.plan.n==2 && !c.plan.rows[0].manual);
+    assert(c.original.base[c.plan.rows[0].index].id==3);
+    confirmed(&c,&f,5000,1,"/c",c.window_count==c.plan.n?LQC_DRAINED:LQC_WINDOW_WAIT);
+    if(c.status==LQC_WINDOW_WAIT){next_window(&r,&sched,&f,6000);confirmed(&c,&f,6500,1,"/b",LQC_DRAINED);}
+    assert(!count(q) && !f.held);lqc_destroy(&c);
+    /* Last original row: no remaining stock tail. After the final manual
+     * start the adapter can accept a newly added entry at the next end,
+     * then drain without another command when nothing remains. */
+    reset(&f,q);sends=f.sends;
+    assert(lq_snapshot(q,&edit)==LQ_OK);assert(lq_clear(q,edit.revision)==LQ_OK);
+    assert(lq_add(q,edit.revision+1,&added,1,0)==LQ_OK);lq_view_free(&edit);
+    f.s.mode=0;f.s.e.row_id=3;strcpy(f.s.path,"/c");
+    assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK && lqc_enable_segments(&c)==LQ_OK &&
+        lqc_set_window_end(&c,ended)==LQ_OK && lqc_enable_dynamic(&c)==LQ_OK);
+    assert(lqc_start_full(&c,0,1000)==LQC_PENDING && c.plan.n==1);
+    confirmed(&c,&f,1500,1,"/a",LQC_WINDOW_WAIT);
+    assert(lq_snapshot(q,&edit)==LQ_OK);assert(lq_add(q,edit.revision,&added,1,0)==LQ_OK);lq_view_free(&edit);
+    sched=(scheduled){0};lqr_init(&r,&c,schedule,&sched);next_window(&r,&sched,&f,3000);
+    confirmed(&c,&f,3500,1,"/a",LQC_WINDOW_WAIT);
+    f.s.e.playing=0;f.ended=1;
+    assert(lqr_continue(&r));complete(&r,&sched,4500);
+    assert(c.status==LQC_DRAINED && !f.held && !count(q) && f.sends==sends+2);lqc_destroy(&c);
     lq_close(q);sqlite3_close(f.db);unlink(db);unlink(store);puts("full-plan and multi-window continuation tests passed");return 0;
 }

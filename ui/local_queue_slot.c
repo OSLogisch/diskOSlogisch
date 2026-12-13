@@ -58,8 +58,8 @@ static int has_col(sqlite3 *d,const char *name){
 }
 static int stage_range(const char *db,const lq_view *q,const lqb_stock *o,const lqb_plan *p,
                        const lqb_stock *guard,int shuffle,size_t first,size_t count,int probe,int slot_idle){
-    if(!db || !q || !q->items || !q->n || q->n>LQ_LIMIT || !o || !o->base || !o->order || !o->n || o->n>LQB_STOCK_LIMIT || o->current>=o->n ||
-       !p || !p->rows || !p->n || p->n>LQB_STOCK_LIMIT || p->revision!=q->revision || !p->rows[0].manual || p->rows[0].index!=0 ||
+    if(!db || !q || (q->n && !q->items) || q->n>LQ_LIMIT || !o || !o->base || !o->order || !o->n || o->n>LQB_STOCK_LIMIT || o->current>=o->n ||
+       !p || !p->rows || !p->n || p->n>LQB_STOCK_LIMIT || p->revision!=q->revision || (q->n ? (!p->rows[0].manual || p->rows[0].index!=0) : p->rows[0].manual) ||
        !guard || !guard->base || !guard->order || !guard->n || guard->n>LQB_STOCK_LIMIT || guard->current>=guard->n ||
        !count || first>=p->n || count>p->n-first ||
        (shuffle!=0 && shuffle!=1) || (probe!=0 && probe!=1) || (!probe && !slot_idle))return LQ_INVALID;
@@ -125,7 +125,7 @@ done:
 }
 
 int lqs_stage(const char *db,const lq_view *q,const lqb_stock *o,const lqb_plan *p,int shuffle,int head_only,int probe,int slot_idle){
-    if(!p || (head_only!=0 && head_only!=1))return LQ_INVALID;
+    if(!q || !q->n || !p || (head_only!=0 && head_only!=1))return LQ_INVALID;
     return stage_range(db,q,o,p,o,shuffle,0,head_only?1:p->n,probe,slot_idle);
 }
 /* Attempt the complete remaining window first. A constraint/order mismatch

@@ -36,6 +36,7 @@ typedef struct {
     size_t window_first,window_count; /* current materialized window in logical plan rows */
     int (*window_end)(void *,const lqc_sample *); /* independently qualified end AND idle-slot proof */
     int segmented; /* explicit opt-in, qualified test adapter only for now */
+    int dynamic,replanned; /* one manual track per qualified window */
 } lqc;
 /* Initialize once; queue, db string and adapter must outlive the controller.
  * Original context and plan remain available after completion for continuation.
@@ -62,6 +63,12 @@ int lqc_preview_plan(lq *queue,const char *db,const lqc_sample *previous,
  * notification and it never triggers another command by itself. Further
  * dispatch needs independent stock lifetime and completion proof. */
 int lqc_enable_segments(lqc *c);
+/* Optional dynamic mode: stage one manual occurrence at a time, re-read
+ * edits at independently qualified natural ends, retain the original tail.
+ * More player copies than batch mode; only for a qualified adapter that
+ * serializes edits during worker/stage/send and ACK/save, and allows edits
+ * while WINDOW_WAIT. Requires segmentation and an end oracle first. */
+int lqc_enable_dynamic(lqc *c);
 /* Optional independently qualified adapter. A true window_end must prove
  * natural end-of-list (not pause/stop/repeat), retained confirmed last-row
  * identity, and safe consumption of the reserved slot. No time heuristic.

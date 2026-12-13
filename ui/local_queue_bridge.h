@@ -15,6 +15,11 @@ typedef struct { int manual; size_t index; int64_t occurrence; } lqb_ref;
 typedef struct { size_t n; int64_t revision; lqb_ref *rows; } lqb_plan;
 int lqb_make_plan(const lq_view *q,const lqb_stock *s,int include_current,lqb_plan *out);
 void lqb_plan_free(lqb_plan *p);
+/* Replace the unplayed manual suffix with the latest durable queue, keeping
+ * only original rows that have not been acknowledged. An empty result is
+ * valid (nothing left to play). Old and new plans have separate ownership. */
+int lqb_replan_suffix(const lq_view *q,const lqb_stock *original,
+                      const lqb_plan *old,size_t next,lqb_plan *out);
 /* Verify the entire sequential materialized list, not just its first path.
  * Returns the verified first row ID or 0 if the player reordered/deduplicated. */
 int lqb_verify_plan(const lqb_plan *p,const lq_view *q,const lqb_stock *original,const lqb_stock *actual);

@@ -57,7 +57,7 @@ static int check_queue(lqc *c){
     size_t consumed=c->index<c->view.n?c->index:c->view.n;
     if(c->view.revision>INT64_MAX-(int64_t)consumed)return LQ_INVALID;
     lq_view expected={.revision=c->view.revision+(int64_t)consumed,
-                      .n=c->view.n-consumed,.items=c->view.items+consumed};
+                      .n=c->view.n-consumed,.items=c->view.items?c->view.items+consumed:NULL};
     lq_view check={0};int rc=lq_snapshot(c->queue,&check);
     int match=rc==LQ_OK && lqp_view_equal(&check,&expected);
     lq_view_free(&check);
@@ -107,7 +107,17 @@ int lqc_set_window_end(lqc *c,int (*fn)(void *,const lqc_sample *)){
  * unchanged unless the adapter explicitly opts into segmented starts.
  * If a full copy fails order/uniqueness, don't put a partial stock tail in
  * the first window: manual ACKs then identify a clean continuation cursor. */
+int lqc_enable_dynamic(lqc *c){
+    if(!c || c->status!=LQC_READY || c->held || c->preview ||
+       !c->segmented || !c->window_end)return LQ_INVALID;
+    c->dynamic=1;return LQ_OK;
+}
 static int stage_follow(lqc *c){
+    if(c->dynamic){
+        int rc=lqs_stage(c->db,&c->view,&c->original,&c->plan,c->original_mode==1,1,0,1);
+        if(rc==LQ_OK)c->window_count=1;
+        return rc;
+    }
     int rc=lqs_stage(c->db,&c->view,&c->original,&c->plan,c->original_mode==1,0,0,1);
     if(rc==LQ_OK)c->window_count=c->plan.n;
     else if(rc==LQS_UNSUPPORTED && c->follow && c->segmented){
@@ -222,7 +232,8 @@ static int finish_persist(lqc *c,int rc){
     if(!c->follow || !c->held)return stop(c,LQC_PLAYING,LQ_OK);
     c->last_token=c->ack.token;c->last_seq=c->ack.last_seq;
     c->index++;
-    if(c->segmented && c->window_first+c->window_count<c->plan.n && c->index==c->window_first+c->window_count){
+    if(c->segmented && c->index==c->window_first+c->window_count &&
+       (c->index<c->plan.n || (c->dynamic && c->index<=c->view.n))){
         /* The last track of this window has STARTED, not finished. Preserve
          * the original context and remaining occurrences; no automatic
          * stage/send or release until the owner decides how to continue. */
@@ -232,7 +243,7 @@ static int finish_persist(lqc *c,int rc){
         /* After a real split, prove the first original-tail row actually
          * started, not merely that it was included in the last copy.
          * Preserve the established one-copy handoff for unsplit sessions. */
-        if(!c->window_first || c->index>c->view.n || c->index==c->plan.n)
+        if((!c->window_first && !c->replanned) || c->index>c->view.n || c->index==c->plan.n)
             return stop(c,LQC_DRAINED,LQ_OK);
     }
     /* The next durable revision is exactly one greater (lq_confirm_head).
@@ -258,7 +269,8 @@ static int end_sample(lqc *c,lqc_sample *s){
 }
 int lqc_continue_begin(lqc *c){
     if(!c || !c->held || c->preview || !c->segmented || c->status!=LQC_WINDOW_WAIT ||
-       c->index>=c->plan.n || c->index!=c->window_first+c->window_count)return LQC_REFUSED;
+       c->index>c->plan.n || (!c->dynamic && c->index==c->plan.n) ||
+       c->index!=c->window_first+c->window_count)return LQC_REFUSED;
     lqc_sample current;
     if(!observe(c,&current))return stop(c,LQC_CANCELLED,LQ_ERROR);
     if(!epochs(c,&current) || current.mode!=0 ||
@@ -268,12 +280,48 @@ int lqc_continue_begin(lqc *c){
     if(!end_sample(c,&c->before))return c->status;
     c->status=LQC_CONTINUING;return c->status;
 }
+/* The old materialized window must still match before adopting a new
+ * durable queue. Keep the old snapshots alive until the new stage succeeds.
+ * The queue and stock DBs are independent: the adapter must fence edits
+ * while this worker and its dispatch are pending. */
+static int replan_window(lqc *c,const lqb_stock *guard){
+    lq_view view={0},check={0};lqb_plan plan={0};size_t staged=0;
+    int rc=lq_snapshot(c->queue,&view);
+    if(rc==LQ_OK && view.revision==INT64_MAX && view.n)rc=LQ_INVALID;
+    if(rc==LQ_OK)rc=lqb_replan_suffix(&view,&c->original,&c->plan,c->index,&plan);
+    if(rc==LQ_OK){
+        rc=lq_snapshot(c->queue,&check);
+        if(rc==LQ_OK && !lqp_view_equal(&view,&check))rc=LQ_STALE;
+        lq_view_free(&check);
+    }
+    if(rc==LQ_OK && plan.n){
+        if(view.n){
+            lqb_plan prefix=plan;prefix.n=1;
+            rc=lqs_stage_segment(c->db,&view,&c->original,&prefix,guard,0,0,0,1,&staged);
+        }else rc=lqs_stage_segment(c->db,&view,&c->original,&plan,guard,0,0,0,1,&staged);
+        if(rc==LQ_OK){
+            rc=lq_snapshot(c->queue,&check);
+            if(rc==LQ_OK && !lqp_view_equal(&view,&check))rc=LQ_STALE;
+            lq_view_free(&check);
+        }
+    }
+    if(rc==LQ_OK){
+        lq_view_free(&c->view);lqb_plan_free(&c->plan);
+        c->view=view;c->plan=plan;c->index=0;c->window_first=0;
+        c->window_count=staged;c->replanned=1;
+    }else{lq_view_free(&view);lqb_plan_free(&plan);}
+    return rc;
+}
 int lqc_continue_worker(lqc *c){
     if(!c || c->status!=LQC_CONTINUING || !c->held || c->preview)return LQC_REFUSED;
-    int rc=check_queue(c);lqb_stock guard={0};size_t staged=0;
+    int rc=c->dynamic?LQ_OK:check_queue(c);lqb_stock guard={0};size_t staged=0;
     if(rc==LQ_OK)rc=lqb_capture(c->db,0,c->before.e.row_id,c->before.path,&guard);
     if(rc==LQ_OK && !lqb_verify_segment(&c->plan,&c->view,&c->original,&guard,
         c->window_first,c->window_count,c->window_count-1))rc=LQ_STALE;
+    if(c->dynamic){
+        if(rc==LQ_OK)rc=replan_window(c,&guard);
+        lqb_stock_free(&guard);return worker_result(c,rc,LQC_CONTINUED);
+    }
     if(rc==LQ_OK){
         /* Prefer the whole remaining suffix. A partial window keeps the
          * absolute cursor, including any original-tail rows it contains. */
@@ -290,6 +338,7 @@ int lqc_continue_dispatch(lqc *c,unsigned now){
     if(c->status!=LQC_CONTINUED || !c->held || c->preview)return LQC_REFUSED;
     lqc_sample fresh;
     if(!end_sample(c,&fresh) || !same(&c->before,&fresh))return stop(c,LQC_CANCELLED,LQ_STALE);
+    if(c->dynamic && !c->plan.n)return stop(c,LQC_DRAINED,LQ_OK);
     return dispatch(c,&fresh,now);
 }
 static int arm_next(lqc *c,unsigned now){
