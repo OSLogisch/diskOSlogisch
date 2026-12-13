@@ -34,7 +34,7 @@ jobs:
       - name: Verify official V2.57 and locate stock SQL consumers
         run: |
           python3 ui/tools/prepare-target-inputs.py "$RUNNER_TEMP/stock-inputs"
-          python3 ui/tools/stock-slot-locate.py "$RUNNER_TEMP/stock-inputs/stock-v257/usr/bin/mq_player"
+          python3 ui/tools/stock-slot-locate.py "$RUNNER_TEMP/stock-inputs/stock-v257/usr/bin/mq_player" --copy-evidence
       - name: Inspect pinned stock list-copy and registry call sites
         run: |
           player="$RUNNER_TEMP/stock-inputs/stock-v257/usr/bin/mq_player"

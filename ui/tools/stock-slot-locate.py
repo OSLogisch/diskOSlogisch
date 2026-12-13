@@ -134,9 +134,65 @@ def copy_shape(sql):
     return source, bool(re.search(r"\bORDER\s+BY\b", normalized, re.I))
 
 
+def literal_at(data, addr):
+    """Resolve a bounded NUL-terminated ASCII fragment through a file-backed load."""
+    hdr = struct.unpack_from("<16sHHIIIIIHHHHHH", data)
+    for i in range(hdr[10]):
+        typ, start, va, _, size, _, _, _ = struct.unpack_from("<IIIIIIII", data, hdr[5] + i * hdr[9])
+        if typ == 1 and va <= addr < va + size and start + size <= len(data):
+            pos = start + addr - va
+            end = data.find(b"\0", pos, min(start + size, pos + 1024))
+            if end >= pos:
+                raw = data[pos:end]
+                if all(32 <= c <= 126 or c in (9, 10, 13) for c in raw):
+                    return raw.decode("ascii")
+    return None
+
+
+def direct_call_sites(data, targets):
+    """Direct JAL candidates in executable sections only; no indirect calls."""
+    hdr = struct.unpack_from("<16sHHIIIIIHHHHHH", data)
+    off, stride, count = hdr[6], hdr[11], hdr[12]
+    if stride < 40 or not 0 < count <= 512 or off + stride * count > len(data):
+        raise ValueError("missing or invalid executable section table")
+    result = {target: [] for target in targets}
+    for i in range(count):
+        _, typ, flags, va, start, size, _, _, _, _ = struct.unpack_from("<IIIIIIIIII", data, off + i * stride)
+        if typ != 1 or not flags & 4:
+            continue
+        if start + size > len(data) or va % 4:
+            raise ValueError("invalid executable section")
+        for at, (word,) in enumerate(struct.iter_unpack("<I", data[start:start + size - size % 4])):
+            pc = va + at * 4
+            if word >> 26 == 3:
+                target = ((pc + 4) & 0xf0000000) | ((word & 0x03ffffff) << 2)
+            else:
+                continue
+            if target in result:
+                if len(result[target]) >= 128:
+                    raise ValueError("too many direct call sites")
+                result[target].append(pc)
+    return result
+
+
+def pinned_copy_evidence(data):
+    # Derived from the pinned V2.57 disassembly, including ADDIU sign
+    # extension. These are static locations, not portable function names.
+    expected = "a5a6740435758bb3f3d008a4306c93a463c6634318957bbf32086bd7b00fabbc"
+    if hashlib.sha256(data).hexdigest() != expected:
+        raise ValueError("copy evidence requires exact pinned V2.57 mq_player")
+    for addr in (0x6ad010, 0x6ba644, 0x6ba77c, 0x6ba79c, 0x6ba8e4, 0x6ba90c):
+        literal = literal_at(data, addr)
+        print(f"COPY_LITERAL 0x{addr:08x} {literal if literal is not None else 'unresolved'}")
+    for target, sites in direct_call_sites(data, (0x4391e8, 0x439410)).items():
+        print(f"COPY_CALLERS 0x{target:08x} " + (",".join(f"0x{pc:08x}" for pc in sites) or "none-direct"))
+    print("Direct calls only; other readers and lifetime remain unresolved.")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("elf", type=pathlib.Path)
+    p.add_argument("--copy-evidence", action="store_true")
     a = p.parse_args()
     if a.elf.stat().st_size > 32 * (1 << 20):
         raise ValueError("ELF too large")
@@ -160,6 +216,8 @@ def main():
                 symbol = symbol_at(symbols, address)
                 if symbol:
                     print(f"  REF 0x{address:08x} function={symbol}")
+    if a.copy_evidence:
+        pinned_copy_evidence(data)
     print("Static candidates only; slot release NOT proven.")
 
 

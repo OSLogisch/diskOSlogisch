@@ -70,4 +70,19 @@ except ValueError:
     pass
 else:
     raise AssertionError("truncated symbol table accepted")
-print("stock SQL locator: reference, multiline, copy-shape and symbol fixtures passed (not lifetime proof)")
+assert locator.literal_at(data, addr).startswith("SELECT PATH")
+assert locator.literal_at(data, 0x100) is None
+# A JAL in .text is a candidate; an identical word in non-executable
+# bytes outside the section is not. Check the MIPS high PC nibble rule.
+target=0x401234
+word=(3<<26)|((target>>2)&0x03ffffff)
+struct.pack_into("<I",sym,0x104,word)
+struct.pack_into("<I",sym,0x180,word)
+assert locator.direct_call_sites(bytes(sym),[target,0x400000])=={target:[va+4],0x400000:[]}
+try:
+    locator.pinned_copy_evidence(data)
+except ValueError:
+    pass
+else:
+    raise AssertionError("unpinned stock binary accepted")
+print("stock SQL locator: reference, multiline, copy-shape, symbol and direct-call fixtures passed (not lifetime proof)")
