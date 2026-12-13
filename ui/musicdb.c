@@ -1533,12 +1533,7 @@ int mdb_artist_songs(const char *artist, const mdb_song_t **out, int cap){
             out[n++] = &g_songs[i];
     return n;
 }
-static int artist_release_cmp(const void *a,const void *b){
-    const mdb_album_key_t *x=a,*y=b;
-    int c=x->owner_null-y->owner_null;
-    if(!c)c=strcmp(x->owner,y->owner);
-    return c?c:strcmp(x->album,y->album);
-}
+#include "artist_page_logic.h"
 int mdb_artist_release_keys(const char *artist,mdb_album_key_t **out){
     *out=NULL;if(!artist)return -1;
     sqlite3 *d=db();sqlite3_stmt *s=NULL;
@@ -1557,8 +1552,8 @@ int mdb_artist_release_keys(const char *artist,mdb_album_key_t **out){
         snprintf(k->owner,sizeof k->owner,"%s",owner);snprintf(k->album,sizeof k->album,"%s",album);
     }
     sqlite3_finalize(s);if(rc!=SQLITE_DONE){free(keys);return -1;}
-    if(n>1)qsort(keys,(size_t)n,sizeof *keys,artist_release_cmp);
-    int w=0;for(int i=0;i<n;i++)if(!w || artist_release_cmp(&keys[w-1],&keys[i]))keys[w++]=keys[i];
+    if(n>1)qsort(keys,(size_t)n,sizeof *keys,ap_key_cmp);
+    int w=0;for(int i=0;i<n;i++)if(!w || ap_key_cmp(&keys[w-1],&keys[i]))keys[w++]=keys[i];
     *out=keys;return w;
 }
 int mdb_artist_view_plan(const char *key,mdb_plan_t *plan){

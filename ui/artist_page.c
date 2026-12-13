@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "artist_page.h"
+#include "artist_page_logic.h"
 #include "release_catalog.h"
 #include "screens.h"
 #include "theme.h"
@@ -207,8 +208,8 @@ static void row_render(int row){
     char b[40];snprintf(b,sizeof b,"%d / %d",r->cur+1,r->n);lv_label_set_text(r->counter,b);
 }
 static void move(int row,int delta){
-    ap_row *r=&rows[row];int next=r->cur+delta;
-    if(next<0 || next>=r->n)return;
+    ap_row *r=&rows[row];int next=ap_step(r->cur,r->n,delta);
+    if(next==r->cur)return;
     r->cur=next;row_render(row);
 }
 static void strip_event(lv_event_t *e){
@@ -226,12 +227,11 @@ static void strip_event(lv_event_t *e){
     }
     if(code!=LV_EVENT_RELEASED || !r->pressed)return;
     r->pressed=0;
-    int dx=p.x-r->start.x,dy=p.y-r->start.y;
-    if(abs(dx)>30 && abs(dx)>abs(dy)*2){move(row,dx<0?1:-1);return;}
-    if(abs(dx)>14 || abs(dy)>14 || !r->n)return;
-    lv_area_t a;lv_obj_get_coords(r->body,&a);int x=p.x-a.x1;
-    if(x<91)move(row,-1);else if(x>195)move(row,1);
-    else {mdb_album_key_t key=r->keys[r->cur];library_artist_page_release(&key);}
+    if(p.x<0 || p.x>=360 || p.y<0 || p.y>=360 || !r->n)return;
+    lv_area_t a;lv_obj_get_coords(r->body,&a);
+    int op=ap_release_action(p.x-r->start.x,p.y-r->start.y,p.x-a.x1);
+    if(op==AP_BACK)move(row,-1);else if(op==AP_FORWARD)move(row,1);
+    else if(op==AP_OPEN){mdb_album_key_t key=r->keys[r->cur];library_artist_page_release(&key);}
 }
 static void action(lv_event_t *e){
     if(lv_event_get_code(e)!=LV_EVENT_CLICKED)return;
@@ -250,11 +250,6 @@ static void btn(lv_obj_t *p,int x,int y,int w,const char *s,int op){
     lv_obj_t *l=text(b,s,w-6,16,0);lv_obj_center(l);
     ui_on(b,action,LV_EVENT_CLICKED,(void*)(intptr_t)op,"artist.action",UI_CORE);
 }
-static int keycmp(const void *a,const void *b){
-    const mdb_album_key_t *x=a,*y=b;int c=x->owner_null-y->owner_null;
-    if(!c)c=strcmp(x->owner,y->owner);
-    return c?c:strcmp(x->album,y->album);
-}
 static void build_rows(const rc_release *all,int n){
     mdb_album_key_t *matches=NULL;
     if(!mdb_ui_read_begin()){lv_label_set_text(status,"Library busy - reopen");waiting=0;return;}
@@ -262,10 +257,10 @@ static void build_rows(const rc_release *all,int n){
     if(m<0){lv_label_set_text(status,"Library busy - reopen");waiting=0;return;}
     for(int i=0;i<AP_ROWS;i++){
         ap_row *r=&rows[i];int count=0;
-        for(int j=0;m>0 && j<n;j++)if(rc_matches(&all[j],kinds[i]) && bsearch(&all[j].key,matches,(size_t)m,sizeof *matches,keycmp))count++;
+        for(int j=0;m>0 && j<n;j++)if(rc_matches(&all[j],kinds[i]) && bsearch(&all[j].key,matches,(size_t)m,sizeof *matches,ap_key_cmp))count++;
         if(!count)continue;
         r->keys=malloc((size_t)count*sizeof *r->keys);if(!r->keys)continue;
-        for(int j=0;j<n;j++)if(rc_matches(&all[j],kinds[i]) && bsearch(&all[j].key,matches,(size_t)m,sizeof *matches,keycmp))
+        for(int j=0;j<n;j++)if(rc_matches(&all[j],kinds[i]) && bsearch(&all[j].key,matches,(size_t)m,sizeof *matches,ap_key_cmp))
             r->keys[r->n++]=all[j].key;
         if(saved_valid[i])for(int j=0;j<r->n;j++)if(rc_key_equal(&r->keys[j],&saved_key[i])){r->cur=j;break;}
         lv_obj_t *heading=text(sections,headings[i],266,16,0);kit_section(heading);
