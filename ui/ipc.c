@@ -1731,14 +1731,14 @@ static int battery_pause_admit_locked(const char *frame){
     return battery_quiet_since_locked(g_a2_report_ms);
 }
 unsigned ipc_transport_seq(void){ return g_transport_seq; }
-int ipc_queue_identity(track_state_t *out,unsigned *transport){
+static int queue_snapshot(track_state_t *out,unsigned *transport,int strict){
     if(!out || !transport)return 0;
     pthread_mutex_lock(&g_recov_mu);pthread_mutex_lock(&g_mu);
     int ok=g_confirmed && !g_rx_reopen && !g_battery_stop.active &&
-        g_local_publication.state==LOCAL_OPEN && g_state.have_track &&
-        g_state.player_confirmed && !g_state.provisional && !g_state.path_unavailable &&
-        g_state.player_generation==g_generation && g_state.pos_id_valid &&
-        g_state.pos_id>0 && g_state.path[0];
+        g_local_publication.state==LOCAL_OPEN && g_state.player_generation==g_generation &&
+        (!strict || (g_state.have_track && g_state.player_confirmed &&
+         !g_state.provisional && !g_state.path_unavailable && g_state.pos_id_valid &&
+         g_state.pos_id>0 && g_state.path[0]));
     if(ok){
         pthread_mutex_lock(&g_tx_mu);
         *out=g_state;*transport=lqe_read(&g_queue_epoch);
@@ -1747,6 +1747,8 @@ int ipc_queue_identity(track_state_t *out,unsigned *transport){
     pthread_mutex_unlock(&g_mu);pthread_mutex_unlock(&g_recov_mu);
     return ok;
 }
+int ipc_queue_identity(track_state_t *out,unsigned *transport){return queue_snapshot(out,transport,1);}
+int ipc_queue_follow_snapshot(track_state_t *out,unsigned *transport){return queue_snapshot(out,transport,0);}
 static int queue_pair_send(void *ctx,const char *frame){
     return ipc_send_locked(frame,SEND_USER,*(unsigned *)ctx);
 }

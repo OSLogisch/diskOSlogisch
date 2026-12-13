@@ -491,8 +491,9 @@ static int live_acquire(void *ctx){
 static void live_release(void *ctx){(void)ctx; /* retirement owns the writer ticket */}
 static int live_observe(void *ctx,lqc_sample *sample){
     (void)ctx;lql_anchor a;
-    return local() && live_ticket && !live_retired && mdb_reserved_slot_held(live_ticket) &&
-           ui_queue_live_anchor(&a) && lql_sample(&a,sample);
+    if(!local() || !live_ticket || live_retired || !mdb_reserved_slot_held(live_ticket))return 0;
+    if(live && live->wire_state>=LQC_WIRE_ACCEPTED)return ui_queue_follow_sample(sample);
+    return ui_queue_live_anchor(&a) && lql_sample(&a,sample);
 }
 static int live_legacy_send(void *ctx,const lqc_sample *s,const char *frame,unsigned *after){
     (void)ctx;(void)s;(void)frame;(void)after;return 0;

@@ -15,6 +15,8 @@ typedef struct {
 int ui_queue_live_anchor(lql_anchor *out);
 /* Shadow-only mode hint, never use to authorize a player command. */
 int ui_queue_watch_anchor(lql_anchor *out);
+/* A missing track after a send is a bounded ACK wait, not an identity. */
+int ui_queue_follow_sample(lqc_sample *out);
 /* Owner-thread boundary for the eventual qualified reserved-slot adapter.
  * Sequential mode only, no mode or preference change, no UI caller yet. */
 /* A process-local ticket or equal DB snapshot is not stock consumption proof. */
@@ -42,6 +44,14 @@ static inline int lql_sample(const lql_anchor *a,lqc_sample *out){
         .local=1,.confirmed=1,.playing=a->playing,.row_id=a->row_id,.track=-1,.position_ms=a->position_ms};
     memcpy(out->path,a->path,strlen(a->path)+1);out->e.path=out->path;
     out->mode=a->mode;out->duration_ms=a->duration_ms;return 1;
+}
+/* Incomplete reports retain only epochs. No path or row can be verified
+ * and no queue occurrence can be consumed on the basis of this sample. */
+static inline void lql_gap(const lql_anchor *a,lqc_sample *out){
+    memset(out,0,sizeof *out);
+    out->e=(lqb_observation){.generation=a->generation,.transport=a->transport,
+        .library=a->library,.media=a->media,.token=a->token,.local=1};
+    out->mode=a->mode;out->e.path=out->path;
 }
 static inline int lql_same(const lql_anchor *a,const lql_anchor *b){
     if(!a || !b || a->row_id<=0 || b->row_id<=0 || !a->path[0] || !b->path[0] ||

@@ -2111,6 +2111,29 @@ static int queue_live_anchor(lql_anchor *out,int passive){
 
 int ui_queue_live_anchor(lql_anchor *out){return queue_live_anchor(out,0);}
 int ui_queue_watch_anchor(lql_anchor *out){return queue_live_anchor(out,1);}
+int ui_queue_follow_sample(lqc_sample *out){
+    if(!out || !ui_local_playback_allowed() || atomic_load(&g_sd_quiesce) ||
+       ui_cast_session_active() || ui_receiver_in_use() || local_start_blocked() ||
+       modes_output_busy() || ui_player_settling() || g_play_pending || book_session_active())return 0;
+    lql_anchor a={0};
+    a.library=ipc_library_epoch();a.media=sd_io_media_generation();
+    track_state_t st;unsigned tx;
+    if(!ipc_queue_follow_snapshot(&st,&tx))return 0;
+    a.generation=st.player_generation;a.transport=tx;a.token=st.playback_token;
+    a.mode=queue_mode_now(1,a.generation,tx);
+    if(a.mode!=0 || a.library!=ipc_library_epoch() || a.media!=sd_io_media_generation())return 0;
+    if(!st.have_track || !st.player_confirmed || st.provisional ||
+       !st.pos_id_valid || st.pos_id<=0 || !st.is_cue_valid || !st.is_sacd_valid ||
+       !lql_position_fresh(st.pos_seq,st.path_seq)){
+        lql_gap(&a,out);return 1;
+    }
+    if(st.path_unavailable || !st.path[0] || mdb_is_book_path(st.path) ||
+       st.is_cue || st.is_sacd || strlen(st.path)>=sizeof a.path)return 0;
+    a.row_id=st.pos_id;a.pos_seq=st.pos_seq;a.path_seq=st.path_seq;
+    a.position_ms=st.position_ms;a.duration_ms=st.duration_ms;a.playing=ui_is_playing();
+    memcpy(a.path,st.path,strlen(st.path)+1);
+    return lql_sample(&a,out);
+}
 
 /* Fail closed until stock consumption/lifetime has been verified for this
  * firmware and a real lease provider can fence its readers. Neither a

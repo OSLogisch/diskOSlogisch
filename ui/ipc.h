@@ -89,6 +89,9 @@ void ipc_get_state(track_state_t *out);
 unsigned ipc_queue_epoch(void);
 /* Main thread: atomic, admitted local-track identity and queue epoch. */
 int ipc_queue_identity(track_state_t *out,unsigned *transport);
+/* Follow-only: confirmed local generation and transport, even in a
+ * transient metadata gap. Never use this as dispatch admission. */
+int ipc_queue_follow_snapshot(track_state_t *out,unsigned *transport);
 /* Fixed type-5 seq-0 dispatch, for a qualified, exclusively owned staged
  * slot ONLY, just after a natural boundary (first 2.5s of the new track).
  * Compare the entire local identity under the RX/recovery locks.
