@@ -181,7 +181,71 @@ static double lum(uint32_t rgb){
 static double contrast(uint32_t a,uint32_t b){
     double x=lum(a),y=lum(b);return (fmax(x,y)+0.05)/(fmin(x,y)+0.05);
 }
+/* Real production overlay creation, drawing, style and rotation functions;
+ * only input, source art and player IPC are supplied by the host. */
+#include "../immersive_scrub.h"
+#include "../immersive_vinyl.h"
+static lv_obj_t *fsart,*fsart_img,*fsart_title,*fsart_artist,*fsart_vinyl_layer,*fsart_scrim;
+static int fsart_on,fsart_immersive,fsart_rotatable,fsart_spinning,fsart_art_d;
+static int fsart_mode,fsart_metadata_visible,fsart_dragging;
+static uint32_t *fsart_vinyl_pixels;
+static lv_image_dsc_t fsart_vinyl_dsc;
+static void fsart_click_cb(lv_event_t *e){(void)e;}
+static void fsart_touch_cb(lv_event_t *e){(void)e;}
+void kit_isolate(lv_obj_t *o){(void)o;}
+#include "fixture_immersive.h"
+static uint32_t sample_cover[360*360];
+static const lv_image_dsc_t sample_cover_dsc={
+    .header={.magic=LV_IMAGE_HEADER_MAGIC,.cf=LV_COLOR_FORMAT_ARGB8888,.w=360,.h=360,.stride=1440},
+    .data_size=sizeof sample_cover,.data=(const uint8_t*)sample_cover
+};
+static void render_immersive(void){
+    const uint32_t *old_palette=fixture_palette;
+    if(!fixture_palette)fixture_palette=DEFAULT_DARK;
+    lv_obj_t *root=fresh();
+    fixture_fsart_create(root);
+    fsart_on=fsart_immersive=fsart_rotatable=fsart_metadata_visible=1;
+    fsart_dragging=fsart_spinning=0;
+    /* Asymmetric synthetic landscape, so an incorrect rotation is visible. */
+    for(int y=0;y<360;y++)for(int x=0;x<360;x++){
+        int dx=x-251,dy=y-91;
+        int hill=230-abs(x-107)*3/4;
+        uint32_t c=0xff000000u | ((uint32_t)(190-y/5)<<16) | ((uint32_t)(120-y/6)<<8) | (82+y/10);
+        if(dx*dx+dy*dy<32*32)c=0xffffdc99;
+        if(y>360-hill)c=0xff344a54;
+        if(y>260+abs(x-260)/3)c=0xff1b343b;
+        sample_cover[y*360+x]=c;
+    }
+    fsart_geometry(360,256);lv_image_set_src(fsart_img,&sample_cover_dsc);
+    lv_label_set_text(fsart_title,"Dior 2001");lv_label_set_text(fsart_artist,"RIN");
+    lv_obj_clear_flag(fsart,LV_OBJ_FLAG_HIDDEN);
+    fsart_metadata_apply();
+    fsart_mode=IMM_COVER_VINYL;fsart_style();
+    assert(fsart_vinyl_pixels && !lv_obj_has_flag(fsart_vinyl_layer,LV_OBJ_FLAG_HIDDEN));
+    lv_image_set_rotation(fsart_img,350);
+    capture("immersive-vinyl");
+    fsart_mode=immersive_cover_next(fsart_mode);fsart_style();
+    assert(lv_obj_has_flag(fsart_vinyl_layer,LV_OBJ_FLAG_HIDDEN));
+    ui_np_immersive_spin(1);assert(fsart_spinning);
+    lv_image_set_rotation(fsart_img,350);
+    capture("immersive-spinning");
+    fsart_mode=immersive_cover_next(fsart_mode);fsart_style();
+    assert(!fsart_spinning && lv_image_get_rotation(fsart_img)==0 && !fsart_vinyl_pixels);
+    ui_np_immersive_spin(1);assert(!fsart_spinning && lv_image_get_rotation(fsart_img)==0);
+    capture("immersive-static");
+    fsart_metadata_visible=0;fsart_metadata_apply();
+    assert(lv_obj_has_flag(fsart_title,LV_OBJ_FLAG_HIDDEN));
+    capture("immersive-static-clean");
+    fsart_mode=immersive_cover_next(fsart_mode);fsart_style();
+    assert(fsart_mode==IMM_COVER_VINYL && fsart_vinyl_pixels);
+    ui_np_immersive_spin(0);fsart_vinyl_release();
+    lv_image_set_src(fsart_img,NULL);lv_image_cache_drop(&sample_cover_dsc);
+    lv_obj_delete(fsart);fsart=fsart_img=fsart_vinyl_layer=NULL;fsart_on=0;
+    fixture_palette=old_palette;
+    puts("production immersive overlay: three modes, animation stop, texture release, metadata passed");
+}
 static void render_features(void){
+    render_immersive();
     lv_obj_t *root=fresh();apps_create(root);
     /* The actual production app tile is the third built-in entry. */
     lv_obj_t *tile=lv_obj_get_child(apps_scroller(),2);
