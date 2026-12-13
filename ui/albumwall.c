@@ -8,6 +8,8 @@
 #include "theme.h"
 #include "sdio.h"
 #include "musicdb.h"
+#include "release_catalog.h"
+extern int library_open_release(const mdb_album_key_t *key);
 #include "artcache.h"
 #include "art.h"
 #include "config.h"
@@ -54,6 +56,9 @@ static char  (*g_artists)[MDB_STR];
 static int    *g_counts;
 static long *g_playlist_ids;
 static int g_playlist_mode, g_requested_mode;
+static int g_release_mode=-1,g_requested_release=-1,g_release_wait;
+static mdb_album_key_t *g_keys,g_release_selected[4];
+static int g_release_have[4];
 static long g_selected_playlist;
 static int     g_names_cap = 0;   /* allocated entries in the three album buffers (grows with the library) */
 static int     g_aw_inited = 0;   /* one-time blank-sprite + LRU init done */
@@ -295,7 +300,7 @@ static float aw_xmap(float p){
 static void aw_render_card(int c){
     float epos = c - (AW_CARDS/2) + g_off;      /* card c's base is (c - centre) */
     lv_obj_t *fi = g_front[c], *si = g_side[c];
-    if(g_playlist_mode && g_nalb==1 && c!=AW_CARDS/2){
+    if((g_playlist_mode || g_release_mode>=0) && g_nalb==1 && c!=AW_CARDS/2){
         lv_obj_add_flag(fi,LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(si,LV_OBJ_FLAG_HIDDEN); return;
     }
     float a = fabsf(epos);
@@ -350,7 +355,7 @@ static void aw_render_all(void){ for(int c=0;c<AW_CARDS;c++) aw_render_card(c); 
 static float g_posf;                     /* continuous album position; g_cur=round(g_posf), g_off=g_cur-g_posf */
 static void aw_apply_pos(float P){
     if(g_nalb<=0) return;
-    if(g_playlist_mode && g_nalb==1) P=0;
+    if((g_playlist_mode || g_release_mode>=0) && g_nalb==1) P=0;
     while(P < 0)          P += g_nalb;
     while(P >= g_nalb)    P -= g_nalb;
     g_posf = P;
@@ -423,6 +428,12 @@ void albumwall_play(void){
         if(g_counts[g_cur]<=0){ ui_toast("Playlist is empty"); return; }
         ui_set_workmode(0);
         if(ui_play_playlist(g_playlist_ids[g_cur],1)) screen_show(SCR_NOWPLAYING);
+    }else if(g_release_mode>=0){
+        mdb_plan_t plan;
+        if(!mdb_album_plan(&g_keys[g_cur],&plan)){ui_toast("Release changed - reopen");return;}
+        ui_set_workmode(0);
+        int ok=ui_play_plan(&plan,plan.ids[0]);mdb_plan_free(&plan);
+        if(ok)screen_show(SCR_NOWPLAYING);
     }else{
         ui_set_workmode(0);
         if(ui_play_list(3,g_names[g_cur],1)) screen_show(SCR_NOWPLAYING);
@@ -431,19 +442,26 @@ void albumwall_play(void){
 void albumwall_open(void){
     if(g_nalb<=0) return;
     if(g_playlist_mode) plview_open(g_playlist_ids[g_cur],g_names[g_cur]);
+    else if(g_release_mode>=0){if(library_open_release(&g_keys[g_cur]))screen_show(SCR_LIBRARY);}
     else { library_open_album(g_names[g_cur]); screen_show(SCR_LIBRARY); }
 }
 void albumwall_show(int playlists){
-    g_requested_mode=!!playlists;
+    g_requested_mode=!!playlists;g_requested_release=-1;
+    screen_show(SCR_ALBUMWALL);
+}
+void albumwall_show_release(int kind){
+    if(kind<RELEASE_UNKNOWN || kind>RELEASE_SINGLE)return;
+    g_requested_mode=0;g_requested_release=kind;release_catalog_retry();
     screen_show(SCR_ALBUMWALL);
 }
 static void aw_save_selection(void){
     if(!g_names || g_cur<0 || g_cur>=g_nalb) return;
     if(g_playlist_mode && g_playlist_ids) g_selected_playlist=g_playlist_ids[g_cur];
+    else if(g_release_mode>=0 && g_keys){g_release_selected[g_release_mode]=g_keys[g_cur];g_release_have[g_release_mode]=1;}
     else snprintf(g_selected,sizeof g_selected,"%s",g_names[g_cur]);
 }
 static void aw_free_catalogue(void){
-    free(g_names); free(g_artists); free(g_counts); free(g_playlist_ids);
+    free(g_names); free(g_artists); free(g_counts); free(g_playlist_ids);free(g_keys);g_keys=NULL;
     g_names=g_artists=NULL; g_counts=NULL; g_playlist_ids=NULL;
     g_names_cap=g_nalb=0;
 }
@@ -607,7 +625,8 @@ static int aw_prefetch_step(unsigned g){
                     g_wn=mdb_playlist_cover_paths(pid,g_wpaths,6);
                     if(g_wn<0){ complete=0; g_wn=0; }
                 }else{
-                    int ids[6]; g_wn=mdb_album_track_ids(g_names[sp->idx],ids,6);
+                    int ids[6]; g_wn=g_release_mode>=0?mdb_album_key_song_ids(&g_keys[sp->idx],ids,6):mdb_album_track_ids(g_names[sp->idx],ids,6);
+                    if(g_wn>6)g_wn=6;
                     if(g_wn<0){ complete=0; g_wn=0; }
                     for(int i=0;i<g_wn;i++)
                         if(mdb_song_path(ids[i],g_wpaths[i],sizeof g_wpaths[i])<0) complete=0;
@@ -651,6 +670,11 @@ static void aw_prefetch_cb(lv_timer_t *t){
 void albumwall_poll_sync(int lit){
     static int dark;
     if(!g_prefetch) return;
+    int indexed=release_catalog_poll();
+    if(indexed && lit && screen_current()==SCR_ALBUMWALL && g_release_wait){albumwall_refresh();}
+    else if(lit && screen_current()==SCR_ALBUMWALL && g_release_wait){
+        const rc_release *rows;if(release_catalog_get(&rows)!=-2)albumwall_refresh();
+    }
     if(screen_current()!=SCR_ALBUMWALL){ dark=0;aw_leave();lv_timer_pause(g_prefetch); }
     else if(!lit || g_nalb<=0){
         lv_timer_pause(g_prefetch);
@@ -684,7 +708,7 @@ void albumwall_refresh(void){
     /* Save by playlist ID (not title) and keep album selection independent. */
     aw_save_selection();
     aw_cancel(); g_active = 1;
-    g_playlist_mode=g_requested_mode;
+    g_playlist_mode=g_requested_mode;g_release_mode=g_requested_release;g_release_wait=0;
     g_cur=0;
     g_prefetch_cur = -1;
     if(!g_aw_inited){
@@ -705,7 +729,13 @@ void albumwall_refresh(void){
      * external cover edits and SD swaps cannot reuse another item's sprite. */
     aw_free_catalogue();
     int busy=0;
-    int want=g_playlist_mode ? mdb_playlist_num() : mdb_album_count();
+    const rc_release *releases=NULL;int all=0;
+    int want;
+    if(g_release_mode>=0){
+        all=release_catalog_get(&releases);want=all;
+        if(all>=0){want=0;for(int i=0;i<all;i++)if(rc_matches(&releases[i],g_release_mode))want++;}
+        else if(all==-2)g_release_wait=1;
+    }else want=g_playlist_mode ? mdb_playlist_num() : mdb_album_count();
     if(want<0) busy=1;
     if(want>=0 && (size_t)want<=SIZE_MAX/MDB_STR){
         if(want<1) want=1;
@@ -713,7 +743,8 @@ void albumwall_refresh(void){
         g_counts=malloc((size_t)want*sizeof *g_counts);
         if(g_playlist_mode) g_playlist_ids=malloc((size_t)want*sizeof *g_playlist_ids);
         else g_artists=malloc((size_t)want*MDB_STR);
-        if(!g_names || !g_counts || (g_playlist_mode?!g_playlist_ids:!g_artists))
+        if(g_release_mode>=0)g_keys=malloc((size_t)want*sizeof *g_keys);
+        if(!g_names || !g_counts || (g_playlist_mode?!g_playlist_ids:!g_artists) || (g_release_mode>=0 && !g_keys))
             aw_free_catalogue();
         else g_names_cap=want;
     }
@@ -725,7 +756,8 @@ void albumwall_refresh(void){
     for(int c=0;c<AW_CARDS;c++){ g_front[c]=NULL; g_side[c]=NULL; }
     lv_obj_set_style_bg_color(g_root, TC(CANVAS), 0);
     lv_obj_set_style_bg_opa(g_root, LV_OPA_COVER, 0);
-    ui_header_cb(g_root, g_playlist_mode?"Playlists":"Albums", aw_back_cb);
+    static const char *types[]={"Unclassified","Albums","EPs","Singles"};
+    ui_header_cb(g_root,g_release_mode>=0?types[g_release_mode]:g_playlist_mode?"Playlists":"All Releases",aw_back_cb);
 
     if(g_names){
         if(g_playlist_mode){
@@ -734,23 +766,28 @@ void albumwall_refresh(void){
                 mdb_ui_read_end();
                 if(g_nalb<0){g_nalb=0;busy=1;}
             }else busy=1;
+        }else if(g_release_mode>=0){
+            for(int i=0;i<all && g_nalb<g_names_cap;i++)if(rc_matches(&releases[i],g_release_mode)){
+                int j=g_nalb++;g_keys[j]=releases[i].key;g_counts[j]=releases[i].count;
+                snprintf(g_names[j],MDB_STR,"%s",g_keys[j].album);snprintf(g_artists[j],MDB_STR,"%s",g_keys[j].owner);
+            }
         }else g_nalb=mdb_albums(g_names,g_artists,g_counts,g_names_cap);
     }
     if(g_nalb <= 0){
         lv_obj_t *e = lv_label_create(g_root);
-        lv_label_set_text(e,busy?"Library busy - reopen":!g_names?"Out of memory":g_playlist_mode?"No playlists\nGo back to create one":"No albums found");
+        lv_label_set_text(e,g_release_wait?"Reading release tags...":busy?"Library busy - reopen":!g_names?"Out of memory":g_playlist_mode?"No playlists\nGo back to create one":g_release_mode>=0?"No releases of this type":"No albums found");
         lv_obj_set_style_text_align(e,LV_TEXT_ALIGN_CENTER,0);
         lv_obj_center(e); lv_obj_set_style_text_color(e, TC(TEXT_MUTED), 0);
         return;
     }
     for(int i=0;i<g_nalb;i++){
-        if(g_playlist_mode ? g_playlist_ids[i]==g_selected_playlist : !strcmp(g_names[i],g_selected)){
+        if(g_release_mode>=0?(g_release_have[g_release_mode] && rc_key_equal(&g_keys[i],&g_release_selected[g_release_mode])):g_playlist_mode ? g_playlist_ids[i]==g_selected_playlist : !strcmp(g_names[i],g_selected)){
             g_cur=i; break;
         }
     }
     if(g_cur >= g_nalb) g_cur = 0;
     g_posf = g_cur; g_drag_on = 0;   /* sync the continuous coordinate to the (possibly clamped) centre album */
-    if(!g_playlist_mode) albumwall_prewarm_seed(); /* album-only background prewarm */
+    if(!g_playlist_mode && g_release_mode<0) albumwall_prewarm_seed(); /* album-only background prewarm */
 
     /* create cards: sides (turned) first, then fronts (facing) so a facing cover draws over a turned one;
      * within each, outer cards first so the centre is on top */
