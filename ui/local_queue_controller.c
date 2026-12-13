@@ -409,7 +409,15 @@ static int window_proof(lqc *c,const lqc_sample *s,int next){
 static int window_ready(const lqc *c){
     return c && c->held && !c->preview && c->segmented && c->status==LQC_WINDOW_WAIT &&
         c->index<=c->plan.n && (c->dynamic || c->track_tail || c->index<c->plan.n) &&
-        c->index==c->window_first+c->window_count;
+        (c->replay_active || c->index==c->window_first+c->window_count);
+}
+/* An acknowledged intermediate stock-tail row is also a real navigation
+ * checkpoint, but only for an explicit action. Natural advance stays
+ * with stock and ordinary queue edits still relinquish that copy. */
+static int navigation_ready(const lqc *c){
+    return window_ready(c) || (c && c->dynamic && c->history &&
+        c->status==LQC_TAIL_WAIT && lqc_tail_handoff(c) &&
+        c->index>c->window_first && c->index<c->window_first+c->window_count);
 }
 int lqc_window_editable(const lqc *c){
     /* Every confirmed dynamic checkpoint can replan the latest queue,
@@ -425,7 +433,7 @@ static void history_forward(lqc *c){
     if(c->replay_pending)c->replay_target=c->history_cursor+1;
 }
 int lqc_continue_previous_begin(lqc *c,const lqc_sample *requested){
-    if(!window_ready(c) || !c->dynamic || !c->window_next || !c->history ||
+    if(!navigation_ready(c) || !c->dynamic || !c->window_next || !c->history ||
        !c->history_count || !c->history_cursor || !requested ||
        !memchr(requested->path,0,sizeof requested->path) || !next_anchor(requested))return LQC_REFUSED;
     if(!observe(c,&c->before))return stop(c,LQC_CANCELLED,LQ_ERROR);
@@ -436,7 +444,7 @@ int lqc_continue_previous_begin(lqc *c,const lqc_sample *requested){
     c->continuation_next=1;c->status=LQC_CONTINUING;return c->status;
 }
 int lqc_continue_next_begin(lqc *c,const lqc_sample *requested){
-    if(!window_ready(c) || !c->dynamic || !c->window_next || !requested ||
+    if(!navigation_ready(c) || !c->dynamic || !c->window_next || !requested ||
        !memchr(requested->path,0,sizeof requested->path) || !next_anchor(requested))return LQC_REFUSED;
     if(!observe(c,&c->before))return stop(c,LQC_CANCELLED,LQ_ERROR);
     rebase_soft(c,&c->before);
@@ -523,7 +531,7 @@ int lqc_continue_worker(lqc *c){
     if(rc==LQ_OK)rc=lqb_capture(c->db,0,c->before.e.row_id,c->before.path,&guard);
     if(rc==LQ_OK && !(c->replay_active?replay_verify(c,c->history_cursor,&guard):
         lqb_verify_segment(&c->plan,&c->view,&c->original,&guard,
-            c->window_first,c->window_count,c->window_count-1)))rc=LQ_STALE;
+            c->window_first,c->window_count,c->index-c->window_first-1)))rc=LQ_STALE;
     if(c->dynamic){
         if(rc==LQ_OK){
             if(c->replay_pending)rc=replay_stage(c,&guard);

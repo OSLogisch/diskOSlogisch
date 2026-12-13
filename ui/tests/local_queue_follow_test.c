@@ -525,7 +525,7 @@ int main(void){
     /* Every actually played original-tail occurrence remains navigable.
      * No extra stock copy for natural tail transitions; replay must not
      * consume newly added manual occurrences, even for duplicate paths. */
-    for(int skip=0;skip<2;skip++){
+    for(int skip=0;skip<4;skip++){
         reset(&f,q);sends=f.sends;int handbacks=f.handbacks;f.fail_handback=0;
         sql(f.db,"INSERT INTO LIST_SONG_0 VALUES(4,'/x',0,0,0);"
                  "DELETE FROM LIST_SONG_3;INSERT INTO LIST_SONG_3 VALUES(1,1),(2,3),(3,4),(4,2);");
@@ -545,7 +545,7 @@ int main(void){
         assert(c.window_count==3);
         confirmed(&c,&f,6250,1,"/c",LQC_TAIL_WAIT);
         assert(c.history_count==5 && !count(q) && f.sends==sends+4);
-        if(skip){
+        if(skip==1){
             /* A later row is not proof that the skipped row played. */
             arrive(&f,3,"/b");progress(&f);
             assert(lqc_poll(&c,7500)==LQC_CANCELLED);
@@ -556,7 +556,48 @@ int main(void){
         assert(lqc_poll(&c,7000)==LQC_TAIL_WAIT);
         f.s.e.playing=1;f.s.e.transport+=2;f.s.soft_epoch+=2;progress(&f);
         assert(lqc_poll(&c,7250)==LQC_TAIL_WAIT);
+        if(skip==3){
+            /* Explicit Next on an intermediate tail row must keep the
+             * unplayed suffix and history, not retire to stock navigation. */
+            f.s.duration_ms=10000;f.idle=1;request=f.s;
+            assert(lqr_window_next(&r,&request));complete(&r,&sched,7500);
+            assert(c.window_count==2 && c.plan.n==2);
+            confirmed(&c,&f,7750,1,"/x",LQC_TAIL_WAIT);
+            confirmed(&c,&f,8750,2,"/b",LQC_WINDOW_WAIT);
+            assert(c.history_count==7 && c.history_cursor==6 && f.sends==sends+5);
+            f.s.e.playing=0;f.ended=1;
+            assert(lqr_continue(&r));complete(&r,&sched,10000);
+            assert(c.status==LQC_TAIL_ENDED && f.handbacks==handbacks+1 && !f.held);
+            lqc_destroy(&c);continue;
+        }
         confirmed(&c,&f,7500,2,"/x",LQC_TAIL_WAIT);
+        if(skip==2){
+            /* Previous midway through the original tail: the replay
+             * window is separate, and /b is still unplayed. */
+            f.s.duration_ms=10000;f.idle=1;request=f.s;
+            assert(lqr_window_previous(&r,&request));complete(&r,&sched,8500);
+            confirmed(&c,&f,8750,1,"/c",LQC_WINDOW_WAIT);
+            assert(c.history_cursor==4 && c.history_count==6 && lqr_editable(&r));
+            assert(lqb_tail_remaining(&c.plan,c.index)==1);
+            assert(lq_snapshot(q,&edit)==LQ_OK);
+            assert(lq_add(q,edit.revision,&added,1,1)==LQ_OK);lq_view_free(&edit);
+            f.s.duration_ms=10000;f.idle=1;request=f.s;
+            assert(lqr_window_next(&r,&request));complete(&r,&sched,10000);
+            confirmed(&c,&f,10250,1,"/x",LQC_WINDOW_WAIT);
+            assert(c.history_cursor==5 && count(q)==1);
+            f.s.duration_ms=10000;f.idle=1;request=f.s;
+            assert(lqr_window_next(&r,&request));complete(&r,&sched,12000);
+            confirmed(&c,&f,12250,1,added.path,LQC_WINDOW_WAIT);
+            assert(c.history_count==7 && !count(q));
+            next_window(&r,&sched,&f,14000);
+            confirmed(&c,&f,14250,1,"/b",LQC_WINDOW_WAIT);
+            assert(c.history_count==8 && !strcmp(c.history[7].song.path,"/b") &&
+                   f.sends==sends+8);
+            f.s.e.playing=0;f.ended=1;
+            assert(lqr_continue(&r));complete(&r,&sched,16000);
+            assert(c.status==LQC_TAIL_ENDED && f.handbacks==handbacks+1 && !f.held);
+            lqc_destroy(&c);continue;
+        }
         confirmed(&c,&f,8500,3,"/b",LQC_WINDOW_WAIT);
         assert(c.history_count==7 && c.history_cursor==6 && lqc_tail_handoff(&c));
         assert(!strcmp(c.history[5].song.path,"/x") &&

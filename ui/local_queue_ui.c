@@ -746,10 +746,13 @@ int lqui_transport_next(void){
         if(busy || live_runner.pending || live->status==LQC_PENDING){
             ui_toast("Queue is starting - try again");return -1;
         }
-        if(live_stock_tail && (live->status!=LQC_WINDOW_WAIT || !cache_ok || !cache.n)){
+        int tail_navigation=live_stock_tail && live->dynamic && live->history &&
+                            live->status==LQC_TAIL_WAIT;
+        if(live_stock_tail && !tail_navigation &&
+           (live->status!=LQC_WINDOW_WAIT || !cache_ok || !cache.n)){
             lqr_cancel(&live_runner);finish_live();return 0;
         }
-        if(live->dynamic && live->status==LQC_WINDOW_WAIT){
+        if(live->dynamic && (live->status==LQC_WINDOW_WAIT || tail_navigation)){
             lqc_sample request;
             if(ui_queue_follow_sample(&request) && lqr_window_next(&live_runner,&request))return 1;
             finish_live();ui_toast("Queue not ready - try again");return -1;
@@ -765,10 +768,12 @@ int lqui_transport_previous(void){
     if(busy || live_runner.pending || live->status==LQC_PENDING){
         ui_toast("Queue is starting - try again");return -1;
     }
-    /* The last confirmed original-tail row still has a valid history
-     * cursor. Previous must not abandon it merely because Up Next uses
-     * the stock suffix display. Intermediate stock rows remain native. */
-    if(!live->dynamic || live->status!=LQC_WINDOW_WAIT){
+    /* Confirmed original-tail rows retain their history cursor, even
+     * though Up Next is showing the stock suffix. The controller checks
+     * the exact current occurrence again before any explicit replay. */
+    int tail_navigation=live_stock_tail && live->dynamic && live->history &&
+                        live->status==LQC_TAIL_WAIT;
+    if(!live->dynamic || (live->status!=LQC_WINDOW_WAIT && !tail_navigation)){
         lqr_cancel(&live_runner);finish_live();return 0;
     }
     lqc_sample request;
