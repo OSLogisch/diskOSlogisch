@@ -863,7 +863,7 @@ void lqui_watch_tick(unsigned now,const track_state_t *report,int playing){
             lqr_cancel(&live_runner);
         }
         else if(!busy && !live_runner.pending){
-            if(live->status==LQC_WINDOW_WAIT){
+            if(live->status==LQC_WINDOW_WAIT && !live->copy_dirty){
                 /* React immediately to fresh player evidence, with
                  * a bounded fallback for delayed independent proof.
                  * No full IPC snapshot on every unrelated LVGL wake. */

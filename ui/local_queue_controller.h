@@ -45,7 +45,7 @@ typedef struct {
     int segmented; /* explicit opt-in, qualified test adapter only for now */
     int dynamic,replanned; /* one manual track per qualified window */
     int prefer_copy; /* native batch first, strict windows on unsupported order */
-    int copy_dirty,copy_replan,copy_advanced,copy_origin_status;
+    int copy_dirty,copy_replan,copy_advanced,copy_eof,copy_origin_status;
     int (*copy_pause)(void *,const lqc_sample *);
     int editable_tail; /* retain a replan checkpoint at every original-tail song */
     int require_source_id,source_id; /* committed V2.57 one-row source identity */
