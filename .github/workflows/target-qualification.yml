@@ -8,6 +8,7 @@ on:
       - 'ui/tools/stock-slot-locate.py'
       - 'ui/Dockerfile'
       - 'ui/toolchain/**'
+      - 'ui/third_party/build-stock-audiodec.sh'
   workflow_dispatch:
 permissions:
   contents: read
@@ -39,6 +40,14 @@ jobs:
           python3 -m pip install -r requirements.txt
       - name: Prepare independently pinned build inputs
         run: python3 ui/tools/prepare-target-inputs.py "$RUNNER_TEMP/target-inputs" --headers
+      - name: Preflight stock audio helper in Debian 12
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" -v "$RUNNER_TEMP/target-inputs:/inputs:ro" debian:12-slim sh -euxc '
+            apt-get update
+            apt-get install -y --no-install-recommends gcc-mipsel-linux-gnu binutils-mipsel-linux-gnu libc6-dev-mipsel-cross xz-utils
+            STOCK_APP=/repo/ui STOCK_SYSROOT=/inputs/stock-v257 STOCK_AV_HEADERS=/inputs/ffmpeg-4.2.2.tar.xz STOCK_AUDIO_OUT=/tmp/stock-audiodec sh /repo/ui/third_party/build-stock-audiodec.sh
+            mipsel-linux-gnu-readelf -h -A /tmp/stock-audiodec/diskos-audiodec
+          '
       - name: Build pinned MIPS toolchains
         run: docker build -t diskos-ui-builder ui
       - name: Build standalone MIPS diagnostic and complete UI
