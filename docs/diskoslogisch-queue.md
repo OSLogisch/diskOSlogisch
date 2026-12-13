@@ -371,3 +371,7 @@ An acknowledged native batch now supports Previous without abandoning its queue,
 ### Native physical navigation
 
 The existing nonexclusive V2.57 key reader reports a possible stock track gesture and its exact hard epoch to a clean, acknowledged copy controller. This does not synthesize a command. A gesture with no track change leaves the current acknowledgement valid; a real next row goes through ordinary exact ordinal and playback verification; an unexpected row or unrelated hard epoch cancels without removing entries. Lost evdev events still revoke the session and are not reported as a gesture. Editable windows, dirty copies and physical Previous still lack a queue-owned physical dispatcher. Real hardware event ordering remains unverified.
+
+### Native physical Previous and replay
+
+A clean acknowledged native copy can now follow an observed physical backward gesture within its copied rows. The exact stock ordinal, path and advancing position are checked before adopting the prior history cursor. No second transport frame is sent and no replayed manual entry is removed from the durable queue. Forward replay uses the stock copy until the logical frontier; edits made during replay take precedence after forward history. Touchscreen Previous can still switch to an editable one-row history window. This does not intercept physical navigation outside the current copy or in single-row editable windows.

@@ -1017,5 +1017,48 @@ int main(void){
         }else assert(lqc_poll(&c,3000)==LQC_CANCELLED && count(q)==1);
         assert(f.sends==sends+1);lqc_destroy(&c);
     }
+    /* Physical Previous inside a clean native copy is a replay, not
+     * a new manual occurrence. Physical/touch Next and natural advance
+     * return to the frontier without deleting the durable queue twice. */
+    for(int dirty=0;dirty<=1;dirty++){
+        reset(&f,q);sends=f.sends;
+        sql(f.db,"UPDATE LIST_SONG_0 SET POS_ID=ID,SONG_TYPE=1");
+        assert(lq_snapshot(q,&edit)==LQ_OK);
+        assert(lq_clear(q,edit.revision)==LQ_OK);lq_view_free(&edit);
+        lq_song pair[2]={{.path="/x"},{.path="/y"}};
+        assert(lq_snapshot(q,&edit)==LQ_OK);
+        assert(lq_add(q,edit.revision,pair,2,0)==LQ_OK);lq_view_free(&edit);
+        assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK && lqc_enable_segments(&c)==LQ_OK &&
+               lqc_set_window_end(&c,ended)==LQ_OK && lqc_enable_dynamic(&c)==LQ_OK &&
+               lqc_set_window_next(&c,idle_next)==LQ_OK && lqc_enable_history(&c)==LQ_OK &&
+               lqc_enable_tail_end(&c)==LQ_OK && lqc_enable_editable_tail(&c)==LQ_OK &&
+               lqc_require_source_id(&c)==LQ_OK && lqc_prefer_copy(&c)==LQ_OK);
+        assert(lqc_start_full(&c,0,1000)==LQC_PENDING && !c.dynamic);
+        confirmed(&c,&f,1500,1,"/x",LQC_PLAYING);
+        confirmed(&c,&f,2500,2,"/y",LQC_TAIL_WAIT);
+        assert(!count(q) && lqc_copy_external_navigation(&c,++f.s.e.transport));
+        confirmed(&c,&f,3500,1,"/x",LQC_PLAYING);
+        assert(c.copy_back==1 && c.index==2 && c.history_cursor==1 && !count(q));
+        if(dirty){
+            assert(lq_snapshot(q,&edit)==LQ_OK);
+            lq_song z={.path="/a"};
+            assert(lq_add(q,edit.revision,&z,1,1)==LQ_OK);lq_view_free(&edit);
+            assert(lq_snapshot(q,&edit)==LQ_OK && lqc_copy_edited(&c,&edit));lq_view_free(&edit);
+        }
+        f.s.duration_ms=5000;f.idle=1;
+        assert(lqc_copy_next(&c,4250,copy_next));
+        confirmed(&c,&f,4500,2,"/y",LQC_TAIL_WAIT);
+        assert(!c.copy_back && c.history_cursor==2 && c.index==2 && count(q)==(size_t)dirty);
+        if(dirty){
+            sched=(scheduled){0};lqr_init(&r,&c,schedule,&sched);
+            assert(lqr_copy_replan(&r));complete(&r,&sched,5500);
+            confirmed(&c,&f,6000,1,"/a",LQC_WINDOW_WAIT);
+            assert(!count(q) && c.dynamic && f.sends==sends+3);
+        }else{
+            confirmed(&c,&f,5500,3,"/c",LQC_TAIL_WAIT);
+            assert(c.index==3 && f.sends==sends+2);
+        }
+        lqc_destroy(&c);
+    }
     lq_close(q);sqlite3_close(f.db);unlink(db);unlink(store);puts("full-plan and multi-window continuation tests passed");return 0;
 }

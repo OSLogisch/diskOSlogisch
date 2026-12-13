@@ -171,7 +171,7 @@ int lqc_set_handback(lqc *c,int (*fn)(void *,const lqc_sample *)){
     c->handback=fn;return LQ_OK;
 }
 int lqc_tail_handoff(const lqc *c){
-    return c && c->held && c->track_tail && !c->editable_tail && !c->replay_active &&
+    return c && c->held && c->track_tail && !c->editable_tail && !c->replay_active && !c->copy_back && !c->copy_dirty &&
         c->index>=c->view.n && c->plan.n>c->view.n &&
         c->window_first+c->window_count==c->plan.n &&
         (c->status==LQC_TAIL_WAIT || c->status==LQC_WINDOW_WAIT);
@@ -653,12 +653,13 @@ int lqc_continue_worker(lqc *c){
     if(rc==LQ_OK && c->require_source_id && !lqb_copy_is(&guard,c->source_id))rc=LQ_STALE;
     if(rc==LQ_OK && !(c->replay_active?replay_verify(c,c->history_cursor,&guard):
         lqb_verify_segment(&c->plan,&c->view,&c->original,&guard,
-            c->window_first,c->window_count,c->index-c->window_first-(c->copy_replan && c->copy_advanced?0u:1u))))rc=LQ_STALE;
+            c->window_first,c->window_count,c->index-c->window_first-(c->copy_replan && c->copy_advanced?0u:1u)-c->copy_back)))rc=LQ_STALE;
     if(c->copy_replan){
         if(rc==LQ_OK && !guard.sources)rc=LQS_UNSUPPORTED;
         if(rc==LQ_OK){
             c->dynamic=1;c->editable_tail=1;c->require_source_id=1;
             rc=c->replay_pending?replay_stage(c,&guard):replan_window(c,&guard);
+            if(rc==LQ_OK && !c->continuation_no_target){c->copy_back=0;c->copy_nav=0;}
             if(rc==LQ_OK && c->continuation_no_target){
                 /* Explicit Next at an empty edited suffix: leave the
                  * current track and old physical copy intact. */
@@ -746,29 +747,36 @@ int lqc_continue_dispatch(lqc *c,unsigned now){
 }
 static int arm_next(lqc *c,unsigned now){
     lqb_ack a={0};
-    if(!target_at(c,&a.target,&a.revision))return 0;
+    c->copy_target_back=-1;
+    if(c->prefer_copy && !c->dynamic && (c->copy_back ||
+       (c->copy_nav && c->index==c->plan.n))){
+        if(!c->history_count || c->copy_back>=c->history_count)return 0;
+        size_t at=c->history_count-1-(c->copy_back?c->copy_back-1:0);
+        a.target=c->history[at];a.revision=c->view.revision;
+    }else if(!target_at(c,&a.target,&a.revision))return 0;
     a.generation=c->ack.generation;a.transport=c->ack.transport;
     a.library=c->ack.library;a.media=c->ack.media;
     a.pre_token=c->last_token;a.pre_seq=c->last_seq;a.at=now;a.result=LQB_WAIT;
     c->ack=a;c->status=LQC_PENDING;return 1;
 }
 int lqc_copy_external_navigation(lqc *c,unsigned after){
-    if(!c || !c->held || c->preview || c->dynamic || !c->prefer_copy || c->copy_dirty ||
-       (c->status!=LQC_PLAYING && c->status!=LQC_TAIL_WAIT) ||
-       c->ack.result!=LQB_STARTED || c->index>=c->plan.n ||
-       c->index>=c->window_first+c->window_count ||
+    if(!c || !c->held || c->preview || c->dynamic || !c->prefer_copy ||
+       (c->copy_dirty && !c->copy_back) ||
+       (c->status!=LQC_PLAYING && c->status!=LQC_TAIL_WAIT && c->status!=LQC_WINDOW_WAIT) ||
+       c->ack.result!=LQB_STARTED || !c->index || c->index>c->plan.n ||
+       c->index>c->window_first+c->window_count ||
        after!=c->ack.transport+1u)return 0;
     /* A possible volume gesture may not change the track at all. Retain
      * following rather than arm a timeout or guess the direction. If
      * stock advances, the existing exact ordinal/path ACK decides it. */
-    c->ack.transport=after;
+    c->ack.transport=after;c->copy_nav=1;
     return 1;
 }
 int lqc_copy_next(lqc *c,unsigned now,int (*send_next)(void *,const lqc_sample *,unsigned *)){
     if(!c || !send_next || !c->held || c->preview || c->dynamic ||
-       c->copy_dirty ||
+       (c->copy_dirty && !c->copy_back) ||
        (c->status!=LQC_PLAYING && c->status!=LQC_TAIL_WAIT) ||
-       c->index>=c->plan.n || c->index>=c->window_first+c->window_count)return 0;
+       (!c->copy_back && (c->index>=c->plan.n || c->index>=c->window_first+c->window_count)))return 0;
     lqc_sample current;
     if(!observe(c,&current)){stop(c,LQC_CANCELLED,LQ_ERROR);return 0;}
     rebase_soft(c,&current);
@@ -777,7 +785,7 @@ int lqc_copy_next(lqc *c,unsigned now,int (*send_next)(void *,const lqc_sample *
     if(!send_next(c->ctx,&current,&after) || after!=current.e.transport+1u){
         stop(c,LQC_CANCELLED,LQ_STALE);return 0;
     }
-    c->ack.transport=after;
+    c->ack.transport=after;c->copy_nav=0;
     if(!arm_next(c,now)){stop(c,LQC_CANCELLED,LQ_STALE);return 0;}
     c->poll_at=now-250u;
     return 1;
@@ -787,6 +795,18 @@ static int apply_ack(lqc *c,const lqc_sample *s,unsigned now){
     int rc=lqb_ack_poll(&c->ack,&s->e,now);
     if(rc==LQB_STARTED){
         c->wire_state=LQC_WIRE_STARTED;
+        if(c->prefer_copy && !c->dynamic && (c->copy_nav || c->copy_back)){
+            c->copy_nav=0;
+            if(c->copy_target_back>=0){
+                c->copy_back=(size_t)c->copy_target_back;
+                c->history_cursor=c->history_count-1-c->copy_back;
+                c->last_token=c->ack.token;c->last_seq=c->ack.last_seq;
+                c->error=LQ_OK;
+                return c->status=c->copy_back?LQC_PLAYING:
+                    c->index==c->window_first+c->window_count?LQC_WINDOW_WAIT:
+                    c->index>=c->view.n?LQC_TAIL_WAIT:LQC_PLAYING;
+            }
+        }
         if(c->replay_active){
             c->history_cursor=c->replay_target;c->replay_pending=0;
             c->last_token=c->ack.token;c->last_seq=c->ack.last_seq;
@@ -803,10 +823,10 @@ int lqc_poll_begin(lqc *c,unsigned now){
     if(!c)return LQC_REFUSED;
     int tail_wait=c->track_tail && c->status==LQC_TAIL_WAIT;
     int following=c->follow && c->held && (c->status==LQC_PLAYING || tail_wait ||
-        (c->copy_dirty && c->status==LQC_WINDOW_WAIT));
+        ((c->copy_dirty || c->copy_nav) && c->status==LQC_WINDOW_WAIT));
     if((c->status!=LQC_PENDING && !following) || now-c->poll_at<250u)return c->status;
     c->poll_at=now;
-    if(c->copy_dirty && following)return lqc_copy_replan_begin(c,0);
+    if(c->copy_dirty && following && !c->copy_back)return lqc_copy_replan_begin(c,0);
     lqc_sample a;
     if(!observe(c,&a))return stop(c,LQC_CANCELLED,LQ_ERROR);
     if(following)rebase_soft(c,&a);
@@ -816,6 +836,9 @@ int lqc_poll_begin(lqc *c,unsigned now){
         if(!usable(&a))return c->status;
         if(a.e.token==c->last_token){
             if(newer(a.e.pos_seq,c->last_seq) && newer(a.e.pos_seq,a.e.path_seq))c->last_seq=a.e.pos_seq;
+            /* A volume-only gesture at the last row must not prevent EOF
+             * handback. A genuinely changed token is handled below. */
+            if(c->status==LQC_WINDOW_WAIT && !a.e.playing)c->copy_nav=0;
             return c->status; /* no timeout while the current track plays */
         }
         /* History must record actual acknowledged tail occurrences, not
@@ -852,6 +875,31 @@ int lqc_poll_worker(lqc *c){
         size_t relative=c->index-c->window_first;
         if(c->require_source_id && !lqb_copy_is(&actual,c->source_id)){
             /* Identical path/row from an old copy is not this dispatch. */
+            lqb_stock_free(&actual);return c->status=LQC_VERIFIED;
+        }
+        if(c->prefer_copy && !c->dynamic && (c->copy_nav || c->copy_back)){
+            /* Stock owns the gesture. Only the same, preceding, or
+             * following exact ordinal of this unchanged copy is valid.
+             * Replayed rows are not durable manual queue targets. */
+            size_t abs=c->window_first+actual.current;
+            size_t cur=c->index-1-c->copy_back;
+            int allowed=abs==cur+1 || (c->copy_nav && (abs==cur || (cur>0 && abs==cur-1)));
+            int row=allowed?lqb_verify_segment(&c->plan,&c->view,&c->original,&actual,
+                       c->window_first,c->window_count,actual.current):0;
+            if(row && abs<c->index && c->index-1-abs<c->history_count){
+                size_t back=c->index-1-abs;
+                if(!c->ack.row){
+                    c->copy_target_back=(int)back;
+                    c->ack.target=c->history[c->history_count-1-back];
+                }
+                if(c->copy_target_back==(int)back)c->verified_row=row;
+            }else if(row && abs==c->index && !c->copy_dirty && c->copy_target_back==-1)
+                c->verified_row=row;
+            c->verified_wrong=!c->verified_row &&
+                lqb_verify_segment(&c->plan,&c->view,&c->original,&actual,
+                    c->window_first,c->window_count,actual.current)==a->e.row_id;
+            if(c->track_tail && c->verified_row && actual.n)
+                c->verified_last_row=actual.base[actual.order[actual.n-1]].id;
             lqb_stock_free(&actual);return c->status=LQC_VERIFIED;
         }
         if(c->replay_active)c->verified_row=replay_verify(c,c->replay_target,&actual);

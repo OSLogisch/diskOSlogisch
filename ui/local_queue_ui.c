@@ -89,7 +89,7 @@ int lqui_live_forward_row(int index,mdb_qrow_t *out){
  * a pending dispatch, continue showing the last confirmed replay cursor. */
 static int publish_forward(void){
     size_t n=0;
-    if(live->replay_active && live->history && live->status==LQC_WINDOW_WAIT &&
+    if((live->copy_back || (live->replay_active && live->status==LQC_WINDOW_WAIT)) && live->history &&
        live->history_cursor<live->history_count){
         n=live->history_count-live->history_cursor-1;
         if(n>LQC_HISTORY_LIMIT-1)n=LQC_HISTORY_LIMIT-1;
@@ -717,10 +717,12 @@ static void live_complete(void){
          * Switch back only after a replan actually stages manual songs. */
         int stock_tail=live_stock_tail;
         if(lqc_tail_handoff(live))stock_tail=1;
+        else if(live->copy_back || live->copy_dirty)stock_tail=0;
         else if(phase==LQR_CONTINUE && live->status==LQC_PENDING &&
                 (live->replay_active || live->index<live->view.n))stock_tail=0;
         if(stock_tail!=live_stock_tail){live_stock_tail=stock_tail;changed=1;}
-        if(live->status==LQC_WINDOW_WAIT)changed|=publish_forward();
+        if(live->status==LQC_WINDOW_WAIT || live->status==LQC_PLAYING || live->status==LQC_TAIL_WAIT)
+            changed|=publish_forward();
     }
     if(!live_runner.pending && live->held && live_tail_known){
         size_t remaining=lqb_tail_remaining(&live->plan,live->index);
@@ -792,6 +794,10 @@ int lqui_transport_next(void){
         }
         int tail_navigation=live_stock_tail && live->dynamic && live->history &&
                             live->status==LQC_TAIL_WAIT;
+        if(live->copy_back){
+            if(lqc_copy_next(live,lv_tick_get(),live_copy_next))return 1;
+            finish_live();ui_toast("Queue not ready - try again");return -1;
+        }
         if(live->copy_dirty){
             if(lqr_copy_replan(&live_runner))return 1;
             finish_live();ui_toast("Queue not ready - try again");return -1;
@@ -865,7 +871,7 @@ void lqui_watch_tick(unsigned now,const track_state_t *report,int playing){
             lqr_cancel(&live_runner);
         }
         else if(!busy && !live_runner.pending){
-            if(live->status==LQC_WINDOW_WAIT && !live->copy_dirty){
+            if(live->status==LQC_WINDOW_WAIT && !live->copy_dirty && !live->copy_nav){
                 /* React immediately to fresh player evidence, with
                  * a bounded fallback for delayed independent proof.
                  * No full IPC snapshot on every unrelated LVGL wake. */
