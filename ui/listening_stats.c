@@ -101,7 +101,12 @@ static void update_meta(char *dst,size_t cap,const char *src){
 void listening_stats_tick(const track_state_t *s,int playing,unsigned now,unsigned epoch){
     if(pending_n)persist(now);
     if(s && (!s->player_confirmed || s->provisional)){
-        rec.clock.valid=0;return; /* metadata gap, not a new play */
+        /* An empty song report can be the end of the last track. Save
+         * accrued time even if no next confirmed track ever arrives.
+         * Keep the session/token so a transient gap cannot double-count. */
+        rec.clock.valid=0;
+        if(rec.active)checkpoint(now);
+        return;
     }
     int music=s && s->have_track && s->path[0] && !mdb_is_book_path(s->path);
     if(rec.active && (!music || rec.generation!=s->player_generation ||
@@ -117,7 +122,9 @@ void listening_stats_tick(const track_state_t *s,int playing,unsigned now,unsign
     update_meta(rec.meta.artist,sizeof rec.meta.artist,s->artist);
     update_meta(rec.meta.album,sizeof rec.meta.album,s->album);
     if(!s->pos_seq || s->pos_seq==s->path_seq || (unsigned)(s->pos_seq-s->path_seq)>=0x80000000u){
-        rec.clock.valid=0;return;
+        rec.clock.valid=0;
+        if(rec.active)checkpoint(now);
+        return;
     }
     int was=rec.clock.valid && rec.clock.playing;
     rec.total+=ls_advance(&rec.clock,now,s->pos_seq,epoch,s->position_ms,playing);
