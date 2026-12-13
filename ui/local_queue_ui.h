@@ -8,6 +8,7 @@ int lqui_enabled(void);
 /* 0: ordinary stock Next; 1: admitted async queue Next; -1: refused.
  * The hardware qualification gate is closed by default. */
 int lqui_transport_next(void);
+int lqui_transport_previous(void);
 /* Logical, read-only display of the captured original tail while a live
  * session owns playback. more=-1 means preparation has not published it. */
 int lqui_live_active(void);

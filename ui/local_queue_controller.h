@@ -45,6 +45,11 @@ typedef struct {
     int segmented; /* explicit opt-in, qualified test adapter only for now */
     int dynamic,replanned; /* one manual track per qualified window */
     int continuation_next;
+    /* Bounded session history; replay is never a durable manual occurrence.
+     * The main plan/cursor remain intact during one-song history windows. */
+    lq_item *history;
+    size_t history_count,history_cursor,replay_target;
+    int replay_active,replay_pending;
     int track_tail,verified_last_row,tail_row;
     int (*window_next)(void *,const lqc_sample *); /* independent idle-slot proof while playing */
     int wire_state,wire_intent;
@@ -115,6 +120,9 @@ int lqc_set_window_next(lqc *c,int (*window_next)(void *,const lqc_sample *));
 /* Edits are allowed only after the current manual occurrence was durably
  * consumed, before planning the next dynamic window. No worker may own c. */
 int lqc_window_editable(const lqc *c);
+#define LQC_HISTORY_LIMIT 16u
+int lqc_enable_history(lqc *c);
+int lqc_continue_previous_begin(lqc *c,const lqc_sample *requested);
 int lqc_continue_next_begin(lqc *c,const lqc_sample *requested);
 int lqc_continue_begin(lqc *c);
 int lqc_continue_worker(lqc *c);

@@ -610,8 +610,8 @@ static int transport_local(const char *cmd)
             return 0;
         }
     }
-    if(is_next){
-        int queue=lqui_transport_next();
+    if(is_next || is_prev){
+        int queue=is_next?lqui_transport_next():lqui_transport_previous();
         if(queue!=0)return queue>0?0:-1;
     }
     ui_note_transport_sent();

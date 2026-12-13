@@ -647,7 +647,8 @@ static int begin_live(const lql_anchor *previous,const lql_anchor *current,int e
     }
     if(ui_queue_dynamic_qualified() &&
        (lqc_enable_segments(live)!=LQ_OK || lqc_set_window_end(live,live_window_end)!=LQ_OK ||
-        lqc_enable_dynamic(live)!=LQ_OK || lqc_set_window_next(live,live_window_next)!=LQ_OK)){
+        lqc_enable_dynamic(live)!=LQ_OK || lqc_set_window_next(live,live_window_next)!=LQ_OK ||
+        lqc_enable_history(live)!=LQ_OK)){
         lqc_destroy(live);free(live);live=NULL;return 0;
     }
     if(!live_runner.submit)lqr_init(&live_runner,live,live_schedule,NULL);
@@ -676,6 +677,27 @@ int lqui_transport_next(void){
     lql_anchor a;
     if(!cache_ok || !cache.n || !ui_queue_live_anchor(&a))return 0;
     return begin_live(NULL,&a,0)?1:0;
+}
+int lqui_transport_previous(void){
+    if(!local() || !ui_queue_slot_qualified() || !live)return 0;
+    if(busy || live_runner.pending || live->status==LQC_PENDING){
+        ui_toast("Queue is starting - try again");return -1;
+    }
+    if(!live->dynamic || live->status!=LQC_WINDOW_WAIT){
+        lqr_cancel(&live_runner);finish_live();return 0;
+    }
+    lqc_sample request;
+    if(!ui_queue_follow_sample(&request) || !request.e.confirmed || request.e.provisional){
+        ui_toast("Queue not ready - try again");return -1;
+    }
+    /* Restart after three seconds, otherwise replay the previous
+     * occurrence. A restart is a soft seek, not a slot rewrite. */
+    if(request.e.position_ms>=3000 || !live->history_cursor){
+        if(ui_seek_to(0)==0)return 1;
+        ui_toast("Couldn't restart song");return -1;
+    }
+    if(lqr_window_previous(&live_runner,&request))return 1;
+    finish_live();ui_toast("Queue not ready - try again");return -1;
 }
 static int submit(int op,int reopen){return submit_job(op,reopen,NULL,NULL);}
 void lqui_refresh(void){if(local() && !busy)submit(J_READ,0);}

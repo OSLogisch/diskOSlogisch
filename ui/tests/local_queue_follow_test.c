@@ -419,5 +419,35 @@ int main(void){
         if(scenario<3)assert(count(q)==3 && f.sends==sends);
         lqc_destroy(&c);
     }
+    /* Backward/forward history across one-song windows. Replaying an
+     * acknowledged manual occurrence never removes the current saved head,
+     * even when both have identical paths. Edits made during replay survive. */
+    reset(&f,q);
+    assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK && lqc_enable_segments(&c)==LQ_OK &&
+        lqc_set_window_end(&c,ended)==LQ_OK && lqc_enable_dynamic(&c)==LQ_OK &&
+        lqc_set_window_next(&c,idle_next)==LQ_OK && lqc_enable_history(&c)==LQ_OK);
+    assert(lqc_start_full(&c,0,1000)==LQC_PENDING);
+    confirmed(&c,&f,1500,1,"/x",LQC_WINDOW_WAIT);
+    assert(c.history_count==2 && count(q)==2);
+    sched=(scheduled){0};lqr_init(&r,&c,schedule,&sched);
+    f.s.duration_ms=10000;f.idle=1;request=f.s;
+    assert(lqr_window_previous(&r,&request) && !lqr_window_previous(&r,&request));
+    complete(&r,&sched,3000);
+    assert(c.replay_active && c.status==LQC_PENDING);
+    confirmed(&c,&f,3250,1,"/a",LQC_WINDOW_WAIT);
+    assert(c.history_cursor==0 && c.history_count==2 && count(q)==2 && lqr_editable(&r));
+    assert(lq_snapshot(q,&edit)==LQ_OK);
+    assert(lq_add(q,edit.revision,&added,1,1)==LQ_OK);lq_view_free(&edit);
+    assert(count(q)==3);
+    f.s.duration_ms=10000;f.idle=1;request=f.s;
+    assert(lqr_window_next(&r,&request));complete(&r,&sched,5000);
+    confirmed(&c,&f,5250,1,"/x",LQC_WINDOW_WAIT);
+    assert(c.history_cursor==1 && count(q)==3 && c.history_count==2);
+    f.s.e.playing=0;f.ended=1;
+    assert(lqr_continue(&r));complete(&r,&sched,7000);
+    assert(!c.replay_active && c.status==LQC_PENDING);
+    confirmed(&c,&f,7250,1,added.path,LQC_WINDOW_WAIT);
+    assert(count(q)==2 && c.history_count==3 && c.history_cursor==2);
+    lqc_destroy(&c);
     lq_close(q);sqlite3_close(f.db);unlink(db);unlink(store);puts("full-plan and multi-window continuation tests passed");return 0;
 }
