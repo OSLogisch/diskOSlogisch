@@ -451,8 +451,12 @@ void lqui_deliver(void){
         ui_toast(msg);
     }
     if(live && !live_runner.pending && cache_ok && job.result==LQ_OK &&
-       job.op!=J_READ && job.op!=J_PROBE && lqc_copy_edited(live,&cache))
-        live_stock_tail=0;
+       job.op!=J_READ && job.op!=J_PROBE){
+        if(lqc_copy_edited(live,&cache))live_stock_tail=0;
+        /* The edit worker may have crossed a boundary. Recheck now,
+         * not after the previous polling deadline. */
+        live->poll_at=lv_tick_get()-250u;
+    }
     if(job.op==J_MOVE && job.result==LQ_OK && cache_ok)page=lqp_page_for(job.to,cache.n);
     if(screen_current()==SCR_UPNEXT && local()){
         /* Rebuild the modal as well as the screen whenever the published
@@ -871,17 +875,24 @@ void lqui_watch_tick(unsigned now,const track_state_t *report,int playing){
             lqr_cancel(&live_runner);
         }
         else if(!busy && !live_runner.pending){
+            /* The existing IPC wake already delivers new identity and
+             * position reports. Reuse it for every live playback phase;
+             * unchanged reports retain the existing bounded fallback. */
+            unsigned epoch=ipc_queue_epoch();
+            int fresh=report && lqp_report_changed(&watch_report,
+                report->player_generation,report->seq,epoch,playing);
             if(live->status==LQC_WINDOW_WAIT && !live->copy_dirty && !live->copy_nav){
-                /* React immediately to fresh player evidence, with
-                 * a bounded fallback for delayed independent proof.
-                 * No full IPC snapshot on every unrelated LVGL wake. */
-                int fresh=report && lqp_report_changed(&watch_report,
-                    report->player_generation,report->seq,ipc_queue_epoch(),playing);
                 if(fresh || now-live->poll_at>=250u){
                     live->poll_at=now;
                     lqr_continue(&live_runner);
                 }
-            }else lqr_poll(&live_runner,now);
+            }else{
+                if(fresh && (live->status==LQC_PENDING || live->copy_dirty ||
+                   report->playback_token!=live->last_token || !playing ||
+                   epoch!=live->ack.transport))
+                    live->poll_at=now-250u;
+                lqr_poll(&live_runner,now);
+            }
         }
         if(!local() && modal)lqui_close();
         finish_live();return;

@@ -375,3 +375,7 @@ The existing nonexclusive V2.57 key reader reports a possible stock track gestur
 ### Native physical Previous and replay
 
 A clean acknowledged native copy can now follow an observed physical backward gesture within its copied rows. The exact stock ordinal, path and advancing position are checked before adopting the prior history cursor. No second transport frame is sent and no replayed manual entry is removed from the durable queue. Forward replay uses the stock copy until the logical frontier; edits made during replay take precedence after forward history. Touchscreen Previous can still switch to an editable one-row history window. This does not intercept physical navigation outside the current copy or in single-row editable windows.
+
+### Event-driven transition admission
+
+Fresh IPC reports now bypass the 250 ms owner polling delay when playback is awaiting an ACK, the track identity changes, a copy is dirty, playback stops or the transport epoch changes. Unchanged reports keep the old fallback, and duplicate ACK positions are still suppressed. Edit completion also makes the next observation immediately eligible. A dirty-copy transition waits for its first fresh position report rather than cancelling on the initial reset sample. These changes reduce avoidable control latency without additional periodic wakeups; they do not claim gapless audio or prevent the firmware from beginning the previous copied row before replanning.

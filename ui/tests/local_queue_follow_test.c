@@ -899,7 +899,9 @@ int main(void){
         assert(f.sends==sends+1 && count(q)==2 && lqc_window_editable(&c));
         sched=(scheduled){0};lqr_init(&r,&c,schedule,&sched);
         if(advanced){
-            arrive(&f,2,"/y");progress(&f);
+            arrive(&f,2,"/y");
+            assert(!lqr_poll(&r,2750) && c.status==LQC_PLAYING && c.copy_dirty);
+            progress(&f);
             assert(lqr_poll(&r,3000));
         }else assert(lqr_copy_replan(&r));
         assert(r.pending==LQR_CONTINUE);

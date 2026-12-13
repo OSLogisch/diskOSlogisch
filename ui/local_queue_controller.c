@@ -494,6 +494,9 @@ int lqc_copy_replan_begin(lqc *c,int explicit_next){
     if(!usable(&current))return c->status;
     int advanced=current.e.token!=c->last_token;
     if(advanced){
+        /* A new A2 may arrive before its first fresh A103. This is
+         * incomplete evidence, not a late or incorrect transition. */
+        if(!lq_boundary_fresh(current.e.pos_seq,current.e.path_seq))return c->status;
         if(!lq_boundary_early(&current) || !newer(current.e.pos_seq,c->last_seq))
             return stop(c,LQC_CANCELLED,LQ_STALE);
         if(c->index>=c->window_first+c->window_count)return stop(c,LQC_CANCELLED,LQ_STALE);
