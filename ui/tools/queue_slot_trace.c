@@ -31,17 +31,41 @@ static int same_row(sqlite3_stmt *a,sqlite3_stmt *b){
     return n==sqlite3_column_bytes(b,0) && !memcmp(sqlite3_column_text(a,0),sqlite3_column_text(b,0),(size_t)n) &&
         sqlite3_column_int64(a,1)==sqlite3_column_int64(b,1) && flags(a)==flags(b);
 }
+/* Registry sequence zero matters: a different negative LIST_ID can make
+ * type-5/seq-0 select a different playlist. Report the state without
+ * publishing user playlist names or treating this as lifetime evidence. */
+static int registry(sqlite3 *db,const char **state,sqlite3_int64 *first){
+    sqlite3_stmt *s=NULL;
+    int rc=sqlite3_prepare_v2(db,"SELECT LIST_ID,LIST_NAME FROM CUSTOM_PLAYLIST_INDEX ORDER BY LIST_ID LIMIT 1",-1,&s,NULL);
+    if(rc==SQLITE_OK){
+        rc=sqlite3_step(s);
+        if(rc==SQLITE_DONE){*state="empty";rc=SQLITE_OK;}
+        else if(rc==SQLITE_ROW){
+            *first=sqlite3_column_int64(s,0);
+            const unsigned char *name=sqlite3_column_text(s,1);
+            int len=sqlite3_column_bytes(s,1);
+            if(*first==-1000)
+                *state=name && len==11 && !memcmp(name,"diskos-book",11)?"owned":"foreign";
+            else *state=*first< -1000?"preceded":"absent";
+            rc=SQLITE_OK;
+        }
+    }
+    sqlite3_finalize(s);return rc;
+}
 static int sample(const char *path,unsigned i){
     sqlite3 *db=NULL;sqlite3_stmt *stock=NULL,*slot=NULL;
     uint64_t start=now_ms(),a=UINT64_C(14695981039346656037),b=a;
+    uint64_t stock_ids=a,slot_ids=a;
+    const char *owner="unknown";sqlite3_int64 first=0;
     unsigned na=0,nb=0;int match=1,ok=0,rc=SQLITE_ERROR;
     const char *reason="sqlite";
     if((rc=sqlite3_open_v2(path,&db,SQLITE_OPEN_READONLY,NULL))!=SQLITE_OK)goto done;
     sqlite3_busy_timeout(db,0);
     if((rc=sqlite3_exec(db,"BEGIN",NULL,NULL,NULL))!=SQLITE_OK)goto done;
-    if((rc=sqlite3_prepare_v2(db,"SELECT PATH,IFNULL(TRACK,0),IS_CUE,IS_ISO FROM LIST_SONG_0 ORDER BY ID",-1,&stock,NULL))!=SQLITE_OK)goto done;
+    if((rc=registry(db,&owner,&first))!=SQLITE_OK)goto done;
+    if((rc=sqlite3_prepare_v2(db,"SELECT PATH,IFNULL(TRACK,0),IS_CUE,IS_ISO,ID FROM LIST_SONG_0 ORDER BY ID",-1,&stock,NULL))!=SQLITE_OK)goto done;
     /* Match the existing type-5 query shape; do not impose an extra sort. */
-    if((rc=sqlite3_prepare_v2(db,"SELECT PATH,TRACK,IS_CUE,IS_ISO FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000",-1,&slot,NULL))!=SQLITE_OK)goto done;
+    if((rc=sqlite3_prepare_v2(db,"SELECT PATH,TRACK,IS_CUE,IS_ISO,ID FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000",-1,&slot,NULL))!=SQLITE_OK)goto done;
     int ra=sqlite3_step(stock),rb=sqlite3_step(slot);
     for(;;){
         if(ra!=SQLITE_ROW && ra!=SQLITE_DONE){rc=ra;goto done;}
@@ -49,6 +73,8 @@ static int sample(const char *path,unsigned i){
         if(ra==SQLITE_DONE && rb==SQLITE_DONE)break;
         if((ra==SQLITE_ROW && ++na>LIMIT)||(rb==SQLITE_ROW && ++nb>LIMIT)){reason="limit";goto done;}
         if((ra==SQLITE_ROW && !row_hash(stock,&a))||(rb==SQLITE_ROW && !row_hash(slot,&b))){reason="invalid-row";goto done;}
+        if(ra==SQLITE_ROW)hash_int(&stock_ids,(uint64_t)sqlite3_column_int64(stock,4));
+        if(rb==SQLITE_ROW)hash_int(&slot_ids,(uint64_t)sqlite3_column_int64(slot,4));
         if(ra!=rb || !same_row(stock,slot))match=0;
         if(ra==SQLITE_ROW)ra=sqlite3_step(stock);
         if(rb==SQLITE_ROW)rb=sqlite3_step(slot);
@@ -57,7 +83,12 @@ static int sample(const char *path,unsigned i){
 done:
     sqlite3_finalize(stock);sqlite3_finalize(slot);
     if(db){if(!sqlite3_get_autocommit(db))sqlite3_exec(db,"ROLLBACK",NULL,NULL,NULL);sqlite3_close(db);}
-    if(ok)printf("sample=%u ms=%" PRIu64 " elapsed=%" PRIu64 " stock=%u slot=%u equal=%d stock_hash=%016" PRIx64 " slot_hash=%016" PRIx64 "\n",i,start,now_ms()-start,na,nb,match&&na>0,a,b);
+    if(ok){
+        if(nb && (!strcmp(owner,"absent") || !strcmp(owner,"empty")))owner="orphaned";
+        printf("sample=%u ms=%" PRIu64 " elapsed=%" PRIu64 " stock=%u slot=%u equal=%d stock_hash=%016" PRIx64 " slot_hash=%016" PRIx64
+               " stock_ids=%016" PRIx64 " slot_ids=%016" PRIx64 " registry=%s first_id=%" PRId64 "\n",
+               i,start,now_ms()-start,na,nb,match&&na>0,a,b,stock_ids,slot_ids,owner,(int64_t)first);
+    }
     else printf("sample=%u ms=%" PRIu64 " elapsed=%" PRIu64 " unavailable=%s rc=%d\n",i,start,now_ms()-start,reason,rc);
     fflush(stdout);return ok;
 }

@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Exercise the standalone read-only slot diagnostic with SQLite fixtures."""
 import pathlib
+import re
 import sqlite3
 import subprocess
 import sys
@@ -30,6 +31,8 @@ with tempfile.TemporaryDirectory() as folder:
     db.executescript("""
         CREATE TABLE LIST_SONG_0(ID INTEGER PRIMARY KEY, PATH TEXT, TRACK INTEGER, IS_CUE INTEGER, IS_ISO INTEGER);
         CREATE TABLE CUSTOM_PLAYLIST(ID INTEGER PRIMARY KEY, PLAYLIST_ID INTEGER, PATH TEXT, TRACK INTEGER, IS_CUE INTEGER, IS_ISO INTEGER);
+        CREATE TABLE CUSTOM_PLAYLIST_INDEX(LIST_ID INTEGER PRIMARY KEY, LIST_NAME TEXT);
+        INSERT INTO CUSTOM_PLAYLIST_INDEX VALUES(-1000,'diskos-book');
     """)
 
     def reset(stock, slot):
@@ -45,8 +48,41 @@ with tempfile.TemporaryDirectory() as folder:
     c = ("/cue.flac", 3, 1, 0)
     reset([a, a, b], [a, a, b])
     before = path.read_bytes()
-    check(path, "stock=3 slot=3 equal=1")
+    original = check(path, "stock=3 slot=3 equal=1")
+    assert "registry=owned first_id=-1000" in original.stdout
+    def field(result, name):
+        return re.search(r"\b" + name + r"=([0-9a-f]+)", result.stdout).group(1)
+    # Same content, different row identities: detect a same-order rebuild.
+    db.execute("UPDATE LIST_SONG_0 SET ID=ID+10")
+    db.commit()
+    rebuilt = check(path, "stock=3 slot=3 equal=1")
+    assert field(original, "stock_hash") == field(rebuilt, "stock_hash")
+    assert field(original, "stock_ids") != field(rebuilt, "stock_ids")
+    assert field(original, "slot_ids") == field(rebuilt, "slot_ids")
+    db.execute("UPDATE LIST_SONG_0 SET ID=ID-10")
+    db.commit()
+    before = path.read_bytes()
+    check(path, "registry=owned first_id=-1000")
     assert path.read_bytes() == before
+    # Ownership is independent of matching playback content.
+    db.execute("UPDATE CUSTOM_PLAYLIST_INDEX SET LIST_NAME='private name'")
+    db.commit()
+    foreign = check(path, "registry=foreign first_id=-1000")
+    assert "private name" not in foreign.stdout
+    db.execute("UPDATE CUSTOM_PLAYLIST_INDEX SET LIST_NAME='diskos-book'")
+    db.execute("INSERT INTO CUSTOM_PLAYLIST_INDEX VALUES(-1001,'other')")
+    db.commit()
+    check(path, "registry=preceded first_id=-1001")
+    db.execute("DELETE FROM CUSTOM_PLAYLIST_INDEX")
+    db.commit()
+    check(path, "registry=orphaned first_id=0")
+    reset([], [])
+    check(path, "registry=empty first_id=0")
+    db.execute("INSERT INTO CUSTOM_PLAYLIST_INDEX VALUES(1,'normal')")
+    db.commit()
+    check(path, "registry=absent first_id=1")
+    db.execute("INSERT INTO CUSTOM_PLAYLIST_INDEX VALUES(-1000,'diskos-book')")
+    db.commit()
     reset([a, b], [a, c])
     check(path, "stock=2 slot=2 equal=0")
     reset([a, b], [b, a])
@@ -70,4 +106,4 @@ with tempfile.TemporaryDirectory() as folder:
     assert run(path, "0", "100").returncode == 2
     db.close()
 
-print("queue slot diagnostic: 10 fixture scenarios passed")
+print("queue slot diagnostic: content, row identity, registry, rollback and error scenarios passed")
