@@ -551,6 +551,36 @@ int lqc_continue_next_begin(lqc *c,const lqc_sample *requested){
     history_forward(c);
     c->continuation_next=1;c->status=LQC_CONTINUING;return c->status;
 }
+int lqc_set_window_key_stop(lqc *c,int (*fn)(void *,const lqc_sample *)){
+    if(!c || c->status!=LQC_READY || c->held || c->preview || !c->segmented || !fn)return LQ_INVALID;
+    c->window_key_stop=fn;return LQ_OK;
+}
+int lqc_editable_external_navigation(lqc *c,unsigned after){
+    if(!c || !c->dynamic || !window_ready(c) || c->window_count!=1 ||
+       c->ack.result!=LQB_STARTED || after!=c->ack.transport+1u)return 0;
+    /* Stock receives the event first or concurrently. Observe its result;
+     * a volume-only or no-op gesture must not abandon a one-row queue. */
+    c->ack.transport=after;return 1;
+}
+static int key_stop_proof(lqc *c,const lqc_sample *s){
+    return window_identity(c,s) && !s->e.playing && c->window_key_stop &&
+        c->window_key_stop(c->ctx,s);
+}
+int lqc_continue_key_stop_begin(lqc *c,int direction,long prior_position){
+    if(!c || !c->dynamic || !window_ready(c) || c->window_count!=1 ||
+       (direction!=1 && direction!=-1) || prior_position<0 || !c->window_key_stop)return LQC_REFUSED;
+    if(!observe(c,&c->before))return stop(c,LQC_CANCELLED,LQ_ERROR);
+    if(!epochs(c,&c->before) || c->before.mode!=0)return stop(c,LQC_CANCELLED,LQ_STALE);
+    if(!key_stop_proof(c,&c->before))return c->status;
+    if(direction<0){
+        if(!c->history || c->history_cursor>=c->history_count)return LQC_REFUSED;
+        c->replay_target=c->history_cursor;
+        if(prior_position<3000 && c->replay_target)c->replay_target--;
+        c->replay_pending=1;
+    }else history_forward(c);
+    c->continuation_key_stop=1;c->continuation_next=1;
+    c->status=LQC_CONTINUING;return c->status;
+}
 int lqc_continue_begin(lqc *c){
     if(!window_ready(c))return LQC_REFUSED;
     lqc_sample current;
@@ -753,9 +783,11 @@ int lqc_continue_dispatch(lqc *c,unsigned now){
         return dispatch(c,&fresh,now,c->copy_eof?LQC_INTENT_END:
                         c->copy_advanced?LQC_INTENT_BOUNDARY:LQC_INTENT_NEXT);
     }
-    if(!observe(c,&fresh) || !window_proof(c,&fresh,c->continuation_next) ||
+    int key_stop=c->continuation_key_stop;
+    if(!observe(c,&fresh) || !(key_stop?key_stop_proof(c,&fresh):window_proof(c,&fresh,c->continuation_next)) ||
        !(c->continuation_next?next_same(&c->before,&fresh):same(&c->before,&fresh)))
         return stop(c,LQC_CANCELLED,LQ_STALE);
+    c->continuation_key_stop=0;
     if(c->continuation_no_target){
         /* Explicit Next at the logical end is a no-op, not a release or
          * a stock Next. Preserve history, mode debt and the possibility
@@ -771,7 +803,8 @@ int lqc_continue_dispatch(lqc *c,unsigned now){
         if(c->continuation_next)return stop(c,LQC_NO_TARGET,LQ_OK);
         return tail_ended(c,&fresh);
     }
-    return dispatch(c,&fresh,now,c->continuation_next?LQC_INTENT_NEXT:LQC_INTENT_END);
+    return dispatch(c,&fresh,now,key_stop?LQC_INTENT_KEY_STOP:
+                    c->continuation_next?LQC_INTENT_NEXT:LQC_INTENT_END);
 }
 static int arm_next(lqc *c,unsigned now){
     lqb_ack a={0};

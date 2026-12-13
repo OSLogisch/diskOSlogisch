@@ -69,6 +69,10 @@ static inline int lqr_window_next(lqr *r,const lqc_sample *requested){
     if(!r || !r->controller || r->pending || r->cancelled)return 0;
     return lqc_continue_next_begin(r->controller,requested)==LQC_CONTINUING && lqr_schedule(r,LQR_CONTINUE);
 }
+static inline int lqr_key_stop(lqr *r,int direction,long prior_position){
+    if(!r || !r->controller || r->pending || r->cancelled)return 0;
+    return lqc_continue_key_stop_begin(r->controller,direction,prior_position)==LQC_CONTINUING && lqr_schedule(r,LQR_CONTINUE);
+}
 static inline int lqr_continue(lqr *r){
     if(!r || !r->controller || r->pending || r->cancelled)return 0;
     return lqc_continue_begin(r->controller)==LQC_CONTINUING && lqr_schedule(r,LQR_CONTINUE);

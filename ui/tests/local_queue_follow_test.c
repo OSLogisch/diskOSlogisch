@@ -489,6 +489,32 @@ int main(void){
     confirmed(&c,&f,7250,1,added.path,LQC_WINDOW_WAIT);
     assert(count(q)==2 && c.history_count==3 && c.history_cursor==2);
     lqc_destroy(&c);
+    /* A classified hardware gesture has already reached stock. Only a
+     * proved retained STOP allows replacement; volume/pause do not. */
+    for(int action=0;action<3;action++){
+        reset(&f,q);sends=f.sends;
+        assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK && lqc_enable_segments(&c)==LQ_OK &&
+            lqc_set_window_end(&c,ended)==LQ_OK && lqc_enable_dynamic(&c)==LQ_OK &&
+            lqc_set_window_next(&c,idle_next)==LQ_OK && lqc_enable_history(&c)==LQ_OK &&
+            lqc_set_window_key_stop(&c,ended)==LQ_OK);
+        assert(lqc_start_full(&c,0,1000)==LQC_PENDING);
+        confirmed(&c,&f,1500,1,"/x",LQC_WINDOW_WAIT);
+        assert(lqc_editable_external_navigation(&c,++f.s.e.transport));
+        assert(lqc_continue_begin(&c)==LQC_WINDOW_WAIT && count(q)==2);
+        sched=(scheduled){0};lqr_init(&r,&c,schedule,&sched);
+        f.s.e.playing=0;
+        int direction=action==0?1:-1;
+        long prior=action==2?3500:500;
+        assert(!lqr_key_stop(&r,direction,prior) && count(q)==2 && f.sends==sends+1);
+        f.ended=1;
+        assert(lqr_key_stop(&r,direction,prior) && !lqr_key_stop(&r,direction,prior));
+        complete(&r,&sched,3000);
+        assert(c.status==LQC_PENDING && c.wire_intent==LQC_INTENT_KEY_STOP && count(q)==2);
+        confirmed(&c,&f,3500,1,action==1?"/a":"/x",LQC_WINDOW_WAIT);
+        assert(count(q)==(size_t)(action==0?1:2) && f.sends==sends+2);
+        if(action)assert(c.history_cursor==(size_t)(action==1?0:1));
+        lqc_destroy(&c);
+    }
     /* End-to-end controller against stock-shaped sort codes and UNIQUE
      * constraint, including duplicate manual paths and original shuffle. */
     sql(f.db,"ALTER TABLE CUSTOM_PLAYLIST ADD COLUMN NAME_CODE TEXT;"

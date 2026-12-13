@@ -75,6 +75,9 @@ static size_t live_tail_count,live_tail_total,live_tail_remaining;
 static int live_tail_known;
 static int live_stock_tail; /* owner-published complete stock suffix */
 static int live_mode_lock; /* accepted dispatch keeps the copied order sequential */
+/* One classified physical track gesture, with the pre-stop raw A2 serial.
+ * No timer/thread: inspect only during the existing queue watch. */
+static struct {unsigned epoch,serial,at;int direction;long position;} live_key;
 static lqb_tail_row live_forward[LQC_HISTORY_LIMIT-1];
 static size_t live_forward_count;
 int lqui_live_active(void){return live!=NULL && !live_stock_tail;}
@@ -622,6 +625,17 @@ static int live_window_next(void *ctx,const lqc_sample *s){
     (void)ctx;return ui_queue_slot_qualified() && live_ticket && !live_retired &&
         ui_queue_window_qualified(live_ticket,live_attempt,s,LQC_INTENT_NEXT);
 }
+static int live_window_key_stop(void *ctx,const lqc_sample *s){
+    (void)ctx;
+    if(!s || !live_key.direction || live_key.epoch!=s->e.transport ||
+       lv_tick_get()-live_key.at>5000u || !live_ticket || live_retired)return 0;
+    track_state_t raw;unsigned serial,toggle,after;
+    return ipc_resume_snapshot(&raw,&serial,&toggle,&after) &&
+        serial!=live_key.serial && (unsigned)(serial-live_key.serial)<0x80000000u &&
+        raw.state==2 && raw.player_generation==s->e.generation && raw.playback_token==s->e.token &&
+        raw.pos_id_valid && raw.pos_id==s->e.row_id && !strcmp(raw.path,s->path) &&
+        ui_queue_window_qualified(live_ticket,live_attempt,s,LQC_INTENT_KEY_STOP);
+}
 static int live_handback(void *ctx,const lqc_sample *s){
     (void)ctx;
     if(!live_ticket || live_retired || live_attempt==UINT64_MAX)return 0;
@@ -632,15 +646,15 @@ static int live_handback(void *ctx,const lqc_sample *s){
 }
 static int live_send_intent(void *ctx,const lqc_sample *s,int intent,unsigned *after){
     (void)ctx;lql_anchor a;
-    if(!s || !after || (intent!=LQC_INTENT_NEXT && intent!=LQC_INTENT_BOUNDARY && intent!=LQC_INTENT_END) ||
+    if(!s || !after || (intent!=LQC_INTENT_NEXT && intent!=LQC_INTENT_BOUNDARY && intent!=LQC_INTENT_END && intent!=LQC_INTENT_KEY_STOP) ||
        !local() || !live_ticket || live_retired || live_attempt==UINT64_MAX ||
        !ui_queue_slot_qualified() || !mdb_reserved_slot_held(live_ticket))return 0;
     /* For continuation, the preceding attempt's proof must remain valid
      * until the new wire attempt. On failure the slot stays quarantined. */
-    if(intent==LQC_INTENT_END){
-        if(!live_window_end(NULL,s))return 0;
+    if(intent==LQC_INTENT_END || intent==LQC_INTENT_KEY_STOP){
+        if(!(intent==LQC_INTENT_KEY_STOP?live_window_key_stop(NULL,s):live_window_end(NULL,s)))return 0;
         uint64_t prior=live_attempt++;
-        int ok=ui_queue_live_send_end(s,live_ticket,prior,after);
+        int ok=ui_queue_live_send_end(s,live_ticket,prior,after,intent);
         if(ok)live_mode_lock=1;
         return ok;
     }
@@ -682,7 +696,7 @@ static void finish_live(void){
             status,live->error,live->wire_state,live->index);
     lqc_destroy(live);free(live);live=NULL;live_runner.controller=NULL;
     free(live_tail);live_tail=NULL;live_tail_count=live_tail_total=live_tail_remaining=0;live_tail_known=0;
-    live_forward_count=0;live_stock_tail=0;live_mode_lock=0;
+    live_forward_count=0;live_stock_tail=0;live_mode_lock=0;live_key.direction=0;
     if(screen_current()==SCR_UPNEXT && local())upnext_manual_changed();
     if(status<0 && local())ui_toast(error==LQS_UNSUPPORTED?
         "Queue track or order unsupported - saved songs retained":
@@ -722,6 +736,7 @@ static void live_complete(void){
             lqr_cancel(&live_runner);break;
         }
     lqr_complete(&live_runner,phase,serial,lv_tick_get());
+    if(phase==LQR_CONTINUE)live_key.direction=0;
     if(!live_runner.pending && live->held){
         /* Keep stock rendering through transient final-tail ACK reports.
          * Switch back only after a replan actually stages manual songs. */
@@ -763,6 +778,7 @@ static int begin_live(const lql_anchor *previous,const lql_anchor *current,int e
     }
     if(lqc_enable_segments(live)!=LQ_OK || lqc_set_window_end(live,live_window_end)!=LQ_OK ||
         lqc_enable_dynamic(live)!=LQ_OK || lqc_set_window_next(live,live_window_next)!=LQ_OK ||
+        lqc_set_window_key_stop(live,live_window_key_stop)!=LQ_OK ||
         lqc_enable_history(live)!=LQ_OK || lqc_enable_tail_end(live)!=LQ_OK ||
         lqc_enable_editable_tail(live)!=LQ_OK || lqc_require_source_id(live)!=LQ_OK ||
         lqc_set_handback(live,live_handback)!=LQ_OK ||
@@ -789,14 +805,28 @@ static int live_copy_next(void *ctx,const lqc_sample *s,unsigned *after){
        s->e.library!=ipc_library_epoch() || s->e.media!=sd_io_media_generation())return 0;
     return ipc_queue_copy_next_guarded(&raw,tx,after)==0;
 }
-void lqui_external_navigation(unsigned after){
+void lqui_external_navigation(unsigned after,int track_direction){
     /* A store-only edit worker never owns the controller. Keep the
      * physical navigation epoch even while it publishes the new queue;
      * otherwise a simultaneous button press cancels the whole session.
      * The controller worker remains exclusive until its completion. */
     if(!live || (busy && job.op==J_CONTROLLER) || live_runner.pending ||
        live_runner.cancelled || !local())return;
-    (void)lqc_copy_external_navigation(live,after);
+    live_key.direction=0;
+    if(lqc_copy_external_navigation(live,after))return;
+    if(!lqc_editable_external_navigation(live,after) || !track_direction)return;
+    /* If STOP already arrived before the reader saw the key, its cause
+     * is not proved. Do not invent a skip from a stale paused report. */
+    track_state_t raw;unsigned serial,toggle,reported_after;
+    lqc_sample s;
+    if(!ipc_resume_snapshot(&raw,&serial,&toggle,&reported_after) || raw.state!=0 ||
+       !ui_queue_follow_sample(&s) || !s.e.confirmed || !s.e.playing || s.e.position_ms<0 ||
+       s.e.transport!=after || s.e.token!=live->last_token || s.e.row_id!=live->ack.row ||
+       s.e.generation!=live->ack.generation || s.e.library!=live->ack.library || s.e.media!=live->ack.media ||
+       raw.playback_token!=s.e.token || raw.player_generation!=s.e.generation ||
+       !raw.pos_id_valid || raw.pos_id!=s.e.row_id || strcmp(raw.path,s.path))return;
+    live_key.epoch=after;live_key.serial=serial;live_key.at=lv_tick_get();
+    live_key.direction=track_direction;live_key.position=s.e.position_ms;
 }
 int lqui_transport_next(void){
     if(!local() || !ui_queue_slot_qualified())return 0;
@@ -892,6 +922,14 @@ void lqui_watch_tick(unsigned now,const track_state_t *report,int playing){
             unsigned epoch=ipc_queue_epoch();
             int fresh=report && lqp_report_changed(&watch_report,
                 report->player_generation,report->seq,epoch,playing);
+            if(live_key.direction){
+                if(epoch!=live_key.epoch || now-live_key.at>1500u)live_key.direction=0;
+                else if(fresh && !playing){
+                    lqc_sample stopped;
+                    if(ui_queue_follow_sample(&stopped) && live_window_key_stop(NULL,&stopped) &&
+                       lqr_key_stop(&live_runner,live_key.direction,live_key.position))return;
+                }
+            }
             if(live->status==LQC_WINDOW_WAIT && !live->copy_dirty && !live->copy_nav){
                 if(fresh || now-live->poll_at>=250u){
                     live->poll_at=now;

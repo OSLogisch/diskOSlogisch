@@ -2209,9 +2209,9 @@ int ui_queue_window_qualified(unsigned ticket,uint64_t attempt,const lqc_sample 
     /* No unloaded/paused report or guess based only on position. The
      * stock raw stopped state and near-end position are experimental
      * evidence; actual EOF semantics still need the Disc trace. */
-    return intent==LQC_INTENT_END && raw.state==2 && !s->e.playing &&
-        s->duration_ms>0 && s->e.position_ms>=0 &&
-        s->e.position_ms>=s->duration_ms-LQ_BOUNDARY_END_MS &&
+    return (intent==LQC_INTENT_END || intent==LQC_INTENT_KEY_STOP) &&
+        raw.state==2 && !s->e.playing && s->duration_ms>0 && s->e.position_ms>=0 &&
+        (intent==LQC_INTENT_KEY_STOP || s->e.position_ms>=s->duration_ms-LQ_BOUNDARY_END_MS) &&
         lql_position_fresh(s->e.pos_seq,s->e.path_seq);
 }
 int ui_queue_restore_mode_end(const lqc_sample *guard,unsigned ticket,uint64_t attempt){
@@ -2238,16 +2238,16 @@ int ui_queue_restore_mode_end(const lqc_sample *guard,unsigned ticket,uint64_t a
     queue_mode_restore_accepted();
     return !g_queue_mode_debt.pending;
 }
-int ui_queue_live_send_end(const lqc_sample *guard,unsigned ticket,uint64_t attempt,unsigned *after){
+int ui_queue_live_send_end(const lqc_sample *guard,unsigned ticket,uint64_t attempt,unsigned *after,int intent){
     lqc_sample fresh;lql_anchor anchor;
-    if(!guard || !after || !ui_queue_slot_qualified() ||
+    if(!guard || !after || (intent!=LQC_INTENT_END && intent!=LQC_INTENT_KEY_STOP) || !ui_queue_slot_qualified() ||
        !mdb_reserved_slot_held(ticket) || !ui_queue_live_anchor(&anchor) || !lql_sample(&anchor,&fresh) ||
        !fresh.e.confirmed || fresh.e.playing || fresh.mode!=guard->mode ||
        guard->e.playing || fresh.e.token!=guard->e.token || fresh.e.row_id!=guard->e.row_id ||
        fresh.e.generation!=guard->e.generation || fresh.e.transport!=guard->e.transport ||
        fresh.e.library!=guard->e.library || fresh.e.media!=guard->e.media ||
        fresh.e.path_seq!=guard->e.path_seq || strcmp(fresh.path,guard->path) ||
-       !ui_queue_window_qualified(ticket,attempt,&fresh,LQC_INTENT_END))return 0;
+       !ui_queue_window_qualified(ticket,attempt,&fresh,intent))return 0;
     track_state_t st;unsigned tx;
     if(!ipc_queue_identity(&st,&tx) || tx!=fresh.e.transport ||
        st.player_generation!=fresh.e.generation || st.playback_token!=fresh.e.token ||
@@ -4840,10 +4840,15 @@ static int sender_keys(void){
         /* The player owns these gestures; never inject a duplicate
          * Next/Previous. A potential hardware track switch must revoke
          * older boundary evidence even if the ensuing A2 is delayed. */
-        if(source==PB_SRC_LOCAL && lqui_enabled() && ui_queue_slot_qualified() &&
-           lqe_key_may_navigate(ev[i].type,ev[i].code,ev[i].value,
-              cfg_get_int("key_single",-1),cfg_get_int("key_double",-1),cfg_get_int("key_long",-1)))
-            lqui_external_navigation(ipc_note_external_navigation());
+        if(source==PB_SRC_LOCAL && lqui_enabled() && ui_queue_slot_qualified()){
+            int single=cfg_get_int("key_single",-1),dbl=cfg_get_int("key_double",-1),lng=cfg_get_int("key_long",-1);
+            if(lqe_key_may_navigate(ev[i].type,ev[i].code,ev[i].value,single,dbl,lng)){
+                /* Only the all-track configuration proves the action
+                 * without guessing the stock gesture-to-setting mapping. */
+                int track_dir=ev[i].value==1 && single==0 && dbl==0 && lng==0?direction:0;
+                lqui_external_navigation(ipc_note_external_navigation(),track_dir);
+            }
+        }
         power_note_input();
         g_volume_keys++;
         if(relay && (source == PB_SRC_AIRPLAY || source == PB_SRC_CAST)){

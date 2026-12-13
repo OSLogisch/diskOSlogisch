@@ -18,7 +18,7 @@ typedef struct {
  * and return the transport epoch of the accepted play frame. No live adapter yet. */
 /* Every dispatch is classified independently of its position. End dispatch
  * needs independent idle proof; a paused track is not an end. */
-enum { LQC_INTENT_BOUNDARY=0,LQC_INTENT_NEXT=1,LQC_INTENT_END=2 };
+enum { LQC_INTENT_BOUNDARY=0,LQC_INTENT_NEXT=1,LQC_INTENT_END=2,LQC_INTENT_KEY_STOP=3 };
 enum { LQC_WIRE_NONE=0,LQC_WIRE_ATTEMPTED=1,LQC_WIRE_ACCEPTED=2,LQC_WIRE_STARTED=3 };
 typedef struct {
     int (*acquire)(void *);
@@ -51,6 +51,8 @@ typedef struct {
     int (*copy_pause)(void *,const lqc_sample *);
     int editable_tail; /* retain a replan checkpoint at every original-tail song */
     int require_source_id,source_id; /* committed V2.57 one-row source identity */
+    int continuation_key_stop;
+    int (*window_key_stop)(void *,const lqc_sample *);
     int continuation_next,continuation_no_target; /* explicit Next at an empty suffix keeps the current window */
     /* Bounded session history; replay is never a durable manual occurrence.
      * The main plan/cursor remain intact during one-song history windows. */
@@ -165,6 +167,11 @@ int lqc_enable_history(lqc *c);
 int lqc_continue_previous_begin(lqc *c,const lqc_sample *requested);
 int lqc_continue_next_begin(lqc *c,const lqc_sample *requested);
 int lqc_continue_begin(lqc *c);
+/* A known physical track gesture may have stopped the retained one-row
+ * stock copy. The adapter must prove a fresh raw STOP after that gesture. */
+int lqc_set_window_key_stop(lqc *c,int (*fn)(void *,const lqc_sample *));
+int lqc_editable_external_navigation(lqc *c,unsigned after);
+int lqc_continue_key_stop_begin(lqc *c,int direction,long prior_position);
 int lqc_continue_worker(lqc *c);
 int lqc_continue_dispatch(lqc *c,unsigned now);
 int lqc_start(lqc *c,int include_current,unsigned now);
