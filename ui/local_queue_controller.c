@@ -91,11 +91,16 @@ int lqc_preview_plan(lq *queue,const char *db,const lqc_sample *previous,
     if(rc==LQ_OK)*out=(lqc_preview){c.original.n,c.original.n-c.original.current,c.plan.n};
     lqc_destroy(&c);return rc;
 }
-static int check_queue(lqc *c){
+static int expected_view(const lqc *c,lq_view *out){
     size_t consumed=c->index<c->view.n?c->index:c->view.n;
     if(c->view.revision>INT64_MAX-(int64_t)consumed)return LQ_INVALID;
-    lq_view expected={.revision=c->view.revision+(int64_t)consumed,
-                      .n=c->view.n-consumed,.items=c->view.items?c->view.items+consumed:NULL};
+    *out=(lq_view){.revision=c->view.revision+(int64_t)consumed,
+                   .n=c->view.n-consumed,.items=c->view.items?c->view.items+consumed:NULL};
+    return LQ_OK;
+}
+static int check_queue(lqc *c){
+    lq_view expected;
+    if(expected_view(c,&expected)!=LQ_OK)return LQ_INVALID;
     lq_view check={0};int rc=lq_snapshot(c->queue,&check);
     int match=rc==LQ_OK && lqp_view_equal(&check,&expected);
     lq_view_free(&check);
@@ -479,6 +484,25 @@ static int replan_window(lqc *c,const lqb_stock *guard){
     lq_view view={0},check={0};lqb_plan plan={0};size_t staged=0;
     int rc=lq_snapshot(c->queue,&view);
     if(rc==LQ_OK && view.revision==INT64_MAX && view.n)rc=LQ_INVALID;
+    /* The strict editable adapter can reuse its immutable logical plan
+     * until a durable edit really occurs. Avoid allocating/copying the
+     * entire remaining original suffix on every natural transition. */
+    lq_view expected;
+    if(rc==LQ_OK && c->editable_tail && expected_view(c,&expected)==LQ_OK &&
+       lqp_view_equal(&view,&expected)){
+        lq_view_free(&view);
+        if(c->index==c->plan.n)return LQ_OK; /* no more logical rows */
+        if(c->index>c->plan.n)return LQ_INVALID;
+        lqb_plan prefix=c->plan;prefix.n=c->index+1;
+        rc=lqs_stage_segment_fenced(c->db,&c->view,&c->original,&prefix,guard,
+                                    0,c->index,0,1,&staged,stage_permitted,c);
+        if(rc==LQ_OK && staged!=1)rc=LQ_ERROR;
+        if(rc==LQ_OK)rc=check_queue(c);
+        if(rc==LQ_OK){
+            c->window_first=c->index;c->window_count=1;c->replanned=1;
+        }
+        return rc;
+    }
     if(rc==LQ_OK)rc=lqb_replan_suffix(&view,&c->original,&c->plan,c->index,&plan);
     if(rc==LQ_OK){
         rc=lq_snapshot(c->queue,&check);

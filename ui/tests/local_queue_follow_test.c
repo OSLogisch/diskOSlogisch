@@ -676,8 +676,13 @@ int main(void){
         next_window(&r,&sched,&f,9000);
         confirmed(&c,&f,9250,1,"/c",LQC_WINDOW_WAIT);
         assert(!count(q) && c.history_count==5);
+        /* With no edits, the immutable plan is reused rather than
+         * reallocating the entire suffix. Consumed entries are still
+         * excluded by the exact revision and logical cursor. */
+        lqb_ref *unchanged_plan=c.plan.rows;
         next_window(&r,&sched,&f,10500);
-        assert(c.window_count==1 && c.plan.n==1 && !c.view.n);
+        assert(c.window_count==1 && c.plan.rows==unchanged_plan &&
+               c.index==2 && c.plan.n==3 && lqb_tail_remaining(&c.plan,c.index)==1);
         confirmed(&c,&f,10750,1,"/b",LQC_WINDOW_WAIT);
         assert(lqr_editable(&r) && c.history_count==6 && f.sends==sends+7);
         f.s.e.playing=0;f.ended=0;assert(!lqr_continue(&r));
