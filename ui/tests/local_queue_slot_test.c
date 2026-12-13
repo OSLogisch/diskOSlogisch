@@ -167,9 +167,12 @@ int main(void){
     assert(lqs_stage_segment(file,&q,&o,&p,&o,0,0,0,1,&staged)==LQ_OK && staged==1);
     int source1=scalar(d,"SELECT ID FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000");
     assert(source1>scalar(d,"SELECT max(ID) FROM SONG"));
-    assert(lqs_stage_segment(file,&q,&o,&p,&o,0,1,1,0,&staged)==LQ_OK && staged==1);
+    /* Explicit one-row window: the remaining full suffix /z,/a also
+     * fits the modern sorted projection, so do not test a full copy here. */
+    lqb_plan duplicate_window=p;duplicate_window.n=2;
+    assert(lqs_stage_segment(file,&q,&o,&duplicate_window,&o,0,1,1,0,&staged)==LQ_OK && staged==1);
     assert(scalar(d,"SELECT ID FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000")==source1);
-    assert(lqs_stage_segment(file,&q,&o,&p,&o,0,1,0,1,&staged)==LQ_OK && staged==1);
+    assert(lqs_stage_segment(file,&q,&o,&duplicate_window,&o,0,1,0,1,&staged)==LQ_OK && staged==1);
     int source2=scalar(d,"SELECT ID FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000");
     assert(source2>source1);
     assert(sqlite3_prepare_v2(d,LQSO_QUERY,-1,&ranked,0)==SQLITE_OK);
