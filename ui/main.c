@@ -2140,6 +2140,28 @@ int ui_queue_follow_sample(lqc_sample *out){
  * timeout nor a matching LIST_SONG_0 is a qualification. */
 int ui_queue_slot_qualified(void){return 0;}
 int ui_queue_slot_released(unsigned ticket,uint64_t attempt){(void)ticket;(void)attempt;return 0;}
+int ui_queue_dynamic_qualified(void){return 0;}
+int ui_queue_window_qualified(unsigned ticket,uint64_t attempt,const lqc_sample *sample,int intent){
+    (void)ticket;(void)attempt;(void)sample;(void)intent;return 0;
+}
+int ui_queue_live_send_end(const lqc_sample *guard,unsigned ticket,uint64_t attempt,unsigned *after){
+    lqc_sample fresh;
+    if(!guard || !after || !ui_queue_slot_qualified() || !ui_queue_dynamic_qualified() ||
+       !mdb_reserved_slot_held(ticket) || !ui_queue_follow_sample(&fresh) ||
+       !fresh.e.confirmed || fresh.e.playing || fresh.mode!=0 || guard->mode!=0 ||
+       guard->e.playing || fresh.e.token!=guard->e.token || fresh.e.row_id!=guard->e.row_id ||
+       fresh.e.generation!=guard->e.generation || fresh.e.transport!=guard->e.transport ||
+       fresh.e.library!=guard->e.library || fresh.e.media!=guard->e.media ||
+       fresh.e.path_seq!=guard->e.path_seq || strcmp(fresh.path,guard->path) ||
+       !ui_queue_window_qualified(ticket,attempt,&fresh,LQC_INTENT_END))return 0;
+    track_state_t st;unsigned tx;
+    if(!ipc_queue_identity(&st,&tx) || tx!=fresh.e.transport ||
+       st.player_generation!=fresh.e.generation || st.playback_token!=fresh.e.token ||
+       st.pos_id!=fresh.e.row_id || st.path_seq!=fresh.e.path_seq || strcmp(st.path,fresh.path) ||
+       fresh.e.library!=ipc_library_epoch() || fresh.e.media!=sd_io_media_generation())return 0;
+    if(ipc_queue_start_end_guarded(&st,tx,after)!=0)return 0;
+    ui_note_transport_sent();play_note_sent();return 1;
+}
 static int queue_live_send(const lql_anchor *guard,unsigned slot_ticket,unsigned *after,int explicit_next,int allow_mode_override){
     lql_anchor fresh;
     if(!ui_queue_slot_qualified() || !guard || !after || !mdb_reserved_slot_held(slot_ticket) || !ui_queue_live_anchor(&fresh) ||

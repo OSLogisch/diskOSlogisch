@@ -109,6 +109,9 @@ int lqc_enable_tail_end(lqc *c);
  * If no manual or original-tail row remains, LQC_NO_TARGET retires the
  * session without issuing a command. No automatic fallback. */
 int lqc_set_window_next(lqc *c,int (*window_next)(void *,const lqc_sample *));
+/* Edits are allowed only after the current manual occurrence was durably
+ * consumed, before planning the next dynamic window. No worker may own c. */
+int lqc_window_editable(const lqc *c);
 int lqc_continue_next_begin(lqc *c,const lqc_sample *requested);
 int lqc_continue_begin(lqc *c);
 int lqc_continue_worker(lqc *c);

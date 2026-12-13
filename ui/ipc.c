@@ -1752,7 +1752,7 @@ int ipc_queue_follow_snapshot(track_state_t *out,unsigned *transport){return que
 static int queue_pair_send(void *ctx,const char *frame){
     return ipc_send_locked(frame,SEND_USER,*(unsigned *)ctx);
 }
-static int queue_start_guarded(const track_state_t *before,unsigned transport,unsigned *after,int explicit_next,int original_mode,int *mode_result){
+static int queue_start_guarded(const track_state_t *before,unsigned transport,unsigned *after,int intent,int original_mode,int *mode_result){
     if(mode_result)*mode_result=LQM_UNTOUCHED;
     if(!before || !after || !mode_result || (original_mode!=0 && original_mode!=1))return IPC_SEND_DEFERRED;
     pthread_mutex_lock(&g_recov_mu);pthread_mutex_lock(&g_mu);pthread_mutex_lock(&g_tx_mu);
@@ -1769,7 +1769,11 @@ static int queue_start_guarded(const track_state_t *before,unsigned transport,un
        s->is_sacd_valid && before->is_sacd_valid && s->is_sacd==before->is_sacd &&
        !strcmp(s->path,before->path) && s->pos_seq && s->pos_seq!=s->path_seq &&
        (unsigned)(s->pos_seq-s->path_seq)<0x80000000u &&
-       lq_dispatch_position(explicit_next,before->state==0 && s->state==0,s->position_ms,s->duration_ms) &&
+       (intent==2 ? (original_mode==0 && before->state==2 && s->state==2 &&
+         g_a2_report.state==2 && a2_report_loaded() && g_a2_report.player_generation==g_generation &&
+         g_a2_report.playback_token==s->playback_token && g_a2_report.pos_id_valid &&
+         g_a2_report.pos_id==s->pos_id && !strcmp(g_a2_report.path,s->path)) :
+         lq_dispatch_position(intent,before->state==0 && s->state==0,s->position_ms,s->duration_ms)) &&
        s->path_seq==before->path_seq &&
        (s->pos_seq==before->pos_seq || (unsigned)(s->pos_seq-before->pos_seq)<0x80000000u)){
         /* Automatic handoff is restricted to the start of the new track;
@@ -1790,6 +1794,10 @@ int ipc_queue_start_guarded(const track_state_t *before,unsigned transport,unsig
 int ipc_queue_start_next_guarded(const track_state_t *before,unsigned transport,unsigned *after){
     int mode_result;
     return queue_start_guarded(before,transport,after,1,0,&mode_result);
+}
+int ipc_queue_start_end_guarded(const track_state_t *before,unsigned transport,unsigned *after){
+    int mode_result;
+    return queue_start_guarded(before,transport,after,2,0,&mode_result);
 }
 int ipc_queue_start_mode_guarded(const track_state_t *before,unsigned transport,unsigned *after,int explicit_next,int original_mode,int *mode_result){
     if(explicit_next!=0 && explicit_next!=1){if(mode_result)*mode_result=LQM_UNTOUCHED;return IPC_SEND_DEFERRED;}

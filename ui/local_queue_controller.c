@@ -316,6 +316,9 @@ static int window_ready(const lqc *c){
         c->index<=c->plan.n && (c->dynamic || c->track_tail || c->index<c->plan.n) &&
         c->index==c->window_first+c->window_count;
 }
+int lqc_window_editable(const lqc *c){
+    return window_ready(c) && c->dynamic && c->index<=c->view.n;
+}
 static int next_same(const lqc_sample *a,const lqc_sample *b){
     return same(a,b) && a->e.path_seq==b->e.path_seq &&
         (a->e.pos_seq==b->e.pos_seq || newer(b->e.pos_seq,a->e.pos_seq));

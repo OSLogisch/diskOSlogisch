@@ -24,6 +24,12 @@ int ui_queue_slot_qualified(void);
 /* Independent consumption proof for the exact retired writer claim and
  * dispatch serial. Deliberately false until hardware qualification. */
 int ui_queue_slot_released(unsigned ticket,uint64_t attempt);
+/* Separate feature qualification for repeated slot reuse. An affirmative
+ * window proof must reserve stock reader-idle through the worker phase,
+ * and distinguish natural completion from pause or explicit stop. */
+int ui_queue_dynamic_qualified(void);
+int ui_queue_window_qualified(unsigned ticket,uint64_t attempt,const lqc_sample *sample,int intent);
+int ui_queue_live_send_end(const lqc_sample *sample,unsigned ticket,uint64_t attempt,unsigned *after);
 int ui_queue_live_send(const lql_anchor *guard,unsigned slot_ticket,unsigned *after);
 int ui_queue_live_send_next(const lql_anchor *guard,unsigned slot_ticket,unsigned *after);
 /* Explicitly separate mode-changing entry, still behind the closed gate. */

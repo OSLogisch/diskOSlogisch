@@ -244,7 +244,9 @@ int main(void){
     assert(lqc_enable_dynamic(&c)==LQ_INVALID);
     assert(lqc_enable_segments(&c)==LQ_OK && lqc_set_window_end(&c,ended)==LQ_OK && lqc_enable_dynamic(&c)==LQ_OK);
     assert(lqc_start_full(&c,0,1000)==LQC_PENDING && c.window_count==1);
+    assert(!lqc_window_editable(&c));
     confirmed(&c,&f,1500,1,"/x",LQC_WINDOW_WAIT);
+    assert(lqc_window_editable(&c));
     lq_view edit={0};assert(lq_snapshot(q,&edit)==LQ_OK);
     int64_t remaining_x=edit.items[0].occurrence;
     assert(lq_move(q,edit.revision,edit.items[1].occurrence,0)==LQ_OK);
@@ -253,7 +255,9 @@ int main(void){
     assert(f.sends==sends+1 && count(q)==3);
     sched=(scheduled){0};lqr_init(&r,&c,schedule,&sched);
     f.s.e.playing=0;assert(!lqr_continue(&r)); /* pause alone */
-    next_window(&r,&sched,&f,3000);
+    assert(lqr_editable(&r));
+    f.ended=1;assert(lqr_continue(&r) && !lqr_editable(&r));
+    complete(&r,&sched,3000);assert(c.status==LQC_PENDING && !lqr_editable(&r));
     assert(c.window_count==1 && c.plan.n==5 && c.view.items[1].occurrence==remaining_x);
     confirmed(&c,&f,3500,1,"/y",LQC_WINDOW_WAIT);
     assert(count(q)==2);

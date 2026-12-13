@@ -67,6 +67,9 @@ static uint64_t live_attempt;
 static int live_retired;
 static void finish_live(void);
 static void live_complete(void);
+static int edits_blocked(void){
+    return busy || (live && !lqr_editable(&live_runner));
+}
 static int start_worker(void);
 static void finish_shadow(void);
 static lv_obj_t *modal,*page_prev,*page_next;
@@ -148,7 +151,7 @@ static void drag_cb(lv_event_t *e){
     }
     if(code==LV_EVENT_PRESSED){
         const lqp_row_key *key=lv_event_get_user_data(e);
-        if(drag.row || busy || !local() || !cache_ok || modal_kind!=2 ||
+        if(drag.row || edits_blocked() || !local() || !cache_ok || modal_kind!=2 ||
            !lqp_row_current(key,cache_publication,&cache))return;
         lv_point_t p;if(!lqd_point(&p))return;
         lv_obj_t *row=lv_obj_get_parent(handle),*list=lv_obj_get_parent(row);
@@ -161,7 +164,7 @@ static void drag_cb(lv_event_t *e){
     }
     if(!drag.row || drag.handle!=handle)return;
     if(code==LV_EVENT_PRESS_LOST){drag_reset(1);return;}
-    if(modal!=drag_guard.scrim || busy || !local() || !cache_ok || cache.revision!=drag_guard.revision ||
+    if(modal!=drag_guard.scrim || edits_blocked() || !local() || !cache_ok || cache.revision!=drag_guard.revision ||
        !lqp_row_current(&drag_guard.key,cache_publication,&cache)){drag_reset(1);return;}
     lv_point_t p;if(!lqd_point(&p)){drag_reset(1);return;}
     if(code==LV_EVENT_PRESSING){
@@ -395,7 +398,9 @@ static void finished(lv_timer_t *t){
     }else if(modal_kind==2)lqui_close();
 }
 static int submit_job(int op,int reopen,const lql_anchor *previous,const lql_anchor *current){
-    if(busy || live){if(op!=J_READ)ui_toast("Queue is busy - try again");return 0;}
+    if(edits_blocked() || (live && (op==J_PROBE || op==J_BOUNDARY))){
+        if(op!=J_READ)ui_toast("Queue is busy - try again");return 0;
+    }
     memset(&job,0,sizeof job);job.op=op;job.reopen=reopen;job.submitted_at=lv_tick_get();
     if(op==J_READ){load_attempted=1;load_attempt=job.submitted_at;}
     if(op==J_BOUNDARY){
@@ -498,11 +503,27 @@ static int live_observe(void *ctx,lqc_sample *sample){
 static int live_legacy_send(void *ctx,const lqc_sample *s,const char *frame,unsigned *after){
     (void)ctx;(void)s;(void)frame;(void)after;return 0;
 }
+static int live_window_end(void *ctx,const lqc_sample *s){
+    (void)ctx;return ui_queue_dynamic_qualified() && live_ticket && !live_retired &&
+        ui_queue_window_qualified(live_ticket,live_attempt,s,LQC_INTENT_END);
+}
+static int live_window_next(void *ctx,const lqc_sample *s){
+    (void)ctx;return ui_queue_dynamic_qualified() && live_ticket && !live_retired &&
+        ui_queue_window_qualified(live_ticket,live_attempt,s,LQC_INTENT_NEXT);
+}
 static int live_send_intent(void *ctx,const lqc_sample *s,int intent,unsigned *after){
     (void)ctx;lql_anchor a;
-    if(!s || !after || (intent!=LQC_INTENT_NEXT && intent!=LQC_INTENT_BOUNDARY) ||
+    if(!s || !after || (intent!=LQC_INTENT_NEXT && intent!=LQC_INTENT_BOUNDARY && intent!=LQC_INTENT_END) ||
        !local() || !live_ticket || live_retired || live_attempt==UINT64_MAX ||
        !ui_queue_slot_qualified() || !mdb_reserved_slot_held(live_ticket))return 0;
+    /* For continuation, the preceding attempt's proof must remain valid
+     * until the new wire attempt. On failure the slot stays quarantined. */
+    if(intent==LQC_INTENT_END){
+        if(!live_window_end(NULL,s))return 0;
+        uint64_t prior=live_attempt++;
+        return ui_queue_live_send_end(s,live_ticket,prior,after);
+    }
+    if(live_attempt && live && live->dynamic && live->replanned && !live_window_next(NULL,s))return 0;
     a=(lql_anchor){.generation=s->e.generation,.transport=s->e.transport,.token=s->e.token,
         .library=s->e.library,.media=s->e.media,.mode=s->mode,.row_id=s->e.row_id,
         .flags=s->e.flags,.playing=s->e.playing,.pos_seq=s->e.pos_seq,.path_seq=s->e.path_seq,
@@ -523,7 +544,9 @@ static void live_retire(void *ctx,int status,int wire,unsigned gen,unsigned befo
 }
 static int live_schedule(void *ctx,int phase,uint64_t serial,lqc *controller){
     (void)ctx;
-    if(busy || !live || controller!=live || phase==LQR_NONE || phase==LQR_CONTINUE)return 0;
+    if(busy || !live || controller!=live || phase==LQR_NONE ||
+       (phase==LQR_CONTINUE && !ui_queue_dynamic_qualified()))return 0;
+    if(phase==LQR_CONTINUE && drag.row)drag_reset(1);
     memset(&job,0,sizeof job);job.op=J_CONTROLLER;job.phase=phase;job.serial=serial;job.controller=controller;
     return start_worker();
 }
@@ -567,10 +590,15 @@ static int begin_live(const lql_anchor *previous,const lql_anchor *current){
     if(!lql_sample(previous?previous:current,&request))return 0;
     live=calloc(1,sizeof *live);if(!live)return 0;
     const lqc_ops ops={live_acquire,live_release,live_observe,live_legacy_send};
-    /* Batch only: no partial staging, end or dynamic rewrites without
-     * the independent end/idle oracle. Preserve the captured tail. */
+    /* Full batch fallback until repeated-window proof is separately
+     * qualified. Dynamic windows allow Spotify-style live edits. */
     if(lqc_init_deferred(live,LQ_DEFAULT_DB,SONG_DB,&ops,NULL,0,cache.revision)!=LQ_OK ||
        lqc_set_transport(live,live_send_intent,live_retire)!=LQ_OK){
+        lqc_destroy(live);free(live);live=NULL;return 0;
+    }
+    if(ui_queue_dynamic_qualified() &&
+       (lqc_enable_segments(live)!=LQ_OK || lqc_set_window_end(live,live_window_end)!=LQ_OK ||
+        lqc_enable_dynamic(live)!=LQ_OK || lqc_set_window_next(live,live_window_next)!=LQ_OK)){
         lqc_destroy(live);free(live);live=NULL;return 0;
     }
     if(!live_runner.submit)lqr_init(&live_runner,live,live_schedule,NULL);
@@ -586,8 +614,13 @@ int lqui_transport_next(void){
         /* Never inject a second play command into an admitted worker.
          * Once batch playback is acknowledged, ordinary Next remains stock
          * navigation; cancel follow rather than delete unverified entries. */
-        if(live_runner.pending || live->status==LQC_PENDING){
+        if(busy || live_runner.pending || live->status==LQC_PENDING){
             ui_toast("Queue is starting - try again");return -1;
+        }
+        if(live->dynamic && live->status==LQC_WINDOW_WAIT){
+            lqc_sample request;
+            if(ui_queue_follow_sample(&request) && lqr_window_next(&live_runner,&request))return 1;
+            finish_live();ui_toast("Queue not ready - try again");return -1;
         }
         lqr_cancel(&live_runner);finish_live();return 0;
     }
@@ -602,7 +635,14 @@ void lqui_refresh(void){if(local() && !busy)submit(J_READ,0);}
 void lqui_watch_tick(unsigned now,const track_state_t *report,int playing){
     if(live){
         if(!local() || !ui_queue_slot_qualified())lqr_cancel(&live_runner);
-        else if(!live_runner.pending)lqr_poll(&live_runner,now);
+        else if(!busy && !live_runner.pending){
+            if(live->status==LQC_WINDOW_WAIT){
+                /* No worker unless an independently qualified end exists.
+                 * Do not hold playback just because the editor is open. */
+                lqr_continue(&live_runner);
+            }else lqr_poll(&live_runner,now);
+        }
+        if(!local() && modal)lqui_close();
         finish_live();return;
     }
     live_release_proven();
@@ -627,7 +667,9 @@ void lqui_watch_tick(unsigned now,const track_state_t *report,int playing){
     }
     lql_anchor current,previous;
     if(!ui_queue_watch_anchor(&current)){lqw_feed(&boundary_watch,NULL,now,NULL);return;}
-    if(lqw_feed(&boundary_watch,&current,now,&previous) && !busy && !modal && screen_current()!=SCR_UPNEXT){
+    if(lqw_feed(&boundary_watch,&current,now,&previous) && !busy &&
+       (ui_queue_slot_qualified() || (!modal && screen_current()!=SCR_UPNEXT))){
+        if(ui_queue_slot_qualified() && drag.row)drag_reset(1);
         if(!current.flags && !previous.flags){
             if(!begin_live(&previous,&current))begin_shadow(&previous,&current);
         }
@@ -726,7 +768,7 @@ static void edit_action(lv_event_t *e){
 }
 static void edit_cb(lv_event_t *e){
     const lqp_row_key *key=lv_event_get_user_data(e);
-    if(!local() || !cache_ok || busy || !lqp_row_current(key,cache_publication,&cache))return;
+    if(!local() || !cache_ok || edits_blocked() || !lqp_row_current(key,cache_publication,&cache))return;
     size_t i=key->index;
     edit_index=i;edit_revision=cache.revision;edit_publication=cache_publication;edit_occ=key->occurrence;
     ui_dialog_t d=dialog(cache.items[i].song.title[0]?cache.items[i].song.title:"Untitled");modal_kind=2;
@@ -737,7 +779,7 @@ static void edit_cb(lv_event_t *e){
     footer(&d,"Back",back_editor);ui_dialog_finalize(&d);
 }
 static void clear_cb(lv_event_t *e){
-    (void)e;if(!local() || !cache_ok || busy || !cache.n)return;
+    (void)e;if(!local() || !cache_ok || edits_blocked() || !cache.n)return;
     edit_revision=cache.revision;edit_publication=cache_publication;edit_occ=0;edit_index=0;
     ui_dialog_t d=dialog("Clear the saved queue?");modal_kind=2;
     danger(d.content,"Clear Queue",edit_action,(void*)(intptr_t)J_CLEAR);footer(&d,"Cancel",back_editor);ui_dialog_finalize(&d);
@@ -806,7 +848,7 @@ static void editor(void){
     lv_obj_t *body=lv_obj_create(modal);lv_obj_remove_style_all(body);
     lv_obj_set_size(body,360,360);lv_obj_clear_flag(body,LV_OBJ_FLAG_CLICKABLE|LV_OBJ_FLAG_SCROLLABLE);
     ui_header_cb(modal,"Queue",close_cb);
-    page_label(body,"Saved queue - playback off",70,224,12);
+    page_label(body,live?"Playing queue":ui_queue_slot_qualified()?"Up next":"Saved queue - playback off",70,224,12);
     page=lqp_page_clamp(page,cache_ok?cache.n:0);
     size_t end=(page+1)*PAGE;if(end>cache.n)end=cache.n;
     char caption[80];
@@ -846,7 +888,7 @@ int lqui_section(lv_obj_t *parent){
     lv_obj_set_style_text_font(heading,TF(UI_14),0);lv_obj_set_style_text_color(heading,TC(TEXT_MUTED),0);kit_section(heading);
     if(cache_ok)for(size_t i=0;i<cache.n && i<3;i++)track_row(box,i,0);
     button(box,cache_ok && cache.n?"Edit Queue":"View Queue",editor_cb,NULL);
-    lv_obj_t *note=indic_label_create(box);lv_label_set_text(note,"Saved only - playback off");
+    lv_obj_t *note=indic_label_create(box);lv_label_set_text(note,live?"Manual songs play first":ui_queue_slot_qualified()?"Manual songs play next":"Saved only - playback off");
     lv_label_set_long_mode(note,LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_font(note,TF(UI_12),0);lv_obj_set_style_text_color(note,TC(TEXT_MUTED),0);
     lv_obj_set_width(note,244);lv_obj_set_style_text_align(note,LV_TEXT_ALIGN_CENTER,0);
