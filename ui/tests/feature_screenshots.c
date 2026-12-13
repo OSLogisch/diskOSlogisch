@@ -135,9 +135,18 @@ int main(void){
     lv_display_set_color_format(display,LV_COLOR_FORMAT_XRGB8888);
     lv_display_set_buffers(display,fb,NULL,sizeof fb,LV_DISPLAY_RENDER_MODE_FULL);lv_display_set_flush_cb(display,flush);
     lv_obj_t *root=fresh();blackjack_create(root);
-    uint8_t deck[52]={7,12,20,6,9,10,11,4};
-    bj_deal(&game,deck);refresh();capture("blackjack");
-    assert(bj_split(&game));refresh();capture("blackjack-split");
+    uint8_t deck[52]={7,12,20,6,35,49,11,4}; /* 8 spades, 8 hearts; 10 diamonds, J clubs */
+    bj_deal(&game,deck);refresh();
+    assert(lv_spangroup_get_span_count(dealer_cards)==3);
+    assert(lv_spangroup_get_span_count(player_cards)==4);
+    assert(lv_spangroup_get_span_count(second_cards)==0);
+    lv_font_glyph_dsc_t glyph;
+    const uint32_t suit_codes[]={0x2660,0x2663,0x2665,0x2666};
+    for(unsigned i=0;i<4;i++)assert(lv_font_get_glyph_dsc(&bj_suit_font,&glyph,suit_codes[i],0) && glyph.box_w==12 && !glyph.is_placeholder);
+    capture("blackjack");
+    assert(bj_split(&game));refresh();
+    assert(lv_spangroup_get_span_count(player_cards)==4 && lv_spangroup_get_span_count(second_cards)==4);
+    capture("blackjack-split");
     root=fresh();listening_stats_create(root);
     sqlite3 *d=open_db(1);assert(d);sqlite3_exec(d,"DELETE FROM LISTEN_LOG",NULL,NULL,NULL);
     assert(sqlite3_exec(d,"INSERT INTO LISTEN_LOG(AT,PATH,TITLE,ARTIST,ALBUM,MS,PLAYS) VALUES"
