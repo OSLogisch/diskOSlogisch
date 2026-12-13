@@ -40,6 +40,16 @@ static inline int lqp_row_current(const lqp_row_key *key,uint64_t publication,co
     return key && key->publication==publication && v && v->items &&
         key->index<v->n && v->items[key->index].occurrence==key->occurrence;
 }
+/* Page-local drag reorder: cross a neighbouring row's centre, not a
+ * fixed height (themes and text may change it). Only the moving row changes
+ * position; no wrapping, no out-of-page destination, no scroll timer. */
+static inline size_t lqp_drag_target(const int *centres,size_t n,size_t current,int y){
+    if(!centres || !n || current>=n)return current;
+    size_t to=current;
+    while(to>0 && y<centres[to-1])to--;
+    while(to+1<n && y>centres[to+1])to++;
+    return to;
+}
 /* A display total uses 64-bit arithmetic on the 32-bit target. Unknown
  * durations are reported separately instead of pretending they are zero. */
 static inline uint64_t lqp_duration(const lq_view *v,size_t *unknown){

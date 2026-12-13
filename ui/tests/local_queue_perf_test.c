@@ -45,6 +45,17 @@ int main(void){
     assert(lqp_row_current(&key,7,&v));assert(!lqp_row_current(&key,8,&v));
     key.index=2;assert(!lqp_row_current(&key,7,&v));key.index=0;
     key.occurrence=2;assert(!lqp_row_current(&key,7,&v));key.occurrence=1;
+    int centres[]={45,100,170,224,290};
+    assert(lqp_drag_target(centres,5,2,170)==2);
+    assert(lqp_drag_target(centres,5,2,224)==2);
+    assert(lqp_drag_target(centres,5,2,225)==3);
+    assert(lqp_drag_target(centres,5,2,99)==1);
+    assert(lqp_drag_target(centres,5,2,-10)==0);
+    assert(lqp_drag_target(centres,5,0,400)==4);
+    assert(lqp_drag_target(centres,5,4,-10)==0);
+    assert(lqp_drag_target(centres,1,0,400)==0);
+    assert(lqp_drag_target(NULL,0,0,0)==0);
+    assert(lqp_drag_target(centres,5,5,0)==5);
     size_t unknown=0;assert(lqp_duration(&v,&unknown)==1000 && unknown==1);
     items[0].song.dur_ms=INT32_MAX;items[1].song.dur_ms=INT32_MAX;
     assert(lqp_duration(&v,&unknown)==UINT64_C(4294967294) && !unknown);
