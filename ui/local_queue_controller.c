@@ -103,10 +103,7 @@ static int expected_view(const lqc *c,lq_view *out){
 static int check_queue(lqc *c){
     lq_view expected;
     if(expected_view(c,&expected)!=LQ_OK)return LQ_INVALID;
-    lq_view check={0};int rc=lq_snapshot(c->queue,&check);
-    int match=rc==LQ_OK && lqp_view_equal(&check,&expected);
-    lq_view_free(&check);
-    return match?LQ_OK:rc==LQ_OK?LQ_STALE:rc;
+    return lq_matches(c->queue,&expected);
 }
 /* Build an ACK target for a logical row, including original-tail rows.
  * Tail acknowledgements never delete a durable manual occurrence. */
@@ -497,7 +494,7 @@ int lqc_continue_begin(lqc *c){
  * The queue and stock DBs are independent: the adapter must fence edits
  * while this worker and its dispatch are pending. */
 static int replan_window(lqc *c,const lqb_stock *guard){
-    lq_view view={0},check={0};lqb_plan plan={0};size_t staged=0;
+    lq_view view={0};lqb_plan plan={0};size_t staged=0;
     c->continuation_no_target=0;
     int rc=lq_snapshot(c->queue,&view);
     if(rc==LQ_OK && view.revision==INT64_MAX && view.n)rc=LQ_INVALID;
@@ -522,11 +519,7 @@ static int replan_window(lqc *c,const lqb_stock *guard){
         return rc;
     }
     if(rc==LQ_OK)rc=lqb_replan_suffix(&view,&c->original,&c->plan,c->index,&plan);
-    if(rc==LQ_OK){
-        rc=lq_snapshot(c->queue,&check);
-        if(rc==LQ_OK && !lqp_view_equal(&view,&check))rc=LQ_STALE;
-        lq_view_free(&check);
-    }
+    if(rc==LQ_OK)rc=lq_matches(c->queue,&view);
     if(rc==LQ_OK && !plan.n && c->editable_tail && c->continuation_next){
         /* No new row was staged. Keep the old plan and cursor, since
          * they still describe the stock window (or current replay). */
@@ -540,11 +533,7 @@ static int replan_window(lqc *c,const lqb_stock *guard){
              * boundary editable, including the original suffix. */
             rc=stage_one(c,&view,&c->original,&plan,guard,0,0,&staged);
         }else rc=lqs_stage_segment_fenced(c->db,&view,&c->original,&plan,guard,0,0,0,1,&staged,stage_permitted,c);
-        if(rc==LQ_OK){
-            rc=lq_snapshot(c->queue,&check);
-            if(rc==LQ_OK && !lqp_view_equal(&view,&check))rc=LQ_STALE;
-            lq_view_free(&check);
-        }
+        if(rc==LQ_OK)rc=lq_matches(c->queue,&view);
     }
     if(rc==LQ_OK){
         lq_view_free(&c->view);lqb_plan_free(&c->plan);

@@ -75,12 +75,15 @@ static int get_text(sqlite3_stmt *s,int col,char *out,size_t cap){
     if(!p || n<0 || (size_t)n>=cap || memchr(p,0,(size_t)n))return 0;
     memcpy(out,p,(size_t)n);out[n]=0;return 1;
 }
-static int snapshot(lq *q,lq_view *out,int materialize){
+static int snapshot(lq *q,lq_view *out,int materialize,const lq_view *expected){
     if(!q || !out)return LQ_INVALID;
     memset(out,0,sizeof *out);
     if(!sql(q,"BEGIN"))return LQ_ERROR;
     lq_view v={0};int n=0,rc=stats(q,&v.revision,&n);
     if(rc!=LQ_OK)return end(q,rc);
+    if(expected && (expected->revision!=v.revision || expected->n!=(size_t)n))
+        return end(q,LQ_STALE);
+    int mismatch=0;
     if(n && materialize){v.items=calloc((size_t)n,sizeof *v.items);if(!v.items)return end(q,LQ_ERROR);}
     sqlite3_stmt *s=0;
     if(!prepare(q,&s,"SELECT occ,pos,path,title,artist,track,flags,dur FROM items ORDER BY pos")){lq_view_free(&v);return end(q,LQ_ERROR);}
@@ -96,18 +99,34 @@ static int snapshot(lq *q,lq_view *out,int materialize){
            !get_text(s,4,m->artist,sizeof m->artist)){rc=LQ_ERROR;break;}
         m->track=(int)tr;m->flags=(int)fl;m->dur_ms=(int)du;
         if(!valid_song(m)){rc=LQ_ERROR;break;}
+        if(expected){
+            const lq_item *e=&expected->items[v.n];
+            if(e->occurrence!=it->occurrence || e->song.track!=m->track ||
+               e->song.flags!=m->flags || e->song.dur_ms!=m->dur_ms ||
+               strcmp(e->song.path,m->path) || strcmp(e->song.title,m->title) ||
+               strcmp(e->song.artist,m->artist))mismatch=1;
+        }
         v.n++;
     }
     sqlite3_finalize(s);
     if(step!=SQLITE_DONE || v.n!=(size_t)n)rc=LQ_ERROR;
+    if(rc==LQ_OK && mismatch)rc=LQ_STALE;
     rc=end(q,rc);
     if(rc==LQ_OK)*out=v;else lq_view_free(&v);
     return rc;
 }
-int lq_snapshot(lq *q,lq_view *out){return snapshot(q,out,1);}
+int lq_snapshot(lq *q,lq_view *out){return snapshot(q,out,1,NULL);}
+int lq_matches(lq *q,const lq_view *expected){
+    if(!expected || expected->revision<0 || expected->n>LQ_LIMIT ||
+       (expected->n && !expected->items))return LQ_INVALID;
+    for(size_t i=0;i<expected->n;i++)
+        if(expected->items[i].occurrence<=0 || !valid_song(&expected->items[i].song))return LQ_INVALID;
+    lq_view scratch;
+    return snapshot(q,&scratch,0,expected);
+}
 int lq_validate_revision(lq *q,int64_t *revision){
     if(!revision)return LQ_INVALID;
-    lq_view v={0};int rc=snapshot(q,&v,0);
+    lq_view v={0};int rc=snapshot(q,&v,0,NULL);
     if(rc==LQ_OK)*revision=v.revision;
     return rc;
 }

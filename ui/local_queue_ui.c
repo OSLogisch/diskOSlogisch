@@ -808,9 +808,13 @@ void lqui_watch_tick(unsigned now,const track_state_t *report,int playing){
         }
         else if(!busy && !live_runner.pending){
             if(live->status==LQC_WINDOW_WAIT){
-                /* No worker unless an independently qualified end exists.
-                 * Do not hold playback just because the editor is open. */
-                lqr_continue(&live_runner);
+                /* The same 250 ms cadence as ACK polling is sufficient;
+                 * do not take three IPC locks and copy a track snapshot
+                 * on every unrelated LVGL wake during a whole song. */
+                if(now-live->poll_at>=250u){
+                    live->poll_at=now;
+                    lqr_continue(&live_runner);
+                }
             }else lqr_poll(&live_runner,now);
         }
         if(!local() && modal)lqui_close();

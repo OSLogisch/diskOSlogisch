@@ -24,6 +24,9 @@ int lq_open(lq **out,const char *path);
 int lq_open_readonly(lq **out,const char *path);
 void lq_close(lq *q);
 int lq_snapshot(lq *q,lq_view *out);
+/* Exact revision, occurrence and metadata comparison in one read
+ * transaction, without allocating another full queue. */
+int lq_matches(lq *q,const lq_view *expected);
 /* Validate every stored occurrence in one read transaction, without allocating
  * an item array. The returned revision must still fence the later write. */
 int lq_validate_revision(lq *q,int64_t *revision);

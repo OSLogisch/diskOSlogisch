@@ -61,10 +61,16 @@ static int ref_key(const lq_view *q,const lqb_stock *o,const lqb_ref *r,const ch
     }
     return *path && **path && *track>=0 && *flags>=0 && *flags<=3 && (!*flags || *track>0);
 }
-static int has_col(sqlite3 *d,const char *name){
+enum { COL_M3U=1,COL_M3U_PATH=2,COL_NAME_CODE=4,COL_TITLE_CODE=8,COL_ADD_TIME=16 };
+static int slot_columns(sqlite3 *d){
     sqlite3_stmt *s=0;int found=0,rc;
+    const char *names[]={"IS_M3U","M3U_PATH","NAME_CODE","TITLE_CODE","ADD_TIME"};
     if(!prep(d,&s,"PRAGMA table_info(CUSTOM_PLAYLIST)"))return -1;
-    while((rc=sqlite3_step(s))==SQLITE_ROW){const unsigned char *n=sqlite3_column_text(s,1);if(n && !sqlite3_stricmp((const char*)n,name))found=1;}
+    while((rc=sqlite3_step(s))==SQLITE_ROW){
+        const unsigned char *n=sqlite3_column_text(s,1);
+        if(n)for(unsigned i=0;i<sizeof names/sizeof names[0];i++)
+            if(!sqlite3_stricmp((const char*)n,names[i])){found|=1u<<i;break;}
+    }
     sqlite3_finalize(s);return rc==SQLITE_DONE?found:-1;
 }
 /* A short lock held by stock during a transition is not a permanent
@@ -116,9 +122,10 @@ static int stage_range(const char *db,const lq_view *q,const lqb_stock *o,const 
         if(!exec(d,"INSERT INTO CUSTOM_PLAYLIST_INDEX(LIST_ID,LIST_NAME,M3U_PATH) VALUES(" SLOT_TEXT ",'diskos-book','')"))goto done;
     }else{if(rc==SQLITE_ROW)result=LQ_STALE;goto done;}
     sqlite3_finalize(s);s=0;
-    int m3u=has_col(d,"IS_M3U"),m3up=has_col(d,"M3U_PATH");if(m3u<0 || m3up<0 || m3u!=m3up)goto done;
-    int nc=has_col(d,"NAME_CODE"),tc=has_col(d,"TITLE_CODE"),at=has_col(d,"ADD_TIME");
-    if(nc<0 || tc<0 || at<0 || nc!=tc)goto done;
+    int cols=slot_columns(d);if(cols<0)goto done;
+    int m3u=!!(cols&COL_M3U),m3up=!!(cols&COL_M3U_PATH);
+    int nc=!!(cols&COL_NAME_CODE),tc=!!(cols&COL_TITLE_CODE),at=!!(cols&COL_ADD_TIME);
+    if(m3u!=m3up || nc!=tc)goto done;
     /* Modern V2.57-shaped schema. Legacy fixtures/older tables retain
      * their previous conservative probe. No ALTER/trigger/schema writes. */
     int ranked=m3u && nc && tc;
