@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "local_queue_slot.h"
+#include "local_queue_stock_order.h"
 #include "sqlite3.h"
 #include <string.h>
 #include <limits.h>
@@ -8,12 +9,15 @@
 #define SLOT_TEXT "-1000"
 static int exec(sqlite3 *d,const char *s){return sqlite3_exec(d,s,0,0,0)==SQLITE_OK;}
 static int prep(sqlite3 *d,sqlite3_stmt **s,const char *sql){return sqlite3_prepare_v2(d,sql,-1,s,0)==SQLITE_OK;}
-static int key(sqlite3_stmt *s,int col,const char *path,int track,int flags){
+static int key_at(sqlite3_stmt *s,int col,int tr,int cue,int iso,const char *path,int track,int flags){
     const unsigned char *v=sqlite3_column_text(s,col);
     int len=sqlite3_column_bytes(s,col);
     return path && v && len>=0 && (size_t)len==strlen(path) && !memcmp(v,path,(size_t)len) &&
-        sqlite3_column_int64(s,col+1)==track &&
-        ((sqlite3_column_int(s,col+2)?1:0)|(sqlite3_column_int(s,col+3)?2:0))==flags;
+        sqlite3_column_int64(s,tr)==track &&
+        ((sqlite3_column_int(s,cue)?1:0)|(sqlite3_column_int(s,iso)?2:0))==flags;
+}
+static int key(sqlite3_stmt *s,int col,const char *path,int track,int flags){
+    return key_at(s,col,col+1,col+2,col+3,path,track,flags);
 }
 /* Validate the entire original stock list within the SAME write transaction,
  * including shuffled order. Never stage against a stale/rebuilt context. */
@@ -85,11 +89,19 @@ static int stage_range(const char *db,const lq_view *q,const lqb_stock *o,const 
     }else{if(rc==SQLITE_ROW)result=LQ_STALE;goto done;}
     sqlite3_finalize(s);s=0;
     int m3u=has_col(d,"IS_M3U"),m3up=has_col(d,"M3U_PATH");if(m3u<0 || m3up<0 || m3u!=m3up)goto done;
+    int nc=has_col(d,"NAME_CODE"),tc=has_col(d,"TITLE_CODE"),at=has_col(d,"ADD_TIME");
+    if(nc<0 || tc<0 || at<0 || nc!=tc)goto done;
+    /* Modern V2.57-shaped schema. Legacy fixtures/older tables retain
+     * their previous conservative probe. No ALTER/trigger/schema writes. */
+    int ranked=m3u && nc && tc;
+    if(ranked && !at)goto done;
     if(!exec(d,"DELETE FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=" SLOT_TEXT))goto done;
     /* Exact identity and real metadata, including cue offset and M3U fields.
      * A track absent from SONG (e.g. a playlist-only entry) is refused for now. */
     const char *where="SELECT ID FROM SONG WHERE PATH=?1 AND IFNULL(TRACK,0)=?2 AND (CASE WHEN IS_CUE THEN 1 ELSE 0 END)=?3 AND (CASE WHEN IS_ISO THEN 1 ELSE 0 END)=?4 LIMIT 2";
-    if(!prep(d,&s,where) || !prep(d,&ins,m3u?
+    if(!prep(d,&s,where) || !prep(d,&ins,ranked?
+        "INSERT INTO CUSTOM_PLAYLIST(PLAYLIST_ID,PATH,NAME,TITLE,ALBUM,ARTIST,GENRE,DISC,TRACK,IS_CUE,IS_ISO,IS_DSD,OFFSET,DURATION,ALBUM_ARTIST,IS_M3U,M3U_PATH,NAME_CODE,TITLE_CODE) SELECT " SLOT_TEXT ",PATH,NAME,TITLE,ALBUM,ARTIST,GENRE,DISC,TRACK,IFNULL(IS_CUE,0),IFNULL(IS_ISO,0),IS_DSD,OFFSET,CASE WHEN DURATION>0 THEN DURATION ELSE 86400000 END,ALBUM_ARTIST,IFNULL(IS_M3U,0),IFNULL(M3U_PATH,''),?2,?2 FROM SONG WHERE ID=?1":
+        m3u?
         "INSERT INTO CUSTOM_PLAYLIST(PLAYLIST_ID,PATH,NAME,TITLE,ALBUM,ARTIST,GENRE,DISC,TRACK,IS_CUE,IS_ISO,IS_DSD,OFFSET,DURATION,ALBUM_ARTIST,IS_M3U,M3U_PATH) SELECT " SLOT_TEXT ",PATH,NAME,TITLE,ALBUM,ARTIST,GENRE,DISC,TRACK,IS_CUE,IS_ISO,IS_DSD,OFFSET,CASE WHEN DURATION>0 THEN DURATION ELSE 86400000 END,ALBUM_ARTIST,IFNULL(IS_M3U,0),IFNULL(M3U_PATH,'') FROM SONG WHERE ID=?1":
         "INSERT INTO CUSTOM_PLAYLIST(PLAYLIST_ID,PATH,NAME,TITLE,ALBUM,ARTIST,GENRE,DISC,TRACK,IS_CUE,IS_ISO,IS_DSD,OFFSET,DURATION,ALBUM_ARTIST) SELECT " SLOT_TEXT ",PATH,NAME,TITLE,ALBUM,ARTIST,GENRE,DISC,TRACK,IS_CUE,IS_ISO,IS_DSD,OFFSET,CASE WHEN DURATION>0 THEN DURATION ELSE 86400000 END,ALBUM_ARTIST FROM SONG WHERE ID=?1"))goto done;
     for(size_t i=0;i<count;i++){
@@ -101,17 +113,42 @@ static int stage_range(const char *db,const lq_view *q,const lqb_stock *o,const 
         sqlite3_int64 id=sqlite3_column_int64(s,0);rc=sqlite3_step(s);
         if(rc!=SQLITE_DONE || id<=0){if(rc==SQLITE_ROW || rc==SQLITE_DONE)result=LQ_STALE;goto done;}
         if(sqlite3_reset(ins)!=SQLITE_OK || sqlite3_bind_int64(ins,1,id)!=SQLITE_OK)goto done;
+        if(ranked){
+            unsigned char code[4];lqso_rank(i,code);
+            if(sqlite3_bind_blob(ins,2,code,sizeof code,SQLITE_TRANSIENT)!=SQLITE_OK)goto done;
+        }
         rc=sqlite3_step(ins);
         if(rc!=SQLITE_DONE || sqlite3_changes(d)!=1){if(rc==SQLITE_CONSTRAINT_UNIQUE || rc==SQLITE_CONSTRAINT_PRIMARYKEY || rc==SQLITE_DONE)result=LQS_UNSUPPORTED;goto done;}
     }
     sqlite3_finalize(s);s=0;sqlite3_finalize(ins);ins=0;
-    /* Same unordered SELECT shape as the existing type-5 player adapter.
-     * A PATH index can reorder rows; do not silently accept that order. */
-    if(!prep(d,&s,"SELECT PATH,TRACK,IS_CUE,IS_ISO FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=" SLOT_TEXT))goto done;
+    if(ranked){
+        /* Refuse rewritten/duplicate sort codes. BLOB ranks make the
+         * stock CASE sort independent of the configured text collation. */
+        if(!prep(d,&s,"SELECT NAME_CODE,TITLE_CODE FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=?1 ORDER BY ID") ||
+           sqlite3_bind_int(s,1,SLOT)!=SQLITE_OK)goto done;
+        size_t i=0;
+        while((rc=sqlite3_step(s))==SQLITE_ROW){
+            unsigned char code[4];lqso_rank(i,code);
+            if(i>=count || sqlite3_column_type(s,0)!=SQLITE_BLOB || sqlite3_column_type(s,1)!=SQLITE_BLOB ||
+               sqlite3_column_bytes(s,0)!=4 || sqlite3_column_bytes(s,1)!=4 ||
+               memcmp(sqlite3_column_blob(s,0),code,4) || memcmp(sqlite3_column_blob(s,1),code,4)){
+                result=LQS_UNSUPPORTED;goto done;
+            }
+            i++;
+        }
+        if(rc!=SQLITE_DONE)goto done;
+        if(i!=count){result=LQS_UNSUPPORTED;goto done;}
+        sqlite3_finalize(s);s=0;
+        if(!prep(d,&s,LQSO_QUERY) || sqlite3_bind_int(s,1,5)!=SQLITE_OK || sqlite3_bind_int(s,2,SLOT)!=SQLITE_OK)goto done;
+    }else{
+        /* Legacy query shape: a PATH index can reorder rows. */
+        if(!prep(d,&s,"SELECT PATH,TRACK,IS_CUE,IS_ISO FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=" SLOT_TEXT))goto done;
+    }
     size_t i=0;
     while((rc=sqlite3_step(s))==SQLITE_ROW){
         const char *path;int tr,flags;
-        if(i>=count || !ref_key(q,o,&p->rows[first+i],&path,&tr,&flags) || !key(s,0,path,tr,flags)){result=LQS_UNSUPPORTED;goto done;}
+        if(i>=count || !ref_key(q,o,&p->rows[first+i],&path,&tr,&flags) ||
+           !(ranked?key_at(s,1,8,9,10,path,tr,flags):key(s,0,path,tr,flags))){result=LQS_UNSUPPORTED;goto done;}
         i++;
     }
     if(rc!=SQLITE_DONE)goto done;

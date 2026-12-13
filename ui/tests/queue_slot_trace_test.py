@@ -137,6 +137,21 @@ with tempfile.TemporaryDirectory() as folder:
     missing_config = pathlib.Path(folder) / "missing-config.db"
     assert "saved_mode=-1 folder_jump=-1" in run(path,"1","100",str(missing_config)).stdout
     assert not missing_config.exists()
+    # Modern schema: full sorted copy candidate may differ from the old
+    # unordered projection. No metadata or paths enter the trace output.
+    reset([a, b], [b, a])
+    for name in ("NAME", "TITLE", "ALBUM", "ARTIST", "GENRE", "DISC", "OFFSET",
+                 "DURATION", "ADD_TIME", "ALBUM_ARTIST", "IS_M3U", "M3U_PATH",
+                 "NAME_CODE", "TITLE_CODE"):
+        db.execute(f"ALTER TABLE CUSTOM_PLAYLIST ADD COLUMN {name}")
+    db.execute("UPDATE CUSTOM_PLAYLIST SET TITLE='private title',NAME_CODE=x'00000001',TITLE_CODE=x'00000001' WHERE ID=1")
+    db.execute("UPDATE CUSTOM_PLAYLIST SET TITLE='other title',NAME_CODE=x'00000000',TITLE_CODE=x'00000000' WHERE ID=2")
+    db.commit()
+    before = path.read_bytes()
+    sorted_copy = check(path, "copy_order=binary-candidate copy_equal=1")
+    assert "stock=2 slot=2 equal=0" in sorted_copy.stdout
+    assert "private title" not in sorted_copy.stdout and "/a.flac" not in sorted_copy.stdout
+    assert path.read_bytes() == before
     db.close()
 
 print("queue slot diagnostic: content, row identity, registry, rollback and error scenarios passed")

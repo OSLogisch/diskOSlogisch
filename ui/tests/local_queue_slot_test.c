@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "../local_queue_slot.h"
+#include "../local_queue_stock_order.h"
+#include <string.h>
 #include "sqlite3.h"
 #include <assert.h>
 #include <stdio.h>
@@ -84,5 +86,48 @@ int main(void){
     assert(scalar(d,"SELECT count(*) FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000 AND PATH='/old'")==1);
     assert(lqs_stage(file,&q,&o,&p,1,1,0,1)==LQ_OK);
     assert(scalar(d,"SELECT count(*) FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000 AND PATH='/z'")==1);
+    /* Real V2.57 copy sorts by generated title/name codes, NOT the
+     * narrow unordered projection. Arbitrary ordinary-song order works
+     * even with the stock UNIQUE path index and opposing title order. */
+    lqb_plan_free(&p);lqb_stock_free(&o);
+    sql(d,"ALTER TABLE CUSTOM_PLAYLIST ADD COLUMN NAME_CODE TEXT;"
+          "ALTER TABLE CUSTOM_PLAYLIST ADD COLUMN TITLE_CODE TEXT;"
+          "ALTER TABLE CUSTOM_PLAYLIST ADD COLUMN ADD_TIME INTEGER;"
+          "UPDATE SONG SET TRACK=0,IS_CUE=0 WHERE ID=2;"
+          "UPDATE LIST_SONG_0 SET TRACK=0,IS_CUE=0 WHERE ID=1;"
+          "CREATE UNIQUE INDEX cp_key ON CUSTOM_PLAYLIST(PLAYLIST_ID,PATH,TRACK);");
+    assert(lqb_capture(file,0,1,"/z",&o)==LQ_OK);
+    it[0].song.track=it[0].song.flags=0;q.n=1;
+    assert(lqb_make_plan(&q,&o,0,&p)==LQ_OK);
+    assert(lqs_stage(file,&q,&o,&p,0,0,1,0)==LQ_OK);
+    assert(scalar(d,"SELECT count(*) FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000")==1); /* rollback */
+    assert(lqs_stage(file,&q,&o,&p,0,0,0,1)==LQ_OK);
+    assert(scalar(d,"SELECT count(*) FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000 AND typeof(TITLE_CODE)='blob' AND typeof(NAME_CODE)='blob'")==2);
+    sqlite3_stmt *ranked=0;
+    assert(sqlite3_prepare_v2(d,LQSO_QUERY,-1,&ranked,0)==SQLITE_OK);
+    sqlite3_bind_int(ranked,1,5);sqlite3_bind_int(ranked,2,-1000);
+    assert(sqlite3_step(ranked)==SQLITE_ROW && !strcmp((const char*)sqlite3_column_text(ranked,1),"/z"));
+    assert(sqlite3_step(ranked)==SQLITE_ROW && !strcmp((const char*)sqlite3_column_text(ranked,1),"/a"));
+    assert(sqlite3_step(ranked)==SQLITE_DONE);sqlite3_finalize(ranked);
+    assert(scalar(d,"SELECT count(*) FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=7 AND PATH='/user'")==1);
+    /* A trigger changing ranks must cause rollback, not false success. */
+    sql(d,"CREATE TRIGGER bad_rank AFTER INSERT ON CUSTOM_PLAYLIST WHEN NEW.PLAYLIST_ID=-1000 BEGIN UPDATE CUSTOM_PLAYLIST SET TITLE_CODE='text' WHERE ID=NEW.ID;END;");
+    assert(lqs_stage(file,&q,&o,&p,0,0,0,1)==LQS_UNSUPPORTED);
+    assert(scalar(d,"SELECT count(*) FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000 AND typeof(TITLE_CODE)='blob'")==2);
+    sql(d,"DROP TRIGGER bad_rank");
+    /* Same path twice still hits the stock uniqueness constraint. Keep
+     * both logical occurrences; a smaller exact window is the fallback. */
+    lqb_plan_free(&p);q.n=2;it[1].song.track=it[1].song.flags=0;
+    assert(lqb_make_plan(&q,&o,0,&p)==LQ_OK);
+    assert(lqs_stage(file,&q,&o,&p,0,0,1,0)==LQS_UNSUPPORTED);
+    assert(lqs_stage_segment(file,&q,&o,&p,&o,0,0,1,0,&staged)==LQ_OK && staged==1);
+    /* Mixed CUE ordering has a fixed outer group sort and is not
+     * advertised as arbitrary. Reject rather than play a wrong order. */
+    lqb_plan_free(&p);lqb_stock_free(&o);q.n=1;
+    sql(d,"UPDATE SONG SET TRACK=2,IS_CUE=1 WHERE ID=2;UPDATE LIST_SONG_0 SET TRACK=2,IS_CUE=1 WHERE ID=1;");
+    it[0].song.track=2;it[0].song.flags=1;
+    assert(lqb_capture(file,0,1,"/z",&o)==LQ_OK && lqb_make_plan(&q,&o,0,&p)==LQ_OK);
+    assert(lqs_stage(file,&q,&o,&p,0,0,1,0)==LQS_UNSUPPORTED);
+    assert(lqs_stage_segment(file,&q,&o,&p,&o,0,0,1,0,&staged)==LQ_OK && staged==1);
     lqb_plan_free(&p);lqb_stock_free(&o);sqlite3_close(d);unlink(file);puts("local queue slot tests passed");return 0;
 }
