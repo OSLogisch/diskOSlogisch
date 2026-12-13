@@ -88,4 +88,19 @@ run: local_queue_perf_test local_queue_watch_test local_queue_boundary_test rese
 	./local_queue_actions_test
 
 clean:
+	rm -rf .touch-build
 	rm -f local_queue_perf_test local_queue_watch_test local_queue_boundary_test reserved_slot_gate_test local_queue_follow_test local_queue_live_test menu_row_layout_test config_test playstate_test immersive_scrub_test immersive_vinyl_test albumwall_round_test playlist_cover_test local_queue_test local_queue_bridge_test local_queue_slot_test local_queue_controller_test local_queue_actions_test
+
+# Real native LVGL input harness; kept separate from lightweight logic tests.
+TOUCH_DIR := .touch-build
+TOUCH_SRCS := $(sort $(shell find ../lvgl/src -name '*.c'))
+TOUCH_OBJS := $(patsubst ../lvgl/src/%.c,$(TOUCH_DIR)/%.o,$(TOUCH_SRCS))
+TOUCH_FLAGS := -std=gnu11 -O0 -g -D_GNU_SOURCE -DLV_CONF_INCLUDE_SIMPLE -I.. -I../lvgl/.. -ffunction-sections -fdata-sections
+$(TOUCH_DIR)/%.o: ../lvgl/src/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(TOUCH_FLAGS) -w -c $< -o $@
+$(TOUCH_DIR)/touch_test: local_queue_touch_test.c ../local_queue_drag.h ../local_queue_perf.h $(TOUCH_OBJS)
+	$(CC) $(TOUCH_FLAGS) -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer $< $(TOUCH_OBJS) -Wl,--gc-sections -lm -pthread -o $@
+.PHONY: touch
+touch: $(TOUCH_DIR)/touch_test
+	./$(TOUCH_DIR)/touch_test

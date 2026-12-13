@@ -4,6 +4,7 @@
 #include "local_queue_live.h"
 #include "local_queue_watch.h"
 #include "local_queue_perf.h"
+#include "local_queue_drag.h"
 #include "local_queue_runner.h"
 #include <errno.h>
 #include <unistd.h>
@@ -71,22 +72,17 @@ static int64_t edit_revision,edit_occ;
 static void editor(void);
 static void page_cb(lv_event_t *e);
 static int submit(int op,int reopen);
+static lqd drag;
 static struct {
-    lv_obj_t *row,*list,*viewport,*scrim,*handle;
+    lv_obj_t *scrim;
     lqp_row_key key;
     int64_t revision;
-    size_t first,original;
-    int start_y,scrollable,moved;
-} drag;
-/* Owner only. Restore scroll and row order when a gesture is lost.
- * Never touch children of a dialog already in LV_EVENT_DELETE. */
+    size_t first;
+} drag_guard;
+/* Owner only. Never restore children of a dialog being deleted. */
 static void drag_reset(int restore){
-    if(drag.row && restore){
-        if(drag.moved)lv_obj_move_to_index(drag.row,(int32_t)drag.original);
-        if(drag.scrollable)lv_obj_add_flag(drag.viewport,LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_clear_state(drag.row,LV_STATE_PRESSED);
-    }
-    memset(&drag,0,sizeof drag);
+    lqd_reset(&drag,restore);
+    memset(&drag_guard,0,sizeof drag_guard);
 }
 int lqui_enabled(void){return cfg_get_int("queue_preview",0)!=0;}
 static int local(void){return lqui_enabled() && playback_source()==PB_SRC_LOCAL && !ui_receiver_in_use() && !ui_cast_session_active();}
@@ -134,59 +130,38 @@ static void row_key_delete(lv_event_t *e){free(lv_event_get_user_data(e));}
 static void drag_cb(lv_event_t *e){
     lv_event_code_t code=lv_event_get_code(e);
     lv_obj_t *handle=lv_event_get_target(e);
-    const lqp_row_key *key=lv_event_get_user_data(e);
+    if(code==LV_EVENT_DELETE){
+        if(drag.handle==handle)drag_reset(0);
+        return;
+    }
     if(code==LV_EVENT_PRESSED){
+        const lqp_row_key *key=lv_event_get_user_data(e);
         if(drag.row || busy || !local() || !cache_ok || modal_kind!=2 ||
            !lqp_row_current(key,cache_publication,&cache))return;
-        lv_indev_t *in=lv_indev_active();
-        if(!in || lv_indev_get_type(in)!=LV_INDEV_TYPE_POINTER)return;
-        lv_point_t p;lv_indev_get_point(in,&p);
+        lv_point_t p;if(!lqd_point(&p))return;
         lv_obj_t *row=lv_obj_get_parent(handle),*list=lv_obj_get_parent(row);
-        int32_t idx=lv_obj_get_index(row);
+        lv_obj_t *viewport=lv_obj_get_parent(list),*body=viewport?lv_obj_get_parent(viewport):NULL;
         size_t first=page*PAGE;
-        if(idx<0 || (size_t)idx>=PAGE || key->index!=first+(size_t)idx)return;
-        lv_obj_t *viewport=lv_obj_get_parent(list);
-        /* Reject a delayed event from an asynchronously deleted older page. */
-        if(!viewport || lv_obj_get_parent(lv_obj_get_parent(viewport))!=modal)return;
-        drag.row=row;drag.list=list;drag.viewport=viewport;drag.scrim=modal;drag.handle=handle;
-        drag.key=*key;drag.revision=cache.revision;drag.first=first;drag.original=(size_t)idx;drag.start_y=p.y;
-        drag.scrollable=lv_obj_has_flag(viewport,LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_clear_flag(viewport,LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_add_state(row,LV_STATE_PRESSED);
+        if(!body || lv_obj_get_parent(body)!=modal || key->index<first || key->index-first>=PAGE)return;
+        if(!lqd_start(&drag,handle,viewport,key->index-first,&p))return;
+        drag_guard.scrim=modal;drag_guard.key=*key;drag_guard.revision=cache.revision;drag_guard.first=first;
         return;
     }
     if(!drag.row || drag.handle!=handle)return;
     if(code==LV_EVENT_PRESS_LOST){drag_reset(1);return;}
-    if(modal!=drag.scrim || busy || !local() || !cache_ok || cache.revision!=drag.revision ||
-       !lqp_row_current(&drag.key,cache_publication,&cache)){drag_reset(1);return;}
-    if(code==LV_EVENT_PRESSING || code==LV_EVENT_RELEASED){
-        lv_indev_t *in=lv_indev_active();
-        if(!in || lv_indev_get_type(in)!=LV_INDEV_TYPE_POINTER){drag_reset(1);return;}
-        lv_point_t p;lv_indev_get_point(in,&p);
-        int delta=p.y-drag.start_y;
-        if(drag.moved || delta>8 || delta< -8){
-            size_t n=lv_obj_get_child_count(drag.list);
-            int32_t current=lv_obj_get_index(drag.row);
-            if(!n || n>PAGE || current<0 || (size_t)current>=n){drag_reset(1);return;}
-            int centres[PAGE];
-            for(size_t j=0;j<n;j++){
-                lv_area_t a;lv_obj_get_coords(lv_obj_get_child(drag.list,(int32_t)j),&a);
-                centres[j]=a.y1+(a.y2-a.y1)/2;
-            }
-            size_t to=lqp_drag_target(centres,n,(size_t)current,p.y);
-            if(to!=(size_t)current){
-                lv_obj_move_to_index(drag.row,(int32_t)to);drag.moved=1;
-                lv_obj_update_layout(drag.list);
-            }
-        }
-        if(code==LV_EVENT_RELEASED){
-            int32_t to=lv_obj_get_index(drag.row);
-            if(to<0 || drag.first+(size_t)to>=cache.n || (size_t)to==drag.original){drag_reset(1);return;}
-            edit_occ=drag.key.occurrence;edit_revision=drag.revision;edit_publication=drag.key.publication;
-            edit_index=drag.first+(size_t)to;
-            drag_reset(1);
+    if(modal!=drag_guard.scrim || busy || !local() || !cache_ok || cache.revision!=drag_guard.revision ||
+       !lqp_row_current(&drag_guard.key,cache_publication,&cache)){drag_reset(1);return;}
+    lv_point_t p;if(!lqd_point(&p)){drag_reset(1);return;}
+    if(code==LV_EVENT_PRESSING){
+        if(!lqd_update(&drag,&p))drag_reset(1);
+    }else if(code==LV_EVENT_RELEASED){
+        int to=lqd_release(&drag,&p);
+        if(to>=0 && drag_guard.first+(size_t)to<cache.n){
+            edit_occ=drag_guard.key.occurrence;edit_revision=drag_guard.revision;
+            edit_publication=drag_guard.key.publication;edit_index=drag_guard.first+(size_t)to;
+            drag_reset(0);
             if(submit(J_MOVE,1))lqui_close();
-        }
+        }else drag_reset(0);
     }
 }
 static void track_row(lv_obj_t *parent,size_t i,int reorder){
@@ -205,10 +180,8 @@ static void track_row(lv_obj_t *parent,size_t i,int reorder){
         lv_obj_add_event_cb(row,row_key_delete,LV_EVENT_DELETE,key);
         if(reorder){
             lv_obj_t *handle=lv_obj_get_child(row,2);
-            lv_obj_add_flag(handle,LV_OBJ_FLAG_CLICKABLE|LV_OBJ_FLAG_PRESS_LOCK);
-            lv_obj_clear_flag(handle,LV_OBJ_FLAG_EVENT_BUBBLE|LV_OBJ_FLAG_GESTURE_BUBBLE|LV_OBJ_FLAG_SCROLLABLE);
+            lqd_handle_flags(handle);
             kit_menu_row(row,KIT_MENU_SUB|KIT_MENU_VALUE|KIT_MENU_HANDLE);
-            lv_obj_set_ext_click_area(handle,0);
             lv_obj_set_style_text_font(handle,TF(UI_20),0);
             ui_menu_row_refit(row);
             lv_obj_set_style_text_align(handle,LV_TEXT_ALIGN_CENTER,0);
@@ -216,6 +189,7 @@ static void track_row(lv_obj_t *parent,size_t i,int reorder){
             lv_obj_add_event_cb(handle,drag_cb,LV_EVENT_PRESSING,key);
             lv_obj_add_event_cb(handle,drag_cb,LV_EVENT_RELEASED,key);
             lv_obj_add_event_cb(handle,drag_cb,LV_EVENT_PRESS_LOST,key);
+            lv_obj_add_event_cb(handle,drag_cb,LV_EVENT_DELETE,NULL);
         }
     }else lv_obj_add_state(row,LV_STATE_DISABLED);
 }

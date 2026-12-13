@@ -22,6 +22,11 @@ jobs:
         env:
           ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
           UBSAN_OPTIONS: halt_on_error=1
+      - name: Exercise actual LVGL queue touch interaction
+        run: make -C ui/tests -j4 touch
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1
       - name: Check feature integration and themes
         run: |
           make -C ui check-feature-syntax check-theme
