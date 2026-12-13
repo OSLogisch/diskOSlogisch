@@ -75,10 +75,18 @@ int main(void){
     assert(atomic_load(&parsed)==4); /* repeated paths share persistent entry */
     atomic_fetch_add(&library,1);assert(release_catalog_get(&r)==-2);assert(ready(&r)==7);
     assert(atomic_load(&parsed)==4); /* unchanged files need stat only */
+    /* Simulate a cache from the old parser, including a wrong but otherwise
+     * valid cached classification. A new generation must rebuild it. */
+    sqlite3 *old=NULL;assert(sqlite3_open(RC_CACHE_PATH,&old)==SQLITE_OK);
+    assert(sqlite3_exec(old,"PRAGMA user_version=0; UPDATE TAGS SET KIND=0;",NULL,NULL,NULL)==SQLITE_OK);
+    sqlite3_close(old);
+    atomic_fetch_add(&library,1);assert(release_catalog_get(&r)==-2);n=ready(&r);
+    assert(n==7 && find(r,n,"Artist B","Shared")->kind==RELEASE_EP);
+    assert(atomic_load(&parsed)==8);
     tags(p[1],"RELEASETYPE=album");atomic_fetch_add(&library,1);
     assert(release_catalog_get(&r)==-2);n=ready(&r);
     assert(n==7 && find(r,n,"Artist B","Shared")->kind==RELEASE_ALBUM);
-    assert(atomic_load(&parsed)==5); /* only edited file opened */
+    assert(atomic_load(&parsed)==9); /* only edited file opened */
     atomic_fetch_add(&media,1);atomic_store(&allowed,0);
     assert(release_catalog_get(&r)==-1 && !r);
     atomic_store(&allowed,1);assert(release_catalog_get(&r)==-2);
