@@ -3,17 +3,22 @@
 #define DISKOS_BLACKJACK_GAME_H
 #include <stdint.h>
 #include <string.h>
-/* One 52-card deck, no money, bets or persistent account. Dealer stands on
- * all 17s. Cards encode suit * 13 + rank (ace=0). No heap or timers. */
-enum { BJ_PLAY, BJ_WIN, BJ_LOSS, BJ_PUSH };
+/* Offline single deck. Dealer stands on soft 17. One split per round,
+ * matching card values; split aces receive one card each. Split 21 is
+ * ordinary 21. Both hands share the same deck and one dealer draw. */
+enum { BJ_PLAY, BJ_WIN, BJ_LOSS, BJ_PUSH, BJ_MIXED };
 typedef struct { uint8_t card[52], n; } bj_hand;
-typedef struct { bj_hand player,dealer; uint8_t deck[52],next; int result; } bj_game;
+typedef struct {
+    bj_hand player,second,dealer;
+    uint8_t deck[52],next,hands,active,done[2];
+    int result,hand_result[2];
+} bj_game;
+static inline int bj_rank_value(unsigned c){
+    unsigned r=c%13;return r==0?1:r>=9?10:(int)r+1;
+}
 static inline int bj_value(const bj_hand *h){
     int v=0,aces=0;
-    for(unsigned i=0;i<h->n;i++){
-        int r=h->card[i]%13;
-        v+=r==0?1:r>=9?10:r+1;aces+=r==0;
-    }
+    for(unsigned i=0;i<h->n;i++){v+=bj_rank_value(h->card[i]);aces+=h->card[i]%13==0;}
     return aces && v<=11?v+10:v;
 }
 static inline uint32_t bj_random(uint32_t *s){
@@ -31,23 +36,47 @@ static inline int bj_draw(bj_game *g,bj_hand *h){
     if(g->next>=52 || h->n>=52)return 0;
     h->card[h->n++]=g->deck[g->next++];return 1;
 }
+static inline bj_hand *bj_active(bj_game *g){return g->active?&g->second:&g->player;}
+static inline int bj_can_split(const bj_game *g){
+    return g->result==BJ_PLAY && g->hands==1 && g->player.n==2 &&
+        g->next<=50 && bj_rank_value(g->player.card[0])==bj_rank_value(g->player.card[1]);
+}
+static inline int bj_compare(int p,int d){
+    return p>21?BJ_LOSS:d>21 || p>d?BJ_WIN:p<d?BJ_LOSS:BJ_PUSH;
+}
+static inline void bj_finish(bj_game *g){
+    int p=bj_value(&g->player),q=bj_value(&g->second),d=bj_value(&g->dealer);
+    if(p<=21 || (g->hands==2 && q<=21))
+        while(d<17 && bj_draw(g,&g->dealer))d=bj_value(&g->dealer);
+    g->hand_result[0]=bj_compare(p,d);
+    if(g->hands==2)g->hand_result[1]=bj_compare(q,d);
+    g->result=g->hands==2 && g->hand_result[0]!=g->hand_result[1]?BJ_MIXED:g->hand_result[0];
+}
 static inline void bj_stand(bj_game *g){
     if(g->result!=BJ_PLAY)return;
-    int p=bj_value(&g->player),d=bj_value(&g->dealer);
-    while(d<17 && bj_draw(g,&g->dealer))d=bj_value(&g->dealer);
-    g->result=d>21 || p>d?BJ_WIN:p<d?BJ_LOSS:BJ_PUSH;
+    g->done[g->active]=1;
+    if(g->hands==2 && !g->done[1]){g->active=1;return;}
+    bj_finish(g);
 }
 static inline void bj_deal(bj_game *g,const uint8_t deck[52]){
-    memset(g,0,sizeof *g);memcpy(g->deck,deck,52);
+    memset(g,0,sizeof *g);memcpy(g->deck,deck,52);g->hands=1;
     bj_draw(g,&g->player);bj_draw(g,&g->dealer);
     bj_draw(g,&g->player);bj_draw(g,&g->dealer);
     int p=bj_value(&g->player),d=bj_value(&g->dealer);
-    if(p==21 || d==21)g->result=p==d?BJ_PUSH:p==21?BJ_WIN:BJ_LOSS;
+    if(p==21 || d==21){g->result=p==d?BJ_PUSH:p==21?BJ_WIN:BJ_LOSS;g->hand_result[0]=g->result;g->done[0]=1;}
 }
 static inline void bj_hit(bj_game *g){
-    if(g->result!=BJ_PLAY || !bj_draw(g,&g->player))return;
-    int p=bj_value(&g->player);
-    if(p>21)g->result=BJ_LOSS;
-    else if(p==21)bj_stand(g);
+    if(g->result!=BJ_PLAY || !bj_draw(g,bj_active(g)))return;
+    if(bj_value(bj_active(g))>=21)bj_stand(g);
+}
+static inline int bj_split(bj_game *g){
+    if(!bj_can_split(g))return 0;
+    int aces=g->player.card[0]%13==0;
+    g->second.card[0]=g->player.card[1];g->second.n=1;g->player.n=1;g->hands=2;
+    bj_draw(g,&g->player);bj_draw(g,&g->second);
+    /* Skip hands that are already 21. Split aces are both finished. */
+    if(aces || bj_value(&g->second)==21)g->done[1]=1;
+    if(aces || bj_value(&g->player)==21)bj_stand(g);
+    return 1;
 }
 #endif
