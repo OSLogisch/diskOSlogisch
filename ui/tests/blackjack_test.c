@@ -15,7 +15,7 @@ int main(void){
     uint8_t dealer[52]={9,5,8,6,12};bj_deal(&g,dealer);bj_stand(&g);assert(g.result==BJ_WIN && g.next==5);
     uint8_t soft[52]={9,0,8,18};bj_deal(&g,soft);bj_stand(&g);assert(g.result==BJ_WIN && g.next==4);
     /* 8s split: hand 1 busts, hand 2 beats the dealer. */
-    uint8_t pairs[52]={7,5,20,9,8,12,11,4};
+    uint8_t pairs[52]={7,5,20,9,8,12,11,23};
     bj_deal(&g,pairs);assert(bj_can_split(&g) && bj_split(&g));
     assert(g.hands==2 && g.active==0 && g.next==6 && !bj_can_split(&g));
     bj_hit(&g);assert(g.result==BJ_PLAY && g.active==1 && g.next==7 && bj_value(&g.player)>21);
