@@ -248,5 +248,48 @@ int main(void){
     assert(lqr_rebind(&r,&c) && lqr_begin(&r,&prev));complete(&sched,&r,47000);
     assert(c.status==LQC_REFUSED && c.error==LQ_STALE && !c.queue && !f.leased && f.sends==sends);
     lqc_destroy(&c);
+    /* Explicit Next uses the same asynchronous staging path without
+     * waiting for a natural boundary or skipping the following stock row. */
+    anchor(&f);
+    sql(d,"UPDATE LIST_SONG_0 SET TRACK=9 WHERE ID=2;UPDATE LIST_SONG_0 SET TRACK=7,IS_CUE=0 WHERE ID=1;");
+    f.s.e.track=-1;f.s.e.flags=0;f.s.e.path_seq=90;f.s.duration_ms=10000;f.s.e.position_ms=5000;
+    lqc_sample requested=f.s;
+    sched=(scheduler){0};sends=f.sends;
+    assert(lqc_init(&c,q,file,&ops,&f)==LQ_OK && lqr_rebind(&r,&c));
+    assert(lqr_next(&r,&requested) && r.pending==LQR_PREPARE);
+    complete(&sched,&r,48000);
+    assert(r.pending==LQR_STAGE && c.plan.n==2 && c.plan.rows[0].manual &&
+           !c.plan.rows[1].manual && c.plan.rows[1].occurrence==2);
+    complete(&sched,&r,48010);assert(c.status==LQC_PENDING && f.sends==sends+1);
+    strcpy(f.s.path,"/a");f.s.e.row_id=1;started(&f);
+    assert(lqr_poll(&r,48250));complete(&sched,&r,48250);
+    progress(&f);assert(lqr_poll(&r,48750));complete(&sched,&r,48750);
+    assert(r.pending==LQR_SAVE);complete(&sched,&r,48760);
+    assert(c.status==LQC_DRAINED && count(q)==0 && !f.leased && f.sends==sends+1);lqc_destroy(&c);
+    /* The original intent must still refer to the same playing track
+     * after the lease is acquired and after each worker returns. */
+    assert(lq_snapshot(q,&v)==LQ_OK);assert(lq_add(q,v.revision,&plain,1,0)==LQ_OK);lq_view_free(&v);
+    anchor(&f);
+    sql(d,"UPDATE LIST_SONG_0 SET TRACK=9 WHERE ID=2;UPDATE LIST_SONG_0 SET TRACK=7,IS_CUE=0 WHERE ID=1;");
+    f.s.e.track=-1;f.s.e.flags=0;f.s.e.path_seq=90;f.s.duration_ms=10000;f.s.e.position_ms=5000;
+    requested=f.s;sends=f.sends;
+    assert(lqc_init(&c,q,file,&ops,&f)==LQ_OK);
+    f.s.e.transport++;assert(lqc_begin_next(&c,&requested)==LQC_REFUSED && !f.leased);lqc_destroy(&c);
+    f.s=requested;
+    for(int change=0;change<3;change++){
+        assert(lqc_init(&c,q,file,&ops,&f)==LQ_OK);
+        assert(lqc_begin_next(&c,&requested)==LQC_PREPARING && work(&c,0)==LQC_PREPARED);
+        if(change==0)f.s.e.playing=0;
+        else if(change==1)f.s.e.token++;
+        else f.s.e.pos_seq--;
+        assert(lqc_authorize_stage(&c)==LQC_REFUSED && !f.leased && f.sends==sends && count(q)==1);
+        lqc_destroy(&c);f.s=requested;
+    }
+    assert(lqc_init(&c,q,file,&ops,&f)==LQ_OK);
+    assert(lqc_begin_next(&c,&requested)==LQC_PREPARING && work(&c,0)==LQC_PREPARED);
+    assert(lqc_authorize_stage(&c)==LQC_STAGING && work(&c,1)==LQC_STAGED);
+    f.s.e.playing=0;
+    assert(lqc_dispatch_prepared(&c,49000)==LQC_REFUSED && count(q)==1 && !f.leased && f.sends==sends);
+    lqc_destroy(&c);
     lq_close(q);sqlite3_close(d);unlink(file);unlink(store);puts("local queue controller tests passed");return 0;
 }

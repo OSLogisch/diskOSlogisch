@@ -160,16 +160,38 @@ int lqc_begin_after(lqc *c,const lqc_sample *previous){
     c->previous=*previous;c->previous.e.path=c->previous.path;
     c->original_mode=c->before.mode;c->status=LQC_PREPARING;return c->status;
 }
+static int next_anchor(const lqc_sample *s){
+    return s && usable(s) && s->e.playing && s->mode>=0 && s->mode<=1 &&
+        s->duration_ms>0 && s->e.position_ms>=0 && s->e.position_ms<s->duration_ms &&
+        lq_boundary_fresh(s->e.pos_seq,s->e.path_seq);
+}
+int lqc_begin_next(lqc *c,const lqc_sample *requested){
+    if(!c || c->status!=LQC_READY || (!c->queue && !c->queue_path) ||
+       !requested || !memchr(requested->path,0,sizeof requested->path) ||
+       !next_anchor(requested))return LQC_REFUSED;
+    c->follow=1;c->explicit_next=1;
+    if(!c->ops.acquire(c->ctx))return stop(c,LQC_REFUSED,LQ_STALE);
+    c->held=1;
+    if(!observe(c,&c->before) || !next_anchor(&c->before) ||
+       !same(requested,&c->before) ||
+       (requested->e.pos_seq!=c->before.e.pos_seq &&
+        !lq_boundary_fresh(c->before.e.pos_seq,requested->e.pos_seq)))
+        return stop(c,LQC_REFUSED,LQ_STALE);
+    c->original_mode=c->before.mode;c->status=LQC_PREPARING;return c->status;
+}
 int lqc_prepare_worker(lqc *c){
     if(!c || c->status!=LQC_PREPARING || !c->held)return LQC_REFUSED;
     int rc=LQ_OK;
     if(!c->queue)rc=c->preview?lq_open_readonly(&c->queue,c->queue_path):lq_open(&c->queue,c->queue_path);
-    if(rc==LQ_OK)rc=prepare_plan(c,&c->before,1,&c->previous,c->expected_revision);
+    if(rc==LQ_OK)rc=prepare_plan(c,&c->before,!c->explicit_next,c->explicit_next?NULL:&c->previous,c->expected_revision);
     if(c->preview)lqc_close_owned(c);
     return worker_result(c,rc,LQC_PREPARED);
 }
 static int owner_boundary(lqc *c,lqc_sample *fresh){
-    return observe(c,fresh) && same(&c->before,fresh) && lq_boundary_early(fresh);
+    if(!observe(c,fresh) || !same(&c->before,fresh))return 0;
+    if(!c->explicit_next)return lq_boundary_early(fresh);
+    return next_anchor(fresh) &&
+        (fresh->e.pos_seq==c->before.e.pos_seq || lq_boundary_fresh(fresh->e.pos_seq,c->before.e.pos_seq));
 }
 int lqc_authorize_stage(lqc *c){
     if(!c)return LQC_REFUSED;

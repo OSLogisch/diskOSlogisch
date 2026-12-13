@@ -27,7 +27,7 @@ typedef struct {
     int status,held,head_only,error,original_mode;
     unsigned poll_at,last_seq;
     uint64_t last_token;
-    int follow;
+    int follow,explicit_next;
     int preview,owns_queue;
     const char *queue_path; int64_t expected_revision;
     lqc_sample before,previous; /* copied owner evidence for split handoff */
@@ -90,6 +90,11 @@ int lqc_start_after(lqc *c,const lqc_sample *previous,unsigned now);
  * cancels/destroys or calls the next owner step (which releases on failure).
  * No UI caller until the real adapter satisfies these contracts. */
 int lqc_begin_after(lqc *c,const lqc_sample *previous);
+/* Explicit user Next from a qualified local playing anchor. Do not issue
+ * stock Next first: skip the current row and retain the rest of its order.
+ * Same lease and asynchronous worker contracts as begin_after. No live
+ * UI binding until stock slot/transport ownership is qualified. */
+int lqc_begin_next(lqc *c,const lqc_sample *requested);
 int lqc_prepare_worker(lqc *c); /* read-only capture and plan */
 int lqc_authorize_stage(lqc *c); /* owner rechecks boundary */
 int lqc_stage_worker(lqc *c); /* stage and revalidate queue under lease */
