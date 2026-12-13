@@ -60,6 +60,18 @@ static void store_open(rc_store *s){
     sqlite3_busy_timeout(s->db,0);
     /* Bound the disposable cache's SQLite page cache on the small player. */
     sqlite3_exec(s->db,"PRAGMA cache_size=-256",NULL,NULL,NULL);
+    /* Parser semantics changed: invalidate old cached classifications once,
+     * not the music files. Keep the existing cache path and migrate atomically. */
+    sqlite3_stmt *version=NULL;
+    int v=-1;
+    if(sqlite3_prepare_v2(s->db,"PRAGMA user_version",-1,&version,NULL)==SQLITE_OK &&
+       sqlite3_step(version)==SQLITE_ROW)v=sqlite3_column_int(version,0);
+    sqlite3_finalize(version);
+    if(v<0 || v>2){store_close(s,0);return;}
+    if(v!=2 && sqlite3_exec(s->db,"BEGIN IMMEDIATE; DROP TABLE IF EXISTS TAGS; "
+        "PRAGMA user_version=2; COMMIT;",NULL,NULL,NULL)!=SQLITE_OK){
+        sqlite3_exec(s->db,"ROLLBACK",NULL,NULL,NULL);store_close(s,0);return;
+    }
     if(sqlite3_exec(s->db,"CREATE TABLE IF NOT EXISTS TAGS(PATH TEXT PRIMARY KEY,DEV INTEGER,INO INTEGER,SIZE INTEGER,"
         "MT INTEGER,MN INTEGER,CT INTEGER,CN INTEGER,KIND INTEGER NOT NULL);",NULL,NULL,NULL)!=SQLITE_OK ||
         sqlite3_prepare_v2(s->db,"SELECT KIND FROM TAGS WHERE PATH=? AND DEV=? AND INO=? AND SIZE=? AND MT=? AND MN=? AND CT=? AND CN=?",-1,&s->get,NULL)!=SQLITE_OK ||
