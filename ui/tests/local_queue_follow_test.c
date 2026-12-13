@@ -1030,10 +1030,9 @@ int main(void){
         }else assert(lqc_poll(&c,3000)==LQC_CANCELLED && count(q)==1);
         assert(f.sends==sends+1);lqc_destroy(&c);
     }
-    /* Physical Previous inside a clean native copy is a replay, not
-     * a new manual occurrence. Physical/touch Next and natural advance
-     * return to the frontier without deleting the durable queue twice. */
-    for(int dirty=0;dirty<=1;dirty++){
+    /* Physical Previous inside a native copy is a replay, including
+     * when the queue was edited before the hardware gesture. */
+    for(int dirty=0;dirty<=2;dirty++){
         reset(&f,q);sends=f.sends;
         sql(f.db,"UPDATE LIST_SONG_0 SET POS_ID=ID,SONG_TYPE=1");
         assert(lq_snapshot(q,&edit)==LQ_OK);
@@ -1049,10 +1048,24 @@ int main(void){
         assert(lqc_start_full(&c,0,1000)==LQC_PENDING && !c.dynamic);
         confirmed(&c,&f,1500,1,"/x",LQC_PLAYING);
         confirmed(&c,&f,2500,2,"/y",LQC_TAIL_WAIT);
-        assert(!count(q) && lqc_copy_external_navigation(&c,++f.s.e.transport));
-        confirmed(&c,&f,3500,1,"/x",LQC_PLAYING);
-        assert(c.copy_back==1 && c.index==2 && c.history_cursor==1 && !count(q));
-        if(dirty){
+        if(dirty==2){
+            assert(lq_snapshot(q,&edit)==LQ_OK);
+            lq_song z={.path="/a"};
+            assert(lq_add(q,edit.revision,&z,1,1)==LQ_OK);lq_view_free(&edit);
+            assert(lq_snapshot(q,&edit)==LQ_OK && lqc_copy_edited(&c,&edit));lq_view_free(&edit);
+            f.s.duration_ms=5000;f.idle=1;
+        }
+        assert(count(q)==(size_t)(dirty==2) && lqc_copy_external_navigation(&c,++f.s.e.transport));
+        if(dirty==2){
+            sched=(scheduled){0};lqr_init(&r,&c,schedule,&sched);
+            arrive(&f,1,"/x");progress(&f);
+            assert(lqr_poll(&r,3500));complete(&r,&sched,3500);
+            assert(c.status==LQC_PENDING && c.copy_dirty && f.sends==sends+1);
+            assert(lqc_poll(&c,3500)==LQC_PENDING);
+            progress(&f);assert(lqc_poll(&c,3750)==LQC_PLAYING);
+        }else confirmed(&c,&f,3500,1,"/x",LQC_PLAYING);
+        assert(c.copy_back==1 && c.index==2 && c.history_cursor==1 && count(q)==(size_t)(dirty==2));
+        if(dirty==1){
             assert(lq_snapshot(q,&edit)==LQ_OK);
             lq_song z={.path="/a"};
             assert(lq_add(q,edit.revision,&z,1,1)==LQ_OK);lq_view_free(&edit);
@@ -1061,7 +1074,7 @@ int main(void){
         f.s.duration_ms=5000;f.idle=1;
         assert(lqc_copy_next(&c,4250,copy_next));
         confirmed(&c,&f,4500,2,"/y",LQC_TAIL_WAIT);
-        assert(!c.copy_back && c.history_cursor==2 && c.index==2 && count(q)==(size_t)dirty);
+        assert(!c.copy_back && c.history_cursor==2 && c.index==2 && count(q)==(size_t)(dirty!=0));
         if(dirty){
             sched=(scheduled){0};lqr_init(&r,&c,schedule,&sched);
             assert(lqr_copy_replan(&r));complete(&r,&sched,5500);

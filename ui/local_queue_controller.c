@@ -499,7 +499,8 @@ int lqc_copy_replan_begin(lqc *c,int explicit_next){
         if(!lq_boundary_fresh(current.e.pos_seq,current.e.path_seq))return c->status;
         if(!lq_boundary_early(&current) || !newer(current.e.pos_seq,c->last_seq))
             return stop(c,LQC_CANCELLED,LQ_STALE);
-        if(c->index>=c->window_first+c->window_count)return stop(c,LQC_CANCELLED,LQ_STALE);
+        if(c->index>=c->window_first+c->window_count && !c->copy_nav)
+            return stop(c,LQC_CANCELLED,LQ_STALE);
     }else if(!window_identity(c,&current))return c->status;
     int eof=!advanced && !explicit_next && !current.e.playing &&
         c->index==c->window_first+c->window_count;
@@ -654,6 +655,20 @@ int lqc_continue_worker(lqc *c){
     if(rc==LQ_OK)rc=lqb_capture_wait(c->db,0,c->before.e.row_id,c->before.path,&guard,
                                      c->stage_fence?LQB_LIVE_WAIT_MS:0);
     if(rc==LQ_OK && c->require_source_id && !lqb_copy_is(&guard,c->source_id))rc=LQ_STALE;
+    /* A physical Previous (or restart) after an edit may land on an
+     * already acknowledged row of the old copy. Verify that row before
+     * treating a changed token as the next, now stale, queue target. */
+    if(rc==LQ_OK && c->copy_replan && c->copy_advanced && c->copy_nav &&
+       c->index>c->window_first && guard.current<c->window_count){
+        size_t cur=c->index-c->window_first-1;
+        if(guard.current<=cur && cur-guard.current<=1 &&
+           cur-guard.current<c->history_count &&
+           lqb_verify_segment(&c->plan,&c->view,&c->original,&guard,
+               c->window_first,c->window_count,guard.current)==c->before.e.row_id){
+            c->copy_advanced=2; /* observed replay; no staging or dispatch */
+            lqb_stock_free(&guard);return worker_result(c,LQ_OK,LQC_CONTINUED);
+        }
+    }
     if(rc==LQ_OK && !(c->replay_active?replay_verify(c,c->history_cursor,&guard):
         lqb_verify_segment(&c->plan,&c->view,&c->original,&guard,
             c->window_first,c->window_count,c->index-c->window_first-(c->copy_replan && c->copy_advanced?0u:1u)-c->copy_back)))rc=LQ_STALE;
@@ -700,6 +715,7 @@ static int tail_ended(lqc *c,const lqc_sample *fresh){
     if(c->handback)c->handback_result=c->handback(c->ctx,fresh)?1:-1;
     return stop(c,LQC_TAIL_ENDED,LQ_OK);
 }
+static int arm_next(lqc *c,unsigned now);
 int lqc_continue_dispatch(lqc *c,unsigned now){
     if(!c)return LQC_REFUSED;
     if(c->status==LQC_PREPARE_FAILED)return stop(c,LQC_REFUSED,c->error);
@@ -712,6 +728,15 @@ int lqc_continue_dispatch(lqc *c,unsigned now){
              (c->copy_advanced?!lq_boundary_early(&fresh):!next_anchor(&fresh)))))
             return stop(c,LQC_CANCELLED,LQ_STALE);
         c->copy_replan=0;
+        if(c->copy_advanced==2){
+            /* The old copy still plays the confirmed history row. Use
+             * the normal two-sample native ACK; never delete an item or
+             * issue a redundant play frame for this physical gesture. */
+            c->copy_advanced=0;
+            if(!arm_next(c,now))return stop(c,LQC_CANCELLED,LQ_STALE);
+            c->poll_at=now-250u;
+            return c->status;
+        }
         if(c->continuation_no_target){
             c->continuation_no_target=0;c->copy_advanced=0;
             return c->status=c->copy_origin_status;
