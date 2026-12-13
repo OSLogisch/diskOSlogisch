@@ -276,12 +276,13 @@ int main(void){
     assert(lqc_init(&c,q,file,&ops,&f)==LQ_OK);
     f.s.e.transport++;assert(lqc_begin_next(&c,&requested)==LQC_REFUSED && !f.leased);lqc_destroy(&c);
     f.s=requested;
-    for(int change=0;change<3;change++){
+    for(int change=0;change<4;change++){
         assert(lqc_init(&c,q,file,&ops,&f)==LQ_OK);
         assert(lqc_begin_next(&c,&requested)==LQC_PREPARING && work(&c,0)==LQC_PREPARED);
         if(change==0)f.s.e.playing=0;
         else if(change==1)f.s.e.token++;
-        else f.s.e.pos_seq--;
+        else if(change==2)f.s.e.pos_seq--;
+        else f.s.e.path_seq++;
         assert(lqc_authorize_stage(&c)==LQC_REFUSED && !f.leased && f.sends==sends && count(q)==1);
         lqc_destroy(&c);f.s=requested;
     }

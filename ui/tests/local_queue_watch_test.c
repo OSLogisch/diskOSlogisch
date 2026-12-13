@@ -10,6 +10,13 @@ int main(void){
     assert(!lqw_feed(&w,NULL,200,&prev));
     assert(lqw_feed(&w,&b,300,&prev) && lql_same(&a,&prev));
     assert(!lqw_feed(&w,&b,301,&prev));
+    lqw_reset(&w);assert(!lqw_feed(&w,&a,100,&prev));
+    lqw_fence(&w,a.generation,a.transport+1);
+    assert(!w.valid && !lqw_feed(&w,NULL,200,&prev));
+    assert(!lqw_feed(&w,&b,300,&prev)); /* old near-end evidence is gone */
+    lqw_reset(&w);assert(!lqw_feed(&w,&a,100,&prev));
+    lqw_fence(&w,a.generation,a.transport);
+    assert(w.valid && lqw_feed(&w,&b,200,&prev));
     for(unsigned i=0;i<8;i++){
         lqw_reset(&w);assert(!lqw_feed(&w,&a,100,&prev));
         lql_anchor x=b;

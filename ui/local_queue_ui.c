@@ -448,7 +448,12 @@ void lqui_watch_tick(unsigned now,const track_state_t *report,int playing){
         return;
     }
     if(!cache.n){lqw_reset(&boundary_watch);watch_report.valid=0;return;}
-    if(!report || !lqp_report_changed(&watch_report,report->player_generation,report->seq,ipc_transport_seq(),playing))return;
+    if(!report)return;
+    unsigned epoch=ipc_queue_epoch();
+    if(!lqp_report_changed(&watch_report,report->player_generation,report->seq,epoch,playing))return;
+    /* Invalidate even during a metadata gap; an explicit Previous, pause
+     * or mode change must not bridge the old near-end observation. */
+    lqw_fence(&boundary_watch,report->player_generation,epoch);
     /* Only a near-end or early-track report can contribute to a handoff.
      * Avoid identity copies, locks and fallback mode queries mid-song. */
     if(lqp_midtrack(report->have_track,report->player_confirmed,report->provisional,

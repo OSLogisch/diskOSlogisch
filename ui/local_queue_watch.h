@@ -6,6 +6,9 @@
 /* Main-owner observation history only. No database or transport work. */
 typedef struct { lql_anchor last; unsigned at; int valid; } lqw;
 static inline void lqw_reset(lqw *w){w->valid=0;}
+static inline void lqw_fence(lqw *w,unsigned generation,unsigned transport){
+    if(w->valid && (w->last.generation!=generation || w->last.transport!=transport))lqw_reset(w);
+}
 static inline int lqw_valid(const lql_anchor *a){
     return a && a->playing && a->mode>=0 && a->mode<=1 && a->row_id>0 &&
         a->path[0] && memchr(a->path,0,sizeof a->path) && a->duration_ms>0 &&

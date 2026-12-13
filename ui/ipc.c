@@ -3,6 +3,7 @@
 /* Copyright (C) 2026 diskOS contributors */
 #include "ipc.h"
 #include "local_queue_timing.h"
+#include "local_queue_epoch.h"
 #include "receiver.h"
 #include "path_nosymlink.h"
 #include <stdio.h>
@@ -1430,7 +1431,12 @@ static void ipc_note_send_error(int policy){
 /* Probes stay silent (background state-sync / health probes and the still-image conversion requests must not raise
  * "Player didn't respond" during the startup connect race); automatic failures notify once per boot. User failures
  * always report. Caller holds g_tx_mu. */
+static lqe_epoch g_queue_epoch=LQE_INIT;
+unsigned ipc_queue_epoch(void){return lqe_read(&g_queue_epoch);}
 static int ipc_send_wire_locked(const char*frame, int policy, unsigned generation){
+    /* Stamp intent even when the wire attempt fails. The queue must not
+     * continue an older plan after an ambiguous transport/mode change. */
+    lqe_note_frame(&g_queue_epoch,frame);
     if(g_tx_generation != generation){ g_tx_stale = 1; g_tx_generation = generation; }
     if(g_tx_stale && g_tx!=(mqd_t)-1){ mq_close(g_tx); g_tx=(mqd_t)-1; }  /* health saw /player recreated */
     g_tx_stale = 0;
@@ -1586,6 +1592,7 @@ void ipc_battery_stop_end(void){
  * press there is not seen). It restarts the QUIET clock like a frame diskOS sends. */
 void ipc_note_external_transport(void){
     pthread_mutex_lock(&g_tx_mu);
+    lqe_bump(&g_queue_epoch);
     g_transport_wire_ms=receiver_now_ms(); g_transport_wire_have=1;
     pthread_mutex_unlock(&g_tx_mu);
 }
@@ -1731,17 +1738,21 @@ int ipc_queue_identity(track_state_t *out,unsigned *transport){
         g_state.player_confirmed && !g_state.provisional && !g_state.path_unavailable &&
         g_state.player_generation==g_generation && g_state.pos_id_valid &&
         g_state.pos_id>0 && g_state.path[0];
-    if(ok){*out=g_state;*transport=g_transport_seq;}
+    if(ok){
+        pthread_mutex_lock(&g_tx_mu);
+        *out=g_state;*transport=lqe_read(&g_queue_epoch);
+        pthread_mutex_unlock(&g_tx_mu);
+    }
     pthread_mutex_unlock(&g_mu);pthread_mutex_unlock(&g_recov_mu);
     return ok;
 }
 static int queue_start_guarded(const track_state_t *before,unsigned transport,unsigned *after,int explicit_next){
     if(!before || !after)return IPC_SEND_DEFERRED;
-    pthread_mutex_lock(&g_recov_mu);pthread_mutex_lock(&g_mu);
+    pthread_mutex_lock(&g_recov_mu);pthread_mutex_lock(&g_mu);pthread_mutex_lock(&g_tx_mu);
     int rc=IPC_SEND_DEFERRED;
     const track_state_t *s=&g_state;
     if(g_confirmed && !g_rx_reopen && !g_battery_stop.active &&
-       g_local_publication.state==LOCAL_OPEN && transport==g_transport_seq &&
+       g_local_publication.state==LOCAL_OPEN && transport==lqe_read(&g_queue_epoch) &&
        before->have_track && before->player_confirmed && !before->provisional &&
        !before->path_unavailable && before->path[0] && before->pos_id_valid && before->pos_id>0 &&
        before->player_generation==g_generation && s->player_generation==g_generation &&
@@ -1751,17 +1762,17 @@ static int queue_start_guarded(const track_state_t *before,unsigned transport,un
        s->is_sacd_valid && before->is_sacd_valid && s->is_sacd==before->is_sacd &&
        !strcmp(s->path,before->path) && s->pos_seq && s->pos_seq!=s->path_seq &&
        (unsigned)(s->pos_seq-s->path_seq)<0x80000000u &&
-       lq_dispatch_position(explicit_next,!explicit_next || (before->state==0 && s->state==0),s->position_ms,s->duration_ms) &&
-       (!explicit_next || (s->path_seq==before->path_seq &&
-        (s->pos_seq==before->pos_seq || (unsigned)(s->pos_seq-before->pos_seq)<0x80000000u)))){
+       lq_dispatch_position(explicit_next,before->state==0 && s->state==0,s->position_ms,s->duration_ms) &&
+       s->path_seq==before->path_seq &&
+       (s->pos_seq==before->pos_seq || (unsigned)(s->pos_seq-before->pos_seq)<0x80000000u)){
         /* Automatic handoff is restricted to the start of the new track;
          * explicit Next requires the still-playing requested identity.
          * Caller must prove the slot lease and sequential mode. */
         g_transport_seq++;
-        rc=ipc_send_internal("0100001000000005",SEND_USER,g_generation);
-        if(rc==0)*after=g_transport_seq;
+        rc=ipc_send_locked("0100001000000005",SEND_USER,g_generation);
+        if(rc==0)*after=lqe_read(&g_queue_epoch);
     }
-    pthread_mutex_unlock(&g_mu);pthread_mutex_unlock(&g_recov_mu);
+    pthread_mutex_unlock(&g_tx_mu);pthread_mutex_unlock(&g_mu);pthread_mutex_unlock(&g_recov_mu);
     return rc;
 }
 int ipc_queue_start_guarded(const track_state_t *before,unsigned transport,unsigned *after){

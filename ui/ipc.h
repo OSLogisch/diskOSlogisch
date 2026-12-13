@@ -84,7 +84,10 @@ static inline const char *ipc_display_title(const track_state_t *st){
 
 int  ipc_start(void);                  /* open queues + start thread; 0=ok */
 void ipc_get_state(track_state_t *out);
-/* Main thread: atomic, admitted local-track identity and transport epoch. */
+/* Queue-only epoch also fences mode, output and observed physical changes.
+ * It is not interchangeable with ipc_transport_seq(). */
+unsigned ipc_queue_epoch(void);
+/* Main thread: atomic, admitted local-track identity and queue epoch. */
 int ipc_queue_identity(track_state_t *out,unsigned *transport);
 /* Fixed type-5 seq-0 dispatch, for a qualified, exclusively owned staged
  * slot ONLY, just after a natural boundary (first 2.5s of the new track).
