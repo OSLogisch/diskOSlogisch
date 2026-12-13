@@ -7,6 +7,8 @@ on:
       - 'ui/tools/prepare-target-inputs.py'
       - 'ui/tools/stock-slot-locate.py'
       - 'ui/tools/queue_slot_trace.c'
+      - 'tools/queue-device-check.sh'
+      - 'docs/queue-device-qualification.md'
       - 'ui/*.c'
       - 'ui/*.h'
       - 'ui/Makefile'
@@ -76,7 +78,11 @@ jobs:
               cd /output
               sha256sum mq_ui queue-slot-trace > SHA256SUMS
             '
-      - name: Upload only locally built preview binaries
+      - name: Package read-only device capture helper and checklist
+        run: |
+          bash -n tools/queue-device-check.sh
+          cp tools/queue-device-check.sh docs/queue-device-qualification.md "$RUNNER_TEMP/queue-target/"
+      - name: Upload locally built preview binaries and qualification instructions
         uses: actions/upload-artifact@v4
         with:
           name: v257-queue-preview-${{ github.sha }}

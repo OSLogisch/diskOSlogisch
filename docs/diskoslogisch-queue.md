@@ -239,3 +239,7 @@ An optional controller mode distinguishes manual-queue depletion from the actual
 ### Intermediate review: ACK publication
 
 Native regression, sanitizer, LVGL pointer, theme-role and V2.57 MIPS build checks passed at 7f95bbbb8aa5. Review found that the asynchronous ACK verifier did not fence a changed path epoch, regressed position sequence or contradictory replay between worker verification and owner publication. The owner now cancels without consuming a saved item in these cases; three focused regression scenarios exercise that race. Theme-role and touch tests are not full visual screenshots of the actual app; physical display, touch and player lifetime qualification remain outstanding.
+
+### Device qualification package
+
+The preview artifact now includes a one-command host helper that verifies the diagnostic and exact pinned V2.57 stock player before temporary SSH upload. It captures named A–F scenarios and removes the temporary executable without flashing, sending transport commands, or replacing mq_ui. The diagnostic also reports saved play mode and folder-jump configuration from a separate read-only snapshot; those values are not runtime mode confirmation. The latest pre-package fix (45f775784c97) passed both native CI runs and the full MIPS build. Hardware evidence still must come from a Disc; neither the helper nor its hashes authorize slot writes.

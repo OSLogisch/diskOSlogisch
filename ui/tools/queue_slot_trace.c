@@ -12,6 +12,7 @@
 #include <errno.h>
 #define LIMIT 4096
 #define DEFAULT_DB "/usr/data/fiio/db/song.db"
+#define DEFAULT_CONFIG "/usr/data/fiio/db/sysconfig.db"
 static uint64_t now_ms(void){
     struct timespec t;
     if(clock_gettime(CLOCK_MONOTONIC,&t))return 0;
@@ -76,7 +77,24 @@ static const char *shuffle_snapshot(sqlite3 *db,const sqlite3_int64 *ids,unsigne
 done:
     sqlite3_finalize(s);return state;
 }
-static int sample(const char *path,unsigned i){
+/* Separate DB: saved mode/folder-jump hints are NOT atomic with song.db
+ * and are not proof of actual mode application or a natural end. */
+static void saved_config(const char *path,int *mode,int *folder){
+    *mode=*folder=-1;
+    if(!path)return;
+    sqlite3 *db=NULL;sqlite3_stmt *s=NULL;
+    if(sqlite3_open_v2(path,&db,SQLITE_OPEN_READONLY,NULL)!=SQLITE_OK)goto done;
+    sqlite3_busy_timeout(db,0);
+    if(sqlite3_prepare_v2(db,"SELECT PLAY_MODE,FOLDER_JUMP FROM SYSCONFIG WHERE ID=1",-1,&s,NULL)==SQLITE_OK &&
+       sqlite3_step(s)==SQLITE_ROW){
+        int m=sqlite3_column_int(s,0),f=sqlite3_column_int(s,1);
+        if(sqlite3_column_type(s,0)==SQLITE_INTEGER && m>=0 && m<=4)*mode=m;
+        if(sqlite3_column_type(s,1)==SQLITE_INTEGER && (f==0 || f==1))*folder=f;
+    }
+done:
+    sqlite3_finalize(s);if(db)sqlite3_close(db);
+}
+static int sample(const char *path,const char *config,unsigned i){
     sqlite3 *db=NULL;sqlite3_stmt *stock=NULL,*slot=NULL,*identity=NULL;
     uint64_t start=now_ms(),a=UINT64_C(14695981039346656037),b=a;
     uint64_t stock_ids=a,slot_ids=a,shuffle_hash=a;
@@ -120,13 +138,14 @@ static int sample(const char *path,unsigned i){
 done:
     sqlite3_finalize(stock);sqlite3_finalize(slot);sqlite3_finalize(identity);
     if(db){if(!sqlite3_get_autocommit(db))sqlite3_exec(db,"ROLLBACK",NULL,NULL,NULL);sqlite3_close(db);}
+    int mode,folder;saved_config(config,&mode,&folder);
     if(ok){
         if(nb && (!strcmp(owner,"absent") || !strcmp(owner,"empty")))owner="orphaned";
         printf("sample=%u ms=%" PRIu64 " elapsed=%" PRIu64 " stock=%u slot=%u equal=%d stock_hash=%016" PRIx64 " slot_hash=%016" PRIx64
                " stock_ids=%016" PRIx64 " slot_ids=%016" PRIx64 " registry=%s first_id=%" PRId64
-               " slot_id_order=%d shuffle=%s shuffle_count=%u shuffle_hash=%016" PRIx64 "\n",
+               " slot_id_order=%d shuffle=%s shuffle_count=%u shuffle_hash=%016" PRIx64 " saved_mode=%d folder_jump=%d\n",
                i,start,now_ms()-start,na,nb,match&&na>0,a,b,stock_ids,slot_ids,owner,(int64_t)first,
-               id_order,shuffle,shuffle_count,shuffle_hash);
+               id_order,shuffle,shuffle_count,shuffle_hash,mode,folder);
     }
     else printf("sample=%u ms=%" PRIu64 " elapsed=%" PRIu64 " unavailable=%s rc=%d\n",i,start,now_ms()-start,reason,rc);
     fflush(stdout);return ok;
@@ -138,13 +157,15 @@ static int number(const char *s,long lo,long hi,long *out){
 }
 int main(int argc,char **argv){
     long count=60,interval=500;
-    if(argc>4 || (argc>2 && !number(argv[2],1,240,&count)) || (argc>3 && !number(argv[3],100,5000,&interval))){
-        fprintf(stderr,"usage: %s [song.db [samples 1..240 [interval_ms 100..5000]]]\n",argv[0]);return 2;
+    if(argc>5 || (argc>2 && !number(argv[2],1,240,&count)) || (argc>3 && !number(argv[3],100,5000,&interval))){
+        fprintf(stderr,"usage: %s [song.db [samples 1..240 [interval_ms 100..5000 [sysconfig.db]]]]\n",argv[0]);return 2;
     }
-    const char *path=argc>1?argv[1]:DEFAULT_DB;int success=0;
+    const char *path=argc>1?argv[1]:DEFAULT_DB;
+    const char *config=argc>4?argv[4]:!strcmp(path,DEFAULT_DB)?DEFAULT_CONFIG:NULL;
+    int success=0;
     puts("queue-slot-trace: read-only snapshots; equal=1 is NOT proof of slot release");
     for(long i=0;i<count;i++){
-        success+=sample(path,(unsigned)i);
+        success+=sample(path,config,(unsigned)i);
         if(i+1<count){struct timespec wait={interval/1000,(interval%1000)*1000000};while(nanosleep(&wait,&wait)&&errno==EINTR){}}
     }
     return success?0:1;

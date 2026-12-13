@@ -18,6 +18,18 @@ chmod 700 /tmp/queue-slot-trace
 
 The command captures 120 snapshots, approximately 30 seconds plus sampling time. It prints counts, sequence hashes, row-ID hashes, reserved-registry state and the independent shuffle permutation, not music paths or playlist names. The `equal` field uses the exact existing stage-verifier query shape; `slot_id_order=0` means the separate ID projection did not align and its identity hash must not be interpreted as the same order. `shuffle=valid` only means that all base row IDs occur exactly once in the stored shuffle list, not that shuffle is currently enabled. You can redirect the local SSH output into a text file instead of copying device logs. If your current firmware lacks Debug Mode or the tool cannot run, stop; do not force an install.
 
+## Easier capture from a preview artifact
+
+The artifact also includes `queue-device-check.sh` and this checklist. On Linux/WSL, from the extracted artifact:
+
+```sh
+bash queue-device-check.sh root@DISC_IP B
+```
+
+Replace the IP with the one displayed in Debug Mode (use the displayed login if different). This checks the local binary SHA-256, confirms the exact pinned stock V2.57 player executable, uploads a temporary diagnostic through SSH, verifies it on the Disc, captures scenario B to a new text file, and removes its temporary directory. It never deploys the UI. Use scenario A–F as needed. The device must have `sha256sum` and `mktemp`; otherwise the helper refuses. An interrupted SSH session may leave its private temporary directory behind; remove only the named diagnostic if necessary. Disable Debug Mode after testing.
+
+The new `saved_mode` and `folder_jump` fields are read-only values from sysconfig.db, sampled separately from song.db. Minus one means unavailable or invalid. They describe persisted configuration, not an atomic player-state or playback-end proof.
+
 ## Capture scenarios separately
 
 Use short test tracks where possible. Start each trace just before the indicated action. Note approximately which sample corresponds to your action; retain all samples, including database-busy reports.

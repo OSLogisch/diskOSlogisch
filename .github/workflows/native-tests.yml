@@ -42,3 +42,4 @@ jobs:
         run: |
           python3 -m py_compile ui/tools/prepare-target-inputs.py ui/tools/stock-slot-locate.py
           python3 ui/tests/stock_slot_locator_test.py
+          bash -n tools/queue-device-check.sh

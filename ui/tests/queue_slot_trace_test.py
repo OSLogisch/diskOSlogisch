@@ -120,6 +120,23 @@ with tempfile.TemporaryDirectory() as folder:
     check(missing, "unavailable=sqlite", 1)
     assert not missing.exists()
     assert run(path, "0", "100").returncode == 2
+    reset([a], [a])
+    config = pathlib.Path(folder) / "sysconfig.db"
+    settings = sqlite3.connect(config)
+    settings.executescript("CREATE TABLE SYSCONFIG(ID INTEGER PRIMARY KEY, PLAY_MODE, FOLDER_JUMP);"
+                           "INSERT INTO SYSCONFIG VALUES(1,1,0);")
+    before_cfg = config.read_bytes()
+    result = run(path, "1", "100", str(config))
+    assert result.returncode == 0 and "saved_mode=1 folder_jump=0" in result.stdout
+    assert config.read_bytes() == before_cfg
+    settings.execute("UPDATE SYSCONFIG SET PLAY_MODE=9,FOLDER_JUMP=NULL"); settings.commit()
+    assert "saved_mode=-1 folder_jump=-1" in run(path,"1","100",str(config)).stdout
+    settings.execute("BEGIN EXCLUSIVE")
+    assert "saved_mode=-1 folder_jump=-1" in run(path,"1","100",str(config)).stdout
+    settings.rollback(); settings.close()
+    missing_config = pathlib.Path(folder) / "missing-config.db"
+    assert "saved_mode=-1 folder_jump=-1" in run(path,"1","100",str(missing_config)).stdout
+    assert not missing_config.exists()
     db.close()
 
 print("queue slot diagnostic: content, row identity, registry, rollback and error scenarios passed")
