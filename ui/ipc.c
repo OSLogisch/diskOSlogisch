@@ -1735,7 +1735,7 @@ int ipc_queue_identity(track_state_t *out,unsigned *transport){
     pthread_mutex_unlock(&g_mu);pthread_mutex_unlock(&g_recov_mu);
     return ok;
 }
-int ipc_queue_start_guarded(const track_state_t *before,unsigned transport,unsigned *after){
+static int queue_start_guarded(const track_state_t *before,unsigned transport,unsigned *after,int explicit_next){
     if(!before || !after)return IPC_SEND_DEFERRED;
     pthread_mutex_lock(&g_recov_mu);pthread_mutex_lock(&g_mu);
     int rc=IPC_SEND_DEFERRED;
@@ -1751,16 +1751,24 @@ int ipc_queue_start_guarded(const track_state_t *before,unsigned transport,unsig
        s->is_sacd_valid && before->is_sacd_valid && s->is_sacd==before->is_sacd &&
        !strcmp(s->path,before->path) && s->pos_seq && s->pos_seq!=s->path_seq &&
        (unsigned)(s->pos_seq-s->path_seq)<0x80000000u &&
-       s->duration_ms>0 && s->position_ms>=0 && s->position_ms<=LQ_BOUNDARY_START_MS && s->duration_ms-s->position_ms>LQ_BOUNDARY_REMAIN_MS){
-        /* Automatic handoff may only replace the first 2.5s of the newly
-         * started stock track. Caller must prove the forward boundary, select
-         * sequential mode and fence the reserved slot before this send. */
+       lq_dispatch_position(explicit_next,!explicit_next || (before->state==0 && s->state==0),s->position_ms,s->duration_ms) &&
+       (!explicit_next || (s->path_seq==before->path_seq &&
+        (s->pos_seq==before->pos_seq || (unsigned)(s->pos_seq-before->pos_seq)<0x80000000u)))){
+        /* Automatic handoff is restricted to the start of the new track;
+         * explicit Next requires the still-playing requested identity.
+         * Caller must prove the slot lease and sequential mode. */
         g_transport_seq++;
         rc=ipc_send_internal("0100001000000005",SEND_USER,g_generation);
         if(rc==0)*after=g_transport_seq;
     }
     pthread_mutex_unlock(&g_mu);pthread_mutex_unlock(&g_recov_mu);
     return rc;
+}
+int ipc_queue_start_guarded(const track_state_t *before,unsigned transport,unsigned *after){
+    return queue_start_guarded(before,transport,after,0);
+}
+int ipc_queue_start_next_guarded(const track_state_t *before,unsigned transport,unsigned *after){
+    return queue_start_guarded(before,transport,after,1);
 }
 int ipc_send_cmd(const char*frame){
     /* Capture intent before sending: a toggle of externally playing audio is

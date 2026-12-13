@@ -91,6 +91,9 @@ int ipc_queue_identity(track_state_t *out,unsigned *transport);
  * Compare the entire local identity under the RX/recovery locks.
  * 0=accepted, 1=stale/refused, -1=wire failure; no retry by caller. */
 int ipc_queue_start_guarded(const track_state_t *before,unsigned transport,unsigned *after);
+/* Same qualified slot contract, but for explicit user Next from a still
+ * playing row at any position. Does not perform an ordinary stock Next. */
+int ipc_queue_start_next_guarded(const track_state_t *before,unsigned transport,unsigned *after);
 /* Read-only complete A2 plus last accepted user toggle epoch and its A2 boundary.
  * Raw reply state 0=playing, 1=paused. Short replies carry have_track=0. */
 int ipc_resume_snapshot(track_state_t *out, unsigned *serial, unsigned *toggle, unsigned *after_report);

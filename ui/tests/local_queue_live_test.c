@@ -28,5 +28,22 @@ int main(void){
     assert(!lql_position_fresh(0,18));assert(!lql_position_fresh(18,18));
     assert(!lql_position_fresh(17,18));assert(lql_position_fresh(19,18));
     assert(lql_position_fresh(1,UINT32_MAX));assert(!lql_position_fresh(0,UINT32_MAX));
-    puts("live queue identity tests passed");return 0;
+    /* Manual Next works mid-track; natural handoff remains early only. */
+    assert(lq_dispatch_position(0,1,2500,5000));
+    assert(!lq_dispatch_position(0,1,2501,10000));
+    assert(!lq_dispatch_position(0,1,2500,4500));
+    assert(lq_dispatch_position(1,1,9000,10000));
+    assert(!lq_dispatch_position(1,0,9000,10000));
+    assert(!lq_dispatch_position(1,1,10000,10000));
+    assert(!lq_dispatch_position(1,1,-1,10000));
+    plain.pos_seq=20;plain.path_seq=18;plain.position_ms=5000;
+    b=plain;assert(lql_next_current(&plain,&b));
+    b.pos_seq++;assert(lql_next_current(&plain,&b));
+    b=plain;b.playing=0;assert(!lql_next_current(&plain,&b));
+    b=plain;b.pos_seq--;assert(!lql_next_current(&plain,&b));
+    b=plain;b.path_seq--;assert(!lql_next_current(&plain,&b));
+    b=plain;b.transport++;assert(!lql_next_current(&plain,&b));
+    b=plain;b.position_ms=b.duration_ms;assert(!lql_next_current(&plain,&b));
+    b=plain;b.mode=plain.mode=1;assert(!lql_next_current(&plain,&b));
+    puts("live queue identity and intent-specific dispatch tests passed");return 0;
 }

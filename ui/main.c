@@ -2113,16 +2113,26 @@ int ui_queue_watch_anchor(lql_anchor *out){return queue_live_anchor(out,1);}
  * firmware and a real lease provider can fence its readers. Neither a
  * timeout nor a matching LIST_SONG_0 is a qualification. */
 int ui_queue_slot_qualified(void){return 0;}
-int ui_queue_live_send(const lql_anchor *guard,unsigned slot_ticket,unsigned *after){
+static int queue_live_send(const lql_anchor *guard,unsigned slot_ticket,unsigned *after,int explicit_next){
     lql_anchor fresh;
     if(!ui_queue_slot_qualified() || !guard || !after || !mdb_reserved_slot_held(slot_ticket) || !ui_queue_live_anchor(&fresh) ||
-       fresh.mode!=0 || !fresh.playing || !lql_same(guard,&fresh))return 0;
+       fresh.mode!=0 || !fresh.playing || !lql_same(guard,&fresh) ||
+       (explicit_next && !lql_next_current(guard,&fresh)))return 0;
     track_state_t st;unsigned tx;
     if(!ipc_queue_identity(&st,&tx) || tx!=guard->transport || st.player_generation!=guard->generation ||
        st.playback_token!=guard->token || st.pos_id!=guard->row_id || strcmp(st.path,guard->path) ||
        guard->library!=ipc_library_epoch() || guard->media!=sd_io_media_generation())return 0;
-    if(ipc_queue_start_guarded(&st,tx,after)!=0)return 0;
+    if(explicit_next && (st.path_seq!=guard->path_seq ||
+       (st.pos_seq!=guard->pos_seq && !lql_position_fresh(st.pos_seq,guard->pos_seq))))return 0;
+    int rc=explicit_next?ipc_queue_start_next_guarded(&st,tx,after):ipc_queue_start_guarded(&st,tx,after);
+    if(rc!=0)return 0;
     ui_note_transport_sent();play_note_sent();return 1;
+}
+int ui_queue_live_send(const lql_anchor *guard,unsigned slot_ticket,unsigned *after){
+    return queue_live_send(guard,slot_ticket,after,0);
+}
+int ui_queue_live_send_next(const lql_anchor *guard,unsigned slot_ticket,unsigned *after){
+    return queue_live_send(guard,slot_ticket,after,1);
 }
 
 /* Optimistic play/pause icon hint. Play state is INFERRED from position advance with a grace period,

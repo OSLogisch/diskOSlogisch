@@ -2,6 +2,7 @@
 #ifndef DISKOS_LOCAL_QUEUE_LIVE_H
 #define DISKOS_LOCAL_QUEUE_LIVE_H
 #include "local_queue_controller.h"
+#include "local_queue_timing.h"
 #include <string.h>
 typedef struct {
     unsigned generation,transport,pos_seq,path_seq;
@@ -19,6 +20,7 @@ int ui_queue_watch_anchor(lql_anchor *out);
 /* A process-local ticket or equal DB snapshot is not stock consumption proof. */
 int ui_queue_slot_qualified(void);
 int ui_queue_live_send(const lql_anchor *guard,unsigned slot_ticket,unsigned *after);
+int ui_queue_live_send_next(const lql_anchor *guard,unsigned slot_ticket,unsigned *after);
 static inline int lql_position_fresh(unsigned pos,unsigned path){
     return pos!=0 && pos!=path && (unsigned)(pos-path)<0x80000000u;
 }
@@ -43,5 +45,16 @@ static inline int lql_same(const lql_anchor *a,const lql_anchor *b){
        a->token==b->token && a->library==b->library && a->media==b->media &&
        a->mode==b->mode && a->row_id==b->row_id && a->flags==b->flags &&
        !strcmp(a->path,b->path);
+}
+/* Owner-side revalidation of an explicit Next anchor before entering the
+ * atomic IPC boundary. Ordinary-file support only, as in lql_sample. */
+static inline int lql_next_current(const lql_anchor *requested,const lql_anchor *fresh){
+    return lql_same(requested,fresh) && requested->playing && fresh->playing &&
+        !requested->flags && requested->mode==0 &&
+        lql_position_fresh(requested->pos_seq,requested->path_seq) &&
+        lql_position_fresh(fresh->pos_seq,fresh->path_seq) &&
+        requested->path_seq==fresh->path_seq &&
+        (fresh->pos_seq==requested->pos_seq || lql_position_fresh(fresh->pos_seq,requested->pos_seq)) &&
+        lq_dispatch_position(1,1,fresh->position_ms,fresh->duration_ms);
 }
 #endif
