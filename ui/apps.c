@@ -57,6 +57,7 @@ static void app_row_cb(lv_event_t *e){
     if(i>=0 && i<g_napps) app_launch(g_apps[i].exec);
 }
 static void lastfm_row_cb(lv_event_t *e){ if(lv_event_get_code(e)==LV_EVENT_CLICKED) lastfm_open(); }
+static void stats_row_cb(lv_event_t *e){ if(lv_event_get_code(e)==LV_EVENT_CLICKED) listening_stats_open(); }
 static void blackjack_row_cb(lv_event_t *e){ if(lv_event_get_code(e)==LV_EVENT_CLICKED) blackjack_open(); }
 static void settings_row_cb(lv_event_t *e){ if(lv_event_get_code(e)==LV_EVENT_CLICKED) screen_show(SCR_SETTINGS); }
 
@@ -91,6 +92,7 @@ void apps_reload(void){
     /* Weather is not a tile here anymore - it opens by tapping the home weather glance (glance->detail). */
     /* built-in: Last.fm scrobbling (the FA lastfm brand glyph) */
     make_tile(LFM_ICON, TF(ICON_28), "Last.fm", lastfm_row_cb, NULL);
+    make_tile(LV_SYMBOL_AUDIO, TF(ICON_28), "Listening Stats", stats_row_cb, NULL);
     make_tile("21", TF(UI_24), "Blackjack", blackjack_row_cb, NULL);
     /* homebrew apps from /usr/data/apps */
     for(int i=0;i<g_napps;i++) make_tile(LV_SYMBOL_FILE, TF(ICON_28), g_apps[i].name, app_row_cb, (void*)(uintptr_t)i);

@@ -1,0 +1,23 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#ifndef DISKOS_LISTENING_STATS_LOGIC_H
+#define DISKOS_LISTENING_STATS_LOGIC_H
+#include <stdint.h>
+typedef struct { unsigned seq,epoch,at; long pos; int valid,playing; } ls_clock;
+/* Only fresh position reports, continuous transport and monotonic time
+ * can contribute. Conservative across missed reports, seeks or pauses. */
+static inline unsigned ls_advance(ls_clock *c,unsigned now,unsigned seq,unsigned epoch,long pos,int playing){
+    if(pos<0){c->valid=0;return 0;}
+    if(!c->valid || epoch!=c->epoch || !playing || !c->playing){
+        *c=(ls_clock){seq,epoch,now,pos,1,playing};return 0;
+    }
+    if(seq==c->seq)return 0;
+    unsigned elapsed=now-c->at;
+    uint64_t delta=pos>c->pos?(uint64_t)pos-(uint64_t)c->pos:0;
+    *c=(ls_clock){seq,epoch,now,pos,1,playing};
+    if(elapsed>15000u || delta>(uint64_t)elapsed+1000u)return 0;
+    return delta>elapsed?elapsed:(unsigned)delta;
+}
+static inline int ls_counts(uint64_t ms,long duration){
+    return ms>=30000u || (duration>0 && ms>=5000u && ms>=(uint64_t)duration-(uint64_t)duration/10u);
+}
+#endif

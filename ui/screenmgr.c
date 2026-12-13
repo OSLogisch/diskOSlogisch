@@ -54,7 +54,7 @@ static const unsigned char s_figure[SCR_COUNT] = {
     [SCR_WIFI] = 28, [SCR_WIFI_INFO] = 29, [SCR_BT] = 30,
     [SCR_BT_INFO] = 31, [SCR_WORKMODE] = 32, [SCR_LASTFM] = 33,
     [SCR_DEBUG] = 34, [SCR_CASTPICK] = 40, [SCR_CUSTOM_PICKER] = 35, [SCR_CUSTOM_PAGE] = 36,
-    [SCR_CUSTOM_OVERLAYS] = 37, [SCR_CUSTOM_FONT] = 38, [SCR_CUSTOM_PREVIEW] = 39, [SCR_DEVICE_NAMES] = 41, [SCR_BLACKJACK] = 42,
+    [SCR_CUSTOM_OVERLAYS] = 37, [SCR_CUSTOM_FONT] = 38, [SCR_CUSTOM_PREVIEW] = 39, [SCR_DEVICE_NAMES] = 41, [SCR_BLACKJACK] = 42, [SCR_LISTENING_STATS] = 43,
 };
 int screen_figure_number(int which){
     return which >= 0 && which < SCR_COUNT ? s_figure[which] : 0;
@@ -486,6 +486,7 @@ void screens_init(void)
     s_roots[SCR_CUSTOM_PREVIEW] = screen_make_root(parent);
     s_roots[SCR_DEVICE_NAMES] = screen_make_root(parent);
     s_roots[SCR_BLACKJACK] = screen_make_root(parent);
+    s_roots[SCR_LISTENING_STATS] = screen_make_root(parent);
 
     /* depth scrim: a full-screen translucent-black overlay, created LAST so it sits above the
      * roots in sibling order; re-parented in z during a transition to dim the screen beneath the
@@ -535,6 +536,7 @@ void screens_init(void)
     dnui_create(s_roots[SCR_DEVICE_NAMES]);
     apps_create(s_roots[SCR_APPS]);
     blackjack_create(s_roots[SCR_BLACKJACK]);
+    listening_stats_create(s_roots[SCR_LISTENING_STATS]);
     nphub_create(s_roots[SCR_NPHUB]);
     plpick_create(s_roots[SCR_PLPICK]);
     plview_create(s_roots[SCR_PLVIEW]);

@@ -3357,6 +3357,7 @@ static lv_obj_t *ui_active_scroller(void){
         case SCR_PLVIEW:  return playlistview_scroller();
         case SCR_SEARCH:  return search_scroller();
         case SCR_APPS:    return apps_scroller();
+        case SCR_LISTENING_STATS: return listening_stats_scroller();
         default:          return NULL;
     }
 }
@@ -5414,6 +5415,8 @@ int main(int argc, char **argv){
         lqui_watch_tick(lv_tick_get(),&st,playing);
         track_state_t vs; playback_display_state(&vs, &st);   /* 15a: what Now Playing / Home / saver draw (a copy of st while LOCAL) */
         if(!ui_receiver_in_use()) ui_record_play(&vs);
+        listening_stats_tick(playback_source()==PB_SRC_LOCAL && !ui_receiver_in_use() && !shutdown_input_blocked()?&st:NULL,
+                             playing,lv_tick_get(),ipc_queue_epoch());
         int vplaying = ui_view_playing(), vchg = playback_view_changed();
         /* when the backlight is off (deep idle) nothing is visible - skip the whole
          * UI refresh; it catches up on wake (last/ last_playing stay stale). */
