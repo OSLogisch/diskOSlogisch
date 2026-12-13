@@ -761,8 +761,14 @@ int lqui_transport_next(void){
         lqr_cancel(&live_runner);finish_live();return 0;
     }
     lql_anchor a;
-    if(!cache_ok || !cache.n || !ui_queue_live_anchor(&a))return 0;
-    return begin_live(NULL,&a,0)?1:0;
+    /* Once a live queue has priority, a busy edit/admission must not
+     * silently send the ordinary stock Next and skip the intended head. */
+    if(busy && (job.op==J_NEXT || job.op==J_ADD || (cache_ok && cache.n))){
+        ui_toast("Queue is updating - try again");return -1;
+    }
+    if(!cache_ok || !cache.n)return 0;
+    if(ui_queue_live_anchor(&a) && begin_live(NULL,&a,0))return 1;
+    ui_toast("Queue not ready - try again");return -1;
 }
 int lqui_transport_previous(void){
     if(!local() || !ui_queue_slot_qualified() || !live)return 0;
@@ -817,10 +823,15 @@ void lqui_watch_tick(unsigned now,const track_state_t *report,int playing){
         if(!busy && (!load_attempted || now-load_attempt>=5000u))submit(J_READ,0);
         return;
     }
-    if(!cache.n){lqw_reset(&boundary_watch);watch_report.valid=0;return;}
+    int qualified=ui_queue_slot_qualified();
+    /* An in-flight first Add/Play Next may publish a nonempty cache only
+     * after the natural boundary. Keep watching during that edit. */
+    int adding=qualified && busy && (job.op==J_NEXT || job.op==J_ADD);
+    if(!cache.n && !adding){lqw_reset(&boundary_watch);watch_report.valid=0;return;}
     if(!report)return;
     unsigned epoch=ipc_queue_epoch();
-    if(!lqp_report_changed(&watch_report,report->player_generation,report->seq,epoch,playing))return;
+    int changed=lqp_report_changed(&watch_report,report->player_generation,report->seq,epoch,playing);
+    if(!changed && !(qualified && boundary_watch.pending && !busy))return;
     /* Invalidate even during a metadata gap; an explicit Previous, pause
      * or mode change must not bridge the old near-end observation. */
     lqw_fence(&boundary_watch,report->player_generation,epoch);
@@ -833,16 +844,36 @@ void lqui_watch_tick(unsigned now,const track_state_t *report,int playing){
     }
     lql_anchor current,previous;
     if(!ui_queue_watch_anchor(&current)){lqw_feed(&boundary_watch,NULL,now,NULL);return;}
-    if(ui_queue_dynamic_qualified() && ui_queue_slot_qualified() && !busy &&
+    if(qualified && ui_queue_dynamic_qualified() &&
        lqw_end_candidate(&boundary_watch,&current,now)){
+        if(busy){
+            if(!boundary_watch.pending)lqw_defer(&boundary_watch,&boundary_watch.last,&current,now,1);
+            return;
+        }
         if(drag.row)drag_reset(1);
         if(begin_live(NULL,&current,1)){lqw_reset(&boundary_watch);return;}
+        boundary_watch.pending=0;
     }
-    if(lqw_feed(&boundary_watch,&current,now,&previous) && !busy &&
-       (ui_queue_slot_qualified() || (!modal && screen_current()!=SCR_UPNEXT))){
-        if(ui_queue_slot_qualified() && drag.row)drag_reset(1);
+    int hit=changed && lqw_feed(&boundary_watch,&current,now,&previous);
+    if(busy){
+        if(qualified && hit)lqw_defer(&boundary_watch,&previous,&current,now,0);
+        return;
+    }
+    if(qualified && boundary_watch.pending){
+        if(hit)boundary_watch.pending=0; /* prefer the newest real transition */
+        else {
+            int deferred=lqw_take(&boundary_watch,&current,now,&previous);
+            if(deferred==2){
+                if(drag.row)drag_reset(1);
+                if(begin_live(NULL,&current,1)){lqw_reset(&boundary_watch);return;}
+            }else hit=deferred==1;
+        }
+    }
+    if(hit && (qualified || (!modal && screen_current()!=SCR_UPNEXT))){
+        if(qualified && drag.row)drag_reset(1);
         if(!current.flags && !previous.flags){
-            if(!begin_live(&previous,&current,0))begin_shadow(&previous,&current);
+            if(begin_live(&previous,&current,0))lqw_reset(&boundary_watch);
+            else begin_shadow(&previous,&current);
         }
         else submit_job(J_BOUNDARY,0,&previous,&current);
     }

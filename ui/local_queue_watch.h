@@ -4,10 +4,19 @@
 #include "local_queue_live.h"
 #include "local_queue_timing.h"
 /* Main-owner observation history only. No database or transport work. */
-typedef struct { lql_anchor last; unsigned at; int valid; } lqw;
-static inline void lqw_reset(lqw *w){w->valid=0;}
+typedef struct {
+    lql_anchor last; unsigned at; int valid;
+    /* A queue edit can own the worker when the boundary report arrives.
+     * Retain the actual observed pair briefly, never invent a transition. */
+    lql_anchor pending_previous,pending_current;
+    unsigned pending_at;
+    int pending;
+} lqw;
+static inline void lqw_reset(lqw *w){w->valid=0;w->pending=0;}
 static inline void lqw_fence(lqw *w,unsigned generation,unsigned transport){
     if(w->valid && (w->last.generation!=generation || w->last.transport!=transport))lqw_reset(w);
+    if(w->pending && (w->pending_current.generation!=generation ||
+                      w->pending_current.transport!=transport))w->pending=0;
 }
 static inline int lqw_valid(const lql_anchor *a){
     return a && a->playing && a->mode>=0 && a->mode<=1 && a->row_id>0 &&
@@ -45,5 +54,26 @@ static inline int lqw_feed(lqw *w,const lql_anchor *a,unsigned now,lql_anchor *p
     if(hit)*previous=w->last;
     w->last=*a;w->at=now;w->valid=1;
     return hit;
+}
+/* Only used by the live adapter when an edit worker blocks admission.
+ * Return 1 for forward boundary, 2 for end candidate; consume once.
+ * The controller still verifies the original DB order and stock oracle. */
+static inline void lqw_defer(lqw *w,const lql_anchor *previous,
+                             const lql_anchor *current,unsigned now,int end){
+    w->pending_previous=*previous;w->pending_current=*current;
+    w->pending_at=now;w->pending=end?2:1;
+}
+static inline int lqw_take(lqw *w,const lql_anchor *current,unsigned now,lql_anchor *previous){
+    int kind=w->pending;w->pending=0;
+    if(!kind || !current || !previous || now-w->pending_at>LQ_BOUNDARY_AGE_MS ||
+       !lql_same(&w->pending_current,current) ||
+       current->path_seq!=w->pending_current.path_seq ||
+       (current->pos_seq!=w->pending_current.pos_seq &&
+        !lql_position_fresh(current->pos_seq,w->pending_current.pos_seq)))return 0;
+    if(kind==2){
+        if(!lqw_end_candidate(w,current,now))return 0;
+    }else if(!lqw_valid(current) ||
+             !lq_dispatch_position(0,current->playing,current->position_ms,current->duration_ms))return 0;
+    *previous=w->pending_previous;return kind;
 }
 #endif

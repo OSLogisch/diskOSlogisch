@@ -43,5 +43,31 @@ int main(void){
     ended.transport++;assert(!lqw_end_candidate(&w,&ended,200));ended.transport--;
     ended.row_id++;assert(!lqw_end_candidate(&w,&ended,200));ended.row_id--;
     ended.playing=1;assert(!lqw_end_candidate(&w,&ended,200));
+    /* A durable edit crosses the first fresh boundary report. The pair
+     * can be taken once after the worker finishes, even with no new report. */
+    lqw_reset(&w);a.position_ms=9800;b.position_ms=200;
+    assert(!lqw_feed(&w,&a,100,&prev));
+    assert(lqw_feed(&w,&b,200,&prev));
+    lqw_defer(&w,&prev,&b,200,0);
+    lql_anchor fresh=b;fresh.pos_seq++;fresh.position_ms=700;
+    assert(!lqw_feed(&w,&fresh,300,&prev));
+    assert(lqw_take(&w,&fresh,400,&prev)==1 && lql_same(&prev,&a));
+    assert(!lqw_take(&w,&fresh,401,&prev));
+    lqw_defer(&w,&a,&b,200,0);fresh.position_ms=LQ_BOUNDARY_START_MS+1;
+    assert(!lqw_take(&w,&fresh,400,&prev));
+    lqw_defer(&w,&a,&b,200,0);fresh=b;fresh.transport++;
+    lqw_fence(&w,fresh.generation,fresh.transport);
+    assert(!w.pending && !lqw_take(&w,&fresh,400,&prev));
+    lqw_defer(&w,&a,&b,200,0);fresh=b;fresh.token++;
+    assert(!lqw_take(&w,&fresh,400,&prev));
+    lqw_defer(&w,&a,&b,200,0);
+    assert(!lqw_take(&w,&b,5201,&prev));
+    lqw_reset(&w);assert(!lqw_feed(&w,&a,100,&prev));
+    ended=a;ended.playing=0;ended.pos_seq++;ended.position_ms=10000;
+    assert(lqw_end_candidate(&w,&ended,200));
+    lqw_defer(&w,&a,&ended,200,1);
+    assert(lqw_take(&w,&ended,300,&prev)==2);
+    lqw_defer(&w,&a,&ended,200,1);ended.playing=1;
+    assert(!lqw_take(&w,&ended,300,&prev));
     puts("queue observation history tests passed");return 0;
 }

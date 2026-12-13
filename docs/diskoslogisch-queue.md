@@ -315,3 +315,7 @@ The live background worker now allows up to 300 ms of SQLite BUSY waiting for st
 ### Explicit Next at the logical end
 
 In the strict editable-tail adapter, explicit Next with neither a forward history entry nor a pending song is a no-op. It retains the actual materialized window, cursor, history, lease and mode recovery debt; the current song can finish normally, and later edits or Previous remain available. This also covers an emptied queue with a newer revision and the final replay occurrence. A natural end is still required for automatic mode handback. The legacy controller option retains its former NO_TARGET retirement behavior.
+
+### Queue edits overlapping a playback boundary
+
+The live owner retains one actual boundary observation if a saved-queue worker is busy, including the first Add into an empty queue. Once that edit is published, it may admit the newest queue revision against the still-fresh same track. The observation is consumed once, discarded if transport/identity changes or the early dispatch window expires, and still requires the usual independent stock proof. A qualified explicit Next with a nonempty manual queue no longer falls through to ordinary stock Next merely because its worker or admission is temporarily unavailable. Preview behavior and the closed qualification gates remain unchanged.
