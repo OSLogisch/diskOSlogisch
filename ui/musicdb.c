@@ -1533,6 +1533,44 @@ int mdb_artist_songs(const char *artist, const mdb_song_t **out, int cap){
             out[n++] = &g_songs[i];
     return n;
 }
+static int artist_release_cmp(const void *a,const void *b){
+    const mdb_album_key_t *x=a,*y=b;
+    int c=x->owner_null-y->owner_null;
+    if(!c)c=strcmp(x->owner,y->owner);
+    return c?c:strcmp(x->album,y->album);
+}
+int mdb_artist_release_keys(const char *artist,mdb_album_key_t **out){
+    *out=NULL;if(!artist)return -1;
+    sqlite3 *d=db();sqlite3_stmt *s=NULL;
+    if(!d || sqlite3_prepare_v2(d,"SELECT DISTINCT COALESCE(ALBUM_ARTIST,ARTIST),ALBUM,ARTIST FROM SONG "
+      "WHERE ALBUM IS NOT NULL AND ALBUM<>'' AND lower(PATH) NOT LIKE '%.m4b'",-1,&s,NULL)!=SQLITE_OK)return -1;
+    mdb_album_key_t *keys=NULL;int n=0,cap=0,rc;
+    while((rc=sqlite3_step(s))==SQLITE_ROW){
+        const char *owner=colt(s,0),*album=colt(s,1),*credit=colt(s,2);
+        if(strlen(owner)>=MDB_STR || strlen(album)>=MDB_STR)continue;
+        int matches=g_artist_mode?(!artist[0]?mdb_artist_missing(owner):!strcmp(owner,artist)):
+            (!artist[0]?!mdb_split_artists(credit,NULL,0):artist_credited(credit,artist));
+        if(!matches)continue;
+        if(n==cap){if(cap>INT_MAX/2){rc=SQLITE_NOMEM;break;}int nc=cap?cap*2:16;
+            mdb_album_key_t *p=realloc(keys,(size_t)nc*sizeof *p);if(!p){rc=SQLITE_NOMEM;break;}keys=p;cap=nc;}
+        mdb_album_key_t *k=&keys[n++];memset(k,0,sizeof *k);k->owner_null=sqlite3_column_type(s,0)==SQLITE_NULL;
+        snprintf(k->owner,sizeof k->owner,"%s",owner);snprintf(k->album,sizeof k->album,"%s",album);
+    }
+    sqlite3_finalize(s);if(rc!=SQLITE_DONE){free(keys);return -1;}
+    if(n>1)qsort(keys,(size_t)n,sizeof *keys,artist_release_cmp);
+    int w=0;for(int i=0;i<n;i++)if(!w || artist_release_cmp(&keys[w-1],&keys[i]))keys[w++]=keys[i];
+    *out=keys;return w;
+}
+int mdb_artist_view_plan(const char *key,mdb_plan_t *plan){
+    if(!key || !plan)return 0;
+    if(g_artist_mode)return mdb_artist_plan(key,plan);
+    memset(plan,0,sizeof *plan);int n=0;
+    for(int i=0;i<g_n;i++)if(artist_has(&g_songs[i],key))n++;
+    if(!n)return 0;
+    plan->ids=malloc((size_t)n*sizeof *plan->ids);if(!plan->ids)return 0;
+    for(int i=0;i<g_n;i++)if(artist_has(&g_songs[i],key))plan->ids[plan->count++]=g_songs[i].id;
+    plan->list_type=5;return 1;
+}
 /* The play plan for one Artists-view key under "Album Artist" (mdb_artist_mode 1): the player's own artist queue
  * (type 2, COALESCE(ALBUM_ARTIST,ARTIST)=key in its title order - the same ORDER BY as mdb_play_pos) when it holds
  * exactly the songs the view shows; else an exact reserved-slot queue (type 5) of the view's songs. plan->ids is the

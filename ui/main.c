@@ -70,6 +70,7 @@
 #include "art.h"
 #include "power.h"
 #include "shutdown_anim.h"
+#include "artist_page.h"
 #include "airplay_sender.h"
 static aps_sender g_sender;
 static int g_sender_pending; static rd_receiver g_sender_target;
@@ -5509,6 +5510,7 @@ int main(int argc, char **argv){
         mclock_sync(bl_state != 2);
         kit_cursor_sync(bl_state != 2);
         albumwall_poll_sync(bl_state != 2);
+        artist_page_poll(bl_state != 2);
         nphub_poll_sync(bl_state != 2);
         int shutdown_input = shutdown_input_blocked();
         if(shutdown_input) shutdown_touch = 1;
@@ -5948,6 +5950,7 @@ int main(int argc, char **argv){
         polls_set_paused(bl_state == 2);
         if(bl_state == 2) draw_set_dark(1);
         albumwall_poll_sync(bl_state != 2);
+        artist_page_poll(bl_state != 2);
         g_screen_off = (bl_state == 2);   /* publish for the slow polls (skip the hcitool spawn while off) */
         if(shutdown_anim_active()) shutdown_anim_update(power_shutdown_phase(), !g_screen_off);   /* observe after every panel transition */
         { void system_ota_auto_poll(void); system_ota_auto_poll(); }

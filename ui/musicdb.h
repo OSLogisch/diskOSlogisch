@@ -84,6 +84,8 @@ typedef struct {
 int  mdb_album_keys(mdb_album_key_t *keys, int *counts, int *rep_ids, int cap);   /* all keyed albums, by name */
 int  mdb_album_key_song_ids(const mdb_album_key_t *k, int *ids, int cap);         /* the album's songs, player album order */
 int  mdb_album_plan(const mdb_album_key_t *k, mdb_plan_t *plan);                  /* 1 = plan built (caller frees) */
+int  mdb_artist_release_keys(const char *artist,mdb_album_key_t **out); /* exact keys, caller frees; -1 on failure */
+int  mdb_artist_view_plan(const char *key,mdb_plan_t *plan); /* both grouping modes */
 int  mdb_artist_plan(const char *key, mdb_plan_t *plan);                           /* Album-Artist view key, or empty key in either mode; 1 = built */
 /* Scoped albums (Artist -> Albums -> Songs, Genre -> Albums -> Songs): kind = MDB_SCOPE_*, key = an Artists-view key
  * (grouped per mdb_artist_mode) or a genre name. */
