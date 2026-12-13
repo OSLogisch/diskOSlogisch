@@ -135,6 +135,8 @@ int main(void){
         assert(lq_validate_revision(q,&rev)==LQ_ERROR && rev==8);
         assert(lq_matches(q,&v)==LQ_ERROR);
         assert(lq_edit(q,&v,LQ_EDIT_CLEAR,0,0)==LQ_ERROR);
+        assert(lq_add(q,8,&a,1,0)==LQ_ERROR);
+        assert(lq_add(q,8,&a,1,1)==LQ_ERROR);
         assert(lq_confirm_item(q,8,&v.items[0])!=LQ_OK);
         assert(sqlite3_exec(other,repair[i],0,0,0)==SQLITE_OK);
         assert(lq_matches(q,&v)==LQ_OK);
