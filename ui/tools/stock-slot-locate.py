@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Find bounded static evidence about slot consumers in an ELF32 LE mq_player.
 
-This is a locator, not a decompiler: direct pointer and LUI+ADDIU/ORI
-matches are candidates. Indirect references, GOT loads and external code
+This is a locator, not a decompiler: LUI+ADDIU/ORI matches and symbol
+ranges are candidates. Indirect references, GOT loads and external code
 may be missed. Never infer lifetime or authorize writes from these results.
 """
 import argparse
@@ -14,7 +14,7 @@ import re
 import struct
 
 SQL = re.compile(rb"(?:CUSTOM_PLAYLIST(?:_INDEX)?|LIST_SONG_[0-9%d]+)", re.I)
-ASCII = re.compile(rb"[ -~]{8,1024}\x00")
+ASCII = re.compile(rb"[ -~\t\r\n]{8,2048}\x00")
 LIMIT = 256
 
 
@@ -40,7 +40,7 @@ def inspect(data):
         # A relevant NUL-terminated SQL literal is a candidate in either.
         for m in ASCII.finditer(data, start, start + size):
             raw = m.group()[:-1]
-            if not SQL.search(raw) or not re.search(rb"\b(?:SELECT|INSERT|DELETE|UPDATE|CREATE|DROP)\b", raw, re.I):
+            if not SQL.search(raw) or not re.search(rb"\b(?:SELECT|INSERT|DELETE|UPDATE|CREATE|DROP|FROM|JOIN|REFERENCES)\b", raw, re.I):
                 continue
             address = va + m.start() - start
             candidates[address] = raw.decode("ascii")
@@ -71,6 +71,69 @@ def inspect(data):
     return candidates, refs
 
 
+def function_symbols(data):
+    """Defined, sized ELF function symbols only; no guesses for stripped text."""
+    hdr = struct.unpack_from("<16sHHIIIIIHHHHHH", data)
+    off, stride, count = hdr[6], hdr[11], hdr[12]
+    if not off and not count:
+        return []
+    if stride < 40 or not 0 < count <= 512 or off + stride * count > len(data):
+        raise ValueError("invalid section headers")
+    sections = [struct.unpack_from("<IIIIIIIIII", data, off + i * stride)
+                for i in range(count)]
+    result = set()
+    for sec in sections:
+        _, typ, _, _, start, size, link, _, _, entry = sec
+        if typ not in (2, 11):  # SYMTAB or DYNSYM
+            continue
+        if entry < 16 or size % entry or size // entry > 200000 or start + size > len(data) or link >= count:
+            raise ValueError("invalid symbol table")
+        strings = sections[link]
+        if strings[1] != 3 or strings[4] + strings[5] > len(data):
+            raise ValueError("invalid symbol strings")
+        base, end = strings[4], strings[4] + strings[5]
+        for at in range(start, start + size, entry):
+            name, value, length, info, _, shndx = struct.unpack_from("<IIIBBH", data, at)
+            if info & 15 != 2 or not length or not value or not 0 < shndx < count:
+                continue
+            if not sections[shndx][2] & 4 or value + length > 0x100000000:
+                continue
+            if name >= strings[5]:
+                continue
+            stop = data.find(b"\0", base + name, min(end, base + name + 512))
+            if stop < 0:
+                continue
+            label = data[base + name:stop].decode("ascii", errors="replace")
+            if label:
+                result.add((value, value + length, label))
+    return sorted(result)
+
+
+def symbol_at(symbols, address):
+    # Aliases/overlapping functions are possible. Prefer the smallest
+    # explicitly sized containing range; do not attribute gaps to a symbol.
+    matches = [s for s in symbols if s[0] <= address < s[1]]
+    if not matches:
+        return None
+    start, _, label = min(matches, key=lambda s: (s[1] - s[0], s[2]))
+    return f"{label[:160]}+0x{address-start:x}"
+
+
+def copy_shape(sql):
+    normalized = " ".join(sql.split())
+    if not re.search(r"\bINSERT\s+INTO\s+LIST_SONG_", normalized, re.I):
+        return None
+    if re.search(r"\bFROM\s+CUSTOM_PLAYLIST\b", normalized, re.I):
+        source = "custom-playlist"
+    elif re.search(r"\bFROM\s+SONG\b", normalized, re.I):
+        source = "song"
+    elif "%" in normalized:
+        source = "formatted/other"
+    else:
+        source = "other"
+    return source, bool(re.search(r"\bORDER\s+BY\b", normalized, re.I))
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("elf", type=pathlib.Path)
@@ -80,11 +143,23 @@ def main():
     data = a.elf.read_bytes()
     candidates, refs = inspect(data)
     print("stock ELF SHA256:", hashlib.sha256(data).hexdigest())
+    symbols = function_symbols(data)
     print("SQL candidates:", len(candidates))
+    print("Defined sized function symbols:", len(symbols))
     for addr, sql in sorted(candidates.items()):
         loc = ",".join(f"0x{x:08x}" for x in refs[addr]) or "none-direct"
         # Only a bounded, relevant snippet, not a stock binary/disassembly dump.
-        print(f"SQL 0x{addr:08x} refs={loc} {sql[:240]}")
+        compact = " ".join(sql.split())
+        print(f"SQL 0x{addr:08x} refs={loc} {compact[:240]}")
+        shape = copy_shape(sql)
+        if shape:
+            # Only the SQL suffix is relevant to order; avoid binary dumps.
+            print(f"  COPY source={shape[0]} explicit_order={int(shape[1])} suffix={compact[-180:]}")
+        if "CUSTOM_PLAYLIST" in compact.upper() or shape:
+            for address in refs[addr]:
+                symbol = symbol_at(symbols, address)
+                if symbol:
+                    print(f"  REF 0x{address:08x} function={symbol}")
     print("Static candidates only; slot release NOT proven.")
 
 

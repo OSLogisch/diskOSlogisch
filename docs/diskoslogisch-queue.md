@@ -203,3 +203,7 @@ The previous controller Next entry was not sufficient for a real adapter: the sh
 ### Complete bounded order qualification
 
 Check Player now exercises the real batch-first / manual-prefix / suffix materialization strategy in up to eight successful windows, with every attempt rolled back against the original stock snapshot. It reports exactly how many tracks and sections were qualified, not only the first prefix. If the budget is reached the remaining rows are explicitly untested. Errors stop immediately; no successful prefix is reported as a full pass. This tests representability of the order on the current stock schema, not player consumption or playback timing. No extra automatic work. The [device qualification checklist](queue-device-qualification.md) explains the standalone diagnostic and evidence needed for real playback.
+
+### Stock copy evidence refinement
+
+The V2.57 host locator now includes multiline SQL and relevant FROM/JOIN/REFERENCES fragments, reports a bounded suffix and ORDER BY presence for stock-list insertion candidates, and attributes known direct references to defined sized ELF function symbols when available. Stripped/unsized symbols, indirect references, dynamically assembled SQL and control flow remain unresolved; this is a better static map, not a proof of lifetime or a reason to enable the slot. No device runtime code is added by this tool.

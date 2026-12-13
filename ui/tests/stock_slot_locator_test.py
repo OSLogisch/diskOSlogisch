@@ -41,4 +41,33 @@ for bad in (b"not elf", elf()[0][:60], elf()[0][:300]):
         pass
     else:
         raise AssertionError("truncated/invalid ELF accepted")
-print("stock SQL locator: 6 fixture scenarios passed (not lifetime proof)")
+data, addr, va = elf()
+multiline = bytearray(data)
+raw = b"INSERT INTO LIST_SONG_%d (PATH)\nSELECT PATH FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=? ORDER BY ID\0"
+multiline[0x180:0x180+len(raw)] = raw
+sql, refs = locator.inspect(bytes(multiline))
+assert refs[addr] == [va]
+assert locator.copy_shape(sql[addr]) == ("custom-playlist", True)
+assert locator.copy_shape("INSERT INTO LIST_SONG_0 SELECT PATH FROM CUSTOM_PLAYLIST") == ("custom-playlist", False)
+assert locator.copy_shape("INSERT INTO LIST_SONG_%d %s %s") == ("formatted/other", False)
+assert locator.copy_shape("SELECT PATH FROM CUSTOM_PLAYLIST") is None
+assert locator.function_symbols(data) == []
+# Synthetic, bounded ELF section/symbol table with one sized function.
+sym = bytearray(data) + bytearray(0x300)
+struct.pack_into("<I", sym, 32, 0x300)  # e_shoff
+struct.pack_into("<HH", sym, 46, 40, 4)
+struct.pack_into("<IIIIIIIIII", sym, 0x300+40, 0, 1, 6, va, 0x100, 0x80, 0, 0, 4, 0)
+struct.pack_into("<IIIIIIIIII", sym, 0x300+80, 0, 3, 0, 0, 0x410, 16, 0, 0, 1, 0)
+struct.pack_into("<IIIIIIIIII", sym, 0x300+120, 0, 2, 0, 0, 0x430, 32, 2, 0, 4, 16)
+sym[0x410:0x410+16] = b"\0copy_function\0\0"
+struct.pack_into("<IIIBBH", sym, 0x440, 1, va, 16, 0x12, 0, 1)
+symbols = locator.function_symbols(bytes(sym))
+assert locator.symbol_at(symbols, va+4) == "copy_function+0x4", symbols
+assert locator.symbol_at(symbols, va+16) is None
+try:
+    locator.function_symbols(bytes(sym[:0x420]))
+except ValueError:
+    pass
+else:
+    raise AssertionError("truncated symbol table accepted")
+print("stock SQL locator: reference, multiline, copy-shape and symbol fixtures passed (not lifetime proof)")
