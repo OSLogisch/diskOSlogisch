@@ -90,3 +90,7 @@ To disable either experiment, remove the marker and reboot. The marker is in /tm
 In copy mode, touchscreen Next while a manual batch is already playing now sends one guarded native Next within the existing stock copy. It keeps following the next occurrence instead of cancelling the controller. Test X -> Y by tapping Next during X as well as by allowing natural advance. Previous and physical gestures still have the limitations stated above.
 
 Update: copy now automatically falls back to editable windows on structural batch refusal and supports retained last-track EOF. An ordinary full batch remains read-only during its manual portion. Use editable for live editing tests. Unloaded EOF is still an unresolved hardware case.
+
+### Easier activation from the UI
+
+A developer build can now enable playback directly: Settings > Library > Browsing > Queue Playback (test) > Copy first (test) or Editable (test). No SSH marker and no separate Queue Preview switch is needed for this selection. This is only an in-memory session choice, not a saved preference. It is refused while a queue worker/session or reserved-slot claim is active. Switching off disables the live adapter; the independent Queue Preview setting controls saved-only editing. The original optional /tmp marker still selects a mode on launch for diagnostic workflows. With no marker, UI restart returns to Off.

@@ -5,6 +5,9 @@
 #include "musicdb.h"
 #include "ipc.h"
 int lqui_enabled(void);
+/* Session-only experimental selection; never persisted in config. */
+int lqui_experiment_mode(void);
+int lqui_select_experiment(int mode);
 /* 0: ordinary stock Next; 1: admitted async queue Next; -1: refused.
  * The hardware qualification gate is closed by default. */
 int lqui_transport_next(void);

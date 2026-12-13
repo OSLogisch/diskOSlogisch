@@ -7,6 +7,7 @@
 #include "anim.h"
 #include "musicdb.h"
 #include "fwcaps.h"
+#include "local_queue_ui.h"
 #include "device_names_ui.h"
 #include "version.h"
 #include "md5.h"
@@ -691,6 +692,7 @@ static const char *const OPT_NPSTYLE[] = { "Cover", "Vinyl" };
 static const char *const OPT_APPEARANCE[] = { "Dark", "Light" };
 static const char *const OPT_FONTSIZE[] = { "Small", "Medium", "Large" };
 static const char *const OPT_ALBUMVIEW[] = { "List", "Cover Flow" };
+static const char *const OPT_QUEUE_TEST[] = { "Off", "Copy first (test)", "Editable (test)" };
 static const char *const OPT_SAVERSTYLE[] = { "Cover", "Analog", "Minimal", "Digital", "Vinyl", "Custom" };
 static const char *const OPT_OLDTAGS[] = { "Auto", "Western", "Cyrillic" };
 static const char *const OPT_BOOTDEF[] = { "diskOS", "Stock" };
@@ -761,7 +763,9 @@ static const setting_t TABLE[] = {
     { "Library", "Browsing", "Album View",  ST_CYCLER, "album_view", 0,0,0, OPT_ALBUMVIEW, 2, NULL, NULL, 0 },
     { "Library", "Browsing", "Playlist View", ST_CYCLER, "playlist_view", 0,0,0, OPT_ALBUMVIEW, 2, NULL, NULL, 1 },
     { "Library", "Browsing", "Queue Preview", ST_TOGGLE, "queue_preview", 0,1,1, NULL, 0, NULL, NULL, 0,
-      "Saved queue; live playback only in developer experiment" },
+      "Save and edit without live playback" },
+    { "Library", "Browsing", "Queue Playback (test)", ST_CHOICE, "queue_live_session", 0,0,0, OPT_QUEUE_TEST, 3, NULL, NULL, 0,
+      "Experimental V2.57 playback; resets on UI restart" },
     { "Library", "Artwork and lyrics", "Online Album Art", ST_TOGGLE, "online_art", 0,1,1, NULL, 0, NULL, apply_online_art, 0 },
     { "Library", "Artwork and lyrics", "Album Art Cache", ST_CYCLER, "artcache", 0,0,0, OPT_ARTCACHE, 3, NULL, apply_artcache, 0,
       "Loads covers in advance" },
@@ -798,12 +802,18 @@ static const setting_t TABLE[] = {
 #define N_SETTINGS ((int)(sizeof(TABLE)/sizeof(TABLE[0])))
 
 static int get_val(const setting_t *s){
+    if(s->cfg_key && !strcmp(s->cfg_key, "queue_live_session"))return lqui_experiment_mode();
     if(s->cfg_key && !strcmp(s->cfg_key, "bt_codec")) return mdb_sysconfig_bt_codec();
     if(s->cfg_key && !strcmp(s->cfg_key, "ota_auto"))
         return !strcmp(cfg_get_str(s->cfg_key, "0"), "1");
     return s->cfg_key ? cfg_get_int(s->cfg_key, s->def) : 0;
 }
 static void set_val(const setting_t *s, int v){
+    if(s->cfg_key && !strcmp(s->cfg_key, "queue_live_session")){
+        if(lqui_select_experiment(v))ui_toast(v?"Experimental queue enabled":"Experimental queue disabled");
+        lv_async_call(detail_refresh_async,NULL);
+        return; /* deliberately never write a persistent preference */
+    }
     if(s->cfg_key && !strcmp(s->cfg_key, "work_mode") && ui_receiver_in_use()){
         ui_toast("Return to Local first");
         return;
@@ -864,7 +874,7 @@ static int setting_unavailable(const setting_t *s){
     return s->cfg_key && ((!strcmp(s->cfg_key, "audio_gain") && fw_gain_tag() == NULL)
                        || (!strcmp(s->cfg_key, "artist_class") && !fw_artist_class_settable())
                        || (!strcmp(s->cfg_key, "folder_jump") && !fw_folder_jump_settable())
-                       || (!strcmp(s->cfg_key, "bt_codec") && fw_os_ver() != 257)
+                       || ((!strcmp(s->cfg_key, "bt_codec") || !strcmp(s->cfg_key, "queue_live_session")) && fw_os_ver() != 257)
                        || (!strcmp(s->cfg_key, "ota_allow") && !ota_supported(&OTA_DEV))
                        || (!strcmp(s->cfg_key, "ota_auto") && !ota_supported(&OTA_DEV))
                        || ((!strcmp(s->cfg_key, "idle_off_idx") || !strcmp(s->cfg_key, "charge_protect")

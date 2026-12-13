@@ -29,6 +29,9 @@ static inline int lql_experiment_parse(const char *s,size_t n){
     if(s && n==9 && !memcmp(s,"editable\n",9))return LQL_EXPERIMENT_EDITABLE;
     return LQL_EXPERIMENT_OFF;
 }
+int ui_queue_experiment_mode(void);
+/* Owner-only; the UI must reject changes while a slot/session is owned. */
+int ui_queue_set_experiment_mode(int mode);
 int ui_queue_slot_qualified(void);
 /* Experiment only: an acknowledged copy can be retired under the same
  * assumption as Disco. The owner separately quarantines ambiguous sends. */

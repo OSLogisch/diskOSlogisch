@@ -2154,11 +2154,13 @@ int ui_queue_follow_sample(lqc_sample *out){
  * selected device experiment, not a production reader-lifetime proof.
  * A volatile marker is sampled once per UI process; no periodic I/O,
  * no automatic upgrade from the saved-only preview. Reboot disables it. */
-static int queue_experiment_mode(void){
-    static int mode=-1;
+static int queue_test_mode=-1;
+int ui_queue_experiment_mode(void){
+    if(queue_test_mode>=0)return queue_test_mode;
+    int mode=-1;
     if(mode<0){
         mode=LQL_EXPERIMENT_OFF;
-        if(fw_os_ver()!=257)return mode;
+        if(fw_os_ver()!=257)return queue_test_mode=mode;
         int fd=open("/tmp/diskos-queue-live.enable",O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_NOFOLLOW);
         if(fd>=0){
             struct stat st;char b[16];ssize_t n=-1;
@@ -2170,13 +2172,19 @@ static int queue_experiment_mode(void){
         if(mode)fprintf(stderr,"queue experiment: %s (unqualified stock copy assumption)\n",
                         mode==LQL_EXPERIMENT_COPY?"copy":"editable");
     }
-    return mode;
+    return queue_test_mode=mode;
 }
-int ui_queue_slot_qualified(void){return queue_experiment_mode()!=LQL_EXPERIMENT_OFF;}
+int ui_queue_set_experiment_mode(int mode){
+    if(fw_os_ver()!=257 || mode<LQL_EXPERIMENT_OFF || mode>LQL_EXPERIMENT_EDITABLE)return 0;
+    queue_test_mode=mode;
+    fprintf(stderr,"queue experiment selected for this UI session: %d\n",mode);
+    return 1;
+}
+int ui_queue_slot_qualified(void){return ui_queue_experiment_mode()!=LQL_EXPERIMENT_OFF;}
 int ui_queue_slot_released(unsigned ticket,uint64_t attempt){
     return ui_queue_slot_qualified() && attempt && mdb_reserved_slot_held(ticket);
 }
-int ui_queue_dynamic_qualified(void){return queue_experiment_mode()==LQL_EXPERIMENT_EDITABLE;}
+int ui_queue_dynamic_qualified(void){return ui_queue_experiment_mode()==LQL_EXPERIMENT_EDITABLE;}
 int ui_queue_window_qualified(unsigned ticket,uint64_t attempt,const lqc_sample *s,int intent){
     (void)attempt; /* initial last-track EOF is valid before first send */
     if(!ui_queue_slot_qualified() || !mdb_reserved_slot_held(ticket) || !s ||
