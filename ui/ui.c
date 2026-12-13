@@ -757,8 +757,8 @@ void ui_np_fsart_open(void){
 }
 int ui_np_immersive_active(void){ return fsart_on && fsart_immersive; }
 
-/* The record texture is generated only once per opening, not per frame.
- * Keep it during style changes; release it after the closing fade. */
+/* The record texture is generated on demand, never per frame.
+ * Retain it in spinning mode, release on static mode or the closing fade. */
 static int fsart_vinyl_prepare(void){
     if(fsart_vinyl_pixels) return 1;
     fsart_vinyl_pixels = malloc(IMM_VINYL_SIZE * IMM_VINYL_SIZE * sizeof(uint32_t));
@@ -793,6 +793,9 @@ static void fsart_style(void){
     }
     if(vinyl) lv_obj_remove_flag(fsart_vinyl_layer, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(fsart_vinyl_layer, LV_OBJ_FLAG_HIDDEN);
+    /* Static cover has no reason to retain the 506 KiB vinyl texture.
+     * Only release on this mode, not on every transient cover reload. */
+    if(fsart_immersive && fsart_mode==IMM_COVER_STATIC) fsart_vinyl_release();
     if(fsart_rotatable && fsart_art_d > 0){
         /* Fit the entire square artwork to the paper label before circular
          * masking. Only the small label needs to rotate in vinyl mode. */
