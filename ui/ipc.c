@@ -4,6 +4,7 @@
 #include "ipc.h"
 #include "local_queue_timing.h"
 #include "local_queue_epoch.h"
+#include "local_queue_mode.h"
 #include "receiver.h"
 #include "path_nosymlink.h"
 #include <stdio.h>
@@ -1746,8 +1747,12 @@ int ipc_queue_identity(track_state_t *out,unsigned *transport){
     pthread_mutex_unlock(&g_mu);pthread_mutex_unlock(&g_recov_mu);
     return ok;
 }
-static int queue_start_guarded(const track_state_t *before,unsigned transport,unsigned *after,int explicit_next){
-    if(!before || !after)return IPC_SEND_DEFERRED;
+static int queue_pair_send(void *ctx,const char *frame){
+    return ipc_send_locked(frame,SEND_USER,*(unsigned *)ctx);
+}
+static int queue_start_guarded(const track_state_t *before,unsigned transport,unsigned *after,int explicit_next,int original_mode,int *mode_result){
+    if(mode_result)*mode_result=LQM_UNTOUCHED;
+    if(!before || !after || !mode_result || (original_mode!=0 && original_mode!=1))return IPC_SEND_DEFERRED;
     pthread_mutex_lock(&g_recov_mu);pthread_mutex_lock(&g_mu);pthread_mutex_lock(&g_tx_mu);
     int rc=IPC_SEND_DEFERRED;
     const track_state_t *s=&g_state;
@@ -1769,17 +1774,24 @@ static int queue_start_guarded(const track_state_t *before,unsigned transport,un
          * explicit Next requires the still-playing requested identity.
          * Caller must prove the slot lease and sequential mode. */
         g_transport_seq++;
-        rc=ipc_send_locked("0100001000000005",SEND_USER,g_generation);
+        unsigned generation=g_generation;
+        rc=lqm_send_start(original_mode,queue_pair_send,&generation,mode_result);
         if(rc==0)*after=lqe_read(&g_queue_epoch);
     }
     pthread_mutex_unlock(&g_tx_mu);pthread_mutex_unlock(&g_mu);pthread_mutex_unlock(&g_recov_mu);
     return rc;
 }
 int ipc_queue_start_guarded(const track_state_t *before,unsigned transport,unsigned *after){
-    return queue_start_guarded(before,transport,after,0);
+    int mode_result;
+    return queue_start_guarded(before,transport,after,0,0,&mode_result);
 }
 int ipc_queue_start_next_guarded(const track_state_t *before,unsigned transport,unsigned *after){
-    return queue_start_guarded(before,transport,after,1);
+    int mode_result;
+    return queue_start_guarded(before,transport,after,1,0,&mode_result);
+}
+int ipc_queue_start_mode_guarded(const track_state_t *before,unsigned transport,unsigned *after,int explicit_next,int original_mode,int *mode_result){
+    if(explicit_next!=0 && explicit_next!=1){if(mode_result)*mode_result=LQM_UNTOUCHED;return IPC_SEND_DEFERRED;}
+    return queue_start_guarded(before,transport,after,explicit_next,original_mode,mode_result);
 }
 int ipc_send_cmd(const char*frame){
     /* Capture intent before sending: a toggle of externally playing audio is

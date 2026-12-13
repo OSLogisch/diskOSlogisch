@@ -45,5 +45,9 @@ int main(void){
     b=plain;b.transport++;assert(!lql_next_current(&plain,&b));
     b=plain;b.position_ms=b.duration_ms;assert(!lql_next_current(&plain,&b));
     b=plain;b.mode=plain.mode=1;assert(!lql_next_current(&plain,&b));
+    assert(lql_dispatch_current(&plain,&b,1));
+    assert(!lql_dispatch_current(&plain,&b,0));
+    b.position_ms=1000;assert(lql_dispatch_current(&plain,&b,0));
+    b.path_seq--;assert(!lql_dispatch_current(&plain,&b,0));
     puts("live queue identity and intent-specific dispatch tests passed");return 0;
 }

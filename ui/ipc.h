@@ -97,6 +97,12 @@ int ipc_queue_start_guarded(const track_state_t *before,unsigned transport,unsig
 /* Same qualified slot contract, but for explicit user Next from a still
  * playing row at any position. Does not perform an ordinary stock Next. */
 int ipc_queue_start_next_guarded(const track_state_t *before,unsigned transport,unsigned *after);
+/* Future qualified shuffle handoff: sequential mode then fixed play,
+ * under one guard/TX lock. mode_result reports the partial wire outcome
+ * even on failure. No persistent preference change, no production caller
+ * without independent mode/lifetime qualification. */
+int ipc_queue_start_mode_guarded(const track_state_t *before,unsigned transport,unsigned *after,
+                                 int explicit_next,int original_mode,int *mode_result);
 /* Read-only complete A2 plus last accepted user toggle epoch and its A2 boundary.
  * Raw reply state 0=playing, 1=paused. Short replies carry have_track=0. */
 int ipc_resume_snapshot(track_state_t *out, unsigned *serial, unsigned *toggle, unsigned *after_report);

@@ -54,6 +54,7 @@
 #include "playstate.h"
 #include "playback.h"
 #include "local_queue_live.h"
+#include "local_queue_mode.h"
 #include "local_queue_perf.h"
 #include "local_queue_ui.h"
 #include "cast_bridge.h"
@@ -1430,6 +1431,7 @@ static int book_session_active(void);   /* fwd: an audiobook is the active playb
  * applied one, which Up Next needs to pick the right order. User 0102 sends go through send_play_mode;
  * reconnect replay records its automatic enqueue below. */
 static int g_mode_applied = -2;
+static lqm_debt g_queue_mode_debt; /* only a qualified mode override can create debt */
 /* Cast slice 14a: while the Cast facade owns playback (playback_source() != LOCAL) no library selection may start the Disc's
  * own audio on top of the receiver. Every public start path below checks this FIRST - before any DB or reserved-slot write
  * and before any /player frame (0100 / 0102 / 0657 / 0666 via modes_local_init) - and fails closed with a toast. This is a
@@ -1459,6 +1461,7 @@ static int send_play_mode(int mode){
     char m[16]; snprintf(m, sizeof m, "0102000C%04X", mode & 0xFFFF);
     int rc = ipc_send_cmd(m);
     g_mode_applied = (rc == 0 && mode >= 0 && mode <= 4) ? mode : -1;
+    if(g_mode_applied>=0)lqm_mode_accepted(&g_queue_mode_debt);
     return rc;
 }
 /* The mode the player is using now, -1 if unknown. A UI restart under a still-running player (crash respawn, deploy)
@@ -2113,26 +2116,33 @@ int ui_queue_watch_anchor(lql_anchor *out){return queue_live_anchor(out,1);}
  * firmware and a real lease provider can fence its readers. Neither a
  * timeout nor a matching LIST_SONG_0 is a qualification. */
 int ui_queue_slot_qualified(void){return 0;}
-static int queue_live_send(const lql_anchor *guard,unsigned slot_ticket,unsigned *after,int explicit_next){
+static int queue_live_send(const lql_anchor *guard,unsigned slot_ticket,unsigned *after,int explicit_next,int allow_mode_override){
     lql_anchor fresh;
     if(!ui_queue_slot_qualified() || !guard || !after || !mdb_reserved_slot_held(slot_ticket) || !ui_queue_live_anchor(&fresh) ||
-       fresh.mode!=0 || !fresh.playing || !lql_same(guard,&fresh) ||
-       (explicit_next && !lql_next_current(guard,&fresh)))return 0;
+       (!allow_mode_override && fresh.mode!=0) ||
+       !lql_dispatch_current(guard,&fresh,explicit_next))return 0;
     track_state_t st;unsigned tx;
     if(!ipc_queue_identity(&st,&tx) || tx!=guard->transport || st.player_generation!=guard->generation ||
        st.playback_token!=guard->token || st.pos_id!=guard->row_id || strcmp(st.path,guard->path) ||
        guard->library!=ipc_library_epoch() || guard->media!=sd_io_media_generation())return 0;
-    if(explicit_next && (st.path_seq!=guard->path_seq ||
-       (st.pos_seq!=guard->pos_seq && !lql_position_fresh(st.pos_seq,guard->pos_seq))))return 0;
-    int rc=explicit_next?ipc_queue_start_next_guarded(&st,tx,after):ipc_queue_start_guarded(&st,tx,after);
+    if(st.path_seq!=guard->path_seq ||
+       (st.pos_seq!=guard->pos_seq && !lql_position_fresh(st.pos_seq,guard->pos_seq)))return 0;
+    int mode_result=LQM_UNTOUCHED;
+    int rc=ipc_queue_start_mode_guarded(&st,tx,after,explicit_next,fresh.mode,&mode_result);
+    lqm_note(&g_queue_mode_debt,fresh.mode,mode_result);
+    if(mode_result!=LQM_UNTOUCHED)g_mode_applied=mode_result;
     if(rc!=0)return 0;
     ui_note_transport_sent();play_note_sent();return 1;
 }
 int ui_queue_live_send(const lql_anchor *guard,unsigned slot_ticket,unsigned *after){
-    return queue_live_send(guard,slot_ticket,after,0);
+    return queue_live_send(guard,slot_ticket,after,0,0);
 }
 int ui_queue_live_send_next(const lql_anchor *guard,unsigned slot_ticket,unsigned *after){
-    return queue_live_send(guard,slot_ticket,after,1);
+    return queue_live_send(guard,slot_ticket,after,1,0);
+}
+int ui_queue_live_send_mode(const lql_anchor *guard,unsigned slot_ticket,unsigned *after,int explicit_next){
+    if(explicit_next!=0 && explicit_next!=1)return 0;
+    return queue_live_send(guard,slot_ticket,after,explicit_next,1);
 }
 
 /* Optimistic play/pause icon hint. Play state is INFERRED from position advance with a grace period,
@@ -2193,7 +2203,12 @@ static int ui_play_list_ex(int list_type, const char *name, int pos1, int build_
     }
     if(pos1 < 1) pos1 = 1;
     if(!name) name = "";
-    if(strlen(name) >= 380){ ui_toast("Couldn't play that list"); return 0; }   /* the frame must hold the WHOLE name (a type-7 artist+album name is up to ~2x160 chars) */
+    if(strlen(name) >= 380){ ui_toast("Couldn't play that list"); return 0; }
+    /* A deliberately new list abandons the copied tail. Do not reshuffle
+     * the tail merely because the last manual occurrence was acknowledged.
+     * This branch is dormant unless a qualified queue override was sent. */
+    int restore=lqm_restore_target(&g_queue_mode_debt,cfg_get_int("work_mode",-1));
+    if(restore>=0 && send_play_mode(restore)!=0){ui_toast("Couldn't restore play mode");return 0;}   /* the frame must hold the WHOLE name (a type-7 artist+album name is up to ~2x160 chars) */
     char f[420];
     int sent = 0;
     ui_note_transport_sent();

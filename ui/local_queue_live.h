@@ -21,6 +21,8 @@ int ui_queue_watch_anchor(lql_anchor *out);
 int ui_queue_slot_qualified(void);
 int ui_queue_live_send(const lql_anchor *guard,unsigned slot_ticket,unsigned *after);
 int ui_queue_live_send_next(const lql_anchor *guard,unsigned slot_ticket,unsigned *after);
+/* Explicitly separate mode-changing entry, still behind the closed gate. */
+int ui_queue_live_send_mode(const lql_anchor *guard,unsigned slot_ticket,unsigned *after,int explicit_next);
 static inline int lql_position_fresh(unsigned pos,unsigned path){
     return pos!=0 && pos!=path && (unsigned)(pos-path)<0x80000000u;
 }
@@ -48,13 +50,16 @@ static inline int lql_same(const lql_anchor *a,const lql_anchor *b){
 }
 /* Owner-side revalidation of an explicit Next anchor before entering the
  * atomic IPC boundary. Ordinary-file support only, as in lql_sample. */
-static inline int lql_next_current(const lql_anchor *requested,const lql_anchor *fresh){
+static inline int lql_dispatch_current(const lql_anchor *requested,const lql_anchor *fresh,int explicit_next){
     return lql_same(requested,fresh) && requested->playing && fresh->playing &&
-        !requested->flags && requested->mode==0 &&
+        !requested->flags && (requested->mode==0 || requested->mode==1) &&
         lql_position_fresh(requested->pos_seq,requested->path_seq) &&
         lql_position_fresh(fresh->pos_seq,fresh->path_seq) &&
         requested->path_seq==fresh->path_seq &&
         (fresh->pos_seq==requested->pos_seq || lql_position_fresh(fresh->pos_seq,requested->pos_seq)) &&
-        lq_dispatch_position(1,1,fresh->position_ms,fresh->duration_ms);
+        lq_dispatch_position(explicit_next,1,fresh->position_ms,fresh->duration_ms);
+}
+static inline int lql_next_current(const lql_anchor *requested,const lql_anchor *fresh){
+    return requested && requested->mode==0 && lql_dispatch_current(requested,fresh,1);
 }
 #endif
