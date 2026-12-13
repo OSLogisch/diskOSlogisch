@@ -4753,6 +4753,7 @@ static int sender_keys(void){
         return 0;
     }
     for(size_t i = 0; i < (size_t)n/sizeof ev[0]; i++){
+        ipc_queue_trace_key(ev[i].type,ev[i].code,ev[i].value);
         if(ev[i].type == EV_SYN){
             if(ev[i].code == SYN_DROPPED){
                 if(!dropped && source==PB_SRC_LOCAL && lqui_enabled() && ui_queue_slot_qualified())

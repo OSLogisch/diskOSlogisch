@@ -40,7 +40,7 @@ jobs:
           player="$RUNNER_TEMP/stock-inputs/stock-v257/usr/bin/mq_player"
           # Exact pinned V2.57 only. Small windows around previously located
           # SQL consumers; direct calls and branch targets, not proof of EOF.
-          for range in 0x439140:0x439530 0x450d80:0x451100 0x4926c0:0x492880 0x495900:0x495af0 0x496300:0x4964b0; do
+          for range in 0x439140:0x439530 0x450d80:0x451100 0x4926c0:0x492880 0x495900:0x495af0 0x496300:0x4964b0 0x413430:0x4134b0 0x4e72f0:0x4e7730; do
             echo "Stock candidate ${range}"
             mipsel-linux-gnu-objdump -d --start-address="${range%:*}" --stop-address="${range#*:}" "$player"
           done
@@ -90,8 +90,8 @@ jobs:
             '
       - name: Package read-only device capture helper and checklist
         run: |
-          bash -n tools/queue-device-check.sh
-          cp tools/queue-device-check.sh docs/queue-device-qualification.md "$RUNNER_TEMP/queue-target/"
+          bash -n tools/queue-device-check.sh tools/diskos-deploy.sh
+          cp tools/queue-device-check.sh tools/diskos-deploy.sh docs/queue-device-qualification.md "$RUNNER_TEMP/queue-target/"
       - name: Upload locally built preview binaries and qualification instructions
         uses: actions/upload-artifact@v4
         with:

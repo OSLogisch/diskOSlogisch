@@ -923,6 +923,49 @@ static void battery_stop_report_locked(uint64_t at){
 }
 static void conv_on_reply(const char*buf,int n);   /* still-image conversion (end of file) */
 static void conv_new_generation(unsigned generation);
+/* Opt-in real-device evidence, not a playback oracle. Start once at
+ * UI launch; no filesystem access, formatting or timer when disabled.
+ * One bounded append per event, no paths, titles or raw IPC payloads. */
+#define QUEUE_TRACE_LIMIT 2048u
+static int queue_trace_fd=-1;
+static atomic_uint queue_trace_count=ATOMIC_VAR_INIT(0);
+static int queue_trace_take(void){
+    return queue_trace_fd>=0 &&
+        atomic_fetch_add_explicit(&queue_trace_count,1,memory_order_relaxed)<QUEUE_TRACE_LIMIT;
+}
+static void queue_trace_open(void){
+    if(access("/tmp/diskos-queue-ipc.enable",F_OK)!=0)return;
+    queue_trace_fd=open("/tmp/diskos-queue-ipc.log",
+        O_WRONLY|O_CREAT|O_EXCL|O_APPEND|O_CLOEXEC|O_NOFOLLOW,0600);
+    if(queue_trace_fd<0)return;
+    static const char header[]="diskOS queue IPC trace v1; monotonic ms; max 2048 events\n";
+    (void)write(queue_trace_fd,header,sizeof header-1);
+}
+static void queue_trace_record(const char *kind,const track_state_t *s,unsigned serial,int unloaded){
+    if(!queue_trace_take())return;
+    char line[384];
+    int n=snprintf(line,sizeof line,
+        "ms=%llu event=%s gen=%u epoch=%u report=%u token=%llu state=%d loaded=%d unloaded=%d confirmed=%d provisional=%d row=%llu row_valid=%u song=%llu song_valid=%u pos=%ld dur=%ld pos_seq=%u path_seq=%u\n",
+        (unsigned long long)receiver_now_ms(),kind,s->player_generation,ipc_queue_epoch(),serial,
+        (unsigned long long)s->playback_token,s->state,s->have_track,unloaded,s->player_confirmed,s->provisional,
+        (unsigned long long)s->pos_id_raw,s->pos_id_valid,(unsigned long long)s->song_id_raw,
+        s->song_id_valid,s->position_ms,s->duration_ms,s->pos_seq,s->path_seq);
+    if(n>0 && (size_t)n<sizeof line)(void)write(queue_trace_fd,line,(size_t)n);
+}
+static void queue_trace_tx(const char *frame,unsigned generation,int rc){
+    if(!lqe_frame(frame) || !queue_trace_take())return;
+    char line[128];
+    int n=snprintf(line,sizeof line,"ms=%llu event=tx gen=%u epoch=%u tag=%.4s rc=%d\n",
+        (unsigned long long)receiver_now_ms(),generation,ipc_queue_epoch(),frame,rc);
+    if(n>0 && (size_t)n<sizeof line)(void)write(queue_trace_fd,line,(size_t)n);
+}
+void ipc_queue_trace_key(unsigned type,unsigned code,int value){
+    if(queue_trace_fd<0 || (type!=1 && !(type==0 && code==3)) || !queue_trace_take())return;
+    char line[128];
+    int n=snprintf(line,sizeof line,"ms=%llu event=key epoch=%u type=%u code=%u value=%d\n",
+        (unsigned long long)receiver_now_ms(),ipc_queue_epoch(),type,code,value);
+    if(n>0 && (size_t)n<sizeof line)(void)write(queue_trace_fd,line,(size_t)n);
+}
 static void parse_frame(const char*buf,int n){
     if(n<4) return;
     if(!memcmp(buf,"aa05",4)){
@@ -1004,7 +1047,9 @@ static void parse_frame(const char*buf,int n){
         if(!all_hex(h,pn)) return;               /* malformed payload -> keep last position */
         errno=0; long ms=strtol(h,0,16);
         if(errno==ERANGE || ms<0) return;        /* overflow/negative -> reject, don't publish garbage */
-        pthread_mutex_lock(&g_mu); g_state.position_ms=ms; g_state.seq++; g_state.pos_seq=g_state.seq; pthread_mutex_unlock(&g_mu);
+        pthread_mutex_lock(&g_mu); g_state.position_ms=ms; g_state.seq++; g_state.pos_seq=g_state.seq;
+        queue_trace_record("a103",&g_state,0,0);
+        pthread_mutex_unlock(&g_mu);
     } else if(buf[0]==97 && buf[1]==50){ /* "a2" state/metadata JSON */
         char lh[5]={buf[4],buf[5],buf[6],buf[7],0};
         int complete=buf[2]=='0' && buf[3]=='2' && all_hex(lh,4) && (int)strtol(lh,0,16)==n;
@@ -1033,6 +1078,7 @@ static void parse_frame(const char*buf,int n){
                 g_a2_stopped=0;
             g_a2_report_ms=receiver_now_ms();
             g_a2_report_unloaded=g_a2_candidate_unloaded;
+            queue_trace_record("a202",&g_a2_report,g_a2_serial,g_a2_report_unloaded);
             battery_stop_report_locked(g_a2_report_ms);
             pthread_mutex_unlock(&g_mu);
         }
@@ -1217,9 +1263,11 @@ int ipc_start(void){
     pthread_mutex_unlock(&g_tx_mu);
     mq_identity(g_rx, &g_rx_dev, &g_rx_ino);
     memset(&g_state,0,sizeof g_state);
+    queue_trace_open();
     pthread_t t;
     if(pthread_create(&t,0,ipc_thread,0)!=0){   /* no rx thread -> tear down, don't half-init */
         fprintf(stderr,"ipc_thread create failed: %s\n",strerror(errno));
+        if(queue_trace_fd>=0){close(queue_trace_fd);queue_trace_fd=-1;}
         mq_close(g_rx); g_rx=(mqd_t)-1;
         pthread_mutex_lock(&g_tx_mu);
         if(g_tx!=(mqd_t)-1){ mq_close(g_tx); g_tx=(mqd_t)-1; }
@@ -1522,6 +1570,7 @@ static int ipc_send_locked(const char *frame, int policy, unsigned generation){
         frame = "0647000C0001";
     }
     int rc = ipc_send_wire_locked(frame, policy, generation);
+    if(queue_trace_fd>=0)queue_trace_tx(frame,generation,rc);
     if(rc == 0 && (transport || departure)){ g_transport_wire_ms = receiver_now_ms(); g_transport_wire_have = 1; }
     if(rc == 0 && departure){
         /* The UI retains its old BT MAC across partial route failures. Once a
