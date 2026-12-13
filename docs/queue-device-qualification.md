@@ -88,3 +88,5 @@ A second explicit experiment uses `printf 'editable\n' > /tmp/diskos-queue-live.
 To disable either experiment, remove the marker and reboot. The marker is in /tmp, not persistent settings; no normal launch automatically enables live playback. The existing developer hot-deploy helper does not flash firmware. Do not report successful firmware operation until these steps are actually exercised on the device.
 
 In copy mode, touchscreen Next while a manual batch is already playing now sends one guarded native Next within the existing stock copy. It keeps following the next occurrence instead of cancelling the controller. Test X -> Y by tapping Next during X as well as by allowing natural advance. Previous and physical gestures still have the limitations stated above.
+
+Update: copy now automatically falls back to editable windows on structural batch refusal and supports retained last-track EOF. An ordinary full batch remains read-only during its manual portion. Use editable for live editing tests. Unloaded EOF is still an unresolved hardware case.

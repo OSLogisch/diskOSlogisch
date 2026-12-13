@@ -2179,7 +2179,7 @@ int ui_queue_slot_released(unsigned ticket,uint64_t attempt){
 int ui_queue_dynamic_qualified(void){return queue_experiment_mode()==LQL_EXPERIMENT_EDITABLE;}
 int ui_queue_window_qualified(unsigned ticket,uint64_t attempt,const lqc_sample *s,int intent){
     (void)attempt; /* initial last-track EOF is valid before first send */
-    if(!ui_queue_dynamic_qualified() || !mdb_reserved_slot_held(ticket) || !s ||
+    if(!ui_queue_slot_qualified() || !mdb_reserved_slot_held(ticket) || !s ||
        !s->e.local || !s->e.confirmed || s->e.provisional || s->e.flags ||
        !s->path[0] || s->e.row_id<=0 || s->e.transport!=ipc_queue_epoch() ||
        s->e.library!=ipc_library_epoch() || s->e.media!=sd_io_media_generation())return 0;
@@ -2202,7 +2202,7 @@ int ui_queue_restore_mode_end(const lqc_sample *guard,unsigned ticket,uint64_t a
     int mode=lqm_restore_target(&g_queue_mode_debt,cfg_get_int("work_mode",-1));
     if(mode<0)return 1; /* no override, no command or write */
     lqc_sample fresh;
-    if(!guard || !ui_queue_slot_qualified() || !ui_queue_dynamic_qualified() ||
+    if(!guard || !ui_queue_slot_qualified() ||
        !mdb_reserved_slot_held(ticket) || !ui_queue_follow_sample(&fresh) ||
        !fresh.e.confirmed || fresh.e.provisional || fresh.e.playing || guard->e.playing ||
        fresh.mode!=0 || guard->mode!=0 || fresh.e.token!=guard->e.token ||
@@ -2224,7 +2224,7 @@ int ui_queue_restore_mode_end(const lqc_sample *guard,unsigned ticket,uint64_t a
 }
 int ui_queue_live_send_end(const lqc_sample *guard,unsigned ticket,uint64_t attempt,unsigned *after){
     lqc_sample fresh;lql_anchor anchor;
-    if(!guard || !after || !ui_queue_slot_qualified() || !ui_queue_dynamic_qualified() ||
+    if(!guard || !after || !ui_queue_slot_qualified() ||
        !mdb_reserved_slot_held(ticket) || !ui_queue_live_anchor(&anchor) || !lql_sample(&anchor,&fresh) ||
        !fresh.e.confirmed || fresh.e.playing || fresh.mode!=guard->mode ||
        guard->e.playing || fresh.e.token!=guard->e.token || fresh.e.row_id!=guard->e.row_id ||

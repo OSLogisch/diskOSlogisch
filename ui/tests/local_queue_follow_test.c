@@ -837,5 +837,36 @@ int main(void){
             lq_view_free(&edit);lqc_destroy(&c);
         }
     }
+    /* Copy-first chooses one dispatch for distinct tracks and automatically
+     * switches to editable identified windows for the UNIQUE constraint. */
+    for(int duplicate=0;duplicate<=1;duplicate++){
+        reset(&f,q);sends=f.sends;
+        sql(f.db,"UPDATE LIST_SONG_0 SET POS_ID=ID,SONG_TYPE=1");
+        assert(lq_snapshot(q,&edit)==LQ_OK);
+        assert(lq_clear(q,edit.revision)==LQ_OK);lq_view_free(&edit);
+        lq_song songs[2]={{.path="/x"},{.path=duplicate?"/x":"/y"}};
+        assert(lq_snapshot(q,&edit)==LQ_OK);
+        assert(lq_add(q,edit.revision,songs,2,0)==LQ_OK);lq_view_free(&edit);
+        assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK && lqc_enable_segments(&c)==LQ_OK &&
+               lqc_set_window_end(&c,ended)==LQ_OK && lqc_enable_dynamic(&c)==LQ_OK &&
+               lqc_set_window_next(&c,idle_next)==LQ_OK && lqc_enable_history(&c)==LQ_OK &&
+               lqc_enable_tail_end(&c)==LQ_OK && lqc_enable_editable_tail(&c)==LQ_OK &&
+               lqc_require_source_id(&c)==LQ_OK && lqc_set_handback(&c,handback)==LQ_OK &&
+               lqc_prefer_copy(&c)==LQ_OK);
+        assert(lqc_start_full(&c,0,1000)==LQC_PENDING);
+        assert(c.dynamic==duplicate && c.window_count==(duplicate?1u:4u));
+        confirmed(&c,&f,1500,1,"/x",duplicate?LQC_WINDOW_WAIT:LQC_PLAYING);
+        if(duplicate){
+            assert(c.require_source_id && lqc_window_editable(&c));
+            sched=(scheduled){0};lqr_init(&r,&c,schedule,&sched);
+            next_window(&r,&sched,&f,3000);
+            confirmed(&c,&f,3500,1,"/x",LQC_WINDOW_WAIT);
+            assert(f.sends==sends+2 && !count(q));
+        }else{
+            confirmed(&c,&f,2500,2,"/y",LQC_TAIL_WAIT);
+            assert(f.sends==sends+1 && !count(q) && lqc_tail_handoff(&c));
+        }
+        lqc_destroy(&c);
+    }
     lq_close(q);sqlite3_close(f.db);unlink(db);unlink(store);puts("full-plan and multi-window continuation tests passed");return 0;
 }

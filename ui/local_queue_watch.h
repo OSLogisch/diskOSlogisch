@@ -31,7 +31,9 @@ static inline int lqw_end_candidate(const lqw *w,const lql_anchor *a,unsigned no
     return w && w->valid && a && !a->playing && !a->flags &&
         now-w->at<=LQ_BOUNDARY_AGE_MS && lqw_valid(&w->last) &&
         lql_same(&w->last,a) && a->path_seq==w->last.path_seq &&
-        lql_position_fresh(a->pos_seq,w->last.pos_seq) &&
+        (lql_position_fresh(a->pos_seq,w->last.pos_seq) ||
+         (a->pos_seq==w->last.pos_seq && a->position_ms==w->last.position_ms)) &&
+        a->position_ms>=w->last.position_ms &&
         w->last.duration_ms-w->last.position_ms<=LQ_BOUNDARY_END_MS;
 }
 /* Emit once per observed new token. Invalid/reset reports can bridge a

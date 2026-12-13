@@ -190,6 +190,13 @@ int lqc_require_source_id(lqc *c){
     if(!c || c->status!=LQC_READY || c->held || c->preview || !c->editable_tail)return LQ_INVALID;
     c->require_source_id=1;return LQ_OK;
 }
+int lqc_prefer_copy(lqc *c){
+    if(!c || c->status!=LQC_READY || c->held || c->preview ||
+       !c->dynamic || !c->editable_tail || !c->require_source_id ||
+       !c->track_tail || !c->history || !c->window_next || !c->window_end)return LQ_INVALID;
+    c->prefer_copy=1;c->dynamic=0;c->editable_tail=0;c->require_source_id=0;
+    return LQ_OK;
+}
 int lqc_enable_history(lqc *c){
     if(!c || c->status!=LQC_READY || c->held || c->preview || !c->dynamic || c->history)return LQ_INVALID;
     c->history=calloc(LQC_HISTORY_LIMIT,sizeof *c->history);
@@ -231,6 +238,13 @@ static int stage_follow(lqc *c){
         return stage_one(c,&c->view,&c->original,&c->plan,&c->original,c->original_mode==1,0,&c->window_count);
     int rc=lqs_stage_fenced(c->db,&c->view,&c->original,&c->plan,c->original_mode==1,0,0,1,stage_permitted,c);
     if(rc==LQ_OK)c->window_count=c->plan.n;
+    else if(rc==LQS_UNSUPPORTED && c->prefer_copy){
+        /* Failed batch transaction rolled back. Do not deduplicate or
+         * fall back on stale identity, missing media or IO failure. */
+        c->dynamic=1;c->editable_tail=1;c->require_source_id=1;
+        if(!c->original.sources)return LQS_UNSUPPORTED;
+        return stage_one(c,&c->view,&c->original,&c->plan,&c->original,c->original_mode==1,0,&c->window_count);
+    }
     else if(rc==LQS_UNSUPPORTED && c->follow && c->segmented){
         lqb_plan prefix=c->plan;prefix.n=c->view.n;
         rc=lqs_stage_segment_fenced(c->db,&c->view,&c->original,&prefix,&c->original,c->original_mode==1,0,0,1,&c->window_count,stage_permitted,c);

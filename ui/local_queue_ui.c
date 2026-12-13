@@ -585,11 +585,11 @@ static int live_legacy_send(void *ctx,const lqc_sample *s,const char *frame,unsi
     (void)ctx;(void)s;(void)frame;(void)after;return 0;
 }
 static int live_window_end(void *ctx,const lqc_sample *s){
-    (void)ctx;return ui_queue_dynamic_qualified() && live_ticket && !live_retired &&
+    (void)ctx;return ui_queue_slot_qualified() && live_ticket && !live_retired &&
         ui_queue_window_qualified(live_ticket,live_attempt,s,LQC_INTENT_END);
 }
 static int live_window_next(void *ctx,const lqc_sample *s){
-    (void)ctx;return ui_queue_dynamic_qualified() && live_ticket && !live_retired &&
+    (void)ctx;return ui_queue_slot_qualified() && live_ticket && !live_retired &&
         ui_queue_window_qualified(live_ticket,live_attempt,s,LQC_INTENT_NEXT);
 }
 static int live_handback(void *ctx,const lqc_sample *s){
@@ -636,7 +636,7 @@ static void live_retire(void *ctx,int status,int wire,unsigned gen,unsigned befo
 static int live_schedule(void *ctx,int phase,uint64_t serial,lqc *controller){
     (void)ctx;
     if(busy || !live || controller!=live || phase==LQR_NONE ||
-       (phase==LQR_CONTINUE && !ui_queue_dynamic_qualified()))return 0;
+       (phase==LQR_CONTINUE && !ui_queue_slot_qualified()))return 0;
     if(phase==LQR_CONTINUE && drag.row)drag_reset(1);
     memset(&job,0,sizeof job);job.op=J_CONTROLLER;job.phase=phase;job.serial=serial;job.controller=controller;
     return start_worker();
@@ -713,8 +713,7 @@ static void live_complete(void){
 }
 static int begin_live(const lql_anchor *previous,const lql_anchor *current,int end){
     if(!ui_queue_slot_qualified() || live || shadow || busy || live_ticket ||
-       !cache_ok || !cache.n || !current || current->flags ||
-       (end && !ui_queue_dynamic_qualified()))return 0;
+       !cache_ok || !cache.n || !current || current->flags)return 0;
     lqc_sample request;
     if(!lql_sample(previous?previous:current,&request))return 0;
     live=calloc(1,sizeof *live);if(!live)return 0;
@@ -726,12 +725,12 @@ static int begin_live(const lql_anchor *previous,const lql_anchor *current,int e
        lqc_set_stage_fence(live,live_stage_fence)!=LQ_OK){
         lqc_destroy(live);free(live);live=NULL;return 0;
     }
-    if(ui_queue_dynamic_qualified() &&
-       (lqc_enable_segments(live)!=LQ_OK || lqc_set_window_end(live,live_window_end)!=LQ_OK ||
+    if(lqc_enable_segments(live)!=LQ_OK || lqc_set_window_end(live,live_window_end)!=LQ_OK ||
         lqc_enable_dynamic(live)!=LQ_OK || lqc_set_window_next(live,live_window_next)!=LQ_OK ||
         lqc_enable_history(live)!=LQ_OK || lqc_enable_tail_end(live)!=LQ_OK ||
         lqc_enable_editable_tail(live)!=LQ_OK || lqc_require_source_id(live)!=LQ_OK ||
-        lqc_set_handback(live,live_handback)!=LQ_OK)){
+        lqc_set_handback(live,live_handback)!=LQ_OK ||
+        (!ui_queue_dynamic_qualified() && lqc_prefer_copy(live)!=LQ_OK)){
         lqc_destroy(live);free(live);live=NULL;return 0;
     }
     atomic_store_explicit(&live_stage_revoked,0,memory_order_release);
@@ -864,15 +863,14 @@ void lqui_watch_tick(unsigned now,const track_state_t *report,int playing){
     lqw_fence(&boundary_watch,report->player_generation,epoch);
     /* Only a near-end or early-track report can contribute to a handoff.
      * Avoid identity copies, locks and fallback mode queries mid-song. */
-    if((playing || !ui_queue_dynamic_qualified()) &&
+    if(playing &&
        lqp_midtrack(report->have_track,report->player_confirmed,report->provisional,
                     report->pos_seq,report->path_seq,report->position_ms,report->duration_ms)){
         lqw_reset(&boundary_watch);return;
     }
     lql_anchor current,previous;
     if(!ui_queue_watch_anchor(&current)){lqw_feed(&boundary_watch,NULL,now,NULL);return;}
-    if(ui_queue_dynamic_qualified() &&
-       lqw_end_candidate(&boundary_watch,&current,now)){
+    if(lqw_end_candidate(&boundary_watch,&current,now)){
         if(busy){
             if(!boundary_watch.pending)lqw_defer(&boundary_watch,&boundary_watch.last,&current,now,1);
             return;
