@@ -146,6 +146,8 @@ static void drag_cb(lv_event_t *e){
         size_t first=page*PAGE;
         if(idx<0 || (size_t)idx>=PAGE || key->index!=first+(size_t)idx)return;
         lv_obj_t *viewport=lv_obj_get_parent(list);
+        /* Reject a delayed event from an asynchronously deleted older page. */
+        if(!viewport || lv_obj_get_parent(lv_obj_get_parent(viewport))!=modal)return;
         drag.row=row;drag.list=list;drag.viewport=viewport;drag.scrim=modal;drag.handle=handle;
         drag.key=*key;drag.revision=cache.revision;drag.first=first;drag.original=(size_t)idx;drag.start_y=p.y;
         drag.scrollable=lv_obj_has_flag(viewport,LV_OBJ_FLAG_SCROLLABLE);
@@ -461,7 +463,7 @@ void lqui_refresh(void){if(local() && !busy)submit(J_READ,0);}
 /* Preview only: load the saved queue on startup without visiting Up Next.
  * A busy/corrupt store is retried slowly, never on every player report. */
 void lqui_watch_tick(unsigned now,const track_state_t *report,int playing){
-    if(!local()){lqw_reset(&boundary_watch);watch_report.valid=0;return;}
+    if(!local()){if(modal)lqui_close();lqw_reset(&boundary_watch);watch_report.valid=0;return;}
     if(!cache_ok){
         lqw_reset(&boundary_watch);watch_report.valid=0;
         if(!busy && (!load_attempted || now-load_attempt>=5000u))submit(J_READ,0);

@@ -257,8 +257,10 @@ void ui_menu_row_refit(lv_obj_t *r){
     if(v){
         menu_label_box(v,m.value_x,m.value_y,m.value_w,boxh);
         if(handle){
-            lv_obj_set_style_pad_top(v,(boxh-vh)/2,0);
-            lv_obj_set_style_text_align(v,LV_TEXT_ALIGN_CENTER,0);
+            int pad=(boxh-vh)/2;
+            if(lv_obj_get_style_pad_top(v,0)!=pad)lv_obj_set_style_pad_top(v,pad,0);
+            if(lv_obj_get_style_text_align(v,0)!=LV_TEXT_ALIGN_CENTER)
+                lv_obj_set_style_text_align(v,LV_TEXT_ALIGN_CENTER,0);
         }
     }
     if(lv_obj_get_style_height(r,0)!=m.height)lv_obj_set_height(r,m.height);
