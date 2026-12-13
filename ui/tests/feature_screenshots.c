@@ -13,6 +13,18 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <math.h>
+#include "fixture_default_palettes.h"
+#include "../theme_presets.inc"
+/* Actual theme_defs.c is linked, including the original bundled font faces.
+ * Component-kit callbacks remain host stubs (the complete device UI is not linked). */
+const theme_kit_t theme_kit_something={0};
+const theme_kit_t theme_kit_hifi={0};
+const theme_kit_t theme_kit_term={0};
+const theme_kit_t theme_kit_bauh={0};
+const theme_kit_t theme_kit_blue={0};
+const theme_kit_t theme_kit_stone={0};
+const theme_kit_t theme_kit_zine={0};
 #define action bj_action
 #include "../blackjack.c"
 #undef action
@@ -27,12 +39,19 @@ static lv_display_t *display;
 static int active_screen;
 static uint32_t fixture_accent=0xff375f;
 static int fixture_light;
+static const uint32_t *fixture_palette;
+static const theme_def_t *fixture_def;
+static const char *fixture_prefix="";
+static const struct {const char *name;const uint32_t *dark,*light;} fixture_themes[]={
+    {"halo",DEFAULT_DARK,DEFAULT_LIGHT},THEME_PRESETS_GENERATED
+};
+_Static_assert(sizeof fixture_themes/sizeof fixture_themes[0]==THEME_PRESET_COUNT,"theme matrix out of sync");
 static rc_release demo[7];
 static void flush(lv_display_t *d,const lv_area_t *a,uint8_t *p){(void)a;(void)p;lv_display_flush_ready(d);}
 static void capture(const char *name){
     lv_obj_update_layout(lv_screen_active());lv_obj_invalidate(lv_screen_active());
     lv_refr_now(display);
-    char path[256];snprintf(path,sizeof path,"screenshots/%s.ppm",name);
+    char path[256];snprintf(path,sizeof path,"screenshots/%s%s.ppm",fixture_prefix,name);
     FILE *f=fopen(path,"wb");assert(f);fprintf(f,"P6\n360 360\n255\n");
     for(int y=0;y<360;y++)for(int x=0;x<360;x++){
         uint32_t c=fb[y*360+x];unsigned char rgb[]={c>>16,c>>8,c};
@@ -41,6 +60,7 @@ static void capture(const char *name){
     fclose(f);
 }
 lv_color_t theme_color(theme_color_role_t role){
+    if(fixture_palette)return lv_color_hex(fixture_palette[role]);
     uint32_t rgb=0xffffff;
     switch(role){
     case THEME_CLR_CANVAS:rgb=fixture_light?0xffffff:0;break;
@@ -55,6 +75,7 @@ lv_color_t theme_color(theme_color_role_t role){
     }return lv_color_hex(rgb);
 }
 const lv_font_t *theme_font(theme_font_role_t r){
+    if(fixture_def && fixture_def->font[r].face)return fixture_def->font[r].face;
     switch(r){
     case THEME_FONT_UI_24:return &lv_font_montserrat_24;
     case THEME_FONT_ICON_28:return &font_icons_28;
@@ -65,7 +86,9 @@ const lv_font_t *theme_font(theme_font_role_t r){
     default:return &lv_font_montserrat_16;
     }
 }
-int theme_coverflow_radius(void){return 12;}
+const lv_font_t *theme_font_fixed(theme_font_role_t r){return theme_font(r);}
+const lv_font_t *theme_font_base(int px){return px==14?&lv_font_montserrat_14:px==16?&lv_font_montserrat_16:px==18?&lv_font_montserrat_18:&lv_font_montserrat_20;}
+int theme_coverflow_radius(void){return fixture_def?fixture_def->coverflow_radius:12;}
 void kit_button(lv_obj_t *o){(void)o;}void kit_keep(lv_obj_t *o){(void)o;}
 void kit_section(lv_obj_t *o){(void)o;}void kit_pass(lv_obj_t *o){(void)o;}
 void ui_on(lv_obj_t *o,lv_event_cb_t cb,lv_event_code_t code,void *ud,const char *a,ui_tier_t t){
@@ -131,7 +154,7 @@ static void sample(ap_card *c,int w,int h,int color,int portrait_image){
         d[0]=(uint8_t)(color*57+band*14);d[1]=(uint8_t)(color*31+band*22);d[2]=(uint8_t)(color*83+band*10);
         d[3]=y<base?255:45;
     }
-    aw_round_sprite(p,w,base,portrait_image?0:AP_GAP,portrait_image?0:AP_REFL,portrait_image?40:7);
+    aw_round_sprite(p,w,base,portrait_image?0:AP_GAP,portrait_image?0:AP_REFL,portrait_image?40:theme_coverflow_radius()*AP_W/AP_SRC);
     install(c,p,w,h);
 }
 static lv_obj_t *fresh(void){
@@ -139,14 +162,23 @@ static lv_obj_t *fresh(void){
     lv_obj_set_style_bg_color(r,TC(CANVAS),0);lv_obj_set_style_bg_opa(r,LV_OPA_COVER,0);
     lv_obj_clear_flag(r,LV_OBJ_FLAG_SCROLLABLE);return r;
 }
-int main(void){
-    mkdir("screenshots",0755);lv_init();display=lv_display_create(360,360);
-    lv_display_set_color_format(display,LV_COLOR_FORMAT_XRGB8888);
-    lv_display_set_buffers(display,fb,NULL,sizeof fb,LV_DISPLAY_RENDER_MODE_FULL);lv_display_set_flush_cb(display,flush);
+/* Check small suits and labels against every actual built-in palette. */
+static double lum(uint32_t rgb){
+    double out=0;const double weights[]={0.2126,0.7152,0.0722};
+    for(int i=0;i<3;i++){
+        double c=((rgb>>(16-i*8))&255)/255.0;
+        out+=weights[i]*(c<=0.04045?c/12.92:pow((c+0.055)/1.055,2.4));
+    }return out;
+}
+static double contrast(uint32_t a,uint32_t b){
+    double x=lum(a),y=lum(b);return (fmax(x,y)+0.05)/(fmin(x,y)+0.05);
+}
+static void render_features(void){
     lv_obj_t *root=fresh();apps_create(root);
     /* The actual production app tile is the third built-in entry. */
     lv_obj_t *tile=lv_obj_get_child(apps_scroller(),2);
     assert(tile && !strcmp(lv_label_get_text(lv_obj_get_child(tile,1)),"Blackjack"));
+    lv_font_glyph_dsc_t audio;assert(lv_font_get_glyph_dsc(theme_font_base(20),&audio,0xf001,0) && !audio.is_placeholder);
     capture("apps-blackjack-entry");
     /* Initialize the game off the launcher, then invoke its production callback. */
     lv_obj_t *game_root=lv_obj_create(root);lv_obj_remove_style_all(game_root);
@@ -165,15 +197,21 @@ int main(void){
     assert(bj_split(&game));refresh();
     assert(lv_spangroup_get_span_count(player_cards)==4 && lv_spangroup_get_span_count(second_cards)==4);
     capture("blackjack-split");
+    assert(lv_font_get_line_height(lv_obj_get_style_text_font(player_score,0))<=20);
     assert(!strncmp(lv_label_get_text(player_score),"> ",2));
     assert(lv_obj_get_style_text_decor(player_score,0)==LV_TEXT_DECOR_UNDERLINE);
     assert(lv_obj_get_style_text_decor(second_score,0)==LV_TEXT_DECOR_NONE);
-    fixture_accent=0xff6961;refresh();capture("blackjack-identical-red-accent");
+    if(!fixture_palette){fixture_accent=0xff6961;refresh();capture("blackjack-identical-red-accent");}
     bj_stand(&game);refresh();assert(!strncmp(lv_label_get_text(second_score),"> ",2));
     capture("blackjack-hand-two");
-    fixture_light=1;fixture_accent=0xa50e18;root=fresh();blackjack_create(root);
-    refresh();capture("blackjack-light-red-accent");
-    fixture_light=0;fixture_accent=0xff375f;
+    if(!fixture_palette){fixture_light=1;fixture_accent=0xa50e18;root=fresh();blackjack_create(root);
+        refresh();capture("blackjack-light-red-accent");fixture_light=0;fixture_accent=0xff375f;}
+    /* Simulate a header consuming another 48px. Actions remain scrollable. */
+    lv_obj_set_height(blackjack_scroller(),216);lv_obj_update_layout(root);
+    assert(lv_obj_get_scroll_bottom(blackjack_scroller())>0);
+    lv_obj_scroll_to_y(blackjack_scroller(),1000,LV_ANIM_OFF);lv_obj_update_layout(root);
+    lv_area_t v,btn;lv_obj_get_coords(blackjack_scroller(),&v);lv_obj_get_coords(deal,&btn);
+    assert(btn.y1>=v.y1 && btn.y2<=v.y2);
     root=fresh();listening_stats_create(root);
     sqlite3 *d=open_db(1);assert(d);sqlite3_exec(d,"DELETE FROM LISTEN_LOG",NULL,NULL,NULL);
     assert(sqlite3_exec(d,"INSERT INTO LISTEN_LOG(AT,PATH,TITLE,ARTIST,ALBUM,MS,PLAYS) VALUES"
@@ -188,12 +226,33 @@ int main(void){
     const char *names[]={"Eros","Nimmerland","Kleinstadt","Genesis","Dior 2001","Bros","Monica Bellucci"};
     for(int i=0;i<7;i++){snprintf(demo[i].key.owner,MDB_STR,"RIN");snprintf(demo[i].key.album,MDB_STR,"%s",names[i]);demo[i].kind=i<3?RELEASE_ALBUM:i==3?RELEASE_EP:RELEASE_SINGLE;}
     artist_page_build(scroll,"RIN");
+    assert(rows[0].n==3 && rows[1].n==1 && rows[2].n==3);
     for(int i=0;i<3;i++){if(rows[i].n>1){rows[i].cur=1;row_render(i);}
         for(int j=0;j<3;j++)if(rows[i].cards[j].idx>=0 && rows[i].cards[j].idx<rows[i].n)
             sample(&rows[i].cards[j],j==1?AP_W:42,AP_H,1+i*3+j,0);}
     sample(&portrait,AP_PORTRAIT,AP_PORTRAIT,7,1);
     capture("artist-top");lv_obj_scroll_to_y(scroll,185,LV_ANIM_OFF);capture("artist-albums-eps");
     lv_obj_scroll_to_y(scroll,365,LV_ANIM_OFF);capture("artist-eps-singles");
-    artist_page_clear();lv_display_delete(display);lv_deinit();
-    return 0;
+    artist_page_clear();
+    puts("feature layout and navigation checks passed");
+}
+
+int main(void){
+    mkdir("screenshots",0755);lv_init();display=lv_display_create(360,360);
+    lv_display_set_color_format(display,LV_COLOR_FORMAT_XRGB8888);
+    lv_display_set_buffers(display,fb,NULL,sizeof fb,LV_DISPLAY_RENDER_MODE_FULL);lv_display_set_flush_cb(display,flush);
+
+    render_features();
+    for(unsigned i=0;i<sizeof fixture_themes/sizeof fixture_themes[0];i++)for(int light=0;light<2;light++){
+        char prefix[64];snprintf(prefix,sizeof prefix,"%s-%s-",fixture_themes[i].name,light?"light":"dark");
+        fixture_prefix=prefix;fixture_light=light;
+        fixture_palette=light?fixture_themes[i].light:fixture_themes[i].dark;
+        fixture_def=theme_def_find(fixture_themes[i].name);
+        uint32_t bg=fixture_palette[THEME_CLR_CANVAS];
+        assert(contrast(bg,fixture_palette[THEME_CLR_TEXT_PRIMARY])>=4.5);
+        assert(contrast(bg,fixture_palette[THEME_CLR_STATUS_DANGER_STRONG])>=3.0);
+        printf("Theme matrix: %s\n",prefix);
+        render_features();
+    }
+    lv_display_delete(display);lv_deinit();return 0;
 }
