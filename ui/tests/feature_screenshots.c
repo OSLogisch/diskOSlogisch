@@ -19,10 +19,14 @@
 #include "../artist_page.c"
 #define LS_DB "/tmp/diskos-screenshot-listening.db"
 #include "../listening_stats.c"
+#include "../apps.c"
+#include "../font_icons_28.c"
 
 static uint32_t fb[360*360];
 static lv_display_t *display;
 static int active_screen;
+static uint32_t fixture_accent=0xff375f;
+static int fixture_light;
 static rc_release demo[7];
 static void flush(lv_display_t *d,const lv_area_t *a,uint8_t *p){(void)a;(void)p;lv_display_flush_ready(d);}
 static void capture(const char *name){
@@ -39,18 +43,21 @@ static void capture(const char *name){
 lv_color_t theme_color(theme_color_role_t role){
     uint32_t rgb=0xffffff;
     switch(role){
-    case THEME_CLR_CANVAS:rgb=0;break;
-    case THEME_CLR_SURFACE:case THEME_CLR_LIST_PRESSED:rgb=0x1c1c1e;break;
-    case THEME_CLR_SURFACE_RAISED:case THEME_CLR_SURFACE_PRESSED:case THEME_CLR_ART_WALL_FRONT:rgb=0x2c2c2e;break;
-    case THEME_CLR_TEXT_SECONDARY:rgb=0xc7c7cc;break;
-    case THEME_CLR_TEXT_MUTED:rgb=0x8e8e93;break;
-    case THEME_CLR_ACCENT_PRIMARY:rgb=0xff375f;break;
-    case THEME_CLR_STATUS_DANGER_STRONG:rgb=0xff6961;break;
+    case THEME_CLR_CANVAS:rgb=fixture_light?0xffffff:0;break;
+    case THEME_CLR_TEXT_PRIMARY:rgb=fixture_light?0:0xffffff;break;
+    case THEME_CLR_SURFACE:case THEME_CLR_LIST_PRESSED:rgb=fixture_light?0xf2f2f7:0x1c1c1e;break;
+    case THEME_CLR_SURFACE_RAISED:case THEME_CLR_SURFACE_PRESSED:case THEME_CLR_ART_WALL_FRONT:rgb=fixture_light?0xe5e5ea:0x2c2c2e;break;
+    case THEME_CLR_TEXT_SECONDARY:rgb=fixture_light?0x3a3a3c:0xc7c7cc;break;
+    case THEME_CLR_TEXT_MUTED:rgb=fixture_light?0x5e5e63:0x8e8e93;break;
+    case THEME_CLR_ACCENT_PRIMARY:rgb=fixture_accent;break;
+    case THEME_CLR_STATUS_DANGER_STRONG:rgb=fixture_light?0xa50e18:0xff6961;break;
     default:break;
     }return lv_color_hex(rgb);
 }
 const lv_font_t *theme_font(theme_font_role_t r){
     switch(r){
+    case THEME_FONT_UI_24:return &lv_font_montserrat_24;
+    case THEME_FONT_ICON_28:return &font_icons_28;
     case THEME_FONT_UI_12:return &lv_font_montserrat_12;
     case THEME_FONT_UI_14:case THEME_FONT_USER_14:return &lv_font_montserrat_14;
     case THEME_FONT_HEADER:case THEME_FONT_UI_18:case THEME_FONT_USER_18:return &lv_font_montserrat_18;
@@ -87,6 +94,8 @@ lv_obj_t *ui_menu_list_row(lv_obj_t *p,const char *t,const char *s,const char *v
         lv_obj_set_style_text_font(l,TF(UI_12),0);lv_obj_set_style_text_color(l,TC(TEXT_MUTED),0);lv_obj_set_style_text_align(l,LV_TEXT_ALIGN_RIGHT,0);}
     if(cb)ui_on(r,cb,LV_EVENT_CLICKED,ud,a,UI_CORE);return r;
 }
+void app_launch(const char *exec){(void)exec;}
+void lastfm_open(void){}
 void screen_show(int s){active_screen=s;}int screen_current(void){return active_screen;}
 void ui_toast(const char *s){(void)s;}void ui_set_workmode(int m){(void)m;}
 int mdb_artist_view_plan(const char *s,mdb_plan_t *p){(void)s;(void)p;return 0;}
@@ -134,7 +143,16 @@ int main(void){
     mkdir("screenshots",0755);lv_init();display=lv_display_create(360,360);
     lv_display_set_color_format(display,LV_COLOR_FORMAT_XRGB8888);
     lv_display_set_buffers(display,fb,NULL,sizeof fb,LV_DISPLAY_RENDER_MODE_FULL);lv_display_set_flush_cb(display,flush);
-    lv_obj_t *root=fresh();blackjack_create(root);
+    lv_obj_t *root=fresh();apps_create(root);
+    /* The actual production app tile is the third built-in entry. */
+    lv_obj_t *tile=lv_obj_get_child(apps_scroller(),2);
+    assert(tile && !strcmp(lv_label_get_text(lv_obj_get_child(tile,1)),"Blackjack"));
+    capture("apps-blackjack-entry");
+    /* Initialize the game off the launcher, then invoke its production callback. */
+    lv_obj_t *game_root=lv_obj_create(root);lv_obj_remove_style_all(game_root);
+    lv_obj_set_size(game_root,360,360);blackjack_create(game_root);
+    lv_obj_send_event(tile,LV_EVENT_CLICKED,NULL);assert(active_screen==SCR_BLACKJACK);
+    root=fresh();blackjack_create(root);
     uint8_t deck[52]={7,12,20,6,35,49,11,4}; /* 8 spades, 8 hearts; 10 diamonds, J clubs */
     bj_deal(&game,deck);refresh();
     assert(lv_spangroup_get_span_count(dealer_cards)==3);
@@ -147,6 +165,15 @@ int main(void){
     assert(bj_split(&game));refresh();
     assert(lv_spangroup_get_span_count(player_cards)==4 && lv_spangroup_get_span_count(second_cards)==4);
     capture("blackjack-split");
+    assert(!strncmp(lv_label_get_text(player_score),"> ",2));
+    assert(lv_obj_get_style_text_decor(player_score,0)==LV_TEXT_DECOR_UNDERLINE);
+    assert(lv_obj_get_style_text_decor(second_score,0)==LV_TEXT_DECOR_NONE);
+    fixture_accent=0xff6961;refresh();capture("blackjack-identical-red-accent");
+    bj_stand(&game);refresh();assert(!strncmp(lv_label_get_text(second_score),"> ",2));
+    capture("blackjack-hand-two");
+    fixture_light=1;fixture_accent=0xa50e18;root=fresh();blackjack_create(root);
+    refresh();capture("blackjack-light-red-accent");
+    fixture_light=0;fixture_accent=0xff375f;
     root=fresh();listening_stats_create(root);
     sqlite3 *d=open_db(1);assert(d);sqlite3_exec(d,"DELETE FROM LISTEN_LOG",NULL,NULL,NULL);
     assert(sqlite3_exec(d,"INSERT INTO LISTEN_LOG(AT,PATH,TITLE,ARTIST,ALBUM,MS,PLAYS) VALUES"

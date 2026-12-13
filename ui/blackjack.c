@@ -57,7 +57,10 @@ static void hand(lv_obj_t *score,lv_obj_t *row,const bj_hand *h,int i,int playin
     snprintf(b,sizeof b,"%s%s | %d%s%s",active?"> ":"",game.hands==1?"You":i?"Hand 2":"Hand 1",bj_value(h),
         playing?(game.done[i]?" | Stand":""):" | ",playing?"":outcome(game.hand_result[i]));
     lv_label_set_text(score,b);
-    lv_obj_set_style_text_color(score,active?TC(ACCENT_PRIMARY):TC(TEXT_PRIMARY),0);
+    /* Suit red is independent of the accent. A neutral score, explicit > and
+     * text underline identify the active hand even if both reds are equal. */
+    lv_obj_set_style_text_color(score,TC(TEXT_PRIMARY),0);
+    lv_obj_set_style_text_decor(score,active?LV_TEXT_DECOR_UNDERLINE:LV_TEXT_DECOR_NONE,0);
     cards(row,h,0);
 }
 static void refresh(void){
@@ -72,8 +75,8 @@ static void refresh(void){
     }else{lv_obj_add_flag(second_score,LV_OBJ_FLAG_HIDDEN);lv_obj_add_flag(second_cards,LV_OBJ_FLAG_HIDDEN);}
     lv_label_set_text(result,playing?game.hands==2?(game.active?"Play hand 2":"Play hand 1"):"Hit, stand or split":
         game.result==BJ_MIXED?"Round complete":game.result==BJ_PUSH?"Push":game.result==BJ_WIN?"You win":"Dealer wins");
-    lv_obj_set_style_text_color(result,game.result==BJ_WIN?TC(ACCENT_PRIMARY):
-        game.result==BJ_LOSS?TC(STATUS_DANGER_STRONG):TC(TEXT_PRIMARY),0);
+    /* Never use the accent to mean win: a red theme is not a loss. */
+    lv_obj_set_style_text_color(result,TC(TEXT_PRIMARY),0);
     enabled(hit,playing);enabled(stand,playing);enabled(split,bj_can_split(&game));enabled(deal,!playing);
 }
 static void new_round(void){
