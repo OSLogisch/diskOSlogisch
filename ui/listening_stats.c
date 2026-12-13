@@ -14,7 +14,9 @@
 #include <time.h>
 #include <unistd.h>
 
+#ifndef LS_DB
 #define LS_DB "/usr/data/diskos_listening.db"
+#endif
 #define LS_PENDING 8
 typedef struct {
     char path[TRACK_PATH_MAX],title[IPC_TITLE_CAPACITY],artist[160],album[160];

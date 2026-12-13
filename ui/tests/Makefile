@@ -136,3 +136,10 @@ $(TOUCH_DIR)/touch_test: local_queue_touch_test.c ../local_queue_drag.h ../local
 .PHONY: touch
 touch: $(TOUCH_DIR)/touch_test
 	./$(TOUCH_DIR)/touch_test
+
+$(TOUCH_DIR)/feature_screenshots: feature_screenshots.c ../artist_page.c ../blackjack.c ../listening_stats.c $(TOUCH_OBJS)
+	$(CC) $(TOUCH_FLAGS) $< $(TOUCH_OBJS) -Wl,--gc-sections -lm -pthread -lsqlite3 -o $@
+.PHONY: feature-screenshots
+feature-screenshots: $(TOUCH_DIR)/feature_screenshots
+	./$(TOUCH_DIR)/feature_screenshots
+	python3 ppm_png.py

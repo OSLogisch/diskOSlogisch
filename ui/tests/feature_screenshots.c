@@ -1,0 +1,163 @@
+/* Headless LVGL screenshots of the production feature screen functions.
+ * Host fixture: stock IPC, fonts fallback, media data and shared chrome are
+ * supplied locally. No claim of device screenshot or stock player emulation. */
+#include "../screens.h"
+#include "../theme.h"
+#include "../theme_kit.h"
+#include "../indic.h"
+#include "../release_catalog.h"
+#include "../ui_dialog.h"
+#include "../sdio.h"
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#define action bj_action
+#include "../blackjack.c"
+#undef action
+#include "../artist_page.c"
+#define LS_DB "/tmp/diskos-screenshot-listening.db"
+#include "../listening_stats.c"
+
+static uint32_t fb[360*360];
+static lv_display_t *display;
+static int active_screen;
+static rc_release demo[7];
+static void flush(lv_display_t *d,const lv_area_t *a,uint8_t *p){(void)a;(void)p;lv_display_flush_ready(d);}
+static void capture(const char *name){
+    lv_obj_update_layout(lv_screen_active());lv_obj_invalidate(lv_screen_active());
+    lv_refr_now(display);
+    char path[256];snprintf(path,sizeof path,"screenshots/%s.ppm",name);
+    FILE *f=fopen(path,"wb");assert(f);fprintf(f,"P6\n360 360\n255\n");
+    for(int y=0;y<360;y++)for(int x=0;x<360;x++){
+        uint32_t c=fb[y*360+x];unsigned char rgb[]={c>>16,c>>8,c};
+        fwrite(rgb,1,3,f);
+    }
+    fclose(f);
+}
+lv_color_t theme_color(theme_color_role_t role){
+    uint32_t rgb=0xffffff;
+    switch(role){
+    case THEME_CLR_CANVAS:rgb=0;break;
+    case THEME_CLR_SURFACE:case THEME_CLR_LIST_PRESSED:rgb=0x1c1c1e;break;
+    case THEME_CLR_SURFACE_RAISED:case THEME_CLR_SURFACE_PRESSED:case THEME_CLR_ART_WALL_FRONT:rgb=0x2c2c2e;break;
+    case THEME_CLR_TEXT_SECONDARY:rgb=0xc7c7cc;break;
+    case THEME_CLR_TEXT_MUTED:rgb=0x8e8e93;break;
+    case THEME_CLR_ACCENT_PRIMARY:rgb=0xff375f;break;
+    case THEME_CLR_STATUS_DANGER_STRONG:rgb=0xff6961;break;
+    default:break;
+    }return lv_color_hex(rgb);
+}
+const lv_font_t *theme_font(theme_font_role_t r){
+    switch(r){
+    case THEME_FONT_UI_12:return &lv_font_montserrat_12;
+    case THEME_FONT_UI_14:case THEME_FONT_USER_14:return &lv_font_montserrat_14;
+    case THEME_FONT_HEADER:case THEME_FONT_UI_18:case THEME_FONT_USER_18:return &lv_font_montserrat_18;
+    case THEME_FONT_UI_20:case THEME_FONT_USER_20:return &lv_font_montserrat_20;
+    default:return &lv_font_montserrat_16;
+    }
+}
+int theme_coverflow_radius(void){return 12;}
+void kit_button(lv_obj_t *o){(void)o;}void kit_keep(lv_obj_t *o){(void)o;}
+void kit_section(lv_obj_t *o){(void)o;}void kit_pass(lv_obj_t *o){(void)o;}
+void ui_on(lv_obj_t *o,lv_event_cb_t cb,lv_event_code_t code,void *ud,const char *a,ui_tier_t t){
+    (void)a;(void)t;lv_obj_add_event_cb(o,cb,code,ud);
+}
+lv_obj_t *indic_label_create(lv_obj_t *o){return lv_label_create(o);}
+lv_obj_t *ui_header(lv_obj_t *root,const char *title){
+    lv_obj_t *back=lv_label_create(root);lv_label_set_text(back,LV_SYMBOL_LEFT);
+    lv_obj_set_style_text_font(back,TF(UI_20),0);lv_obj_set_style_text_color(back,TC(TEXT_SECONDARY),0);
+    lv_obj_set_pos(back,84,32);
+    lv_obj_t *l=lv_label_create(root);lv_label_set_text(l,title);lv_obj_set_pos(l,104,30);lv_obj_set_size(l,152,40);
+    lv_obj_set_style_text_font(l,TF(HEADER),0);lv_obj_set_style_text_color(l,TC(TEXT_PRIMARY),0);
+    lv_obj_set_style_text_align(l,LV_TEXT_ALIGN_CENTER,0);return l;
+}
+/* Default shared row chrome: host equivalent, not the full theme kit. */
+lv_obj_t *ui_menu_list_row(lv_obj_t *p,const char *t,const char *s,const char *v,theme_color_role_t tone,
+                         lv_event_cb_t cb,void *ud,const char *a){
+    int sub=s && *s;
+    lv_obj_t *r=lv_button_create(p);lv_obj_remove_style_all(r);lv_obj_set_size(r,LV_PCT(100),sub?52:44);
+    lv_obj_set_style_radius(r,10,0);lv_obj_set_style_bg_color(r,TC(SURFACE),0);lv_obj_set_style_bg_opa(r,LV_OPA_70,0);
+    lv_obj_t *l=lv_label_create(r);lv_label_set_text(l,t);lv_obj_set_pos(l,12,sub?6:12);lv_obj_set_width(l,176);
+    lv_label_set_long_mode(l,LV_LABEL_LONG_DOT);lv_obj_set_style_text_font(l,TF(USER_16),0);lv_obj_set_style_text_color(l,theme_color(tone),0);
+    if(sub){l=lv_label_create(r);lv_label_set_text(l,s);lv_obj_set_pos(l,12,28);lv_obj_set_width(l,176);
+        lv_label_set_long_mode(l,LV_LABEL_LONG_DOT);lv_obj_set_style_text_font(l,TF(USER_14),0);lv_obj_set_style_text_color(l,TC(TEXT_MUTED),0);}
+    if(v && *v){l=lv_label_create(r);lv_label_set_text(l,v);lv_obj_set_width(l,76);lv_obj_align(l,LV_ALIGN_RIGHT_MID,-10,0);
+        lv_obj_set_style_text_font(l,TF(UI_12),0);lv_obj_set_style_text_color(l,TC(TEXT_MUTED),0);lv_obj_set_style_text_align(l,LV_TEXT_ALIGN_RIGHT,0);}
+    if(cb)ui_on(r,cb,LV_EVENT_CLICKED,ud,a,UI_CORE);return r;
+}
+void screen_show(int s){active_screen=s;}int screen_current(void){return active_screen;}
+void ui_toast(const char *s){(void)s;}void ui_set_workmode(int m){(void)m;}
+int mdb_artist_view_plan(const char *s,mdb_plan_t *p){(void)s;(void)p;return 0;}
+int ui_play_plan(mdb_plan_t *p,int id){(void)p;(void)id;return 0;}
+void mdb_plan_free(mdb_plan_t *p){free(p->ids);}
+int mdb_artist_mode(void){return 1;}
+int mdb_ui_read_begin(void){return 1;}void mdb_ui_read_end(void){}
+int mdb_artist_release_keys(const char *s,mdb_album_key_t **out){
+    (void)s;*out=malloc(sizeof(mdb_album_key_t)*7);assert(*out);
+    for(int i=0;i<7;i++)(*out)[i]=demo[i].key;
+    qsort(*out,7,sizeof **out,ap_key_cmp);return 7;
+}
+int release_catalog_get(const rc_release **r){*r=demo;return 7;}
+void release_catalog_retry(void){}
+unsigned artcache_gen(void){return 1;}
+void art_spec_cancel(void){}
+uint64_t ipc_library_epoch(void){return 1;}
+uint64_t sd_io_media_generation(void){return 1;}
+uint64_t sd_io_generation(void){return 1;}
+int sd_io_allowed(void){return 1;}
+void library_artist_page_all(void){}
+void library_artist_page_release(const mdb_album_key_t *k){(void)k;}
+/* Real sprite install/render path, using generated test artwork instead of
+ * copyrighted cover images or a physical SD card. */
+static void sample(ap_card *c,int w,int h,int color,int portrait_image){
+    uint8_t *p=calloc((size_t)w*h,4);assert(p);
+    int base=portrait_image?AP_PORTRAIT:AP_W;
+    for(int y=0;y<h;y++)for(int x=0;x<w;x++){
+        uint8_t *d=p+(y*w+x)*4;
+        if(y>=base && y<base+AP_GAP)continue;
+        int yy=y<base?y:2*base+AP_GAP-1-y;
+        int band=(x*3+yy*2+color*17)/19%4;
+        d[0]=(uint8_t)(color*57+band*14);d[1]=(uint8_t)(color*31+band*22);d[2]=(uint8_t)(color*83+band*10);
+        d[3]=y<base?255:45;
+    }
+    aw_round_sprite(p,w,base,portrait_image?0:AP_GAP,portrait_image?0:AP_REFL,portrait_image?40:7);
+    install(c,p,w,h);
+}
+static lv_obj_t *fresh(void){
+    lv_obj_t *r=lv_screen_active();lv_obj_clean(r);lv_obj_remove_style_all(r);
+    lv_obj_set_style_bg_color(r,TC(CANVAS),0);lv_obj_set_style_bg_opa(r,LV_OPA_COVER,0);
+    lv_obj_clear_flag(r,LV_OBJ_FLAG_SCROLLABLE);return r;
+}
+int main(void){
+    mkdir("screenshots",0755);lv_init();display=lv_display_create(360,360);
+    lv_display_set_color_format(display,LV_COLOR_FORMAT_XRGB8888);
+    lv_display_set_buffers(display,fb,NULL,sizeof fb,LV_DISPLAY_RENDER_MODE_FULL);lv_display_set_flush_cb(display,flush);
+    lv_obj_t *root=fresh();blackjack_create(root);
+    uint8_t deck[52]={7,12,20,6,9,10,11,4};
+    bj_deal(&game,deck);refresh();capture("blackjack");
+    assert(bj_split(&game));refresh();capture("blackjack-split");
+    root=fresh();listening_stats_create(root);
+    sqlite3 *d=open_db(1);assert(d);sqlite3_exec(d,"DELETE FROM LISTEN_LOG",NULL,NULL,NULL);
+    assert(sqlite3_exec(d,"INSERT INTO LISTEN_LOG(AT,PATH,TITLE,ARTIST,ALBUM,MS,PLAYS) VALUES"
+        "(strftime('%s','now'),'a','Dior 2001','RIN','Eros',86400000,320),"
+        "(strftime('%s','now'),'b','Bros','RIN','Nimmerland',64800000,240),"
+        "(strftime('%s','now'),'c','Fever','Example Artist','Example Album',36000000,120)",NULL,NULL,NULL)==SQLITE_OK);
+    sqlite3_close(d);listening_stats_open();capture("listening-stats");
+    lv_obj_scroll_to_y(listening_stats_scroller(),200,LV_ANIM_OFF);capture("listening-stats-albums");
+    root=fresh();ui_header(root,"RIN");
+    lv_obj_t *scroll=lv_obj_create(root);lv_obj_remove_style_all(scroll);lv_obj_set_pos(scroll,30,72);lv_obj_set_size(scroll,286,260);
+    lv_obj_set_style_pad_bottom(scroll,44,0);lv_obj_set_flex_flow(scroll,LV_FLEX_FLOW_COLUMN);lv_obj_set_scroll_dir(scroll,LV_DIR_VER);
+    const char *names[]={"Eros","Nimmerland","Kleinstadt","Genesis","Dior 2001","Bros","Monica Bellucci"};
+    for(int i=0;i<7;i++){snprintf(demo[i].key.owner,MDB_STR,"RIN");snprintf(demo[i].key.album,MDB_STR,"%s",names[i]);demo[i].kind=i<3?RELEASE_ALBUM:i==3?RELEASE_EP:RELEASE_SINGLE;}
+    artist_page_build(scroll,"RIN");
+    for(int i=0;i<3;i++){if(rows[i].n>1){rows[i].cur=1;row_render(i);}
+        for(int j=0;j<3;j++)if(rows[i].cards[j].idx>=0 && rows[i].cards[j].idx<rows[i].n)
+            sample(&rows[i].cards[j],j==1?AP_W:42,AP_H,1+i*3+j,0);}
+    sample(&portrait,AP_PORTRAIT,AP_PORTRAIT,7,1);
+    capture("artist-top");lv_obj_scroll_to_y(scroll,185,LV_ANIM_OFF);capture("artist-albums-eps");
+    lv_obj_scroll_to_y(scroll,365,LV_ANIM_OFF);capture("artist-eps-singles");
+    artist_page_clear();lv_display_delete(display);lv_deinit();
+    return 0;
+}
