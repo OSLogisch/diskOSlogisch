@@ -22,6 +22,7 @@ typedef void (*lqui_remove_track_cb)(long pid,long long occurrence);
 void lqui_playlist_track_menu(long pid,const mdb_playlist_display_t *song,lqui_remove_track_cb remove_cb);
 void lqui_close(void);
 void lqui_refresh(void);
+void lqui_deliver(void); /* owner consumes the worker mailbox on existing UI wake */
 void lqui_watch_tick(unsigned now,const track_state_t *report,int playing); /* passive diagnostics */
 int lqui_section(lv_obj_t *parent); /* 1 if the preview section was created */
 void upnext_manual_changed(void);

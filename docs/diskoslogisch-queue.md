@@ -345,3 +345,7 @@ The stock V2.57 key dispatcher owns the volume-key gestures and can map them to 
 ### Shuffle recovery on an explicit new list
 
 A saved queue-mode restoration now sends the chosen mode and the replacement play frame under the same IPC recovery/TX locks. The durable recovery marker is cleared only when both frames were accepted, not after the first frame. Partial outcomes update the known applied mode but keep recovery debt; failed preference persistence cannot discard that debt via a new explicit mode selection. The native wire fixture checks all five modes and both failure positions. The two stock frames are not firmware-atomic: a second-frame failure may still have changed the old list's mode, and hardware application is not acknowledged by enqueue success.
+
+### Reduce actual worker-to-owner transition latency
+
+The queue worker now wakes the existing UI event pipe immediately after publishing a result. The owner claims completion exactly once, deletes the existing 80 ms fallback timer and dispatches the next phase without waiting for a polling interval. The fallback remains for hosts or a failed pipe, only while a job runs. This removes up to one polling interval per phase of avoidable software latency (not a measured audio gap), with no new periodic wake. It benefits actual saved queue edits as well as qualified playback transitions; it does not fix the firmware's first-transition advance or certify gapless output.

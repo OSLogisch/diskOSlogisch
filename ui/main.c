@@ -5261,6 +5261,7 @@ int main(int argc, char **argv){
         delivery=ui_wake_topics(delivery|ui_wake_take());
         if(delivery&UI_WAKE_SCAN){scanner_poll(NULL);delivery&=~UI_WAKE_SCAN;}
         if(delivery&UI_WAKE_NAMES){dnui_deliver();delivery&=~UI_WAKE_NAMES;}
+        if(delivery&UI_WAKE_QUEUE){lqui_deliver();delivery&=~UI_WAKE_QUEUE;}
         if((delivery&(UI_WAKE_IPC|UI_WAKE_STILL)) ||
            (custom_still_waiting() && (int32_t)(lv_tick_get()-still_due)>=0)){
             custom_still_tick();still_due=lv_tick_get()+1000;

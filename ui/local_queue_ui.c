@@ -19,6 +19,7 @@
 #include "ipc.h"
 #include "sdio.h"
 #include "playback.h"
+#include "ui_wake.h"
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -47,6 +48,7 @@ static struct {
     lqb_tail_row *tail;size_t tail_count,tail_total;
 } job;
 static atomic_int done;
+static lv_timer_t *worker_timer;
 static int busy,cache_ok;
 static lqw boundary_watch;
 static lqp_report watch_report;
@@ -371,7 +373,8 @@ static void *worker(void *unused){
     lq_close(q);
 finished:
     free(job.group);job.group=NULL;
-    atomic_store_explicit(&done,1,memory_order_release);return NULL;
+    atomic_store_explicit(&done,1,memory_order_release);
+    ui_notify(UI_WAKE_QUEUE);return NULL;
 }
 static void probe_notice(int rc,const lqs_probe_summary *probe,size_t planned,unsigned elapsed){
     if(rc==LQ_OK){
@@ -383,9 +386,12 @@ static void probe_notice(int rc,const lqs_probe_summary *probe,size_t planned,un
         ui_toast(msg);
     }else ui_toast(rc==LQS_UNSUPPORTED?"Player cannot preserve this queue order":rc==LQ_FULL?"Player list too large for queue":rc==LQ_INVALID?"Add a track to the queue first":"Player or library changed - try again");
 }
-static void finished(lv_timer_t *t){
-    if(!atomic_load_explicit(&done,memory_order_acquire))return;
-    lv_timer_delete(t);busy=0;
+void lqui_deliver(void){
+    /* Worker publishes once, before the existing UI wake pipe. A delayed
+     * wake or fallback timer cannot complete the next job twice. */
+    if(!busy || !atomic_exchange_explicit(&done,0,memory_order_acquire))return;
+    if(worker_timer){lv_timer_delete(worker_timer);worker_timer=NULL;}
+    busy=0;
     if(job.op==J_CONTROLLER){
         if(live && job.controller==live){live_complete();return;}
         /* Save phase/cookie before completion: lqr may schedule its next
@@ -471,9 +477,12 @@ static int submit_job(int op,int reopen){
     }
     return start_worker();
 }
+static void worker_fallback(lv_timer_t *t){(void)t;lqui_deliver();}
 static int start_worker(void){
-    lv_timer_t *t=lv_timer_create(finished,80,NULL);
-    if(!t){free(job.group);job.group=NULL;if(job.op!=J_CONTROLLER && job.op!=J_READ)ui_toast("Queue unavailable");return 0;}
+    /* Keep the existing 80 ms timer as a fallback for isolated hosts or
+     * a failed wake pipe. Normal completion is event-driven. */
+    worker_timer=lv_timer_create(worker_fallback,80,NULL);
+    if(!worker_timer){free(job.group);job.group=NULL;if(job.op!=J_CONTROLLER && job.op!=J_READ)ui_toast("Queue unavailable");return 0;}
     atomic_store_explicit(&done,0,memory_order_relaxed);busy=1;
     pthread_t th;pthread_attr_t attr;
     int rc=pthread_attr_init(&attr);
@@ -483,7 +492,8 @@ static int start_worker(void){
         if(!rc)rc=pthread_create(&th,&attr,worker,NULL);
         pthread_attr_destroy(&attr);
     }
-    if(rc){busy=0;free(job.group);job.group=NULL;lv_timer_delete(t);if(job.op!=J_CONTROLLER && job.op!=J_READ)ui_toast("Queue unavailable");return 0;}
+    if(rc){busy=0;free(job.group);job.group=NULL;lv_timer_delete(worker_timer);worker_timer=NULL;
+        if(job.op!=J_CONTROLLER && job.op!=J_READ)ui_toast("Queue unavailable");return 0;}
     return 1;
 }
 /* The actual owner/worker path is exercised in read-only mode. Acquire
