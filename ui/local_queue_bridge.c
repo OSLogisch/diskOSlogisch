@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <limits.h>
+#include <stdio.h>
 
 void lqb_stock_free(lqb_stock *s){
     if(!s)return;
@@ -89,6 +90,49 @@ int lqb_make_plan(const lq_view *q,const lqb_stock *s,int include_current,lqb_pl
         p.rows[q->n+i-first]=(lqb_ref){0,k,s->base[k].id};
     }
     *out=p;return LQ_OK;
+}
+size_t lqb_tail_remaining(const lqb_plan *p,size_t next){
+    if(!p || !p->rows || next>=p->n)return 0;
+    while(next<p->n && p->rows[next].manual)next++;
+    return p->n-next;
+}
+size_t lqb_tail_preview(const char *db,const lqb_stock *o,const lqb_plan *p,lqb_tail_row *out,size_t cap){
+    if(!o || !o->base || !p || !out || !cap)return 0;
+    size_t n=lqb_tail_remaining(p,0),first=p->n-n;
+    if(n>cap)n=cap;
+    if(n>LQB_TAIL_PREVIEW)n=LQB_TAIL_PREVIEW;
+    if(!n)return 0;
+    sqlite3 *d=NULL;sqlite3_stmt *s=NULL;
+    if(db && sqlite3_open_v2(db,&d,SQLITE_OPEN_READONLY,NULL)==SQLITE_OK){
+        sqlite3_busy_timeout(d,0);
+        if(sqlite3_prepare_v2(d,"SELECT TITLE,NAME,ARTIST,DURATION FROM LIST_SONG_0 "
+            "WHERE ID=?1 AND PATH=?2 AND IFNULL(TRACK,0)=?3 AND "
+            "(CASE WHEN IS_CUE THEN 1 ELSE 0 END)=?4 AND (CASE WHEN IS_ISO THEN 1 ELSE 0 END)=?5",-1,&s,NULL)!=SQLITE_OK){
+            sqlite3_finalize(s);s=NULL;
+        }
+    }
+    size_t i;
+    for(i=0;i<n;i++){
+        const lqb_ref *r=&p->rows[first+i];
+        if(r->manual || r->index>=o->n || o->base[r->index].id!=r->occurrence || !o->base[r->index].path)break;
+        const lqb_row *row=&o->base[r->index];lqb_tail_row *v=&out[i];
+        memset(v,0,sizeof *v);v->id=row->id;
+        const char *base=strrchr(row->path,'/');base=base?base+1:row->path;
+        snprintf(v->title,sizeof v->title,"%s",*base?base:"Untitled");
+        if(s && sqlite3_reset(s)==SQLITE_OK && sqlite3_bind_int(s,1,row->id)==SQLITE_OK &&
+           sqlite3_bind_text(s,2,row->path,-1,SQLITE_STATIC)==SQLITE_OK &&
+           sqlite3_bind_int(s,3,row->track)==SQLITE_OK && sqlite3_bind_int(s,4,!!(row->flags&1))==SQLITE_OK &&
+           sqlite3_bind_int(s,5,!!(row->flags&2))==SQLITE_OK && sqlite3_step(s)==SQLITE_ROW){
+            const char *title=(const char*)sqlite3_column_text(s,0);
+            if(!title || !*title)title=(const char*)sqlite3_column_text(s,1);
+            const char *artist=(const char*)sqlite3_column_text(s,2);
+            if(title && *title)snprintf(v->title,sizeof v->title,"%s",title);
+            if(artist)snprintf(v->artist,sizeof v->artist,"%s",artist);
+            sqlite3_int64 dur=sqlite3_column_int64(s,3);
+            if(dur>0 && dur<=INT_MAX && dur!=86400000)v->dur_ms=(int)dur;
+        }
+    }
+    sqlite3_finalize(s);if(d)sqlite3_close(d);return i;
 }
 int lqb_replan_suffix(const lq_view *q,const lqb_stock *original,
                       const lqb_plan *old,size_t next,lqb_plan *out){

@@ -15,6 +15,13 @@ typedef struct { int manual; size_t index; int64_t occurrence; } lqb_ref;
 typedef struct { size_t n; int64_t revision; lqb_ref *rows; } lqb_plan;
 int lqb_make_plan(const lq_view *q,const lqb_stock *s,int include_current,lqb_plan *out);
 void lqb_plan_free(lqb_plan *p);
+#define LQB_TAIL_PREVIEW 100u
+typedef struct { int id,dur_ms; char title[LQ_TEXT],artist[LQ_TEXT]; } lqb_tail_row;
+/* Bounded, display-only original suffix. Never use these rows as stock
+ * jump targets after a copy. Metadata is optional and identity-checked. */
+size_t lqb_tail_remaining(const lqb_plan *plan,size_t next);
+size_t lqb_tail_preview(const char *db,const lqb_stock *original,const lqb_plan *plan,
+                       lqb_tail_row *out,size_t cap);
 /* Replace the unplayed manual suffix with the latest durable queue, keeping
  * only original rows that have not been acknowledged. An empty result is
  * valid (nothing left to play). Old and new plans have separate ownership. */

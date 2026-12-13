@@ -28,6 +28,23 @@ int main(void){
     lq_view q={.revision=9,.n=2,.items=items};lqb_plan p={0};
     assert(lqb_make_plan(&q,&original,0,&p)==LQ_OK && p.n==4);
     assert(p.rows[0].occurrence==101 && p.rows[1].occurrence==102 && p.rows[2].occurrence==30 && p.rows[3].occurrence==10);
+    assert(lqb_tail_remaining(&p,0)==2 && lqb_tail_remaining(&p,2)==2 &&
+           lqb_tail_remaining(&p,3)==1 && !lqb_tail_remaining(&p,4));
+    lqb_tail_row tail[2];
+    assert(lqb_tail_preview(file,&original,&p,tail,2)==2 && tail[0].id==30 && tail[1].id==10 &&
+           !strcmp(tail[0].title,"a")); /* legacy schema: filename fallback */
+    sql(db,"ALTER TABLE LIST_SONG_0 ADD COLUMN TITLE;"
+        "ALTER TABLE LIST_SONG_0 ADD COLUMN NAME;ALTER TABLE LIST_SONG_0 ADD COLUMN ARTIST;"
+        "ALTER TABLE LIST_SONG_0 ADD COLUMN DURATION;"
+        "UPDATE LIST_SONG_0 SET TITLE='Second A',ARTIST='Artist',DURATION=60000 WHERE ID=30;"
+        "UPDATE LIST_SONG_0 SET TITLE='First A' WHERE ID=10;");
+    assert(lqb_tail_preview(file,&original,&p,tail,2)==2 && !strcmp(tail[0].title,"Second A") &&
+           !strcmp(tail[1].title,"First A") && !strcmp(tail[0].artist,"Artist") && tail[0].dur_ms==60000);
+    sql(db,"UPDATE LIST_SONG_0 SET PATH='/other' WHERE ID=30;");
+    assert(lqb_tail_preview(file,&original,&p,tail,1)==1 && !strcmp(tail[0].title,"a") && !tail[0].artist[0]);
+    sql(db,"UPDATE LIST_SONG_0 SET PATH='/a' WHERE ID=30;"
+        "ALTER TABLE LIST_SONG_0 DROP COLUMN TITLE;ALTER TABLE LIST_SONG_0 DROP COLUMN NAME;"
+        "ALTER TABLE LIST_SONG_0 DROP COLUMN ARTIST;ALTER TABLE LIST_SONG_0 DROP COLUMN DURATION;");
     sql(db,"DELETE FROM LIST_SONG_0;INSERT INTO LIST_SONG_0 VALUES(1,'/image',2,1,0),(2,'/image',2,1,0),(3,'/a',0,0,0),(4,'/a',0,0,0);");
     assert(lqb_capture(file,0,1,"/image",&tmp)==LQ_OK);
     assert(lqb_verify_plan(&p,&q,&original,&tmp)==1);

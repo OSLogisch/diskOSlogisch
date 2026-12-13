@@ -44,6 +44,7 @@ static struct {
     lqs_probe_summary probe;
     int probe_rc;
     int phase; uint64_t serial; lqc *controller;
+    lqb_tail_row *tail;size_t tail_count,tail_total;
 } job;
 static atomic_int done;
 static int busy,cache_ok;
@@ -65,6 +66,29 @@ static lqr live_runner;
 static unsigned live_ticket;
 static uint64_t live_attempt;
 static int live_retired;
+static lqb_tail_row *live_tail;
+static size_t live_tail_count,live_tail_total,live_tail_remaining;
+static int live_tail_known;
+int lqui_live_active(void){return live!=NULL;}
+/* Owner-published display data only; never dereference the controller
+ * while an asynchronous worker has it. Original IDs are NOT jump IDs. */
+int lqui_live_tail(mdb_qrow_t *out,int cap,int *more){
+    if(more)*more=-1;
+    if(!live || !live_tail_known || !out || cap<0)return 0;
+    size_t offset=live_tail_total-live_tail_remaining,n=0;
+    if(offset<live_tail_count){
+        n=live_tail_count-offset;if(n>(size_t)cap)n=(size_t)cap;
+    }
+    for(size_t i=0;i<n;i++){
+        const lqb_tail_row *v=&live_tail[offset+i];
+        memset(&out[i],0,sizeof out[i]);
+        snprintf(out[i].title,sizeof out[i].title,"%s",v->title);
+        snprintf(out[i].artist,sizeof out[i].artist,"%s",v->artist);
+        out[i].dur_ms=v->dur_ms;
+    }
+    if(more)*more=(int)(live_tail_remaining-n);
+    return (int)n;
+}
 static void finish_live(void);
 static void live_complete(void);
 static int edits_blocked(void){
@@ -215,6 +239,14 @@ static void *worker(void *unused){
          * owns the controller. SD lease protects stock reads. */
         if(sd_io_begin()){
             job.result=lqr_work(job.controller,job.phase);
+            if(job.phase==LQR_PREPARE && job.result==LQC_PREPARED && !job.controller->preview){
+                job.tail_total=lqb_tail_remaining(&job.controller->plan,0);
+                if(job.tail_total){
+                    size_t cap=job.tail_total<LQB_TAIL_PREVIEW?job.tail_total:LQB_TAIL_PREVIEW;
+                    job.tail=calloc(cap,sizeof *job.tail);
+                    if(job.tail)job.tail_count=lqb_tail_preview(SONG_DB,&job.controller->original,&job.controller->plan,job.tail,cap);
+                }
+            }
             if(job.phase==LQR_SAVE && job.result==LQC_SAVED && job.controller->error==LQ_OK)
                 job.read_ok=lq_snapshot(job.controller->queue,&job.result_view)==LQ_OK;
             if(job.result==LQC_PREPARED && job.phase==LQR_PREPARE && job.controller->preview && job.controller->explicit_next){
@@ -556,6 +588,8 @@ static void finish_live(void){
     fprintf(stderr,"queue live batch: terminal=%d error=%d wire=%d consumed=%zu\n",
             status,live->error,live->wire_state,live->index);
     lqc_destroy(live);free(live);live=NULL;live_runner.controller=NULL;
+    free(live_tail);live_tail=NULL;live_tail_count=live_tail_total=live_tail_remaining=0;live_tail_known=0;
+    if(screen_current()==SCR_UPNEXT && local())upnext_manual_changed();
     if(status<0 && local())ui_toast("Queue stopped - saved songs retained");
 }
 static void live_complete(void){
@@ -563,10 +597,17 @@ static void live_complete(void){
     /* Snapshot is produced by the SAVE worker, after the durable delete.
      * Publish it even when cancellation arrived during that worker. */
     int changed=0;
+    if(phase==LQR_PREPARE && job.result==LQC_PREPARED){
+        free(live_tail);live_tail=job.tail;job.tail=NULL;
+        live_tail_count=job.tail_count;live_tail_total=live_tail_remaining=job.tail_total;
+        live_tail_known=1;changed=1;
+    }
+    free(job.tail);job.tail=NULL;
     if(phase==LQR_SAVE && job.result==LQC_SAVED && live->error==LQ_OK){
         if(job.read_ok){
-            changed=!cache_ok || !lqp_view_equal(&cache,&job.result_view);
-            if(changed)cache_publication++;
+            int view_changed=!cache_ok || !lqp_view_equal(&cache,&job.result_view);
+            if(view_changed)cache_publication++;
+            changed|=view_changed;
             lq_view_free(&cache);cache=job.result_view;memset(&job.result_view,0,sizeof job.result_view);
             cache_ok=1;
         }else{if(cache_ok)cache_publication++;cache_ok=0;changed=1;}
@@ -577,6 +618,13 @@ static void live_complete(void){
         (!cache_ok || !lqp_view_equal(&cache,&live->view))))
         lqr_cancel(&live_runner);
     lqr_complete(&live_runner,phase,serial,lv_tick_get());
+    if(!live_runner.pending && live->held && live_tail_known){
+        size_t remaining=lqb_tail_remaining(&live->plan,live->index);
+        if(remaining<=live_tail_remaining && remaining!=live_tail_remaining){
+            live_tail_remaining=remaining;changed=1;
+        }
+    }
+    if(!live_runner.pending && !live->held){finish_live();return;}
     if(changed && screen_current()==SCR_UPNEXT && local()){
         int reopen=modal_kind==2;if(reopen)lqui_close();
         upnext_manual_changed();if(reopen && !modal)editor();

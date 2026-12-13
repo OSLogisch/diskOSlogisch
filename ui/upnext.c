@@ -43,6 +43,7 @@ static unsigned    g_un_seq;           /* its path_seq then: a track change sinc
 static cw_view     g_un_view;
 static int         g_un_source; static unsigned g_un_attempt;
 static int         g_un_cast;          /* the list shows the Cast queue */
+static int         g_un_logical;       /* local controller owns the logical list; tail is display-only */
 
 static void un_rebuild(void);
 
@@ -140,6 +141,9 @@ static void un_row_cb(lv_event_t *e){
     if(i < 0 || i >= g_un_n) return;
     int suppressed = g_un_suppress; g_un_suppress = -1; if(i == suppressed) return;
     if(i == 0){ screen_return_to(SCR_NOWPLAYING); return; }        /* the current song */
+    if(!g_un_cast && (g_un_logical || lqui_live_active())){
+        ui_toast("Use Queue or Next to change playback");return;
+    }
     if(!un_still_current()){ un_rebuild(); ui_toast("Queue changed"); return; }   /* never jump from a stale list */
     if(g_un_cast && playback_source() == PB_SRC_AIRPLAY && (g_un_view.fl[i] & (CQ_F_CUE | CQ_F_ISO))){
         ui_toast(g_un_view.fl[i] & CQ_F_ISO ? "SACD ISO can't be beamed" : "CUE tracks can't be beamed"); return;
@@ -167,8 +171,10 @@ static void un_add_row(int i){
     lv_obj_set_style_bg_opa(r, cur ? LV_OPA_COVER : LV_OPA_50, 0);
     lv_obj_set_style_bg_color(r, TC(RAISED_PRESSED), LV_STATE_PRESSED);
     lv_obj_clear_flag(r, LV_OBJ_FLAG_SCROLLABLE);
-    ui_on(r, un_edit_open, LV_EVENT_LONG_PRESSED, (void *)(intptr_t)i, "upnext.edit", UI_CORE);
-    ui_on(r, un_row_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i, "upnext.un_row", UI_CORE);
+    if(!g_un_logical || cur){
+        ui_on(r, un_edit_open, LV_EVENT_LONG_PRESSED, (void *)(intptr_t)i, "upnext.edit", UI_CORE);
+        ui_on(r, un_row_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i, "upnext.un_row", UI_CORE);
+    }else lv_obj_clear_flag(r,LV_OBJ_FLAG_CLICKABLE);
 
     lv_obj_t *t = indic_label_create(r);                           /* title (may be non-Latin) */
     if(cur && !g_un_cast){
@@ -208,6 +214,8 @@ static void un_add_row(int i){
 
 static void un_footer(void){
     if(g_un_mode == 2) return;                                  /* Repeat One: the caption already says it */
+    if(g_un_logical && g_un_more<0){un_note("Preparing original list...");return;}
+    if(g_un_logical && g_un_n==1 && !g_un_more)return;
     if(g_un_n == 1 && !g_un_more){
         un_note(g_un_mode == 3 ? "End of the queue - then it starts again" : "Nothing after this song");
         return;
@@ -242,7 +250,11 @@ static void un_show(int n, int mode){   /* n rows are read: caption, the first s
     un_mode_caption(mode);
     g_un_fill_i = 0;
     if(!g_un_cast && lqui_enabled() && n>0){
-        un_add_row(0);g_un_fill_i=1;if(lqui_section(g_un_list))un_note("Player's current list");
+        un_add_row(0);g_un_fill_i=1;
+        if(lqui_section(g_un_list)){
+            if(g_un_logical){if(n>1 || g_un_more>0)un_note("Next from original list");}
+            else un_note("Player's current list");
+        }
     }
     int first = n < UN_FIRST ? n : UN_FIRST;
     for(; g_un_fill_i < first; g_un_fill_i++) un_add_row(g_un_fill_i);
@@ -274,7 +286,7 @@ static void un_rebuild(void){
     g_un_title = NULL;
     lv_obj_clean(g_un_list);
     lv_obj_scroll_to_y(g_un_list, 0, LV_ANIM_OFF);
-    g_un_n = 0; g_un_more = 0; g_un_path[0] = 0; g_un_pos = 0; g_un_retry = 0; g_un_mode = -1; g_un_cast = 0;
+    g_un_n = 0; g_un_more = 0; g_un_path[0] = 0; g_un_pos = 0; g_un_retry = 0; g_un_mode = -1; g_un_cast = 0;g_un_logical=0;
     cw *cwk = un_cast_cw();
     if(remote_queue_active()){ un_rebuild_cast(cwk); return; }
     track_state_t st; ipc_get_state(&st);
@@ -282,6 +294,18 @@ static void un_rebuild(void){
     g_un_pos = st.pos_id;                                        /* what the list was read against, even when empty, */
     int mode = ui_play_mode_now();                               /* so the watcher only rebuilds on a real change   */
     g_un_mode = mode;
+    if(lqui_live_active()){
+        g_un_logical=1;
+        memset(&g_un_rows[0],0,sizeof g_un_rows[0]);
+        snprintf(g_un_path,sizeof g_un_path,"%s",st.path);
+        snprintf(g_un_rows[0].path,sizeof g_un_rows[0].path,"%s",st.path);
+        g_un_rows[0].dur_ms=st.duration_ms>0 && st.duration_ms<=2147483647L?(int)st.duration_ms:0;
+        int n=lqui_live_tail(g_un_rows+1,UN_SHOW,&g_un_more);
+        if(!st.have_track || !st.path[0]){
+            lqui_section(g_un_list);un_note("Starting playback...");return;
+        }
+        un_show(n+1,0);g_un_mode=mode;return;
+    }
     if(!st.have_track || !st.path[0]){ lqui_section(g_un_list);un_empty("Nothing playing"); return; }
     if(mdb_is_book_path(st.path)){ un_empty("Audiobooks play one book at a time - use Chapters"); return; }
     snprintf(g_un_path, sizeof g_un_path, "%s", st.path);
@@ -305,7 +329,7 @@ static void un_watch_cb(lv_timer_t *t){
     if(g_un_cast || remote_queue_active()){ if(!un_still_current()){ g_un_retries = 0; un_rebuild(); } return; }   /* Cast: the published view changed (or the source did) */
     /* a new track, a new queue row for the same file (CUE), a pos_id that became known, or a new play mode */
     track_state_t st; ipc_get_state(&st);
-    if(st.path_seq != g_un_seq || st.pos_id != g_un_pos || ui_play_mode_now() != g_un_mode){ g_un_retries = 0; un_rebuild(); }
+    if(g_un_logical!=lqui_live_active() || st.path_seq != g_un_seq || st.pos_id != g_un_pos || ui_play_mode_now() != g_un_mode){ g_un_retries = 0; un_rebuild(); }
     else un_update_title(&st);
 }
 
