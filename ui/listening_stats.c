@@ -4,6 +4,7 @@
 #include "screens.h"
 #include "theme.h"
 #include "theme_kit.h"
+#include "ui_dialog.h"
 #include "musicdb.h"
 #include "indic.h"
 #include "listening_stats_logic.h"
