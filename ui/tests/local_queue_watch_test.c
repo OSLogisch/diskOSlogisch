@@ -33,6 +33,12 @@ int main(void){
     assert(!lqw_feed(&w,&a,100,&prev));assert(lqw_feed(&w,&b,200,&prev));
     lqw_reset(&w);a.position_ms=5999;
     assert(!lqw_feed(&w,&a,100,&prev));assert(!lqw_feed(&w,&b,200,&prev));
+    assert(lqw_key_next_candidate(&a,&b));
+    lql_anchor physical=b;physical.transport++;
+    assert(!lqw_key_next_candidate(&a,&physical));
+    physical=b;physical.row_id=a.row_id;assert(!lqw_key_next_candidate(&a,&physical));
+    physical=b;physical.position_ms=LQ_BOUNDARY_START_MS+1;
+    assert(!lqw_key_next_candidate(&a,&physical));
     lqw_reset(&w);a.position_ms=6000;b.position_ms=LQ_BOUNDARY_START_MS;
     assert(!lqw_feed(&w,&a,100,&prev));assert(lqw_feed(&w,&b,5000,&prev));
     lqw_reset(&w);a.position_ms=9800;

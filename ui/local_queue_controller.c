@@ -76,7 +76,7 @@ static int prepare_plan(lqc *c,const lqc_sample *before,int include_current,cons
     if(c->require_source_id && !c->original.sources)return LQ_STALE;
     const lqb_row *anchor=&c->original.base[c->original.order[c->original.current]];
     if(!lq_boundary_track_matches(before,anchor))return LQ_STALE;
-    if(previous && !lq_boundary_forward(previous,before,&c->original))return LQ_STALE;
+    if(previous && !lq_boundary_forward_intent(previous,before,&c->original,c->initial_key_next))return LQ_STALE;
     if(c->initial_end && c->original.current+1!=c->original.n)return LQ_STALE;
     rc=lqb_make_plan(&c->view,&c->original,include_current,&c->plan);
     if(rc==LQ_OK)history_seed(c,include_current);
@@ -299,6 +299,12 @@ int lqc_begin_after(lqc *c,const lqc_sample *previous){
         return stop(c,LQC_REFUSED,LQ_STALE);
     c->previous=*previous;c->previous.e.path=c->previous.path;
     c->original_mode=c->before.mode;c->status=LQC_PREPARING;return c->status;
+}
+int lqc_begin_after_key(lqc *c,const lqc_sample *previous){
+    if(!c || c->preview)return LQC_REFUSED;
+    int rc=lqc_begin_after(c,previous);
+    if(rc==LQC_PREPARING)c->initial_key_next=1;
+    return rc;
 }
 static int next_anchor(const lqc_sample *s){
     return s && usable(s) && s->e.playing && s->mode>=0 && s->mode<=1 &&

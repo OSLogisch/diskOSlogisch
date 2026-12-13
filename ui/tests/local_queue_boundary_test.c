@@ -25,6 +25,10 @@ int main(void){
     x=b;x.duration_ms=2100;assert(!lq_boundary_forward(&a,&x,&stock));
     x=b;x.e.track=1;assert(!lq_boundary_forward(&a,&x,&stock));
     x=a;x.e.position_ms=5999;assert(!lq_boundary_forward(&x,&b,&stock));
+    assert(lq_boundary_forward_intent(&x,&b,&stock,1));
+    x.e.transport++;assert(!lq_boundary_forward_intent(&x,&b,&stock,1));
+    x=a;x.e.position_ms=500;stock.current=2;
+    assert(!lq_boundary_forward_intent(&x,&b,&stock,1));stock.current=1;
     stock.current=0;assert(!lq_boundary_forward(&a,&b,&stock));
     stock.current=2;assert(!lq_boundary_forward(&a,&b,&stock));
     stock.current=1;order[0]=1;assert(!lq_boundary_forward(&a,&b,&stock));

@@ -24,6 +24,17 @@ static inline int lqw_valid(const lql_anchor *a){
         a->position_ms>=0 && a->position_ms<=a->duration_ms &&
         lql_position_fresh(a->pos_seq,a->path_seq);
 }
+/* The caller captured a confirmed playing anchor at a classified Next
+ * key. Require the same epoch and a new early identity. The controller
+ * must still independently verify exact adjacency in stock order. */
+static inline int lqw_key_next_candidate(const lql_anchor *a,const lql_anchor *b){
+    return lqw_valid(a) && lqw_valid(b) && !a->flags && !b->flags &&
+        a->generation==b->generation && a->transport==b->transport &&
+        a->library==b->library && a->media==b->media && a->mode==b->mode &&
+        a->token!=b->token && a->row_id!=b->row_id &&
+        lql_position_fresh(b->pos_seq,a->pos_seq) &&
+        lq_dispatch_position(0,b->playing,b->position_ms,b->duration_ms);
+}
 /* Candidate only: a stopped retained row after a near-end sample.
  * Never prove EOF from this. The controller needs its independent oracle
  * AND the exact captured last row. Explicit pause/seek changes the epoch. */

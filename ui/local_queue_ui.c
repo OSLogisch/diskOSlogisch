@@ -51,6 +51,7 @@ static atomic_int done;
 static lv_timer_t *worker_timer;
 static int busy,cache_ok;
 static lqw boundary_watch;
+static struct {lql_anchor anchor;unsigned at;int valid;} initial_key;
 static lqp_report watch_report;
 static unsigned load_attempt;
 static int load_attempted;
@@ -762,7 +763,7 @@ static void live_complete(void){
     }
     finish_live();
 }
-static int begin_live(const lql_anchor *previous,const lql_anchor *current,int end){
+static int begin_live(const lql_anchor *previous,const lql_anchor *current,int end,int physical_next){
     if(!ui_queue_slot_qualified() || live || shadow || busy || live_ticket ||
        !cache_ok || !cache.n || !current || current->flags)return 0;
     lqc_sample request;
@@ -789,7 +790,8 @@ static int begin_live(const lql_anchor *previous,const lql_anchor *current,int e
     atomic_store_explicit(&live_stage_revoked,0,memory_order_release);
     if(!live_runner.submit)lqr_init(&live_runner,live,live_schedule,NULL);
     else if(!lqr_rebind(&live_runner,live)){finish_live();return 0;}
-    if(!(end?lqr_end(&live_runner,&request):previous?lqr_begin(&live_runner,&request):lqr_next(&live_runner,&request))){
+    initial_key.valid=0;
+    if(!(end?lqr_end(&live_runner,&request):previous?(physical_next?lqr_begin_key(&live_runner,&request):lqr_begin(&live_runner,&request)):lqr_next(&live_runner,&request))){
         finish_live();return 0;
     }
     return 1;
@@ -810,8 +812,17 @@ void lqui_external_navigation(unsigned after,int track_direction){
      * physical navigation epoch even while it publishes the new queue;
      * otherwise a simultaneous button press cancels the whole session.
      * The controller worker remains exclusive until its completion. */
-    if(!live || (busy && job.op==J_CONTROLLER) || live_runner.pending ||
-       live_runner.cancelled || !local())return;
+    initial_key.valid=0;
+    if(!local())return;
+    if(!live){
+        if(track_direction==1 && cache_ok && (cache.n || (busy && (job.op==J_NEXT || job.op==J_ADD))) &&
+           ui_queue_watch_anchor(&initial_key.anchor) && initial_key.anchor.transport==after &&
+           lqw_valid(&initial_key.anchor) && !initial_key.anchor.flags){
+            initial_key.valid=1;initial_key.at=lv_tick_get();
+        }
+        return;
+    }
+    if((busy && job.op==J_CONTROLLER) || live_runner.pending || live_runner.cancelled)return;
     live_key.direction=0;
     if(lqc_copy_external_navigation(live,after))return;
     if(!lqc_editable_external_navigation(live,after) || !track_direction)return;
@@ -875,7 +886,7 @@ int lqui_transport_next(void){
         ui_toast("Queue is updating - try again");return -1;
     }
     if(!cache_ok || !cache.n)return 0;
-    if(ui_queue_live_anchor(&a) && begin_live(NULL,&a,0))return 1;
+    if(ui_queue_live_anchor(&a) && begin_live(NULL,&a,0,0))return 1;
     ui_toast("Queue not ready - try again");return -1;
 }
 int lqui_transport_previous(void){
@@ -947,7 +958,7 @@ void lqui_watch_tick(unsigned now,const track_state_t *report,int playing){
         finish_live();return;
     }
     live_release_proven();
-    if(!local()){if(modal)lqui_close();lqw_reset(&boundary_watch);watch_report.valid=0;return;}
+    if(!local()){if(modal)lqui_close();lqw_reset(&boundary_watch);watch_report.valid=0;initial_key.valid=0;return;}
     if(!cache_ok){
         lqw_reset(&boundary_watch);watch_report.valid=0;
         if(!busy && (!load_attempted || now-load_attempt>=5000u))submit(J_READ,0);
@@ -955,15 +966,27 @@ void lqui_watch_tick(unsigned now,const track_state_t *report,int playing){
     }
     /* Preview is a saved queue and explicit order check, not a perpetual
      * simulation of a feature that cannot send playback commands. */
-    if(!ui_queue_slot_qualified()){lqw_reset(&boundary_watch);watch_report.valid=0;return;}
+    if(!ui_queue_slot_qualified()){lqw_reset(&boundary_watch);watch_report.valid=0;initial_key.valid=0;return;}
     /* An in-flight first Add/Play Next may publish a nonempty cache only
      * after the natural boundary. Keep watching during that edit. */
     int adding=busy && (job.op==J_NEXT || job.op==J_ADD);
-    if(!cache.n && !adding){lqw_reset(&boundary_watch);watch_report.valid=0;return;}
+    if(!cache.n && !adding){lqw_reset(&boundary_watch);watch_report.valid=0;initial_key.valid=0;return;}
     if(!report)return;
     unsigned epoch=ipc_queue_epoch();
     int changed=lqp_report_changed(&watch_report,report->player_generation,report->seq,epoch,playing);
-    if(!changed && !(boundary_watch.pending && !busy))return;
+    if(initial_key.valid && (epoch!=initial_key.anchor.transport || now-initial_key.at>1500u))initial_key.valid=0;
+    if(!changed && !((boundary_watch.pending || initial_key.valid) && !busy))return;
+    if(initial_key.valid && report->playback_token!=initial_key.anchor.token){
+        lql_anchor current;
+        if(ui_queue_watch_anchor(&current) && lqw_valid(&current)){
+            if(lqw_key_next_candidate(&initial_key.anchor,&current)){
+                if(busy)return; /* store edit publishes before admission */
+                if(drag.row)drag_reset(1);
+                if(begin_live(&initial_key.anchor,&current,0,1)){lqw_reset(&boundary_watch);return;}
+            }
+            initial_key.valid=0;
+        }
+    }
     /* Invalidate even during a metadata gap; an explicit Previous, pause
      * or mode change must not bridge the old near-end observation. */
     lqw_fence(&boundary_watch,report->player_generation,epoch);
@@ -982,7 +1005,7 @@ void lqui_watch_tick(unsigned now,const track_state_t *report,int playing){
             return;
         }
         if(drag.row)drag_reset(1);
-        if(begin_live(NULL,&current,1)){lqw_reset(&boundary_watch);return;}
+        if(begin_live(NULL,&current,1,0)){lqw_reset(&boundary_watch);return;}
         boundary_watch.pending=0;
     }
     int hit=changed && lqw_feed(&boundary_watch,&current,now,&previous);
@@ -996,13 +1019,13 @@ void lqui_watch_tick(unsigned now,const track_state_t *report,int playing){
             int deferred=lqw_take(&boundary_watch,&current,now,&previous);
             if(deferred==2){
                 if(drag.row)drag_reset(1);
-                if(begin_live(NULL,&current,1)){lqw_reset(&boundary_watch);return;}
+                if(begin_live(NULL,&current,1,0)){lqw_reset(&boundary_watch);return;}
             }else hit=deferred==1;
         }
     }
     if(hit && !current.flags && !previous.flags){
         if(drag.row)drag_reset(1);
-        if(begin_live(&previous,&current,0))lqw_reset(&boundary_watch);
+        if(begin_live(&previous,&current,0,0))lqw_reset(&boundary_watch);
     }
 }
 static void song_action(lv_event_t *e){

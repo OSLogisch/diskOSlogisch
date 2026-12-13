@@ -50,6 +50,10 @@ static inline int lqr_begin(lqr *r,const lqc_sample *previous){
     if(!r || !r->controller || r->pending || r->cancelled)return 0;
     return lqc_begin_after(r->controller,previous)==LQC_PREPARING && lqr_schedule(r,LQR_PREPARE);
 }
+static inline int lqr_begin_key(lqr *r,const lqc_sample *previous){
+    if(!r || !r->controller || r->pending || r->cancelled)return 0;
+    return lqc_begin_after_key(r->controller,previous)==LQC_PREPARING && lqr_schedule(r,LQR_PREPARE);
+}
 static inline int lqr_next(lqr *r,const lqc_sample *requested){
     if(!r || !r->controller || r->pending || r->cancelled)return 0;
     return lqc_begin_next(r->controller,requested)==LQC_PREPARING && lqr_schedule(r,LQR_PREPARE);

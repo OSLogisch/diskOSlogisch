@@ -190,6 +190,20 @@ int main(void){
     progress(&f);assert(lqr_poll(&r,41750));complete(&sched,&r,41750);assert(r.pending==LQR_SAVE);
     lqr_cancel(&r);assert(r.pending==LQR_SAVE && f.leased);
     complete(&sched,&r,41760);assert(c.status==LQC_DRAINED && !f.leased && count(q)==0 && f.sends==sends+1);lqc_destroy(&c);
+    /* A physical Next may occur in the middle of a track. The same
+     * captured successor stays in the original suffix, after the queue. */
+    assert(lq_snapshot(q,&v)==LQ_OK);assert(lq_add(q,v.revision,&plain,1,0)==LQ_OK);lq_view_free(&v);
+    prev=natural(&f);prev.e.position_ms=1000;
+    sql(d,"UPDATE LIST_SONG_0 SET TRACK=9 WHERE ID=2;UPDATE LIST_SONG_0 SET TRACK=7,IS_CUE=0 WHERE ID=1;");
+    prev.e.track=-1;prev.e.flags=0;f.s.e.track=-1;
+    assert(lqc_init(&c,q,file,&ops,&f)==LQ_OK);
+    assert(lqc_begin_after(&c,&prev)==LQC_PREPARING && work(&c,0)==LQC_PREPARE_FAILED);
+    lqc_cancel(&c);lqc_destroy(&c);
+    assert(lqc_init(&c,q,file,&ops,&f)==LQ_OK);
+    assert(lqc_begin_after_key(&c,&prev)==LQC_PREPARING && work(&c,0)==LQC_PREPARED && c.plan.n==2);
+    assert(c.original.current==1 && c.plan.rows[1].occurrence==2);
+    lqc_cancel(&c);lqc_destroy(&c);
+    assert(lq_snapshot(q,&v)==LQ_OK);assert(lq_clear(q,v.revision)==LQ_OK);lq_view_free(&v);
     /* A failed stage submission releases the lease, never starts playback. */
     assert(lq_snapshot(q,&v)==LQ_OK);assert(lq_add(q,v.revision,&plain,1,0)==LQ_OK);lq_view_free(&v);
     prev=natural(&f);
