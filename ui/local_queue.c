@@ -160,7 +160,18 @@ static int begin_checked(lq *q,int64_t expected,int *n,const lq_view *guard){
     if(rev==INT64_MAX)return end(q,LQ_ERROR);
     return LQ_OK;
 }
-static int begin(lq *q,int64_t expected,int *n){return begin_checked(q,expected,n,NULL);}
+/* Validate the existing rows under the very same write lock as insertion.
+ * A separate read can be invalidated by an external writer/restore. */
+static int begin(lq *q,int64_t expected,int *n){
+    if(!q || expected<0)return LQ_INVALID;
+    if(!sql(q,"BEGIN IMMEDIATE"))return LQ_ERROR;
+    lq_view scratch;
+    int rc=snapshot_read(q,&scratch,0,NULL);
+    if(rc!=LQ_OK)return end(q,rc);
+    if(scratch.revision!=expected)return end(q,LQ_STALE);
+    if(scratch.revision==INT64_MAX)return end(q,LQ_ERROR);
+    *n=(int)scratch.n;return LQ_OK;
+}
 static int finish(lq *q,int rc){
     if(rc==LQ_OK){
         int64_t rev;int n;
