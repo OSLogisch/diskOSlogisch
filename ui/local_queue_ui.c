@@ -58,7 +58,7 @@ static lql_anchor shadow_anchor;
 static unsigned shadow_started;
 static int start_worker(void);
 static void finish_shadow(void);
-static lv_obj_t *modal;
+static lv_obj_t *modal,*page_prev,*page_next;
 static int modal_kind; /* 1 = song menu, 2 = editor or editor action */
 static lqa_selection selection;
 static lqa_selection *group_selection;
@@ -88,10 +88,11 @@ int lqui_enabled(void){return cfg_get_int("queue_preview",0)!=0;}
 static int local(void){return lqui_enabled() && playback_source()==PB_SRC_LOCAL && !ui_receiver_in_use() && !ui_cast_session_active();}
 static void release_selection(void){free(group_selection);group_selection=NULL;group_count=0;group_pid=0;group_single=0;remove_track=NULL;}
 static void deleted(lv_event_t *e){
-    if(lv_event_get_target(e)==modal){drag_reset(0);modal=NULL;modal_kind=0;release_selection();}
+    if(lv_event_get_target(e)==modal){drag_reset(0);modal=NULL;page_prev=page_next=NULL;modal_kind=0;release_selection();}
 }
 void lqui_close(void){
     drag_reset(1);
+    page_prev=page_next=NULL;
     if(modal){
         lv_obj_t *m=modal;modal=NULL;modal_kind=0;
         lv_obj_add_flag(m,LV_OBJ_FLAG_HIDDEN);lv_obj_delete_async(m);
@@ -126,7 +127,7 @@ static void edit_cb(lv_event_t *e);
 static void row_key_delete(lv_event_t *e){free(lv_event_get_user_data(e));}
 /* The value label is an independent handle; the song row still opens the
  * usual move/remove menu. No per-row allocation besides the existing key.
- * Reorder only the three displayed rows, and write once on clean release. */
+ * Reorder displayed rows or drop onto an adjacent-page arrow; write once on clean release. */
 static void drag_cb(lv_event_t *e){
     lv_event_code_t code=lv_event_get_code(e);
     lv_obj_t *handle=lv_event_get_target(e);
@@ -155,10 +156,10 @@ static void drag_cb(lv_event_t *e){
     if(code==LV_EVENT_PRESSING){
         if(!lqd_update(&drag,&p))drag_reset(1);
     }else if(code==LV_EVENT_RELEASED){
-        int to=lqd_release(&drag,&p);
-        if(to>=0 && drag_guard.first+(size_t)to<cache.n){
+        int to=lqd_release_global(&drag,&p,drag_guard.first,cache.n,page_prev,page_next);
+        if(to>=0 && (size_t)to<cache.n){
             edit_occ=drag_guard.key.occurrence;edit_revision=drag_guard.revision;
-            edit_publication=drag_guard.key.publication;edit_index=drag_guard.first+(size_t)to;
+            edit_publication=drag_guard.key.publication;edit_index=(size_t)to;
             drag_reset(0);
             if(submit(J_MOVE,1))lqui_close();
         }else drag_reset(0);
@@ -576,7 +577,8 @@ static void page_cb(lv_event_t *e){
 static void editor_options(lv_event_t *e){
     (void)e;if(busy || !local() || !cache_ok || !cache.n)return;
     ui_dialog_t d=dialog("Queue Options");modal_kind=2;
-    subtitle(&d,"Drag ::: to reorder a page");
+    subtitle(&d,"Drag ::: to reorder");
+    subtitle(&d,"Drop on < or > to move page");
     button(d.content,"Check Player",probe_cb,NULL);
     danger(d.content,"Clear Queue",clear_cb,NULL);
     footer(&d,"Back",back_editor);ui_dialog_finalize(&d);
@@ -638,9 +640,9 @@ static void editor(void){
         lv_obj_set_style_pad_row(list,2,0);lv_obj_clear_flag(list,LV_OBJ_FLAG_SCROLLABLE);
         for(size_t i=page*PAGE;i<end;i++)track_row(list,i,1);
     }else page_label(body,cache_ok?"No songs queued":busy?"Loading...":"Reopen Up Next to retry",164,240,14);
-    page_button(body,78,44,"<",page_cb,(void*)(intptr_t)-1,cache_ok && page>0);
+    page_prev=page_button(body,78,44,"<",page_cb,(void*)(intptr_t)-1,cache_ok && page>0);
     page_button(body,128,104,"Options",editor_options,NULL,cache_ok && cache.n);
-    page_button(body,238,44,">",page_cb,(void*)(intptr_t)1,cache_ok && end<cache.n);
+    page_next=page_button(body,238,44,">",page_cb,(void*)(intptr_t)1,cache_ok && end<cache.n);
     kit_pass(modal);
 }
 int lqui_section(lv_obj_t *parent){

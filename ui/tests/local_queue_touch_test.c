@@ -7,6 +7,8 @@ static uint32_t framebuffer[360*360];
 static lv_indev_t *pointer;
 static lv_obj_t *view,*list,*rows[3],*handles[3];
 static lqd gesture;
+static lv_obj_t *prev_page,*next_page;
+static size_t first,queue_n=3;
 static lv_point_t point;
 static lv_indev_state_t state;
 static int commits,target,clicks,valid=1;
@@ -29,7 +31,7 @@ static void drag_event(lv_event_t *e){
     if(code==LV_EVENT_PRESS_LOST || !valid){lqd_reset(&gesture,1);return;}
     lv_point_t p;assert(lqd_point(&p));
     if(code==LV_EVENT_PRESSING){if(!lqd_update(&gesture,&p))lqd_reset(&gesture,1);}
-    if(code==LV_EVENT_RELEASED){int to=lqd_release(&gesture,&p);if(to>=0){commits++;target=to;}}
+    if(code==LV_EVENT_RELEASED){int to=lqd_release_global(&gesture,&p,first,queue_n,prev_page,next_page);if(to>=0){commits++;target=to;}}
 }
 static void touch(int x,int y,lv_indev_state_t s){
     point=(lv_point_t){x,y};state=s;lv_tick_inc(20);lv_indev_read(pointer);
@@ -70,6 +72,11 @@ int main(void){
         const lv_event_code_t codes[]={LV_EVENT_PRESSED,LV_EVENT_PRESSING,LV_EVENT_RELEASED,LV_EVENT_PRESS_LOST,LV_EVENT_DELETE};
         for(size_t k=0;k<sizeof codes/sizeof *codes;k++)lv_obj_add_event_cb(handles[i],drag_event,codes[k],NULL);
     }
+    prev_page=lv_button_create(root);lv_obj_set_pos(prev_page,78,280);lv_obj_set_size(prev_page,44,44);
+    next_page=lv_button_create(root);lv_obj_set_pos(next_page,238,280);lv_obj_set_size(next_page,44,44);
+    lv_obj_add_event_cb(prev_page,row_click,LV_EVENT_CLICKED,NULL);
+    lv_obj_add_event_cb(next_page,row_click,LV_EVENT_CLICKED,NULL);
+    lv_obj_add_state(prev_page,LV_STATE_DISABLED);lv_obj_add_state(next_page,LV_STATE_DISABLED);
     lv_obj_update_layout(root);
     int y0=lqd_centre(rows[0]),y1=lqd_centre(rows[1]),y2=lqd_centre(rows[2]);
     assert(y0<y1 && y1<y2);
@@ -95,10 +102,26 @@ int main(void){
     /* Native row click still works away from the drag handle. */
     touch(90,y1,LV_INDEV_STATE_PRESSED);touch(90,y1,LV_INDEV_STATE_RELEASED);
     assert(clicks==1 && commits==2);
+    /* Real pointer travel and release onto a page arrow. A partial next
+     * page is valid; no writes or page navigation before release. */
+    queue_n=4;lv_obj_clear_state(next_page,LV_STATE_DISABLED);
+    press(0,0);touch(260,302,LV_INDEV_STATE_PRESSED);assert(commits==2);
+    touch(260,302,LV_INDEV_STATE_RELEASED);assert(commits==3 && target==3 && clicks==1);original();
+    /* Previous page boundary and the absolute destination, not a row index. */
+    first=3;queue_n=6;lv_obj_clear_state(prev_page,LV_STATE_DISABLED);lv_obj_add_state(next_page,LV_STATE_DISABLED);
+    press(2,0);touch(100,302,LV_INDEV_STATE_PRESSED);assert(commits==3);
+    touch(100,302,LV_INDEV_STATE_RELEASED);assert(commits==4 && target==2 && clicks==1);original();
+    /* Local move on a later page keeps its global offset. */
+    press(0,0);touch(x,y2+1,LV_INDEV_STATE_RELEASED);
+    assert(commits==5 && target==5);original();
+    /* Disabled arrows, Options/gap and top outside are not reorders. */
+    press(0,0);touch(260,302,LV_INDEV_STATE_RELEASED);assert(commits==5);original();
+    press(0,0);touch(180,302,LV_INDEV_STATE_RELEASED);assert(commits==5);original();
+    press(2,0);touch(x,90,LV_INDEV_STATE_RELEASED);assert(commits==5);original();
     /* Destroy the entire active page during a drag. No dereference of
      * deleted children, and later release is harmless. */
     press(1,0);lv_obj_delete(view);assert(!gesture.row);
-    touch(x,y1,LV_INDEV_STATE_RELEASED);assert(commits==2);
+    touch(x,y1,LV_INDEV_STATE_RELEASED);assert(commits==5);
     lv_indev_delete(pointer);lv_display_delete(disp);lv_deinit();
-    puts("LVGL pointer regression: reorder, grab offset, tap, lost press, stale guard, lateral cancel, deletion passed");return 0;
+    puts("LVGL pointer regression: reorder, grab offset, tap, lost press, stale guard, lateral cancel, adjacent-page drops, deletion passed");return 0;
 }
