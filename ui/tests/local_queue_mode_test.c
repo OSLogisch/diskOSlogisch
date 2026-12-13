@@ -14,6 +14,12 @@ static int persist(void *ctx,int marker){
     if(j->fail)return -1;
     j->value=marker;return 0;
 }
+typedef struct {int mode,marker,rc,calls;} preference_journal;
+static int persist_pair(void *ctx,int mode,int marker){
+    preference_journal *j=ctx;j->calls++;
+    if(j->rc==-1)return -1;
+    j->mode=mode;j->marker=marker;return j->rc;
+}
 int main(void){
     wire w={0};int result=9;
     assert(lqm_send_start(0,send,&w,&result)==0 && w.n==1 && result==LQM_UNTOUCHED);
@@ -51,5 +57,17 @@ int main(void){
     j.fail=1;assert(!lqm_restore_accepted(&debt,persist,&j) && debt.pending && j.value==1);
     j.fail=0;assert(lqm_restore_accepted(&debt,persist,&j) && !debt.pending && !j.value);
     lqm_recover(&debt,j.value);assert(!debt.pending);
+    preference_journal p={0};
+    for(int mode=0;mode<=4;mode++){
+        assert(lqm_defer_preference(&debt,mode,persist_pair,&p)==0);
+        assert(p.mode==mode && p.marker==mode+2 && lqm_restore_target(&debt,-1)==mode);
+        lqm_recover(&debt,p.marker);
+        assert(debt.pending && lqm_restore_target(&debt,-1)==mode);
+    }
+    p.rc=-1;assert(lqm_defer_preference(&debt,0,persist_pair,&p)==-1);
+    assert(lqm_restore_target(&debt,-1)==4 && p.marker==6);
+    p.rc=-2;assert(lqm_defer_preference(&debt,1,persist_pair,&p)==-2);
+    assert(lqm_restore_target(&debt,-1)==1 && p.marker==3);
+    lqm_recover(&debt,7);assert(!debt.pending);
     puts("queue mode: ordered wire pair, partial failures, persistent recovery and restoration debt passed");return 0;
 }

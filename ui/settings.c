@@ -126,7 +126,7 @@ void ui_sd_quiesce_begin(void); int ui_sd_quiesce_drained(void); void ui_sd_quie
 static void apply_swipe(int v){ ui_apply_swipe_thresh(v); }   /* live; persisted on slider release */
 static void apply_anim(int v){ screen_set_anim(v); }
 static void apply_weather(int v){ weather_set_enabled(v); }
-static void apply_mode(int v){ if(ui_book_active()) return; ui_set_workmode(v); }   /* an active book stays in Single; cfg still updates for later music */
+static void apply_mode(int v){ if(ui_book_active()){if(cfg_set_int("work_mode",v)!=0)ui_toast("Could not save");return;} ui_set_workmode(v); } /* books keep Single; music owns its atomic preference update */
 static void apply_eq(int v){ ui_eq_select(v); }   /* central: also records eq_last so the drawer A/B stays in sync */
 /* audio cluster: v<0 = "System default" (unmanaged) -> ui_set_* no-ops, leaving the player's
  * own state untouched. A real value sends the live command; persistence is via cfg + the
@@ -821,7 +821,7 @@ static void set_val(const setting_t *s, int v){
     /* EQ and automatic checks persist after success; stock owns codec storage. */
     g_set_prev = get_val(s);
     if(s->cfg_key && strcmp(s->cfg_key, "eq_preset") && strcmp(s->cfg_key, "bt_codec") &&
-       strcmp(s->cfg_key, "ota_auto")){
+       strcmp(s->cfg_key, "ota_auto") && strcmp(s->cfg_key, "work_mode")){
         cfg_begin();
         int bad = cfg_set_int_deferred(s->cfg_key, v);
         int rc = cfg_commit();

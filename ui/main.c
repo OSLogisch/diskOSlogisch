@@ -1436,6 +1436,14 @@ static lqm_debt g_queue_mode_debt; /* only a qualified mode override can create 
 static int queue_mode_persist(void *ctx,int marker){
     (void)ctx;return cfg_set_int("queue_mode_debt",marker);
 }
+static int queue_mode_persist_preference(void *ctx,int mode,int marker){
+    (void)ctx;
+    cfg_begin();
+    int bad=cfg_set_int_deferred("work_mode",mode);
+    bad|=cfg_set_int_deferred("queue_mode_debt",marker);
+    int rc=cfg_commit();
+    return bad?-1:rc;
+}
 static void queue_mode_restore_accepted(void){
     if(!lqm_restore_accepted(&g_queue_mode_debt,queue_mode_persist,NULL))
         fprintf(stderr,"queue mode: recovery marker remains pending\n");
@@ -2251,6 +2259,9 @@ int ui_queue_live_send_end(const lqc_sample *guard,unsigned ticket,uint64_t atte
     lqm_note(&g_queue_mode_debt,fresh.mode,mode_result);
     if(mode_result!=LQM_UNTOUCHED)g_mode_applied=mode_result;
     if(rc!=0)return 0;
+    /* The admitted copy uses sequential playback even if it did not
+     * need a mode frame. Do not read a new preference as applied mode. */
+    g_mode_applied=0;
     ui_note_transport_sent();play_note_sent();return 1;
 }
 static int queue_live_send(const lql_anchor *guard,unsigned slot_ticket,unsigned *after,int explicit_next,int allow_mode_override){
@@ -2273,6 +2284,9 @@ static int queue_live_send(const lql_anchor *guard,unsigned slot_ticket,unsigned
     lqm_note(&g_queue_mode_debt,fresh.mode,mode_result);
     if(mode_result!=LQM_UNTOUCHED)g_mode_applied=mode_result;
     if(rc!=0)return 0;
+    /* The admitted copy uses sequential playback even if it did not
+     * need a mode frame. Do not read a new preference as applied mode. */
+    g_mode_applied=0;
     ui_note_transport_sent();play_note_sent();return 1;
 }
 int ui_queue_live_send(const lql_anchor *guard,unsigned slot_ticket,unsigned *after){
@@ -2858,6 +2872,12 @@ void ui_set_workmode(int mode){
      * through here, so the NP icon / Settings / Tune (all read cfg) can't drift from the
      * mode the player is actually using. Redundant cfg_set_int() at other call sites are
      * harmless. */
+    if(lqui_mode_locked()){
+        int rc=lqm_defer_preference(&g_queue_mode_debt,mode,queue_mode_persist_preference,NULL);
+        ui_toast(rc==0?"Play mode applies after queue":rc==-2?
+                 "Mode saved - not confirmed yet":"Couldn't save play mode - try again");
+        return; /* do not reshuffle/repeat/interrupt an owned copy */
+    }
     int preference_saved=cfg_set_int("work_mode", mode);
     if(g_queue_mode_debt.pending && preference_saved!=0){
         ui_toast("Couldn't save play mode - try again");return;

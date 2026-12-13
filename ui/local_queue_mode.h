@@ -54,7 +54,21 @@ static inline void lqm_mode_accepted(lqm_debt *d){d->pending=0;}
  * A failed clear retains debt, even if the accepted restore was successful.
  * The callback must return 0 only for a durable write. */
 static inline void lqm_recover(lqm_debt *d,int marker){
-    *d=(lqm_debt){.pending=marker==1,.original=1};
+    /* 1 is the existing shuffle-override journal. 2..6 encode a
+     * deliberately deferred user mode, including Sequential. */
+    *d=(lqm_debt){.pending=marker>=1 && marker<=6,
+                  .original=marker>=2 && marker<=6?marker-2:1};
+}
+/* A requested mode during a live sequential copy applies after its
+ * logical suffix, not by reshuffling the already copied rows. Persist
+ * preference and recovery marker in one transaction. -2 means rename
+ * succeeded but durability is uncertain: keep in-memory debt. */
+static inline int lqm_defer_preference(lqm_debt *d,int mode,
+                                      int (*persist_pair)(void *,int,int),void *ctx){
+    if(!d || mode<0 || mode>4 || !persist_pair)return -1;
+    int rc=persist_pair(ctx,mode,mode+2);
+    if(rc==0 || rc==-2){d->pending=1;d->original=mode;}
+    return rc;
 }
 static inline int lqm_before_override(lqm_debt *d,int original,int (*persist)(void *,int),void *ctx){
     if(original==0)return 1;

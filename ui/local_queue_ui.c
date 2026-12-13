@@ -74,9 +74,11 @@ static lqb_tail_row *live_tail;
 static size_t live_tail_count,live_tail_total,live_tail_remaining;
 static int live_tail_known;
 static int live_stock_tail; /* owner-published complete stock suffix */
+static int live_mode_lock; /* accepted dispatch keeps the copied order sequential */
 static lqb_tail_row live_forward[LQC_HISTORY_LIMIT-1];
 static size_t live_forward_count;
 int lqui_live_active(void){return live!=NULL && !live_stock_tail;}
+int lqui_mode_locked(void){return live!=NULL && live_mode_lock;}
 int lqui_live_forward_count(void){return live?(int)live_forward_count:0;}
 int lqui_live_forward_row(int index,mdb_qrow_t *out){
     if(!live || !out || index<0 || (size_t)index>=live_forward_count)return 0;
@@ -638,7 +640,9 @@ static int live_send_intent(void *ctx,const lqc_sample *s,int intent,unsigned *a
     if(intent==LQC_INTENT_END){
         if(!live_window_end(NULL,s))return 0;
         uint64_t prior=live_attempt++;
-        return ui_queue_live_send_end(s,live_ticket,prior,after);
+        int ok=ui_queue_live_send_end(s,live_ticket,prior,after);
+        if(ok)live_mode_lock=1;
+        return ok;
     }
     if(live_attempt && live && live->dynamic && live->replanned && !live_window_next(NULL,s))return 0;
     a=(lql_anchor){.generation=s->e.generation,.transport=s->e.transport,.token=s->e.token,
@@ -647,7 +651,9 @@ static int live_send_intent(void *ctx,const lqc_sample *s,int intent,unsigned *a
         .position_ms=s->e.position_ms,.duration_ms=s->duration_ms};
     memcpy(a.path,s->path,sizeof a.path);
     ++live_attempt;
-    return ui_queue_live_send_mode(&a,live_ticket,after,intent==LQC_INTENT_NEXT);
+    int ok=ui_queue_live_send_mode(&a,live_ticket,after,intent==LQC_INTENT_NEXT);
+    if(ok)live_mode_lock=1;
+    return ok;
 }
 static void live_retire(void *ctx,int status,int wire,unsigned gen,unsigned before,unsigned after,uint64_t token){
     (void)ctx;(void)status;(void)before;(void)after;
@@ -676,7 +682,7 @@ static void finish_live(void){
             status,live->error,live->wire_state,live->index);
     lqc_destroy(live);free(live);live=NULL;live_runner.controller=NULL;
     free(live_tail);live_tail=NULL;live_tail_count=live_tail_total=live_tail_remaining=0;live_tail_known=0;
-    live_forward_count=0;live_stock_tail=0;
+    live_forward_count=0;live_stock_tail=0;live_mode_lock=0;
     if(screen_current()==SCR_UPNEXT && local())upnext_manual_changed();
     if(status<0 && local())ui_toast(error==LQS_UNSUPPORTED?
         "Queue track or order unsupported - saved songs retained":

@@ -16,6 +16,7 @@ int lqui_transport_previous(void);
 /* Logical, read-only display of the captured original tail while a live
  * session owns playback. more=-1 means preparation has not published it. */
 int lqui_live_active(void);
+int lqui_mode_locked(void); /* owner-published accepted queue dispatch; no worker access */
 int lqui_live_forward_count(void);
 int lqui_live_forward_row(int index,mdb_qrow_t *out);
 int lqui_live_tail(mdb_qrow_t *out,int cap,int *more);
