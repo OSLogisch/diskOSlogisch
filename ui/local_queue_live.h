@@ -20,14 +20,21 @@ int ui_queue_watch_anchor(lql_anchor *out);
 int ui_queue_follow_sample(lqc_sample *out);
 /* Owner-thread boundary for the eventual qualified reserved-slot adapter.
  * Sequential mode only, no mode or preference change, no UI caller yet. */
-/* A process-local ticket or equal DB snapshot is not stock consumption proof. */
+/* Explicit developer opt-in, not a release qualification. Default off.
+ * Copy follows Disco's device-tested copy assumption; editable is the
+ * separate single-row experiment. Neither is a proven reader lease. */
+enum { LQL_EXPERIMENT_OFF=0,LQL_EXPERIMENT_COPY=1,LQL_EXPERIMENT_EDITABLE=2 };
+static inline int lql_experiment_parse(const char *s,size_t n){
+    if(s && n==5 && !memcmp(s,"copy\n",5))return LQL_EXPERIMENT_COPY;
+    if(s && n==9 && !memcmp(s,"editable\n",9))return LQL_EXPERIMENT_EDITABLE;
+    return LQL_EXPERIMENT_OFF;
+}
 int ui_queue_slot_qualified(void);
-/* Independent consumption proof for the exact retired writer claim and
- * dispatch serial. Deliberately false until hardware qualification. */
+/* Experiment only: an acknowledged copy can be retired under the same
+ * assumption as Disco. The owner separately quarantines ambiguous sends. */
 int ui_queue_slot_released(unsigned ticket,uint64_t attempt);
-/* Separate feature qualification for repeated slot reuse. An affirmative
- * window proof must reserve stock reader-idle through the worker phase,
- * and distinguish natural completion from pause or explicit stop. */
+/* Editable experiment requires an exact retained raw stopped report
+ * at EOF or playing report for explicit navigation, not just a timer. */
 int ui_queue_dynamic_qualified(void);
 int ui_queue_window_qualified(unsigned ticket,uint64_t attempt,const lqc_sample *sample,int intent);
 int ui_queue_live_send_end(const lqc_sample *sample,unsigned ticket,uint64_t attempt,unsigned *after);

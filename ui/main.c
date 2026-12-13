@@ -2150,14 +2150,53 @@ int ui_queue_follow_sample(lqc_sample *out){
     return lql_sample(&a,out);
 }
 
-/* Fail closed until stock consumption/lifetime has been verified for this
- * firmware and a real lease provider can fence its readers. Neither a
- * timeout nor a matching LIST_SONG_0 is a qualification. */
-int ui_queue_slot_qualified(void){return 0;}
-int ui_queue_slot_released(unsigned ticket,uint64_t attempt){(void)ticket;(void)attempt;return 0;}
-int ui_queue_dynamic_qualified(void){return 0;}
-int ui_queue_window_qualified(unsigned ticket,uint64_t attempt,const lqc_sample *sample,int intent){
-    (void)ticket;(void)attempt;(void)sample;(void)intent;return 0;
+/* Disco's player-copy assumption is practical for an explicitly
+ * selected device experiment, not a production reader-lifetime proof.
+ * A volatile marker is sampled once per UI process; no periodic I/O,
+ * no automatic upgrade from the saved-only preview. Reboot disables it. */
+static int queue_experiment_mode(void){
+    static int mode=-1;
+    if(mode<0){
+        mode=LQL_EXPERIMENT_OFF;
+        if(fw_os_ver()!=257)return mode;
+        int fd=open("/tmp/diskos-queue-live.enable",O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_NOFOLLOW);
+        if(fd>=0){
+            struct stat st;char b[16];ssize_t n=-1;
+            if(fstat(fd,&st)==0 && S_ISREG(st.st_mode) && st.st_size>0 &&
+               st.st_size<(off_t)sizeof b)n=read(fd,b,sizeof b);
+            close(fd);
+            if(n>0)mode=lql_experiment_parse(b,(size_t)n);
+        }
+        if(mode)fprintf(stderr,"queue experiment: %s (unqualified stock copy assumption)\n",
+                        mode==LQL_EXPERIMENT_COPY?"copy":"editable");
+    }
+    return mode;
+}
+int ui_queue_slot_qualified(void){return queue_experiment_mode()!=LQL_EXPERIMENT_OFF;}
+int ui_queue_slot_released(unsigned ticket,uint64_t attempt){
+    return ui_queue_slot_qualified() && attempt && mdb_reserved_slot_held(ticket);
+}
+int ui_queue_dynamic_qualified(void){return queue_experiment_mode()==LQL_EXPERIMENT_EDITABLE;}
+int ui_queue_window_qualified(unsigned ticket,uint64_t attempt,const lqc_sample *s,int intent){
+    (void)attempt; /* initial last-track EOF is valid before first send */
+    if(!ui_queue_dynamic_qualified() || !mdb_reserved_slot_held(ticket) || !s ||
+       !s->e.local || !s->e.confirmed || s->e.provisional || s->e.flags ||
+       !s->path[0] || s->e.row_id<=0 || s->e.transport!=ipc_queue_epoch() ||
+       s->e.library!=ipc_library_epoch() || s->e.media!=sd_io_media_generation())return 0;
+    track_state_t raw;unsigned serial,toggle,after;
+    if(!ipc_resume_snapshot(&raw,&serial,&toggle,&after) ||
+       !raw.have_track || !raw.player_confirmed || raw.provisional ||
+       !raw.pos_id_valid || raw.pos_id!=s->e.row_id ||
+       raw.player_generation!=s->e.generation || raw.playback_token!=s->e.token ||
+       strcmp(raw.path,s->path) || s->e.transport!=ipc_queue_epoch())return 0;
+    if(intent==LQC_INTENT_NEXT)return raw.state==0 && s->e.playing;
+    /* No unloaded/paused report or guess based only on position. The
+     * stock raw stopped state and near-end position are experimental
+     * evidence; actual EOF semantics still need the Disc trace. */
+    return intent==LQC_INTENT_END && raw.state==2 && !s->e.playing &&
+        s->duration_ms>0 && s->e.position_ms>=0 &&
+        s->e.position_ms>=s->duration_ms-LQ_BOUNDARY_END_MS &&
+        lql_position_fresh(s->e.pos_seq,s->e.path_seq);
 }
 int ui_queue_restore_mode_end(const lqc_sample *guard,unsigned ticket,uint64_t attempt){
     int mode=lqm_restore_target(&g_queue_mode_debt,cfg_get_int("work_mode",-1));

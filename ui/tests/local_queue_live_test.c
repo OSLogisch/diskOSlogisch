@@ -54,5 +54,11 @@ int main(void){
     assert(sample.e.local && !sample.e.confirmed && !sample.e.row_id && !sample.path[0]);
     assert(sample.e.generation==5 && sample.e.transport==9 && sample.e.library==12 &&
            sample.e.media==4 && sample.e.token==17 && sample.mode==0);
+    assert(lql_experiment_parse("copy\n",5)==LQL_EXPERIMENT_COPY);
+    assert(lql_experiment_parse("editable\n",9)==LQL_EXPERIMENT_EDITABLE);
+    assert(lql_experiment_parse("copy",4)==LQL_EXPERIMENT_OFF);
+    assert(lql_experiment_parse("copy\nx",6)==LQL_EXPERIMENT_OFF);
+    assert(lql_experiment_parse(NULL,5)==LQL_EXPERIMENT_OFF);
+    assert(lql_experiment_parse("1\n",2)==LQL_EXPERIMENT_OFF);
     puts("live queue identity and intent-specific dispatch tests passed");return 0;
 }

@@ -69,6 +69,8 @@ static unsigned live_ticket;
 static atomic_int live_stage_revoked;
 static uint64_t live_attempt;
 static int live_retired;
+static unsigned retired_generation;
+static uint64_t retired_token;
 static lqb_tail_row *live_tail;
 static size_t live_tail_count,live_tail_total,live_tail_remaining;
 static int live_tail_known;
@@ -536,12 +538,20 @@ static int begin_shadow(const lql_anchor *current){
     if(!lqr_next(&shadow_runner,&request)){finish_shadow();return 0;}
     return 1;
 }
-/* The stock lifetime oracle is separate from the process writer claim.
- * The gate is intentionally closed. No setting can override it. */
+/* An ambiguous dispatch cannot immediately reuse the slot. In the
+ * opt-in copy experiment wait for a different confirmed loaded identity
+ * or a new player generation; never release just because time elapsed.
+ * This is still a copy assumption, not proof of all stock readers. */
 static void live_release_proven(void){
-    if(live_retired && live_ticket && ui_queue_slot_released(live_ticket,live_attempt)){
-        mdb_reserved_slot_release(live_ticket);live_ticket=0;live_retired=0;
+    if(!live_retired || !live_ticket || !ui_queue_slot_released(live_ticket,live_attempt))return;
+    unsigned gen=ipc_generation();
+    if(gen==retired_generation){
+        track_state_t raw;unsigned serial,toggle,after;
+        if(!ipc_resume_snapshot(&raw,&serial,&toggle,&after) ||
+           raw.player_generation!=gen || !raw.have_track || !raw.player_confirmed ||
+           raw.provisional || raw.playback_token==retired_token)return;
     }
+    mdb_reserved_slot_release(live_ticket);live_ticket=0;live_retired=0;
 }
 static int live_acquire(void *ctx){
     (void)ctx;
@@ -613,12 +623,14 @@ static int live_send_intent(void *ctx,const lqc_sample *s,int intent,unsigned *a
     return ui_queue_live_send_mode(&a,live_ticket,after,intent==LQC_INTENT_NEXT);
 }
 static void live_retire(void *ctx,int status,int wire,unsigned gen,unsigned before,unsigned after,uint64_t token){
-    (void)ctx;(void)status;(void)gen;(void)before;(void)after;(void)token;
+    (void)ctx;(void)status;(void)before;(void)after;
     if(!live_ticket)return;
-    if(wire==LQC_WIRE_NONE){
+    if(wire==LQC_WIRE_NONE ||
+       (wire==LQC_WIRE_STARTED && ui_queue_slot_released(live_ticket,live_attempt))){
+        /* Disco's acknowledged-copy assumption, experiment only. */
         mdb_reserved_slot_release(live_ticket);live_ticket=0;
     }else{
-        /* Accepted, failed or ACKed: none proves the stock reader is done. */
+        retired_generation=gen;retired_token=token;
         live_retired=1;live_release_proven();
     }
 }
@@ -669,6 +681,13 @@ static void live_complete(void){
        (phase==LQR_PREPARE && live->status==LQC_PREPARED &&
         (!cache_ok || !lqp_view_equal(&cache,&live->view))))
         lqr_cancel(&live_runner);
+    /* Copy mode cannot acknowledge image subtracks with the current
+     * live IPC adapter. Refuse before sending any such manual target. */
+    if(phase==LQR_PREPARE && !live->dynamic && live->status==LQC_PREPARED)
+        for(size_t i=0;i<live->view.n;i++)if(live->view.items[i].song.flags){
+            ui_toast("Queue subtracks need editable support");
+            lqr_cancel(&live_runner);break;
+        }
     lqr_complete(&live_runner,phase,serial,lv_tick_get());
     if(!live_runner.pending && live->held){
         /* Keep stock rendering through transient final-tail ACK reports.

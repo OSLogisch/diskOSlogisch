@@ -70,3 +70,19 @@ The standalone database trace above cannot see raw A2 stop/unload reports or phy
 5. Remove the enable marker and reboot to return to the flashed UI. Disable Debug Mode. Share the trace and the exact commit, not the password.
 
 The recorder does not enable live queue dispatch, alter stock DBs or prove that independent stock readers are idle. It captures the real evidence needed to separate EOF from pause/explicit skip and check raw source-ID/token mapping. Normal UI launches without the marker do not open a trace file or schedule extra work.
+
+## Opt-in live playback experiment (V2.57 only)
+
+After comparing Disco's `ui/queue.c` (`play_copy`, `queue_tick`) and `ui/musicdb.c` (`mdb_queue_slot_set`), the developer build now exposes an actual live adapter. **This is not a production release.** It adopts Disco's device-tested copy assumption rather than claiming independently proven reader lifetime. Use short expendable ordinary FLACs, back up the device, and start with sequential playback. Do not use a valuable unsaved playlist as the test context.
+
+With the preview UI artifact verified as above, use SSH to create the volatile marker **before** hot-deploying its `mq_ui` (or restarting that UI):
+
+```sh
+printf 'copy\n' > /tmp/diskos-queue-live.enable
+```
+
+Enable Settings > Library > Browsing > Queue Preview. Start A from a normal album with B/C after it, add a distinct X and Y, then tap touchscreen Next. Expected order: X, Y, B, C. Repeat from A without tapping Next: the stock player may briefly start B before X, as in Disco. Check the durable queue after actual playback starts, not just a successful send. The full copy path does not support repeated occurrences in the same stock list or editing while that batch is active. Its existing native controller rejects unsupported order instead of silently deduplicating. Shuffle preference is restored on a deliberately new list or explicit mode selection; the copied tail stays in captured order.
+
+A second explicit experiment uses `printf 'editable\n' > /tmp/diskos-queue-live.enable` before restarting the UI. This enables the already tested dynamic one-row controller (duplicates, edits, history, explicit Next/Previous). It requires a retained complete raw stopped A2 near EOF and the exact staged source-ID projection; if stock unloads the identity, continuation may stop. It is not gapless and physical Next/Previous still belong to stock. Try copy first; collect the optional IPC log if either fails. An ambiguous failed dispatch may quarantine the reserved slot until a new confirmed identity or player generation; a UI restart also clears the experimental process claim. Never kill mq_player or manually edit its DB to recover.
+
+To disable either experiment, remove the marker and reboot. The marker is in /tmp, not persistent settings; no normal launch automatically enables live playback. The existing developer hot-deploy helper does not flash firmware. Do not report successful firmware operation until these steps are actually exercised on the device.
