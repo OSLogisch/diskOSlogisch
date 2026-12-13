@@ -519,7 +519,8 @@ static void history_forward(lqc *c){
     if(c->replay_pending)c->replay_target=c->history_cursor+1;
 }
 int lqc_continue_previous_begin(lqc *c,const lqc_sample *requested){
-    if(!navigation_ready(c) || !c->dynamic || !c->window_next || !c->history ||
+    int copy=c && c->prefer_copy && !c->dynamic && lqc_window_editable(c);
+    if((!copy && (!navigation_ready(c) || !c->dynamic)) || !c->window_next || !c->history ||
        !c->history_count || !c->history_cursor || !requested ||
        !memchr(requested->path,0,sizeof requested->path) || !next_anchor(requested))return LQC_REFUSED;
     if(!observe(c,&c->before))return stop(c,LQC_CANCELLED,LQ_ERROR);
@@ -527,6 +528,13 @@ int lqc_continue_previous_begin(lqc *c,const lqc_sample *requested){
     if(!epochs(c,&c->before) || c->before.mode!=0)return stop(c,LQC_CANCELLED,LQ_STALE);
     if(!next_same(requested,&c->before) || !window_proof(c,&c->before,1))return c->status;
     c->replay_target=c->history_cursor-1;c->replay_pending=1;
+    if(copy){
+        /* Verify the old native copy at its acknowledged current row,
+         * then stage the history item. The original logical cursor and
+         * durable edits survive until forward history is exhausted. */
+        c->copy_replan=1;c->copy_advanced=0;c->copy_eof=0;
+        c->copy_origin_status=c->status;
+    }
     c->continuation_next=1;c->status=LQC_CONTINUING;return c->status;
 }
 int lqc_continue_next_begin(lqc *c,const lqc_sample *requested){
@@ -650,7 +658,7 @@ int lqc_continue_worker(lqc *c){
         if(rc==LQ_OK && !guard.sources)rc=LQS_UNSUPPORTED;
         if(rc==LQ_OK){
             c->dynamic=1;c->editable_tail=1;c->require_source_id=1;
-            rc=replan_window(c,&guard);
+            rc=c->replay_pending?replay_stage(c,&guard):replan_window(c,&guard);
             if(rc==LQ_OK && c->continuation_no_target){
                 /* Explicit Next at an empty edited suffix: leave the
                  * current track and old physical copy intact. */
@@ -705,7 +713,7 @@ int lqc_continue_dispatch(lqc *c,unsigned now){
             return c->status=c->copy_origin_status;
         }
         c->copy_dirty=0;
-        if(!c->plan.n){
+        if(!c->plan.n && !c->replay_active){
             /* Clear removed every remaining occurrence. Stock has
              * already advanced to a stale row; pause only that identity. */
             if(c->copy_eof)return tail_ended(c,&fresh);

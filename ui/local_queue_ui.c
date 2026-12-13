@@ -796,6 +796,8 @@ int lqui_transport_next(void){
             if(lqc_copy_next(live,lv_tick_get(),live_copy_next))return 1;
             finish_live();ui_toast("Queue not ready - try again");return -1;
         }
+        if(live->prefer_copy && !live->dynamic && live->status==LQC_WINDOW_WAIT &&
+           live->index==live->plan.n)return 1; /* no target: keep last row/history */
         if(live_stock_tail && !tail_navigation &&
            (live->status!=LQC_WINDOW_WAIT || !cache_ok || !cache.n)){
             lqr_cancel(&live_runner);finish_live();return 0;
@@ -831,12 +833,8 @@ int lqui_transport_previous(void){
      * the exact current occurrence again before any explicit replay. */
     int tail_navigation=live_stock_tail && live->dynamic && live->history &&
                         live->status==LQC_TAIL_WAIT;
-    if(live->copy_dirty){
-        /* Do not abandon an edited copy and accidentally reintroduce its
-         * removed manual rows as the original list. */
-        ui_toast("Use Next to apply queue edits first");return -1;
-    }
-    if(!live->dynamic || (live->status!=LQC_WINDOW_WAIT && !tail_navigation)){
+    int copy_navigation=live->prefer_copy && !live->dynamic && lqr_editable(&live_runner);
+    if(!copy_navigation && (!live->dynamic || (live->status!=LQC_WINDOW_WAIT && !tail_navigation))){
         lqr_cancel(&live_runner);finish_live();return 0;
     }
     lqc_sample request;

@@ -363,3 +363,7 @@ The copy experiment prefers a native full stock batch. A structural order/unique
 ### Editable native copy
 
 A successful saved edit during an acknowledged native batch no longer stops or reloads the current song. The controller marks the old copy dirty, then checks its exact current/next ordinal on explicit Next or the next observed early stock transition. It replans from the original captured suffix (not stale manual rows), switches to strict editable windows, and consumes only confirmed playback. Clearing the entire remaining copy can pause the exact stale early row; explicit Next with no target keeps the current song. Physical actions still use stock's dispatcher and can invalidate the experiment. A late or unverified boundary refuses instead of silently consuming stale entries. Real-device qualification remains required.
+
+### Previous across native and editable playback
+
+An acknowledged native batch now supports Previous without abandoning its queue, including when a durable edit is waiting to be applied. The controller verifies the existing copied ordinal, stages the previous acknowledged history entry, and switches to editable following. Forward history is replayed without consuming saved entries; only after history is exhausted does the latest saved queue take precedence. The existing three-second restart behavior applies to native copies too. Explicit Next with no remaining target at the last native row preserves the history/session instead of sending stock Next. No hardware interception is implied by this UI integration.
