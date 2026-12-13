@@ -9,7 +9,7 @@
 #include <unistd.h>
 typedef struct {sqlite3 *db;lqc_sample s;int held,sends,releases,ended;
     rsg_gate gate;lql_lease lease;
-    int intent,retire_count,retire_status,wire,fail_wire;
+    int intent,retire_count,retire_status,wire,fail_wire,idle;
     unsigned wire_gen,wire_before,wire_after;uint64_t wire_token;
 } fake;
 static void sql(sqlite3 *d,const char *s){assert(sqlite3_exec(d,s,0,0,0)==SQLITE_OK);}
@@ -37,8 +37,9 @@ static void lease_retire(void *v,int status,int wire,unsigned gen,unsigned befor
     assert(lql_lease_retire(&f->lease));
 }
 static int ended(void *v,const lqc_sample *s){fake *f=v;return f->held && f->ended && !s->e.playing;}
+static int idle_next(void *v,const lqc_sample *s){fake *f=v;return f->held && f->idle && s->e.playing;}
 static void reset(fake *f,lq *q){
-    f->ended=0;
+    f->ended=0;f->idle=0;
     lq_view v={0};assert(lq_snapshot(q,&v)==LQ_OK);
     if(v.n){assert(lq_clear(q,v.revision)==LQ_OK);v.revision++;}
     lq_song songs[3]={{.path="/x"},{.path="/x"},{.path="/y"}};
@@ -246,6 +247,47 @@ int main(void){
     f.s.e.playing=0;f.ended=1;
     assert(lqr_continue(&r));complete(&r,&sched,4500);
     assert(c.status==LQC_DRAINED && !f.held && !count(q) && f.sends==sends+2);lqc_destroy(&c);
+    /* Active dynamic Next: skip the acknowledged currently playing song,
+     * respect edits, and do not wait for or fake an end-of-list event. */
+    reset(&f,q);sends=f.sends;
+    assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK);
+    assert(lqc_set_window_next(&c,idle_next)==LQ_INVALID);
+    assert(lqc_enable_segments(&c)==LQ_OK && lqc_set_window_end(&c,ended)==LQ_OK &&
+        lqc_enable_dynamic(&c)==LQ_OK && lqc_set_window_next(&c,idle_next)==LQ_OK);
+    assert(lqc_start_full(&c,0,1000)==LQC_PENDING);
+    confirmed(&c,&f,1500,1,"/x",LQC_WINDOW_WAIT);
+    f.s.duration_ms=10000;lqc_sample request=f.s;
+    sched=(scheduled){0};lqr_init(&r,&c,schedule,&sched);
+    assert(!lqr_window_next(&r,&request) && c.status==LQC_WINDOW_WAIT && f.sends==sends+1);
+    f.idle=1;
+    assert(lq_snapshot(q,&edit)==LQ_OK);
+    assert(lq_move(q,edit.revision,edit.items[1].occurrence,0)==LQ_OK);lq_view_free(&edit);
+    assert(lqr_window_next(&r,&request) && r.pending==LQR_CONTINUE);
+    assert(!lqr_window_next(&r,&request));
+    complete(&r,&sched,3000);
+    assert(c.status==LQC_PENDING && c.wire_intent==LQC_INTENT_NEXT && f.sends==sends+2);
+    confirmed(&c,&f,3500,1,"/y",LQC_WINDOW_WAIT);
+    assert(count(q)==1 && c.original.base[c.plan.rows[c.view.n].index].id==3);
+    request=f.s;
+    assert(lqr_window_next(&r,&request));f.idle=0; /* proof lost after admission */
+    complete(&r,&sched,4500);
+    assert(c.status==LQC_CANCELLED && count(q)==1 && f.sends==sends+2 && !f.held);
+    lqc_destroy(&c);
+    /* Active Next from final manual track with no remaining rows retires
+     * without a second command; the owner may decide its own fallback. */
+    reset(&f,q);sends=f.sends;
+    assert(lq_snapshot(q,&edit)==LQ_OK);assert(lq_clear(q,edit.revision)==LQ_OK);
+    assert(lq_add(q,edit.revision+1,&added,1,0)==LQ_OK);lq_view_free(&edit);
+    f.s.mode=0;f.s.e.row_id=3;strcpy(f.s.path,"/c");
+    assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK && lqc_enable_segments(&c)==LQ_OK &&
+        lqc_set_window_end(&c,ended)==LQ_OK && lqc_enable_dynamic(&c)==LQ_OK &&
+        lqc_set_window_next(&c,idle_next)==LQ_OK);
+    assert(lqc_start_full(&c,0,1000)==LQC_PENDING);
+    confirmed(&c,&f,1500,1,"/a",LQC_WINDOW_WAIT);
+    f.s.duration_ms=10000;f.idle=1;request=f.s;
+    sched=(scheduled){0};lqr_init(&r,&c,schedule,&sched);
+    assert(lqr_window_next(&r,&request));complete(&r,&sched,3000);
+    assert(c.status==LQC_NO_TARGET && f.sends==sends+1 && !f.held && !count(q));lqc_destroy(&c);
     /* Qualified adapter contract: retire must preserve a possibly consumed
      * slot across controller destruction, including an ambiguous send.
      * This fake proof is independent of the controller ACK by construction. */

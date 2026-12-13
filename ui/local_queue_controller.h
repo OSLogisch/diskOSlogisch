@@ -24,7 +24,7 @@ typedef struct {
     int (*observe)(void *,lqc_sample *);
     int (*send)(void *,const lqc_sample *,const char *,unsigned *);
 } lqc_ops;
-enum { LQC_READY=0,LQC_PENDING=1,LQC_PLAYING=2,LQC_DRAINED=3,LQC_PREPARING=4,LQC_PREPARED=5,LQC_STAGING=6,LQC_STAGED=7,LQC_PREPARE_FAILED=8,LQC_VERIFYING=9,LQC_VERIFIED=10,LQC_SAVING=11,LQC_SAVED=12,LQC_PREVIEW_DONE=13,LQC_WINDOW_WAIT=14,LQC_CONTINUING=15,LQC_CONTINUED=16,LQC_REFUSED=-1,LQC_CANCELLED=-2,LQC_TIMEOUT=-3,LQC_SAVE_FAILED=-4 };
+enum { LQC_READY=0,LQC_PENDING=1,LQC_PLAYING=2,LQC_DRAINED=3,LQC_PREPARING=4,LQC_PREPARED=5,LQC_STAGING=6,LQC_STAGED=7,LQC_PREPARE_FAILED=8,LQC_VERIFYING=9,LQC_VERIFIED=10,LQC_SAVING=11,LQC_SAVED=12,LQC_PREVIEW_DONE=13,LQC_WINDOW_WAIT=14,LQC_CONTINUING=15,LQC_CONTINUED=16,LQC_NO_TARGET=17,LQC_REFUSED=-1,LQC_CANCELLED=-2,LQC_TIMEOUT=-3,LQC_SAVE_FAILED=-4 };
 typedef struct {
     lqc_ops ops; void *ctx; lq *queue; const char *db;
     lq_view view; lqb_stock original; lqb_plan plan; lqb_ack ack;
@@ -41,6 +41,8 @@ typedef struct {
     int (*window_end)(void *,const lqc_sample *); /* independently qualified end AND idle-slot proof */
     int segmented; /* explicit opt-in, qualified test adapter only for now */
     int dynamic,replanned; /* one manual track per qualified window */
+    int continuation_next;
+    int (*window_next)(void *,const lqc_sample *); /* independent idle-slot proof while playing */
     int wire_state,wire_intent;
     unsigned wire_generation,wire_before,wire_after;
     uint64_t wire_token;
@@ -94,6 +96,13 @@ int lqc_enable_dynamic(lqc *c);
  * phases and revalidate the proof inside send. No production oracle yet.
  * Owner calls begin on a real end notification; no periodic worker polling. */
 int lqc_set_window_end(lqc *c,int (*window_end)(void *,const lqc_sample *));
+/* Dynamic mode may accept explicit Next while its acknowledged one-song
+ * window is still playing, ONLY with an independent idle-slot proof.
+ * The adapter must not issue stock Next before admission/dispatch.
+ * If no manual or original-tail row remains, LQC_NO_TARGET retires the
+ * session without issuing a command. No automatic fallback. */
+int lqc_set_window_next(lqc *c,int (*window_next)(void *,const lqc_sample *));
+int lqc_continue_next_begin(lqc *c,const lqc_sample *requested);
 int lqc_continue_begin(lqc *c);
 int lqc_continue_worker(lqc *c);
 int lqc_continue_dispatch(lqc *c,unsigned now);

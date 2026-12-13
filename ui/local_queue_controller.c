@@ -131,6 +131,10 @@ int lqc_enable_dynamic(lqc *c){
        !c->segmented || !c->window_end)return LQ_INVALID;
     c->dynamic=1;return LQ_OK;
 }
+int lqc_set_window_next(lqc *c,int (*fn)(void *,const lqc_sample *)){
+    if(!c || c->status!=LQC_READY || c->held || c->preview || !c->dynamic || !fn)return LQ_INVALID;
+    c->window_next=fn;return LQ_OK;
+}
 static int stage_follow(lqc *c){
     if(c->dynamic){
         int rc=lqs_stage(c->db,&c->view,&c->original,&c->plan,c->original_mode==1,1,0,1);
@@ -284,26 +288,45 @@ static int newer(unsigned a,unsigned b){return a!=b && (unsigned)(a-b)<0x8000000
 /* End admission is deliberately independent of a position/duration guess.
  * The retained row and epochs must match the last acknowledged occurrence;
  * a paused row without a qualified natural-end oracle cannot advance. */
-static int end_sample(lqc *c,lqc_sample *s){
-    return c->window_end && observe(c,s) && usable(s) && epochs(c,s) &&
-        s->mode==0 && !s->e.playing && s->e.token==c->last_token &&
-        s->e.row_id==c->ack.row && s->e.flags==c->ack.target.song.flags &&
+static int window_identity(const lqc *c,const lqc_sample *s){
+    return usable(s) && epochs(c,s) && s->mode==0 &&
+        s->e.token==c->last_token && s->e.row_id==c->ack.row &&
+        s->e.flags==c->ack.target.song.flags &&
         (s->e.track==c->ack.target.song.track || (s->e.track==-1 && !s->e.flags)) &&
-        !strcmp(s->path,c->ack.target.song.path) &&
-        c->window_end(c->ctx,s);
+        !strcmp(s->path,c->ack.target.song.path);
+}
+static int window_proof(lqc *c,const lqc_sample *s,int next){
+    if(!window_identity(c,s))return 0;
+    if(next)return c->window_next && next_anchor(s) && c->window_next(c->ctx,s);
+    return c->window_end && !s->e.playing && c->window_end(c->ctx,s);
+}
+static int window_ready(const lqc *c){
+    return c && c->held && !c->preview && c->segmented && c->status==LQC_WINDOW_WAIT &&
+        c->index<=c->plan.n && (c->dynamic || c->index<c->plan.n) &&
+        c->index==c->window_first+c->window_count;
+}
+static int next_same(const lqc_sample *a,const lqc_sample *b){
+    return same(a,b) && a->e.path_seq==b->e.path_seq &&
+        (a->e.pos_seq==b->e.pos_seq || newer(b->e.pos_seq,a->e.pos_seq));
+}
+int lqc_continue_next_begin(lqc *c,const lqc_sample *requested){
+    if(!window_ready(c) || !c->dynamic || !c->window_next || !requested ||
+       !memchr(requested->path,0,sizeof requested->path) || !next_anchor(requested))return LQC_REFUSED;
+    if(!observe(c,&c->before))return stop(c,LQC_CANCELLED,LQ_ERROR);
+    if(!epochs(c,&c->before) || c->before.mode!=0)return stop(c,LQC_CANCELLED,LQ_STALE);
+    if(!next_same(requested,&c->before) || !window_proof(c,&c->before,1))return c->status;
+    c->continuation_next=1;c->status=LQC_CONTINUING;return c->status;
 }
 int lqc_continue_begin(lqc *c){
-    if(!c || !c->held || c->preview || !c->segmented || c->status!=LQC_WINDOW_WAIT ||
-       c->index>c->plan.n || (!c->dynamic && c->index==c->plan.n) ||
-       c->index!=c->window_first+c->window_count)return LQC_REFUSED;
+    if(!window_ready(c))return LQC_REFUSED;
     lqc_sample current;
     if(!observe(c,&current))return stop(c,LQC_CANCELLED,LQ_ERROR);
     if(!epochs(c,&current) || current.mode!=0 ||
        (usable(&current) && (current.e.token!=c->last_token || current.e.row_id!=c->ack.row ||
                              strcmp(current.path,c->ack.target.song.path))))
         return stop(c,LQC_CANCELLED,LQ_STALE);
-    if(!end_sample(c,&c->before))return c->status;
-    c->status=LQC_CONTINUING;return c->status;
+    if(!observe(c,&c->before) || !window_proof(c,&c->before,0))return c->status;
+    c->continuation_next=0;c->status=LQC_CONTINUING;return c->status;
 }
 /* The old materialized window must still match before adopting a new
  * durable queue. Keep the old snapshots alive until the new stage succeeds.
@@ -362,9 +385,11 @@ int lqc_continue_dispatch(lqc *c,unsigned now){
     if(c->status==LQC_PREPARE_FAILED)return stop(c,LQC_REFUSED,c->error);
     if(c->status!=LQC_CONTINUED || !c->held || c->preview)return LQC_REFUSED;
     lqc_sample fresh;
-    if(!end_sample(c,&fresh) || !same(&c->before,&fresh))return stop(c,LQC_CANCELLED,LQ_STALE);
-    if(c->dynamic && !c->plan.n)return stop(c,LQC_DRAINED,LQ_OK);
-    return dispatch(c,&fresh,now,LQC_INTENT_END);
+    if(!observe(c,&fresh) || !window_proof(c,&fresh,c->continuation_next) ||
+       !(c->continuation_next?next_same(&c->before,&fresh):same(&c->before,&fresh)))
+        return stop(c,LQC_CANCELLED,LQ_STALE);
+    if(c->dynamic && !c->plan.n)return stop(c,c->continuation_next?LQC_NO_TARGET:LQC_DRAINED,LQ_OK);
+    return dispatch(c,&fresh,now,c->continuation_next?LQC_INTENT_NEXT:LQC_INTENT_END);
 }
 static int arm_next(lqc *c,unsigned now){
     lqb_ack a={0};
