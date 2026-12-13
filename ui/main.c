@@ -2093,14 +2093,15 @@ static int queue_live_anchor(lql_anchor *out,int passive){
        modes_output_busy() || ui_player_settling() || g_play_pending ||
        book_session_active())return 0;
     uint64_t library=ipc_library_epoch(),media=sd_io_media_generation();
-    track_state_t st;unsigned tx;
-    if(!ipc_queue_identity(&st,&tx) || mdb_is_book_path(st.path) ||
+    track_state_t st;unsigned tx,soft;
+    if(!ipc_queue_anchor_snapshot(&st,&tx,&soft) || mdb_is_book_path(st.path) ||
        !st.is_cue_valid || !st.is_sacd_valid || strlen(st.path)>=sizeof out->path ||
        library!=ipc_library_epoch() || media!=sd_io_media_generation())return 0;
     if(!lql_position_fresh(st.pos_seq,st.path_seq))return 0;
     int mode=queue_mode_now(passive,st.player_generation,tx);
     if(mode<0 || mode>1 || library!=ipc_library_epoch() || media!=sd_io_media_generation())return 0;
     out->generation=st.player_generation;out->transport=tx;out->token=st.playback_token;
+    out->soft_epoch=soft;out->soft_valid=1;
     out->library=library;out->media=media;out->mode=mode;out->row_id=st.pos_id;
     out->flags=(st.is_cue?1:0)|(st.is_sacd?2:0);out->playing=ui_is_playing();
     out->pos_seq=st.pos_seq;out->path_seq=st.path_seq;
@@ -2117,9 +2118,10 @@ int ui_queue_follow_sample(lqc_sample *out){
        modes_output_busy() || ui_player_settling() || g_play_pending || book_session_active())return 0;
     lql_anchor a={0};
     a.library=ipc_library_epoch();a.media=sd_io_media_generation();
-    track_state_t st;unsigned tx;
-    if(!ipc_queue_follow_snapshot(&st,&tx))return 0;
+    track_state_t st;unsigned tx,soft;
+    if(!ipc_queue_follow_snapshot(&st,&tx,&soft))return 0;
     a.generation=st.player_generation;a.transport=tx;a.token=st.playback_token;
+    a.soft_epoch=soft;a.soft_valid=1;
     a.mode=queue_mode_now(1,a.generation,tx);
     if(a.mode!=0 || a.library!=ipc_library_epoch() || a.media!=sd_io_media_generation())return 0;
     if(!st.have_track || !st.player_confirmed || st.provisional ||

@@ -8,6 +8,8 @@ typedef struct {
     char path[LQ_PATH];
     int mode;
     long duration_ms; /* confirmed track duration; required for natural handoff */
+    unsigned soft_epoch; /* atomically observed with e.transport */
+    int soft_valid;
 } lqc_sample;
 /* Owner callbacks run on one owner thread. The adapter must acquire exclusive reserved-slot
  * ownership, fence queue edits, exclude books/remote/output changes, and
@@ -29,7 +31,8 @@ typedef struct {
     lqc_ops ops; void *ctx; lq *queue; const char *db;
     lq_view view; lqb_stock original; lqb_plan plan; lqb_ack ack;
     int status,held,head_only,error,original_mode;
-    unsigned poll_at,last_seq;
+    unsigned poll_at,last_seq,soft_epoch;
+    int soft_valid;
     uint64_t last_token;
     int follow,explicit_next;
     int preview,owns_queue;

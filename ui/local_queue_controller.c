@@ -112,6 +112,7 @@ static int dispatch(lqc *c,const lqc_sample *fresh,unsigned now,int intent){
     c->wire_state=LQC_WIRE_ACCEPTED;c->wire_after=epoch;
     int rc=lqb_ack_arm(&c->ack,&one,&fresh->e,epoch,now);
     if(rc!=LQ_OK)return stop(c,LQC_REFUSED,rc);
+    c->soft_epoch=fresh->soft_epoch;c->soft_valid=fresh->soft_valid;
     c->poll_at=now-250u;c->status=LQC_PENDING;return c->status;
 }
 int lqc_enable_segments(lqc *c){
@@ -296,6 +297,25 @@ static int epochs(const lqc *c,const lqc_sample *s){
         s->e.transport==c->ack.transport && s->e.library==c->ack.library && s->e.media==c->ack.media;
 }
 static int newer(unsigned a,unsigned b){return a!=b && (unsigned)(a-b)<0x80000000u;}
+/* Acknowledge a same-track pause/resume/seek intent, not an occurrence.
+ * The full transport fence remains in force for PREPARE/STAGE/PENDING.
+ * Only a durably acknowledged current row can absorb exclusively soft
+ * intents, and only from an atomic transport+soft-counter snapshot.
+ * A changed token/row, hard command, or provisional gap cannot rebase. */
+static void rebase_soft(lqc *c,const lqc_sample *s){
+    if(!c->soft_valid || !s->soft_valid || !usable(s) || s->mode!=0 ||
+       (c->status!=LQC_WINDOW_WAIT && c->status!=LQC_PLAYING) ||
+       c->ack.result!=LQB_STARTED || s->e.generation!=c->ack.generation ||
+       s->e.library!=c->ack.library || s->e.media!=c->ack.media ||
+       s->e.token!=c->last_token || s->e.row_id!=c->ack.row ||
+       s->e.flags!=c->ack.target.song.flags ||
+       (s->e.track!=c->ack.target.song.track && !(s->e.track==-1 && !s->e.flags)) ||
+       strcmp(s->path,c->ack.target.song.path))return;
+    unsigned delta=s->e.transport-c->ack.transport;
+    if(!delta || delta>=0x80000000u || s->soft_epoch-c->soft_epoch!=delta)return;
+    c->ack.transport=s->e.transport;c->soft_epoch=s->soft_epoch;
+    if(newer(s->e.pos_seq,s->e.path_seq))c->last_seq=s->e.pos_seq;
+}
 /* End admission is deliberately independent of a position/duration guess.
  * The retained row and epochs must match the last acknowledged occurrence;
  * a paused row without a qualified natural-end oracle cannot advance. */
@@ -327,6 +347,7 @@ int lqc_continue_next_begin(lqc *c,const lqc_sample *requested){
     if(!window_ready(c) || !c->dynamic || !c->window_next || !requested ||
        !memchr(requested->path,0,sizeof requested->path) || !next_anchor(requested))return LQC_REFUSED;
     if(!observe(c,&c->before))return stop(c,LQC_CANCELLED,LQ_ERROR);
+    rebase_soft(c,&c->before);
     if(!epochs(c,&c->before) || c->before.mode!=0)return stop(c,LQC_CANCELLED,LQ_STALE);
     if(!next_same(requested,&c->before) || !window_proof(c,&c->before,1))return c->status;
     c->continuation_next=1;c->status=LQC_CONTINUING;return c->status;
@@ -335,6 +356,7 @@ int lqc_continue_begin(lqc *c){
     if(!window_ready(c))return LQC_REFUSED;
     lqc_sample current;
     if(!observe(c,&current))return stop(c,LQC_CANCELLED,LQ_ERROR);
+    rebase_soft(c,&current);
     if(!epochs(c,&current) || current.mode!=0 ||
        (usable(&current) && (current.e.token!=c->last_token || current.e.row_id!=c->ack.row ||
                              strcmp(current.path,c->ack.target.song.path))))
@@ -439,6 +461,7 @@ int lqc_poll_begin(lqc *c,unsigned now){
     if((c->status!=LQC_PENDING && !following) || now-c->poll_at<250u)return c->status;
     c->poll_at=now;lqc_sample a;
     if(!observe(c,&a))return stop(c,LQC_CANCELLED,LQ_ERROR);
+    if(following)rebase_soft(c,&a);
     if(!epochs(c,&a))return stop(c,LQC_CANCELLED,LQ_STALE);
     if(following){
         if(a.mode!=0)return stop(c,LQC_CANCELLED,LQ_STALE);

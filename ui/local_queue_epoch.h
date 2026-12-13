@@ -24,6 +24,12 @@ static inline int lqe_frame(const char *f){
            !strncmp(f,"0642",4) || !strncmp(f,"06b3",4) ||
            !strncmp(f,"0806",4);
 }
+/* Only same-track intent may be rebased AFTER durable acknowledgement.
+ * Exact play/pause or seek frame, never list/mode/source/Next/Previous. */
+static inline int lqe_soft_frame(const char *f){
+    return f && (!strcmp(f,"0201000C0000") ||
+        (!strncmp(f,"01030010",8) && strlen(f)==16 && strspn(f+8,"0123456789abcdefABCDEF")==8));
+}
 static inline void lqe_note_frame(lqe_epoch *e,const char *f){
     if(lqe_frame(f))lqe_bump(e);
 }

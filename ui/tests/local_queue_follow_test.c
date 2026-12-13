@@ -285,6 +285,30 @@ int main(void){
     f.s.e.playing=0;f.ended=1;
     assert(lqr_continue(&r));complete(&r,&sched,4500);
     assert(c.status==LQC_DRAINED && !f.held && !count(q) && f.sends==sends+2);lqc_destroy(&c);
+    /* Spotify-style pause/resume and seek retain the acknowledged dynamic
+     * checkpoint. A hard transport action cannot impersonate soft intent. */
+    for(int hard=0;hard<2;hard++){
+        reset(&f,q);sends=f.sends;
+        f.s.soft_valid=1;f.s.soft_epoch=20;
+        assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK && lqc_enable_segments(&c)==LQ_OK &&
+            lqc_set_window_end(&c,ended)==LQ_OK && lqc_enable_dynamic(&c)==LQ_OK &&
+            lqc_set_window_next(&c,idle_next)==LQ_OK);
+        assert(lqc_start_full(&c,0,1000)==LQC_PENDING);
+        confirmed(&c,&f,1500,1,"/x",LQC_WINDOW_WAIT);
+        f.s.e.playing=0;f.s.e.transport++;f.s.soft_epoch++;
+        assert(lqc_continue_begin(&c)==LQC_WINDOW_WAIT && c.held && count(q)==2);
+        f.s.e.playing=1;f.s.e.transport+=2;f.s.soft_epoch+=hard?1:2;
+        f.s.duration_ms=10000;f.s.e.position_ms=5000;f.s.e.pos_seq++;f.idle=1;
+        lqc_sample resumed=f.s;
+        if(hard){
+            assert(lqc_continue_next_begin(&c,&resumed)==LQC_CANCELLED && !f.held);
+        }else{
+            assert(lqc_continue_next_begin(&c,&resumed)==LQC_CONTINUING);
+            assert(lqc_continue_worker(&c)==LQC_CONTINUED);
+            assert(lqc_continue_dispatch(&c,3000)==LQC_PENDING && f.sends==sends+2);
+        }
+        assert(count(q)==2);lqc_destroy(&c);
+    }
     /* Active dynamic Next: skip the acknowledged currently playing song,
      * respect edits, and do not wait for or fake an end-of-list event. */
     reset(&f,q);sends=f.sends;

@@ -5,7 +5,8 @@
 #include "local_queue_timing.h"
 #include <string.h>
 typedef struct {
-    unsigned generation,transport,pos_seq,path_seq;
+    unsigned generation,transport,pos_seq,path_seq,soft_epoch;
+    int soft_valid;
     uint64_t token,library,media;
     int mode,row_id,flags,playing;
     long position_ms,duration_ms;
@@ -49,7 +50,8 @@ static inline int lql_sample(const lql_anchor *a,lqc_sample *out){
         .pos_seq=a->pos_seq,.path_seq=a->path_seq,.token=a->token,.library=a->library,.media=a->media,
         .local=1,.confirmed=1,.playing=a->playing,.row_id=a->row_id,.track=-1,.position_ms=a->position_ms};
     memcpy(out->path,a->path,strlen(a->path)+1);out->e.path=out->path;
-    out->mode=a->mode;out->duration_ms=a->duration_ms;return 1;
+    out->mode=a->mode;out->duration_ms=a->duration_ms;
+    out->soft_epoch=a->soft_epoch;out->soft_valid=a->soft_valid;return 1;
 }
 /* Incomplete reports retain only epochs. No path or row can be verified
  * and no queue occurrence can be consumed on the basis of this sample. */
@@ -58,6 +60,7 @@ static inline void lql_gap(const lql_anchor *a,lqc_sample *out){
     out->e=(lqb_observation){.generation=a->generation,.transport=a->transport,
         .library=a->library,.media=a->media,.token=a->token,.local=1};
     out->mode=a->mode;out->e.path=out->path;
+    out->soft_epoch=a->soft_epoch;out->soft_valid=a->soft_valid;
 }
 static inline int lql_same(const lql_anchor *a,const lql_anchor *b){
     if(!a || !b || a->row_id<=0 || b->row_id<=0 || !a->path[0] || !b->path[0] ||

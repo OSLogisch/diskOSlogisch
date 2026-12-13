@@ -91,7 +91,8 @@ unsigned ipc_queue_epoch(void);
 int ipc_queue_identity(track_state_t *out,unsigned *transport);
 /* Follow-only: confirmed local generation and transport, even in a
  * transient metadata gap. Never use this as dispatch admission. */
-int ipc_queue_follow_snapshot(track_state_t *out,unsigned *transport);
+int ipc_queue_anchor_snapshot(track_state_t *out,unsigned *transport,unsigned *soft);
+int ipc_queue_follow_snapshot(track_state_t *out,unsigned *transport,unsigned *soft);
 /* Fixed type-5 seq-0 dispatch, for a qualified, exclusively owned staged
  * slot ONLY, just after a natural boundary (first 2.5s of the new track).
  * Compare the entire local identity under the RX/recovery locks.

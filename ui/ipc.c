@@ -1433,11 +1433,13 @@ static void ipc_note_send_error(int policy){
  * "Player didn't respond" during the startup connect race); automatic failures notify once per boot. User failures
  * always report. Caller holds g_tx_mu. */
 static lqe_epoch g_queue_epoch=LQE_INIT;
+static lqe_epoch g_queue_soft=LQE_INIT;
 unsigned ipc_queue_epoch(void){return lqe_read(&g_queue_epoch);}
 static int ipc_send_wire_locked(const char*frame, int policy, unsigned generation){
     /* Stamp intent even when the wire attempt fails. The queue must not
      * continue an older plan after an ambiguous transport/mode change. */
     lqe_note_frame(&g_queue_epoch,frame);
+    if(lqe_soft_frame(frame))lqe_bump(&g_queue_soft);
     if(g_tx_generation != generation){ g_tx_stale = 1; g_tx_generation = generation; }
     if(g_tx_stale && g_tx!=(mqd_t)-1){ mq_close(g_tx); g_tx=(mqd_t)-1; }  /* health saw /player recreated */
     g_tx_stale = 0;
@@ -1594,6 +1596,7 @@ void ipc_battery_stop_end(void){
 void ipc_note_external_transport(void){
     pthread_mutex_lock(&g_tx_mu);
     lqe_bump(&g_queue_epoch);
+    lqe_bump(&g_queue_soft); /* observed physical play/pause only */
     g_transport_wire_ms=receiver_now_ms(); g_transport_wire_have=1;
     pthread_mutex_unlock(&g_tx_mu);
 }
@@ -1731,7 +1734,7 @@ static int battery_pause_admit_locked(const char *frame){
     return battery_quiet_since_locked(g_a2_report_ms);
 }
 unsigned ipc_transport_seq(void){ return g_transport_seq; }
-static int queue_snapshot(track_state_t *out,unsigned *transport,int strict){
+static int queue_snapshot(track_state_t *out,unsigned *transport,unsigned *soft,int strict){
     if(!out || !transport)return 0;
     pthread_mutex_lock(&g_recov_mu);pthread_mutex_lock(&g_mu);
     int ok=g_confirmed && !g_rx_reopen && !g_battery_stop.active &&
@@ -1742,13 +1745,15 @@ static int queue_snapshot(track_state_t *out,unsigned *transport,int strict){
     if(ok){
         pthread_mutex_lock(&g_tx_mu);
         *out=g_state;*transport=lqe_read(&g_queue_epoch);
+        if(soft)*soft=lqe_read(&g_queue_soft);
         pthread_mutex_unlock(&g_tx_mu);
     }
     pthread_mutex_unlock(&g_mu);pthread_mutex_unlock(&g_recov_mu);
     return ok;
 }
-int ipc_queue_identity(track_state_t *out,unsigned *transport){return queue_snapshot(out,transport,1);}
-int ipc_queue_follow_snapshot(track_state_t *out,unsigned *transport){return queue_snapshot(out,transport,0);}
+int ipc_queue_identity(track_state_t *out,unsigned *transport){return queue_snapshot(out,transport,NULL,1);}
+int ipc_queue_anchor_snapshot(track_state_t *out,unsigned *transport,unsigned *soft){return queue_snapshot(out,transport,soft,1);}
+int ipc_queue_follow_snapshot(track_state_t *out,unsigned *transport,unsigned *soft){return queue_snapshot(out,transport,soft,0);}
 static int queue_pair_send(void *ctx,const char *frame){
     return ipc_send_locked(frame,SEND_USER,*(unsigned *)ctx);
 }

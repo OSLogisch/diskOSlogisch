@@ -12,6 +12,11 @@ int main(void){
         assert(lqe_frame(commands[i]));
         lqe_note_frame(&e,commands[i]);assert(lqe_read(&e)==i+1);
     }
+    assert(lqe_soft_frame("0201000C0000"));
+    assert(lqe_soft_frame("0103001000001388"));
+    assert(!lqe_soft_frame("010300100000zzzz") && !lqe_soft_frame("01030010"));
+    assert(!lqe_soft_frame("0201000C0001") && !lqe_soft_frame("0201000C0002") &&
+           !lqe_soft_frame("0102000C0001") && !lqe_soft_frame("0100001000000005"));
     unsigned before=lqe_read(&e);
     const char *probes[]={"02020008","0715000C0030","0647000C0001","a202","",NULL};
     for(unsigned i=0;i<sizeof probes/sizeof probes[0];i++){
