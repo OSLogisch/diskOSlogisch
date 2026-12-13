@@ -487,6 +487,11 @@ int lqc_poll_finish(lqc *c,unsigned now){
     if(!observe(c,&fresh))return stop(c,LQC_CANCELLED,LQ_ERROR);
     if(!epochs(c,&fresh))return stop(c,LQC_CANCELLED,LQ_STALE);
     if(same(&c->before,&fresh) && fresh.mode==0){
+        /* A worker verified the earlier identity. Never apply that proof
+         * to a reset path epoch, regressed report or contradictory replay. */
+        if(!next_same(&c->before,&fresh) ||
+           (fresh.e.pos_seq==c->before.e.pos_seq && fresh.e.position_ms!=c->before.e.position_ms))
+            return stop(c,LQC_CANCELLED,LQ_STALE);
         if(c->verified_wrong)return stop(c,LQC_CANCELLED,LQ_STALE);
         if(c->verified_row==fresh.e.row_id){
             fresh.e.verified_row=c->verified_row;

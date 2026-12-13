@@ -304,5 +304,28 @@ int main(void){
     assert(lqc_authorize_stage(&c)==LQC_PREVIEW_DONE && !f.leased && f.sends==sends && count(q)==1);
     assert(lqc_dispatch_prepared(&c,49100)==LQC_REFUSED);
     lqc_destroy(&c);
+    /* An in-flight verification must not certify a regressed/replaced
+     * position report after its worker returns, even for the same token. */
+    for(int change=0;change<3;change++){
+        anchor(&f);
+        sql(d,"UPDATE LIST_SONG_0 SET TRACK=9 WHERE ID=2;UPDATE LIST_SONG_0 SET TRACK=7,IS_CUE=0 WHERE ID=1;");
+        f.s.e.track=-1;f.s.e.flags=0;f.s.e.path_seq=90;f.s.duration_ms=10000;f.s.e.position_ms=5000;
+        requested=f.s;sends=f.sends;
+        assert(lqc_init(&c,q,file,&ops,&f)==LQ_OK);
+        assert(lqc_begin_next(&c,&requested)==LQC_PREPARING && work(&c,0)==LQC_PREPARED);
+        assert(lqc_authorize_stage(&c)==LQC_STAGING && work(&c,1)==LQC_STAGED);
+        assert(lqc_dispatch_prepared(&c,50000)==LQC_PENDING);
+        strcpy(f.s.path,"/a");f.s.e.row_id=1;started(&f);
+        assert(lqc_poll_begin(&c,50250)==LQC_VERIFYING && work(&c,2)==LQC_VERIFIED);
+        assert(lqc_poll_finish(&c,50250)==LQC_PENDING);
+        progress(&f);
+        assert(lqc_poll_begin(&c,50750)==LQC_VERIFYING && work(&c,2)==LQC_VERIFIED);
+        if(change==0)f.s.e.path_seq++;
+        else if(change==1)f.s.e.pos_seq--;
+        else f.s.e.position_ms++;
+        assert(lqc_poll_finish(&c,50750)==LQC_CANCELLED);
+        assert(!f.leased && count(q)==1 && f.sends==sends+1);
+        lqc_destroy(&c);
+    }
     lq_close(q);sqlite3_close(d);unlink(file);unlink(store);puts("local queue controller tests passed");return 0;
 }
