@@ -42,6 +42,22 @@ int main(void){
     f=tmpfile();assert(f);fwrite("fLaC",1,4,f);header(f,0x80,34);
     for(int i=0;i<34;i++)fputc(0,f);
     rewind(f);assert(release_flac_read(f,&k) && k==RELEASE_UNKNOWN);fclose(f);
+    /* Long unrelated tags are harmless; a long release field may hide a
+     * conflicting primary type and must not be silently ignored. */
+    char longtag[400];memset(longtag,' ',sizeof longtag);
+    memcpy(longtag,"RELEASETYPE=ep;",15);longtag[sizeof longtag-1]=0;
+    f=fixture("RELEASETYPE=album",longtag,0);
+    assert(!release_flac_read(f,&k) && k==RELEASE_UNKNOWN);fclose(f);
+    memcpy(longtag,"LYRICS=",7);memset(longtag+7,'x',sizeof longtag-8);
+    f=fixture("RELEASETYPE=album",longtag,0);
+    assert(release_flac_read(f,&k) && k==RELEASE_ALBUM);fclose(f);
+    for(int type=0;type<=127;type+=127){
+        f=tmpfile();assert(f);fwrite("fLaC",1,4,f);header(f,0,34);
+        for(int i=0;i<34;i++)fputc(0,f);
+        header(f,0x80|type,34);
+        for(int i=0;i<34;i++)fputc(0,f);
+        rewind(f);assert(!release_flac_read(f,&k) && k==RELEASE_UNKNOWN);fclose(f);
+    }
     puts("release types: explicit tags, secondary types, conflicting and malformed FLAC metadata passed");
     return 0;
 }
