@@ -98,16 +98,30 @@ static int stage_range(const char *db,const lq_view *q,const lqb_stock *o,const 
      * their previous conservative probe. No ALTER/trigger/schema writes. */
     int ranked=m3u && nc && tc;
     if(ranked && !at)goto done;
+    /* Stock copies CUSTOM_PLAYLIST.ID into LIST_SONG_0.POS_ID.
+     * Deleting the highest SQLite INTEGER PRIMARY KEY can reuse its ID
+     * on the next insert. Two consecutive copies of the very same song
+     * would then have indistinguishable source IDs and active ordinals.
+     * Allocate above the old slot and library IDs BEFORE deleting it.
+     * Keep IDs within stock's signed 32-bit range. */
+    sqlite3_int64 first_id=0;
+    if(!prep(d,&s,"SELECT max(coalesce((SELECT max(ID) FROM CUSTOM_PLAYLIST),0),"
+                  "coalesce((SELECT max(ID) FROM SONG),0),0)") ||
+       sqlite3_step(s)!=SQLITE_ROW)goto done;
+    first_id=sqlite3_column_int64(s,0);
+    sqlite3_finalize(s);s=0;
+    if(first_id<0 || first_id>INT_MAX-(sqlite3_int64)count){result=LQ_FULL;goto done;}
+    ++first_id;
     if(fence && !fence(ctx)){result=LQ_STALE;goto done;}
     if(!exec(d,"DELETE FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=" SLOT_TEXT))goto done;
     /* Exact identity and real metadata, including cue offset and M3U fields.
      * A track absent from SONG (e.g. a playlist-only entry) is refused for now. */
     const char *where="SELECT ID FROM SONG WHERE PATH=?1 AND IFNULL(TRACK,0)=?2 AND (CASE WHEN IS_CUE THEN 1 ELSE 0 END)=?3 AND (CASE WHEN IS_ISO THEN 1 ELSE 0 END)=?4 LIMIT 2";
     if(!prep(d,&s,where) || !prep(d,&ins,ranked?
-        "INSERT INTO CUSTOM_PLAYLIST(PLAYLIST_ID,PATH,NAME,TITLE,ALBUM,ARTIST,GENRE,DISC,TRACK,IS_CUE,IS_ISO,IS_DSD,OFFSET,DURATION,ALBUM_ARTIST,IS_M3U,M3U_PATH,NAME_CODE,TITLE_CODE) SELECT " SLOT_TEXT ",PATH,NAME,TITLE,ALBUM,ARTIST,GENRE,DISC,TRACK,IFNULL(IS_CUE,0),IFNULL(IS_ISO,0),IS_DSD,OFFSET,CASE WHEN DURATION>0 THEN DURATION ELSE 86400000 END,ALBUM_ARTIST,IFNULL(IS_M3U,0),IFNULL(M3U_PATH,''),?2,?2 FROM SONG WHERE ID=?1":
+        "INSERT INTO CUSTOM_PLAYLIST(ID,PLAYLIST_ID,PATH,NAME,TITLE,ALBUM,ARTIST,GENRE,DISC,TRACK,IS_CUE,IS_ISO,IS_DSD,OFFSET,DURATION,ALBUM_ARTIST,IS_M3U,M3U_PATH,NAME_CODE,TITLE_CODE) SELECT ?3," SLOT_TEXT ",PATH,NAME,TITLE,ALBUM,ARTIST,GENRE,DISC,TRACK,IFNULL(IS_CUE,0),IFNULL(IS_ISO,0),IS_DSD,OFFSET,CASE WHEN DURATION>0 THEN DURATION ELSE 86400000 END,ALBUM_ARTIST,IFNULL(IS_M3U,0),IFNULL(M3U_PATH,''),?2,?2 FROM SONG WHERE ID=?1":
         m3u?
-        "INSERT INTO CUSTOM_PLAYLIST(PLAYLIST_ID,PATH,NAME,TITLE,ALBUM,ARTIST,GENRE,DISC,TRACK,IS_CUE,IS_ISO,IS_DSD,OFFSET,DURATION,ALBUM_ARTIST,IS_M3U,M3U_PATH) SELECT " SLOT_TEXT ",PATH,NAME,TITLE,ALBUM,ARTIST,GENRE,DISC,TRACK,IS_CUE,IS_ISO,IS_DSD,OFFSET,CASE WHEN DURATION>0 THEN DURATION ELSE 86400000 END,ALBUM_ARTIST,IFNULL(IS_M3U,0),IFNULL(M3U_PATH,'') FROM SONG WHERE ID=?1":
-        "INSERT INTO CUSTOM_PLAYLIST(PLAYLIST_ID,PATH,NAME,TITLE,ALBUM,ARTIST,GENRE,DISC,TRACK,IS_CUE,IS_ISO,IS_DSD,OFFSET,DURATION,ALBUM_ARTIST) SELECT " SLOT_TEXT ",PATH,NAME,TITLE,ALBUM,ARTIST,GENRE,DISC,TRACK,IS_CUE,IS_ISO,IS_DSD,OFFSET,CASE WHEN DURATION>0 THEN DURATION ELSE 86400000 END,ALBUM_ARTIST FROM SONG WHERE ID=?1"))goto done;
+        "INSERT INTO CUSTOM_PLAYLIST(ID,PLAYLIST_ID,PATH,NAME,TITLE,ALBUM,ARTIST,GENRE,DISC,TRACK,IS_CUE,IS_ISO,IS_DSD,OFFSET,DURATION,ALBUM_ARTIST,IS_M3U,M3U_PATH) SELECT ?2," SLOT_TEXT ",PATH,NAME,TITLE,ALBUM,ARTIST,GENRE,DISC,TRACK,IS_CUE,IS_ISO,IS_DSD,OFFSET,CASE WHEN DURATION>0 THEN DURATION ELSE 86400000 END,ALBUM_ARTIST,IFNULL(IS_M3U,0),IFNULL(M3U_PATH,'') FROM SONG WHERE ID=?1":
+        "INSERT INTO CUSTOM_PLAYLIST(ID,PLAYLIST_ID,PATH,NAME,TITLE,ALBUM,ARTIST,GENRE,DISC,TRACK,IS_CUE,IS_ISO,IS_DSD,OFFSET,DURATION,ALBUM_ARTIST) SELECT ?2," SLOT_TEXT ",PATH,NAME,TITLE,ALBUM,ARTIST,GENRE,DISC,TRACK,IS_CUE,IS_ISO,IS_DSD,OFFSET,CASE WHEN DURATION>0 THEN DURATION ELSE 86400000 END,ALBUM_ARTIST FROM SONG WHERE ID=?1"))goto done;
     for(size_t i=0;i<count;i++){
         /* Bounded check cost for large lists, independent of SQL schema. */
         if(fence && !(i%32u) && !fence(ctx)){result=LQ_STALE;goto done;}
@@ -118,7 +132,8 @@ static int stage_range(const char *db,const lq_view *q,const lqb_stock *o,const 
         rc=sqlite3_step(s);if(rc!=SQLITE_ROW){if(rc==SQLITE_DONE)result=LQ_STALE;goto done;}
         sqlite3_int64 id=sqlite3_column_int64(s,0);rc=sqlite3_step(s);
         if(rc!=SQLITE_DONE || id<=0){if(rc==SQLITE_ROW || rc==SQLITE_DONE)result=LQ_STALE;goto done;}
-        if(sqlite3_reset(ins)!=SQLITE_OK || sqlite3_bind_int64(ins,1,id)!=SQLITE_OK)goto done;
+        if(sqlite3_reset(ins)!=SQLITE_OK || sqlite3_bind_int64(ins,1,id)!=SQLITE_OK ||
+           sqlite3_bind_int64(ins,ranked?3:2,first_id+(sqlite3_int64)i)!=SQLITE_OK)goto done;
         if(ranked){
             unsigned char code[4];lqso_rank(i,code);
             if(sqlite3_bind_blob(ins,2,code,sizeof code,SQLITE_TRANSIENT)!=SQLITE_OK)goto done;
@@ -127,24 +142,27 @@ static int stage_range(const char *db,const lq_view *q,const lqb_stock *o,const 
         if(rc!=SQLITE_DONE || sqlite3_changes(d)!=1){if(rc==SQLITE_CONSTRAINT_UNIQUE || rc==SQLITE_CONSTRAINT_PRIMARYKEY || rc==SQLITE_DONE)result=LQS_UNSUPPORTED;goto done;}
     }
     sqlite3_finalize(s);s=0;sqlite3_finalize(ins);ins=0;
-    if(ranked){
-        /* Refuse rewritten/duplicate sort codes. BLOB ranks make the
-         * stock CASE sort independent of the configured text collation. */
-        if(!prep(d,&s,"SELECT NAME_CODE,TITLE_CODE FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=?1 ORDER BY ID") ||
-           sqlite3_bind_int(s,1,SLOT)!=SQLITE_OK)goto done;
-        size_t i=0;
-        while((rc=sqlite3_step(s))==SQLITE_ROW){
-            unsigned char code[4];lqso_rank(i,code);
-            if(i>=count || sqlite3_column_type(s,0)!=SQLITE_BLOB || sqlite3_column_type(s,1)!=SQLITE_BLOB ||
-               sqlite3_column_bytes(s,0)!=4 || sqlite3_column_bytes(s,1)!=4 ||
-               memcmp(sqlite3_column_blob(s,0),code,4) || memcmp(sqlite3_column_blob(s,1),code,4)){
-                result=LQS_UNSUPPORTED;goto done;
-            }
-            i++;
+    /* Recheck fresh source IDs on every schema; on V2.57 also verify
+     * exact BLOB ranks. A trigger must not silently recycle an identity. */
+    if(!prep(d,&s,ranked?
+        "SELECT ID,NAME_CODE,TITLE_CODE FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=?1 ORDER BY ID":
+        "SELECT ID FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=?1 ORDER BY ID") ||
+       sqlite3_bind_int(s,1,SLOT)!=SQLITE_OK)goto done;
+    size_t verified=0;
+    while((rc=sqlite3_step(s))==SQLITE_ROW){
+        unsigned char code[4];lqso_rank(verified,code);
+        if(verified>=count || sqlite3_column_int64(s,0)!=first_id+(sqlite3_int64)verified ||
+           (ranked && (sqlite3_column_type(s,1)!=SQLITE_BLOB || sqlite3_column_type(s,2)!=SQLITE_BLOB ||
+            sqlite3_column_bytes(s,1)!=4 || sqlite3_column_bytes(s,2)!=4 ||
+            memcmp(sqlite3_column_blob(s,1),code,4) || memcmp(sqlite3_column_blob(s,2),code,4)))){
+            result=LQS_UNSUPPORTED;goto done;
         }
-        if(rc!=SQLITE_DONE)goto done;
-        if(i!=count){result=LQS_UNSUPPORTED;goto done;}
-        sqlite3_finalize(s);s=0;
+        verified++;
+    }
+    if(rc!=SQLITE_DONE)goto done;
+    if(verified!=count){result=LQS_UNSUPPORTED;goto done;}
+    sqlite3_finalize(s);s=0;
+    if(ranked){
         if(!prep(d,&s,LQSO_QUERY) || sqlite3_bind_int(s,1,5)!=SQLITE_OK || sqlite3_bind_int(s,2,SLOT)!=SQLITE_OK)goto done;
     }else{
         /* Legacy query shape: a PATH index can reorder rows. */

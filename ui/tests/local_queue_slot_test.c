@@ -135,6 +135,28 @@ int main(void){
     assert(lqb_make_plan(&q,&o,0,&p)==LQ_OK);
     assert(lqs_stage(file,&q,&o,&p,0,0,1,0)==LQS_UNSUPPORTED);
     assert(lqs_stage_segment(file,&q,&o,&p,&o,0,0,1,0,&staged)==LQ_OK && staged==1);
+    /* Consecutive identical one-row windows must not recycle the stock
+     * source ID, even when the deleted row is the highest rowid. The
+     * pinned stock projection carries it into LIST_SONG_0.POS_ID. */
+    assert(lqs_stage_segment(file,&q,&o,&p,&o,0,0,0,1,&staged)==LQ_OK && staged==1);
+    int source1=scalar(d,"SELECT ID FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000");
+    assert(source1>scalar(d,"SELECT max(ID) FROM SONG"));
+    assert(lqs_stage_segment(file,&q,&o,&p,&o,0,1,1,0,&staged)==LQ_OK && staged==1);
+    assert(scalar(d,"SELECT ID FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000")==source1);
+    assert(lqs_stage_segment(file,&q,&o,&p,&o,0,1,0,1,&staged)==LQ_OK && staged==1);
+    int source2=scalar(d,"SELECT ID FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000");
+    assert(source2>source1);
+    assert(sqlite3_prepare_v2(d,LQSO_QUERY,-1,&ranked,0)==SQLITE_OK);
+    sqlite3_bind_int(ranked,1,5);sqlite3_bind_int(ranked,2,-1000);
+    assert(sqlite3_step(ranked)==SQLITE_ROW && sqlite3_column_int(ranked,0)==source2 &&
+           !strcmp((const char*)sqlite3_column_text(ranked,1),"/z"));
+    assert(sqlite3_step(ranked)==SQLITE_DONE);sqlite3_finalize(ranked);
+    /* Refuse overflow without touching user rows or the staged copy. */
+    sql(d,"INSERT INTO CUSTOM_PLAYLIST(ID,PLAYLIST_ID,PATH,TRACK) VALUES(2147483647,7,'/limit',0)");
+    assert(lqs_stage_segment(file,&q,&o,&p,&o,0,0,0,1,&staged)==LQ_FULL && !staged);
+    assert(scalar(d,"SELECT ID FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000")==source2);
+    assert(scalar(d,"SELECT count(*) FROM CUSTOM_PLAYLIST WHERE ID=2147483647 AND PLAYLIST_ID=7")==1);
+    sql(d,"DELETE FROM CUSTOM_PLAYLIST WHERE ID=2147483647");
     /* Mixed CUE ordering has a fixed outer group sort and is not
      * advertised as arbitrary. Reject rather than play a wrong order. */
     lqb_plan_free(&p);lqb_stock_free(&o);q.n=1;
