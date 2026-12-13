@@ -112,6 +112,33 @@ int main(void){
     assert(!strcmp(untouched.items[0].song.title,"changed"));lq_view_free(&untouched);
     assert(sqlite3_exec(other,"UPDATE items SET title='A'||char(9)||char(10) WHERE pos=0",0,0,0)==SQLITE_OK);
     assert(lq_matches(q,&v)==LQ_OK);
+    /* SQLite INTEGER affinity accepts fractional values and nonnumeric text.
+     * A malformed database must not masquerade as the acknowledged snapshot. */
+    const char *damage[]={
+        "UPDATE items SET pos=0.5 WHERE pos=0",
+        "UPDATE items SET dur=120000.5 WHERE pos=0",
+        "UPDATE items SET track='invalid' WHERE pos=0",
+        "UPDATE items SET flags=0.5 WHERE pos=0",
+        "UPDATE items SET path=CAST(path AS BLOB) WHERE pos=0",
+        "UPDATE meta SET rev=8.5 WHERE id=1"
+    };
+    const char *repair[]={
+        "UPDATE items SET pos=0 WHERE pos=0.5",
+        "UPDATE items SET dur=120000 WHERE pos=0",
+        "UPDATE items SET track=0 WHERE pos=0",
+        "UPDATE items SET flags=0 WHERE pos=0",
+        "UPDATE items SET path=CAST(path AS TEXT) WHERE pos=0",
+        "UPDATE meta SET rev=8 WHERE id=1"
+    };
+    for(size_t i=0;i<sizeof damage/sizeof damage[0];i++){
+        assert(sqlite3_exec(other,damage[i],0,0,0)==SQLITE_OK);
+        assert(lq_validate_revision(q,&rev)==LQ_ERROR && rev==8);
+        assert(lq_matches(q,&v)==LQ_ERROR);
+        assert(lq_edit(q,&v,LQ_EDIT_CLEAR,0,0)==LQ_ERROR);
+        assert(lq_confirm_item(q,8,&v.items[0])!=LQ_OK);
+        assert(sqlite3_exec(other,repair[i],0,0,0)==SQLITE_OK);
+        assert(lq_matches(q,&v)==LQ_OK);
+    }
     assert(sqlite3_exec(other,"BEGIN EXCLUSIVE",0,0,0)==SQLITE_OK);
     assert(lq_validate_revision(q,&rev)==LQ_ERROR);
     assert(lq_matches(q,&v)==LQ_ERROR);
