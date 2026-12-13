@@ -726,6 +726,7 @@ static int begin_live(const lql_anchor *previous,const lql_anchor *current,int e
        (lqc_enable_segments(live)!=LQ_OK || lqc_set_window_end(live,live_window_end)!=LQ_OK ||
         lqc_enable_dynamic(live)!=LQ_OK || lqc_set_window_next(live,live_window_next)!=LQ_OK ||
         lqc_enable_history(live)!=LQ_OK || lqc_enable_tail_end(live)!=LQ_OK ||
+        lqc_enable_editable_tail(live)!=LQ_OK ||
         lqc_set_handback(live,live_handback)!=LQ_OK)){
         lqc_destroy(live);free(live);live=NULL;return 0;
     }

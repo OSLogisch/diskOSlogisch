@@ -620,6 +620,72 @@ int main(void){
         assert(c.status==LQC_TAIL_ENDED && f.handbacks==handbacks+1 && !f.held);
         lqc_destroy(&c);
     }
+    /* Production's strict editable-tail policy: the original shuffled
+     * suffix is still live context, not a pre-copied immutable playlist.
+     * Edits made during original playback take priority at the next end,
+     * including duplicates, clearing, and replay without extra removal. */
+    for(int explicit_next=0;explicit_next<2;explicit_next++){
+        reset(&f,q);sends=f.sends;int handbacks=f.handbacks;f.fail_handback=0;
+        assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK);
+        assert(lqc_enable_editable_tail(&c)==LQ_INVALID);
+        assert(lqc_enable_segments(&c)==LQ_OK && lqc_set_window_end(&c,ended)==LQ_OK &&
+            lqc_enable_dynamic(&c)==LQ_OK && lqc_set_window_next(&c,idle_next)==LQ_OK &&
+            lqc_enable_history(&c)==LQ_OK);
+        assert(lqc_enable_editable_tail(&c)==LQ_INVALID);
+        assert(lqc_enable_tail_end(&c)==LQ_OK && lqc_enable_editable_tail(&c)==LQ_OK &&
+            lqc_set_handback(&c,handback)==LQ_OK);
+        assert(lqc_start_full(&c,0,1000)==LQC_PENDING);
+        assert(lqc_enable_editable_tail(&c)==LQ_INVALID);
+        confirmed(&c,&f,1500,1,"/x",LQC_WINDOW_WAIT);
+        /* Clear pending manual entries, leaving the original /c,/b. */
+        assert(lq_snapshot(q,&edit)==LQ_OK);
+        assert(lq_clear(q,edit.revision)==LQ_OK);lq_view_free(&edit);
+        sched=(scheduled){0};lqr_init(&r,&c,schedule,&sched);
+        next_window(&r,&sched,&f,3000);
+        assert(c.window_count==1 && c.plan.n==2 && !c.view.n);
+        confirmed(&c,&f,3250,1,"/c",LQC_WINDOW_WAIT);
+        assert(lqr_editable(&r) && !lqc_tail_handoff(&c) && f.sends==sends+2);
+        assert(lqb_tail_remaining(&c.plan,c.index)==1 && c.history_count==3);
+        /* Add /c itself twice; those occurrences are independent of
+         * the current original row. Add /a at the front, then remove it. */
+        lq_song duplicates[2]={{.path="/c"},{.path="/c"}};
+        assert(lq_snapshot(q,&edit)==LQ_OK);
+        assert(lq_add(q,edit.revision,duplicates,2,0)==LQ_OK);lq_view_free(&edit);
+        assert(lq_snapshot(q,&edit)==LQ_OK);
+        assert(lq_add(q,edit.revision,&added,1,1)==LQ_OK);lq_view_free(&edit);
+        assert(lq_snapshot(q,&edit)==LQ_OK);
+        assert(lq_remove(q,edit.revision,edit.items[0].occurrence)==LQ_OK);lq_view_free(&edit);
+        assert(count(q)==2 && f.sends==sends+2);
+        if(explicit_next){
+            f.s.duration_ms=10000;f.idle=1;request=f.s;
+            assert(lqr_window_next(&r,&request));complete(&r,&sched,4500);
+        }else next_window(&r,&sched,&f,4500);
+        assert(c.plan.n==3 && c.window_count==1 && c.view.n==2 && count(q)==2);
+        confirmed(&c,&f,4750,1,"/c",LQC_WINDOW_WAIT);
+        assert(count(q)==1 && c.history_count==4);
+        /* Replay the original occurrence, then forward to the same
+         * path's consumed manual occurrence. Neither consumes the head. */
+        f.s.duration_ms=10000;f.idle=1;request=f.s;
+        assert(lqr_window_previous(&r,&request));complete(&r,&sched,6000);
+        confirmed(&c,&f,6250,1,"/c",LQC_WINDOW_WAIT);
+        assert(c.history_cursor==2 && c.history_count==4 && count(q)==1);
+        f.s.duration_ms=10000;f.idle=1;request=f.s;
+        assert(lqr_window_next(&r,&request));complete(&r,&sched,7500);
+        confirmed(&c,&f,7750,1,"/c",LQC_WINDOW_WAIT);
+        assert(c.history_cursor==3 && count(q)==1);
+        next_window(&r,&sched,&f,9000);
+        confirmed(&c,&f,9250,1,"/c",LQC_WINDOW_WAIT);
+        assert(!count(q) && c.history_count==5);
+        next_window(&r,&sched,&f,10500);
+        assert(c.window_count==1 && c.plan.n==1 && !c.view.n);
+        confirmed(&c,&f,10750,1,"/b",LQC_WINDOW_WAIT);
+        assert(lqr_editable(&r) && c.history_count==6 && f.sends==sends+7);
+        f.s.e.playing=0;f.ended=0;assert(!lqr_continue(&r));
+        f.ended=1;assert(lqr_continue(&r));complete(&r,&sched,12000);
+        assert(c.status==LQC_TAIL_ENDED && !f.held && !count(q) &&
+               f.handbacks==handbacks+1 && f.sends==sends+7);
+        lqc_destroy(&c);
+    }
     /* Revoke a real continuation worker at its last check. The original
      * copied row and saved queue survive; no follow-up command is sent. */
     reset(&f,q);sends=f.sends;f.fence_calls=0;f.fence_deny=100;

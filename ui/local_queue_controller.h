@@ -44,6 +44,7 @@ typedef struct {
     int (*window_end)(void *,const lqc_sample *); /* independently qualified end AND idle-slot proof */
     int segmented; /* explicit opt-in, qualified test adapter only for now */
     int dynamic,replanned; /* one manual track per qualified window */
+    int editable_tail; /* retain a replan checkpoint at every original-tail song */
     int continuation_next;
     /* Bounded session history; replay is never a durable manual occurrence.
      * The main plan/cursor remain intact during one-song history windows. */
@@ -101,6 +102,11 @@ int lqc_enable_segments(lqc *c);
  * serializes edits during worker/stage/send and ACK/save, and allows edits
  * while WINDOW_WAIT. Requires segmentation and an end oracle first. */
 int lqc_enable_dynamic(lqc *c);
+/* Strict queue priority through the entire original suffix. Stage one
+ * occurrence per window even when no manual entries remain. Requires
+ * dynamic mode and tail-end tracking; trades native batch transitions for
+ * editable checkpoints without abandoning the captured order/history. */
+int lqc_enable_editable_tail(lqc *c);
 /* Optional independently qualified adapter. A true window_end must prove
  * natural end-of-list (not pause/stop/repeat), retained confirmed last-row
  * identity, and safe consumption of the reserved slot. No time heuristic.

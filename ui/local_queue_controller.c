@@ -177,6 +177,11 @@ int lqc_enable_dynamic(lqc *c){
        !c->segmented || !c->window_end)return LQ_INVALID;
     c->dynamic=1;return LQ_OK;
 }
+int lqc_enable_editable_tail(lqc *c){
+    if(!c || c->status!=LQC_READY || c->held || c->preview ||
+       !c->dynamic || !c->track_tail)return LQ_INVALID;
+    c->editable_tail=1;return LQ_OK;
+}
 int lqc_enable_history(lqc *c){
     if(!c || c->status!=LQC_READY || c->held || c->preview || !c->dynamic || c->history)return LQ_INVALID;
     c->history=calloc(LQC_HISTORY_LIMIT,sizeof *c->history);
@@ -481,7 +486,9 @@ static int replan_window(lqc *c,const lqb_stock *guard){
         lq_view_free(&check);
     }
     if(rc==LQ_OK && plan.n){
-        if(view.n){
+        if(view.n || c->editable_tail){
+            /* Keep the current song intact and make every following
+             * boundary editable, including the original suffix. */
             lqb_plan prefix=plan;prefix.n=1;
             rc=lqs_stage_segment_fenced(c->db,&view,&c->original,&prefix,guard,0,0,0,1,&staged,stage_permitted,c);
         }else rc=lqs_stage_segment_fenced(c->db,&view,&c->original,&plan,guard,0,0,0,1,&staged,stage_permitted,c);
