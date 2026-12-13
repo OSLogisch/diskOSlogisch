@@ -7,7 +7,7 @@
  * synchronously from submit. A refused submit means NO worker was started.
  * While pending, neither owner nor UI may access the controller/queue.
  * Caller retains storage until pending==NONE, including on shutdown. */
-enum { LQR_NONE,LQR_PREPARE,LQR_STAGE,LQR_VERIFY,LQR_SAVE };
+enum { LQR_NONE,LQR_PREPARE,LQR_STAGE,LQR_VERIFY,LQR_SAVE,LQR_CONTINUE };
 typedef struct {
     lqc *controller;
     int (*submit)(void *,int,uint64_t,lqc *);
@@ -32,6 +32,7 @@ static inline int lqr_work(lqc *c,int job){
     case LQR_STAGE:return lqc_stage_worker(c);
     case LQR_VERIFY:return lqc_poll_worker(c);
     case LQR_SAVE:return lqc_save_worker(c);
+    case LQR_CONTINUE:return lqc_continue_worker(c);
     default:return LQC_REFUSED;
     }
 }
@@ -48,6 +49,10 @@ static inline int lqr_schedule(lqr *r,int job){
 static inline int lqr_begin(lqr *r,const lqc_sample *previous){
     if(!r || !r->controller || r->pending || r->cancelled)return 0;
     return lqc_begin_after(r->controller,previous)==LQC_PREPARING && lqr_schedule(r,LQR_PREPARE);
+}
+static inline int lqr_continue(lqr *r){
+    if(!r || !r->controller || r->pending || r->cancelled)return 0;
+    return lqc_continue_begin(r->controller)==LQC_CONTINUING && lqr_schedule(r,LQR_CONTINUE);
 }
 static inline void lqr_cancel(lqr *r){
     if(!r || !r->controller)return;
@@ -71,12 +76,14 @@ static inline int lqr_complete(lqr *r,int job,uint64_t serial,unsigned now){
     if((job==LQR_PREPARE && c->status!=LQC_PREPARED && c->status!=LQC_PREPARE_FAILED) ||
        (job==LQR_STAGE && c->status!=LQC_STAGED && c->status!=LQC_PREPARE_FAILED) ||
        (job==LQR_VERIFY && c->status!=LQC_VERIFIED) ||
-       (job==LQR_SAVE && c->status!=LQC_SAVED)){lqc_cancel(c);return 1;}
+       (job==LQR_SAVE && c->status!=LQC_SAVED) ||
+       (job==LQR_CONTINUE && c->status!=LQC_CONTINUED && c->status!=LQC_PREPARE_FAILED)){lqc_cancel(c);return 1;}
     switch(job){
     case LQR_PREPARE:
         if(lqc_authorize_stage(c)==LQC_STAGING)lqr_schedule(r,LQR_STAGE);
         break;
     case LQR_STAGE:lqc_dispatch_prepared(c,now);break;
+    case LQR_CONTINUE:lqc_continue_dispatch(c,now);break;
     case LQR_VERIFY:
         if(lqc_poll_finish(c,now)==LQC_SAVING)lqr_schedule(r,LQR_SAVE);
         break;

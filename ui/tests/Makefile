@@ -39,7 +39,7 @@ local_queue_slot_test: ../local_queue_slot.c ../local_queue_slot.h ../local_queu
 local_queue_controller_test: ../local_queue.c ../local_queue_bridge.c ../local_queue_slot.c ../local_queue_controller.c ../local_queue_controller.h ../local_queue.h ../local_queue_bridge.h ../local_queue_slot.h local_queue_controller_test.c ../local_queue_boundary.h ../local_queue_timing.h ../local_queue_perf.h ../local_queue_runner.h
 	$(CC) $(CFLAGS) -Werror -I.. ../local_queue.c ../local_queue_bridge.c ../local_queue_slot.c ../local_queue_controller.c local_queue_controller_test.c -pthread -lsqlite3 -o $@
 
-local_queue_follow_test: ../local_queue_controller.c ../local_queue_bridge.c ../local_queue_slot.c ../local_queue.c ../local_queue_controller.h ../local_queue_bridge.h ../local_queue_slot.h ../local_queue.h local_queue_follow_test.c ../local_queue_boundary.h ../local_queue_timing.h ../local_queue_perf.h
+local_queue_follow_test: ../local_queue_controller.c ../local_queue_bridge.c ../local_queue_slot.c ../local_queue.c ../local_queue_controller.h ../local_queue_bridge.h ../local_queue_slot.h ../local_queue.h local_queue_follow_test.c ../local_queue_boundary.h ../local_queue_timing.h ../local_queue_perf.h ../local_queue_runner.h
 	$(CC) $(CFLAGS) -Werror -I.. ../local_queue_controller.c ../local_queue_bridge.c ../local_queue_slot.c ../local_queue.c local_queue_follow_test.c -lsqlite3 -o $@
 
 local_queue_actions_test: ../local_queue.c ../local_queue_actions.c ../local_queue_actions.h ../local_queue.h local_queue_actions_test.c

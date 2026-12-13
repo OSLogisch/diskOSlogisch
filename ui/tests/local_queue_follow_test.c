@@ -1,12 +1,12 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-#include "../local_queue_controller.h"
+#include "../local_queue_runner.h"
 #include "sqlite3.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-typedef struct {sqlite3 *db;lqc_sample s;int held,sends,releases;} fake;
+typedef struct {sqlite3 *db;lqc_sample s;int held,sends,releases,ended;} fake;
 static void sql(sqlite3 *d,const char *s){assert(sqlite3_exec(d,s,0,0,0)==SQLITE_OK);}
 static int acquire(void *v){fake *f=v;if(f->held)return 0;return f->held=1;}
 static void release(void *v){fake *f=v;assert(f->held);f->held=0;f->releases++;}
@@ -14,9 +14,11 @@ static int observe(void *v,lqc_sample *s){fake *f=v;assert(f->held);*s=f->s;retu
 static int send(void *v,const lqc_sample *s,const char *frame,unsigned *epoch){
     fake *f=v;assert(f->held && s->e.token==f->s.e.token && !strcmp(frame,LQC_PLAY_FRAME));f->sends++;
     sql(f->db,"DELETE FROM LIST_SONG_0;INSERT INTO LIST_SONG_0(PATH,TRACK,IS_CUE,IS_ISO) SELECT PATH,TRACK,IS_CUE,IS_ISO FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000;");
-    f->s.mode=0;*epoch=++f->s.e.transport;return 1;
+    f->s.mode=0;f->ended=0;*epoch=++f->s.e.transport;return 1;
 }
+static int ended(void *v,const lqc_sample *s){fake *f=v;return f->held && f->ended && !s->e.playing;}
 static void reset(fake *f,lq *q){
+    f->ended=0;
     lq_view v={0};assert(lq_snapshot(q,&v)==LQ_OK);
     if(v.n){assert(lq_clear(q,v.revision)==LQ_OK);v.revision++;}
     lq_song songs[3]={{.path="/x"},{.path="/x"},{.path="/y"}};
@@ -25,7 +27,7 @@ static void reset(fake *f,lq *q){
     f->s=(lqc_sample){.e={.generation=1,.transport=8,.token=10,.library=5,.media=2,.local=1,.confirmed=1,.playing=1,.row_id=1,.pos_seq=100,.path_seq=90,.position_ms=500},.path="/a",.mode=1};
 }
 static void arrive(fake *f,int row,const char *path){
-    f->s.e.row_id=row;f->s.e.token++;f->s.e.path_seq=++f->s.e.pos_seq;f->s.e.position_ms=0;
+    f->s.e.playing=1;f->s.e.row_id=row;f->s.e.token++;f->s.e.path_seq=++f->s.e.pos_seq;f->s.e.position_ms=0;
     snprintf(f->s.path,sizeof f->s.path,"%s",path);
 }
 static void progress(fake *f){f->s.e.pos_seq++;f->s.e.position_ms+=250;}
@@ -35,6 +37,20 @@ static void confirmed(lqc *c,fake *f,unsigned now,int row,const char *path,int w
     assert(lqc_poll(c,now)==LQC_PENDING); /* stale/reset position is not proof */
     progress(f);assert(lqc_poll(c,now+250)==LQC_PENDING);
     progress(f);assert(lqc_poll(c,now+500)==want);
+}
+typedef struct {int phase;uint64_t serial;lqc *c;} scheduled;
+static int schedule(void *v,int phase,uint64_t serial,lqc *c){
+    scheduled *s=v;assert(!s->phase);*s=(scheduled){phase,serial,c};return 1;
+}
+static void complete(lqr *r,scheduled *s,unsigned now){
+    int phase=s->phase;uint64_t serial=s->serial;assert(phase);
+    lqr_work(s->c,phase);s->phase=0;assert(lqr_complete(r,phase,serial,now));
+    assert(!lqr_complete(r,phase,serial,now));
+}
+static void next_window(lqr *r,scheduled *s,fake *f,unsigned now){
+    f->s.e.playing=0;f->ended=1;
+    assert(lqr_continue(r) && r->pending==LQR_CONTINUE);
+    complete(r,s,now);assert(r->controller->status==LQC_PENDING);
 }
 int main(void){
     char db[]="/tmp/lq-follow-db-XXXXXX",store[]="/tmp/lq-follow-store-XXXXXX";
@@ -99,5 +115,49 @@ int main(void){
     confirmed(&c,&f,1500,1,"/c",LQC_WINDOW_WAIT);
     assert(!count(q) && f.held && c.index==1 && !c.plan.rows[1].manual);
     lqc_cancel(&c);lqc_destroy(&c);
-    lq_close(q);sqlite3_close(f.db);unlink(db);unlink(store);puts("full-plan and initial segment continuation tests passed");return 0;
+    /* Simulated independent natural-end oracle. All five occurrences,
+     * including the two equal paths and shuffled original tail, stay ordered. */
+    reset(&f,q);sends=f.sends;
+    assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK && lqc_enable_segments(&c)==LQ_OK);
+    assert(lqc_set_window_end(&c,ended)==LQ_OK);
+    assert(lqc_start_full(&c,0,1000)==LQC_PENDING);
+    confirmed(&c,&f,1500,1,"/x",LQC_WINDOW_WAIT);
+    lqr r;scheduled sched={0};lqr_init(&r,&c,schedule,&sched);
+    assert(!lqr_continue(&r));f.s.e.playing=0;assert(!lqr_continue(&r)); /* pause is not end */
+    assert(count(q)==2 && f.sends==sends+1);
+    next_window(&r,&sched,&f,3000);
+    assert(c.window_first==1 && c.window_count>=1);
+    int row=1;size_t offset=c.window_first;
+    confirmed(&c,&f,3500,row,"/x",c.window_count==1?LQC_WINDOW_WAIT:LQC_PLAYING);
+    assert(count(q)==1);
+    if(c.status==LQC_WINDOW_WAIT){next_window(&r,&sched,&f,4500);row=1;offset=c.window_first;}else row++;
+    assert(offset+(size_t)row-1==2);
+    confirmed(&c,&f,5000,row,"/y",c.window_first+c.window_count==c.plan.n?LQC_DRAINED:
+        c.index+1==c.window_first+c.window_count?LQC_WINDOW_WAIT:LQC_PLAYING);
+    assert(!count(q));
+    if(c.status!=LQC_DRAINED){
+        if(c.status==LQC_WINDOW_WAIT){next_window(&r,&sched,&f,6000);row=1;}else row++;
+        confirmed(&c,&f,6500,row,"/c",c.window_first+c.window_count==c.plan.n?LQC_DRAINED:LQC_WINDOW_WAIT);
+    }
+    if(c.status==LQC_WINDOW_WAIT){
+        next_window(&r,&sched,&f,7500);
+        confirmed(&c,&f,8000,1,"/b",LQC_DRAINED);
+    }
+    assert(c.status==LQC_DRAINED && !f.held && !count(q));lqc_destroy(&c);
+    /* A changed durable suffix cannot be staged; proof disappearing after
+     * staging cannot cause a send. Neither case consumes another item. */
+    for(int changed=0;changed<2;changed++){
+        reset(&f,q);sends=f.sends;
+        assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK && lqc_enable_segments(&c)==LQ_OK && lqc_set_window_end(&c,ended)==LQ_OK);
+        assert(lqc_start_full(&c,0,1000)==LQC_PENDING);
+        confirmed(&c,&f,1500,1,"/x",LQC_WINDOW_WAIT);
+        f.s.e.playing=0;f.ended=1;
+        assert(lqc_continue_begin(&c)==LQC_CONTINUING);
+        if(changed){lq_view edit={0};assert(lq_snapshot(q,&edit)==LQ_OK);assert(lq_move(q,edit.revision,edit.items[1].occurrence,0)==LQ_OK);lq_view_free(&edit);}
+        assert(lqc_continue_worker(&c)==(changed?LQC_PREPARE_FAILED:LQC_CONTINUED));
+        f.ended=0;
+        assert(lqc_continue_dispatch(&c,3000)==(changed?LQC_REFUSED:LQC_CANCELLED));
+        assert(count(q)==2 && f.sends==sends+1 && !f.held);lqc_destroy(&c);
+    }
+    lq_close(q);sqlite3_close(f.db);unlink(db);unlink(store);puts("full-plan and multi-window continuation tests passed");return 0;
 }

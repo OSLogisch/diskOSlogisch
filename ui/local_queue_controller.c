@@ -3,6 +3,7 @@
 #include "local_queue_boundary.h"
 #include "local_queue_perf.h"
 #include <string.h>
+#include <limits.h>
 static void release(lqc *c){if(c->held){c->held=0;c->ops.release(c->ctx);}}
 static int stop(lqc *c,int state,int error){c->status=state;c->error=error;release(c);return state;}
 static int observe(lqc *c,lqc_sample *s){
@@ -53,24 +54,54 @@ int lqc_preview_plan(lq *queue,const char *db,const lqc_sample *previous,
     lqc_destroy(&c);return rc;
 }
 static int check_queue(lqc *c){
+    size_t consumed=c->index<c->view.n?c->index:c->view.n;
+    if(c->view.revision>INT64_MAX-(int64_t)consumed)return LQ_INVALID;
+    lq_view expected={.revision=c->view.revision+(int64_t)consumed,
+                      .n=c->view.n-consumed,.items=c->view.items+consumed};
     lq_view check={0};int rc=lq_snapshot(c->queue,&check);
-    int match=rc==LQ_OK && lqp_view_equal(&check,&c->view);
+    int match=rc==LQ_OK && lqp_view_equal(&check,&expected);
     lq_view_free(&check);
     return match?LQ_OK:rc==LQ_OK?LQ_STALE:rc;
 }
+/* Build an ACK target for a logical row, including original-tail rows.
+ * Tail acknowledgements never delete a durable manual occurrence. */
+static int target_at(const lqc *c,lq_item *target,int64_t *revision){
+    if(c->index>=c->plan.n)return 0;
+    size_t consumed=c->index<c->view.n?c->index:c->view.n;
+    if(c->view.revision>INT64_MAX-(int64_t)consumed)return 0;
+    *revision=c->view.revision+(int64_t)consumed;
+    const lqb_ref *r=&c->plan.rows[c->index];
+    if(r->manual){
+        if(r->index!=c->index || r->index>=c->view.n || *revision==INT64_MAX)return 0;
+        *target=c->view.items[r->index];return target->occurrence==r->occurrence;
+    }
+    if(c->index<c->view.n || r->index>=c->original.n)return 0;
+    const lqb_row *row=&c->original.base[r->index];
+    if(row->id!=r->occurrence || !row->path || strlen(row->path)>=LQ_PATH)return 0;
+    memset(target,0,sizeof *target);target->occurrence=row->id;
+    strcpy(target->song.path,row->path);target->song.track=row->track;target->song.flags=row->flags;
+    return 1;
+}
 static int dispatch(lqc *c,const lqc_sample *fresh,unsigned now){
+    lq_item target;int64_t revision;
+    if(!target_at(c,&target,&revision))return stop(c,LQC_REFUSED,LQ_INVALID);
+    lq_view one={.items=&target,.n=1,.revision=revision};
     /* Prevalidate the ACK before sending; adapter must return a newer epoch. */
-    if(lqb_ack_arm(&c->ack,&c->view,&fresh->e,fresh->e.transport+1u,now)!=LQ_OK)
+    if(lqb_ack_arm(&c->ack,&one,&fresh->e,fresh->e.transport+1u,now)!=LQ_OK)
         return stop(c,LQC_REFUSED,LQ_INVALID);
     unsigned epoch=0;
     if(!c->ops.send(c->ctx,fresh,LQC_PLAY_FRAME,&epoch))return stop(c,LQC_REFUSED,LQ_ERROR);
-    int rc=lqb_ack_arm(&c->ack,&c->view,&fresh->e,epoch,now);
+    int rc=lqb_ack_arm(&c->ack,&one,&fresh->e,epoch,now);
     if(rc!=LQ_OK)return stop(c,LQC_REFUSED,rc);
     c->poll_at=now-250u;c->status=LQC_PENDING;return c->status;
 }
 int lqc_enable_segments(lqc *c){
     if(!c || c->status!=LQC_READY || c->held || c->preview)return LQ_INVALID;
     c->segmented=1;return LQ_OK;
+}
+int lqc_set_window_end(lqc *c,int (*fn)(void *,const lqc_sample *)){
+    if(!c || c->status!=LQC_READY || c->held || c->preview || !c->segmented || !fn)return LQ_INVALID;
+    c->window_end=fn;return LQ_OK;
 }
 /* Shared initial window preparation. Keep ordinary full-follow semantics
  * unchanged unless the adapter explicitly opts into segmented starts.
@@ -169,13 +200,13 @@ static int finish_persist(lqc *c,int rc){
     if(!c->follow || !c->held)return stop(c,LQC_PLAYING,LQ_OK);
     c->last_token=c->ack.token;c->last_seq=c->ack.last_seq;
     c->index++;
-    if(c->segmented && c->window_count<c->plan.n && c->index==c->window_count){
+    if(c->segmented && c->window_first+c->window_count<c->plan.n && c->index==c->window_first+c->window_count){
         /* The last track of this window has STARTED, not finished. Preserve
          * the original context and remaining occurrences; no automatic
          * stage/send or release until the owner decides how to continue. */
         c->status=LQC_WINDOW_WAIT;c->error=LQ_OK;return c->status;
     }
-    if(c->index>=c->view.n)return stop(c,LQC_DRAINED,LQ_OK);
+    if(c->index>=c->view.n && c->window_first+c->window_count==c->plan.n)return stop(c,LQC_DRAINED,LQ_OK);
     /* The next durable revision is exactly one greater (lq_confirm_head).
      * Keep the original view and plan immutable for occurrence verification. */
     c->status=LQC_PLAYING;c->error=LQ_OK;
@@ -186,10 +217,50 @@ static int epochs(const lqc *c,const lqc_sample *s){
         s->e.transport==c->ack.transport && s->e.library==c->ack.library && s->e.media==c->ack.media;
 }
 static int newer(unsigned a,unsigned b){return a!=b && (unsigned)(a-b)<0x80000000u;}
+/* End admission is deliberately independent of a position/duration guess.
+ * The retained row and epochs must match the last acknowledged occurrence;
+ * a paused row without a qualified natural-end oracle cannot advance. */
+static int end_sample(lqc *c,lqc_sample *s){
+    return c->window_end && observe(c,s) && usable(s) && epochs(c,s) &&
+        s->mode==0 && !s->e.playing && s->e.token==c->last_token &&
+        s->e.row_id==c->ack.row && s->e.flags==c->ack.target.song.flags &&
+        (s->e.track==c->ack.target.song.track || (s->e.track==-1 && !s->e.flags)) &&
+        !strcmp(s->path,c->ack.target.song.path) &&
+        c->window_end(c->ctx,s);
+}
+int lqc_continue_begin(lqc *c){
+    if(!c || !c->held || c->preview || !c->segmented || c->status!=LQC_WINDOW_WAIT ||
+       c->index>=c->plan.n || c->index!=c->window_first+c->window_count)return LQC_REFUSED;
+    if(!end_sample(c,&c->before))return c->status;
+    c->status=LQC_CONTINUING;return c->status;
+}
+int lqc_continue_worker(lqc *c){
+    if(!c || c->status!=LQC_CONTINUING || !c->held || c->preview)return LQC_REFUSED;
+    int rc=check_queue(c);lqb_stock guard={0};size_t staged=0;
+    if(rc==LQ_OK)rc=lqb_capture(c->db,0,c->before.e.row_id,c->before.path,&guard);
+    if(rc==LQ_OK && !lqb_verify_segment(&c->plan,&c->view,&c->original,&guard,
+        c->window_first,c->window_count,c->window_count-1))rc=LQ_STALE;
+    if(rc==LQ_OK){
+        /* Prefer the whole remaining suffix. A partial window keeps the
+         * absolute cursor, including any original-tail rows it contains. */
+        rc=lqs_stage_segment(c->db,&c->view,&c->original,&c->plan,&guard,0,c->index,0,1,&staged);
+        if(rc==LQ_OK)rc=check_queue(c);
+    }
+    lqb_stock_free(&guard);
+    if(rc==LQ_OK){c->window_first=c->index;c->window_count=staged;}
+    return worker_result(c,rc,LQC_CONTINUED);
+}
+int lqc_continue_dispatch(lqc *c,unsigned now){
+    if(!c)return LQC_REFUSED;
+    if(c->status==LQC_PREPARE_FAILED)return stop(c,LQC_REFUSED,c->error);
+    if(c->status!=LQC_CONTINUED || !c->held || c->preview)return LQC_REFUSED;
+    lqc_sample fresh;
+    if(!end_sample(c,&fresh) || !same(&c->before,&fresh))return stop(c,LQC_CANCELLED,LQ_STALE);
+    return dispatch(c,&fresh,now);
+}
 static int arm_next(lqc *c,unsigned now){
-    if(c->index>=c->view.n || c->ack.revision==INT64_MAX)return 0;
     lqb_ack a={0};
-    a.target=c->view.items[c->index];a.revision=c->ack.revision+1;
+    if(!target_at(c,&a.target,&a.revision))return 0;
     a.generation=c->ack.generation;a.transport=c->ack.transport;
     a.library=c->ack.library;a.media=c->ack.media;
     a.pre_token=c->last_token;a.pre_seq=c->last_seq;a.at=now;a.result=LQB_WAIT;
@@ -198,7 +269,10 @@ static int arm_next(lqc *c,unsigned now){
 static int apply_ack(lqc *c,const lqc_sample *s,unsigned now){
     if(c->follow && c->index>0 && s->mode!=0)return stop(c,LQC_CANCELLED,LQ_STALE);
     int rc=lqb_ack_poll(&c->ack,&s->e,now);
-    if(rc==LQB_STARTED){c->status=LQC_SAVING;return c->status;}
+    if(rc==LQB_STARTED){
+        if(c->index>=c->view.n)return finish_persist(c,LQ_OK); /* original tail: no DB deletion */
+        c->status=LQC_SAVING;return c->status;
+    }
     if(rc==LQB_TIMEOUT)return stop(c,LQC_TIMEOUT,LQ_STALE);
     if(rc==LQB_ABORT)return stop(c,LQC_CANCELLED,LQ_STALE);
     return c->status;
@@ -234,9 +308,10 @@ int lqc_poll_worker(lqc *c){
     const lqc_sample *a=&c->before;
     lqb_stock actual={0};
     if(lqb_capture(c->db,0,a->e.row_id,a->path,&actual)==LQ_OK){
-        c->verified_row=lqb_verify_segment(&c->plan,&c->view,&c->original,&actual,0,c->window_count,c->index);
-        c->verified_wrong=c->follow && actual.current!=c->index &&
-            lqb_verify_segment(&c->plan,&c->view,&c->original,&actual,0,c->window_count,actual.current)==a->e.row_id;
+        size_t relative=c->index-c->window_first;
+        c->verified_row=lqb_verify_segment(&c->plan,&c->view,&c->original,&actual,c->window_first,c->window_count,relative);
+        c->verified_wrong=c->follow && actual.current!=relative &&
+            lqb_verify_segment(&c->plan,&c->view,&c->original,&actual,c->window_first,c->window_count,actual.current)==a->e.row_id;
     }
     lqb_stock_free(&actual);
     c->status=LQC_VERIFIED;return c->status;
@@ -278,7 +353,7 @@ int lqc_poll(lqc *c,unsigned now){
     return state;
 }
 int lqc_retry_save(lqc *c){
-    if(!c || c->status!=LQC_SAVE_FAILED || c->ack.result!=LQB_STARTED)return LQC_REFUSED;
+    if(!c || c->status!=LQC_SAVE_FAILED || c->ack.result!=LQB_STARTED || c->index>=c->view.n)return LQC_REFUSED;
     /* A lost lease cannot be reacquired by persistence retry. No dispatch or
      * automatic follow is resumed, even if the durable delete succeeds. */
     c->follow=0;return finish_persist(c,lq_confirm_item(c->queue,c->ack.revision,&c->ack.target));

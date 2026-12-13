@@ -20,7 +20,7 @@ typedef struct {
     int (*observe)(void *,lqc_sample *);
     int (*send)(void *,const lqc_sample *,const char *,unsigned *);
 } lqc_ops;
-enum { LQC_READY=0,LQC_PENDING=1,LQC_PLAYING=2,LQC_DRAINED=3,LQC_PREPARING=4,LQC_PREPARED=5,LQC_STAGING=6,LQC_STAGED=7,LQC_PREPARE_FAILED=8,LQC_VERIFYING=9,LQC_VERIFIED=10,LQC_SAVING=11,LQC_SAVED=12,LQC_PREVIEW_DONE=13,LQC_WINDOW_WAIT=14,LQC_REFUSED=-1,LQC_CANCELLED=-2,LQC_TIMEOUT=-3,LQC_SAVE_FAILED=-4 };
+enum { LQC_READY=0,LQC_PENDING=1,LQC_PLAYING=2,LQC_DRAINED=3,LQC_PREPARING=4,LQC_PREPARED=5,LQC_STAGING=6,LQC_STAGED=7,LQC_PREPARE_FAILED=8,LQC_VERIFYING=9,LQC_VERIFIED=10,LQC_SAVING=11,LQC_SAVED=12,LQC_PREVIEW_DONE=13,LQC_WINDOW_WAIT=14,LQC_CONTINUING=15,LQC_CONTINUED=16,LQC_REFUSED=-1,LQC_CANCELLED=-2,LQC_TIMEOUT=-3,LQC_SAVE_FAILED=-4 };
 typedef struct {
     lqc_ops ops; void *ctx; lq *queue; const char *db;
     lq_view view; lqb_stock original; lqb_plan plan; lqb_ack ack;
@@ -33,12 +33,14 @@ typedef struct {
     lqc_sample before,previous; /* copied owner evidence for split handoff */
     int verified_row,verified_wrong;
     size_t index; /* next manual occurrence in the immutable materialized plan */
-    size_t window_count; /* first materialized window, measured in logical plan rows */
+    size_t window_first,window_count; /* current materialized window in logical plan rows */
+    int (*window_end)(void *,const lqc_sample *); /* independently qualified end AND idle-slot proof */
     int segmented; /* explicit opt-in, qualified test adapter only for now */
 } lqc;
 /* Initialize once; queue, db string and adapter must outlive the controller.
  * Original context and plan remain available after completion for continuation.
- * Single dispatch only: destroy before reuse. No automatic retry of a play. */
+ * One session: destroy before reuse. Additional dispatch only for a distinct
+ * independently qualified completed window. Never retry a play command. */
 int lqc_init(lqc *c,lq *queue,const char *db,const lqc_ops *ops,void *ctx);
 /* Deferred store open in the preparation worker. Production shadow uses
  * preview=1, a read-only handle and no stage/send. For eventual live use,
@@ -60,6 +62,16 @@ int lqc_preview_plan(lq *queue,const char *db,const lqc_sample *previous,
  * notification and it never triggers another command by itself. Further
  * dispatch needs independent stock lifetime and completion proof. */
 int lqc_enable_segments(lqc *c);
+/* Optional independently qualified adapter. A true window_end must prove
+ * natural end-of-list (not pause/stop/repeat), retained confirmed last-row
+ * identity, and safe consumption of the reserved slot. No time heuristic.
+ * The adapter must fence transport, slot writers and edits across all worker
+ * phases and revalidate the proof inside send. No production oracle yet.
+ * Owner calls begin on a real end notification; no periodic worker polling. */
+int lqc_set_window_end(lqc *c,int (*window_end)(void *,const lqc_sample *));
+int lqc_continue_begin(lqc *c);
+int lqc_continue_worker(lqc *c);
+int lqc_continue_dispatch(lqc *c,unsigned now);
 int lqc_start(lqc *c,int include_current,unsigned now);
 /* Full ordered plan only. Hold the lease across automatic manual-track
  * transitions, no head-only fallback and no additional transport sends.
