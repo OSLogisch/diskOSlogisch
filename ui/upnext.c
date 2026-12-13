@@ -261,7 +261,7 @@ static void un_show(int n, int mode){   /* n rows are read: caption, the first s
                 }
             }
         }
-        if(lqui_section(g_un_list)){
+        if(lqui_section(g_un_list,mode)){
             if(g_un_logical){if(n>1 || g_un_more>0)un_note("Next from original list");}
             else un_note("Player's current list");
         }
@@ -312,22 +312,22 @@ static void un_rebuild(void){
         g_un_rows[0].dur_ms=st.duration_ms>0 && st.duration_ms<=2147483647L?(int)st.duration_ms:0;
         int n=lqui_live_tail(g_un_rows+1,UN_SHOW,&g_un_more);
         if(!st.have_track || !st.path[0]){
-            lqui_section(g_un_list);un_note("Starting playback...");return;
+            lqui_section(g_un_list,mode);un_note("Starting playback...");return;
         }
         un_show(n+1,0);g_un_mode=mode;return;
     }
-    if(!st.have_track || !st.path[0]){ lqui_section(g_un_list);un_empty("Nothing playing"); return; }
+    if(!st.have_track || !st.path[0]){ lqui_section(g_un_list,mode);un_empty("Nothing playing"); return; }
     if(mdb_is_book_path(st.path)){ un_empty("Audiobooks play one book at a time - use Chapters"); return; }
     snprintf(g_un_path, sizeof g_un_path, "%s", st.path);
     int n = mode < 0 ? MDB_UPNEXT_NOTFOUND : mdb_upnext(mode == 1, st.pos_id, st.path, g_un_rows, UN_SHOW + 1, &g_un_more);
     if(n == MDB_UPNEXT_NOTFOUND || n == MDB_UPNEXT_BUSY){           /* transient: the watch timer retries */
         g_un_retry = 1;
-        lqui_section(g_un_list);
+        lqui_section(g_un_list,mode);
         un_empty(g_un_retries < UN_RETRY ? "Queue updating..." : "The queue isn't available right now");
         return;
     }
-    if(n == MDB_UPNEXT_ERROR){ lqui_section(g_un_list);un_empty("Couldn't read the queue"); return; }
-    if(n == MDB_UPNEXT_EMPTY){ lqui_section(g_un_list);un_empty("The queue is empty"); return; }
+    if(n == MDB_UPNEXT_ERROR){ lqui_section(g_un_list,mode);un_empty("Couldn't read the queue"); return; }
+    if(n == MDB_UPNEXT_EMPTY){ lqui_section(g_un_list,mode);un_empty("The queue is empty"); return; }
     un_show(n, mode);
 }
 

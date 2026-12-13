@@ -40,6 +40,16 @@ static inline int lqp_row_current(const lqp_row_key *key,uint64_t publication,co
     return key && key->publication==publication && v && v->items &&
         key->index<v->n && v->items[key->index].occurrence==key->occurrence;
 }
+/* Keep the saved-only and unsupported-mode UI honest about playback. */
+static inline int lqp_queue_mode_supported(int mode){return mode==0 || mode==1;}
+static inline const char *lqp_queue_caption(int ready,size_t n,int enabled,int live,int history,int mode){
+    if(!ready)return "Queue unavailable - retry";
+    if(!enabled)return "Saved only - playback off";
+    if(!n)return "No manual songs queued";
+    if(live)return history?"After playback history":"Manual songs play first";
+    if(!lqp_queue_mode_supported(mode))return "Waiting for Order or Shuffle";
+    return "Manual songs play next";
+}
 /* Small screen pages: clamp after removal, focus a moved occurrence, and
  * never create an empty trailing page. */
 #define LQP_EDITOR_PAGE 3u

@@ -45,6 +45,15 @@ int main(void){
     assert(lqp_row_current(&key,7,&v));assert(!lqp_row_current(&key,8,&v));
     key.index=2;assert(!lqp_row_current(&key,7,&v));key.index=0;
     key.occurrence=2;assert(!lqp_row_current(&key,7,&v));key.occurrence=1;
+    assert(!strcmp(lqp_queue_caption(0,1,1,0,0,0),"Queue unavailable - retry"));
+    assert(!strcmp(lqp_queue_caption(1,1,0,0,0,0),"Saved only - playback off"));
+    assert(!strcmp(lqp_queue_caption(1,0,1,1,0,0),"No manual songs queued"));
+    assert(!strcmp(lqp_queue_caption(1,1,1,1,1,1),"After playback history"));
+    for(int mode=-1;mode<=4;mode++){
+        assert(lqp_queue_mode_supported(mode)==(mode==0 || mode==1));
+        assert(!strcmp(lqp_queue_caption(1,1,1,0,0,mode),
+            mode==0 || mode==1?"Manual songs play next":"Waiting for Order or Shuffle"));
+    }
     assert(lqp_page_clamp(5,0)==0);
     assert(lqp_page_clamp(5,3)==0);
     assert(lqp_page_clamp(5,4)==1);

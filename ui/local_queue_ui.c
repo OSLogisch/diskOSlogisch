@@ -272,7 +272,7 @@ static void track_row(lv_obj_t *parent,size_t i,int reorder){
     if(key)*key=(lqp_row_key){cache_publication,i,cache.items[i].occurrence};
     char secondary[LQ_TEXT+24];
     const char *artist=s->artist[0]?s->artist:"Unknown artist";
-    if(reorder && duration[0])snprintf(secondary,sizeof secondary,"%s | %s",artist,duration);
+    if(reorder && duration[0])snprintf(secondary,sizeof secondary,"%s | %s",duration,artist);
     else snprintf(secondary,sizeof secondary,"%s",artist);
     lv_obj_t *row=ui_menu_list_row(parent,s->title[0]?s->title:"Untitled",secondary,reorder?":::":duration,
                      THEME_CLR_TEXT_PRIMARY,key?edit_cb:NULL,key,"localqueue.track");
@@ -932,6 +932,10 @@ int lqui_transport_next(void){
         ui_toast("Queue is updating - try again");return -1;
     }
     if(!cache_ok || !cache.n)return 0;
+    /* Repeat/Single are not supported by this adapter. Leave the saved
+     * queue intact and let stock handle Next instead of blocking it. */
+    int mode=ui_play_mode_now();
+    if(mode>=2 && mode<=4)return 0;
     if(ui_queue_live_anchor(&a) && begin_live(NULL,&a,0,0))return 1;
     ui_toast("Queue not ready - try again");return -1;
 }
@@ -1186,7 +1190,8 @@ static void edit_action(lv_event_t *e){
 }
 static void edit_cb(lv_event_t *e){
     const lqp_row_key *key=lv_event_get_user_data(e);
-    if(!local() || !cache_ok || edits_blocked() || !lqp_row_current(key,cache_publication,&cache))return;
+    if(!local() || !cache_ok || !lqp_row_current(key,cache_publication,&cache))return;
+    if(edits_blocked()){ui_toast("Queue is updating - try again");return;}
     size_t i=key->index;
     edit_index=i;edit_revision=cache.revision;edit_publication=cache_publication;edit_occ=key->occurrence;
     ui_dialog_t d=dialog(cache.items[i].song.title[0]?cache.items[i].song.title:"Untitled");modal_kind=2;
@@ -1266,7 +1271,8 @@ static void editor(void){
     lv_obj_t *body=lv_obj_create(modal);lv_obj_remove_style_all(body);
     lv_obj_set_size(body,360,360);lv_obj_clear_flag(body,LV_OBJ_FLAG_CLICKABLE|LV_OBJ_FLAG_SCROLLABLE);
     ui_header_cb(modal,"Queue",close_cb);
-    page_label(body,live?"Playing queue":ui_queue_slot_qualified()?"Up next":"Saved queue - playback off",70,224,12);
+    page_label(body,live?"Playing queue":!ui_queue_slot_qualified()?"Saved queue - playback off":
+        lqp_queue_mode_supported(ui_play_mode_now())?"Up next":"Waiting for Order or Shuffle",70,224,12);
     page=lqp_page_clamp(page,cache_ok?cache.n:0);
     size_t end=(page+1)*PAGE;if(end>cache.n)end=cache.n;
     char caption[80];
@@ -1292,7 +1298,7 @@ static void editor(void){
     page_next=page_button(body,238,44,">",page_cb,(void*)(intptr_t)1,cache_ok && end<cache.n);
     kit_pass(modal);
 }
-int lqui_section(lv_obj_t *parent){
+int lqui_section(lv_obj_t *parent,int mode){
     if(!local())return 0;
     lv_obj_t *box=lv_obj_create(parent);lv_obj_remove_style_all(box);
     lv_obj_set_width(box,268);lv_obj_set_height(box,LV_SIZE_CONTENT);
@@ -1306,7 +1312,8 @@ int lqui_section(lv_obj_t *parent){
     lv_obj_set_style_text_font(heading,TF(UI_14),0);lv_obj_set_style_text_color(heading,TC(TEXT_MUTED),0);kit_section(heading);
     if(cache_ok)for(size_t i=0;i<cache.n && i<3;i++)track_row(box,i,0);
     button(box,cache_ok && cache.n?"Edit Queue":"View Queue",editor_cb,NULL);
-    lv_obj_t *note=indic_label_create(box);lv_label_set_text(note,live?(live_forward_count?"After playback history":"Manual songs play first"):ui_queue_slot_qualified()?"Manual songs play next":"Saved only - playback off");
+    lv_obj_t *note=indic_label_create(box);lv_label_set_text(note,lqp_queue_caption(cache_ok,cache.n,
+        ui_queue_slot_qualified(),live!=NULL,live_forward_count>0,mode));
     lv_label_set_long_mode(note,LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_font(note,TF(UI_12),0);lv_obj_set_style_text_color(note,TC(TEXT_MUTED),0);
     lv_obj_set_width(note,244);lv_obj_set_style_text_align(note,LV_TEXT_ALIGN_CENTER,0);

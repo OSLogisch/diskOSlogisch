@@ -29,6 +29,6 @@ void lqui_close(void);
 void lqui_refresh(void);
 void lqui_deliver(void); /* owner consumes the worker mailbox on existing UI wake */
 void lqui_watch_tick(unsigned now,const track_state_t *report,int playing); /* passive diagnostics */
-int lqui_section(lv_obj_t *parent); /* 1 if the preview section was created */
+int lqui_section(lv_obj_t *parent,int mode); /* 1 if the preview section was created */
 void upnext_manual_changed(void);
 #endif
