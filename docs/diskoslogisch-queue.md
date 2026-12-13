@@ -207,3 +207,7 @@ Check Player now exercises the real batch-first / manual-prefix / suffix materia
 ### Stock copy evidence refinement
 
 The V2.57 host locator now includes multiline SQL and relevant FROM/JOIN/REFERENCES fragments, reports a bounded suffix and ORDER BY presence for stock-list insertion candidates, and attributes known direct references to defined sized ELF function symbols when available. Stripped/unsized symbols, indirect references, dynamically assembled SQL and control flow remain unresolved; this is a better static map, not a proof of lifetime or a reason to enable the slot. No device runtime code is added by this tool.
+
+### Separate transport intent and slot lifetime
+
+The optional qualified adapter receives an explicit natural-boundary, Next or independently proven end intent. The controller records the latest wire attempt before calling the adapter, and reports attempted/accepted/started state on logical retirement, including refused sends, cancellation and timeout. These states are deliberately NOT consumption proof. The independent owner-side lease helper can keep the process writer ticket quarantined across controller destruction, and accepts only an independent proof bound to its exact ticket and latest dispatch serial. An ACK or elapsed time cannot release it. No production proof provider is installed and the live gate remains closed. The registry write check also rejects embedded-NUL names rather than adopting a foreign slot. The pure helper and regression tests do not introduce periodic work.

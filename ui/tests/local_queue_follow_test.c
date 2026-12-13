@@ -1,12 +1,17 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "../local_queue_runner.h"
+#include "../local_queue_lease.h"
 #include "sqlite3.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-typedef struct {sqlite3 *db;lqc_sample s;int held,sends,releases,ended;} fake;
+typedef struct {sqlite3 *db;lqc_sample s;int held,sends,releases,ended;
+    rsg_gate gate;lql_lease lease;
+    int intent,retire_count,retire_status,wire,fail_wire;
+    unsigned wire_gen,wire_before,wire_after;uint64_t wire_token;
+} fake;
 static void sql(sqlite3 *d,const char *s){assert(sqlite3_exec(d,s,0,0,0)==SQLITE_OK);}
 static int acquire(void *v){fake *f=v;if(f->held)return 0;return f->held=1;}
 static void release(void *v){fake *f=v;assert(f->held);f->held=0;f->releases++;}
@@ -15,6 +20,21 @@ static int send(void *v,const lqc_sample *s,const char *frame,unsigned *epoch){
     fake *f=v;assert(f->held && s->e.token==f->s.e.token && !strcmp(frame,LQC_PLAY_FRAME));f->sends++;
     sql(f->db,"DELETE FROM LIST_SONG_0;INSERT INTO LIST_SONG_0(PATH,TRACK,IS_CUE,IS_ISO) SELECT PATH,TRACK,IS_CUE,IS_ISO FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000;");
     f->s.mode=0;f->ended=0;*epoch=++f->s.e.transport;return 1;
+}
+static int lease_acquire(void *v){
+    fake *f=v;if(!lql_lease_claim(&f->lease,&f->gate,1))return 0;
+    assert(acquire(v));return 1;
+}
+static int lease_send(void *v,const lqc_sample *s,int intent,unsigned *epoch){
+    fake *f=v;f->intent=intent;
+    assert(lql_lease_attempt(&f->lease,1));
+    if(f->fail_wire){f->sends++;return 0;}
+    return send(v,s,LQC_PLAY_FRAME,epoch);
+}
+static void lease_retire(void *v,int status,int wire,unsigned gen,unsigned before,unsigned after,uint64_t token){
+    fake *f=v;assert(f->held);f->retire_count++;f->retire_status=status;f->wire=wire;
+    f->wire_gen=gen;f->wire_before=before;f->wire_after=after;f->wire_token=token;
+    assert(lql_lease_retire(&f->lease));
 }
 static int ended(void *v,const lqc_sample *s){fake *f=v;return f->held && f->ended && !s->e.playing;}
 static void reset(fake *f,lq *q){
@@ -226,5 +246,40 @@ int main(void){
     f.s.e.playing=0;f.ended=1;
     assert(lqr_continue(&r));complete(&r,&sched,4500);
     assert(c.status==LQC_DRAINED && !f.held && !count(q) && f.sends==sends+2);lqc_destroy(&c);
+    /* Qualified adapter contract: retire must preserve a possibly consumed
+     * slot across controller destruction, including an ambiguous send.
+     * This fake proof is independent of the controller ACK by construction. */
+    reset(&f,q);lqc_ops qualified={lease_acquire,release,observe,send};
+    assert(lqc_init(&c,q,db,&qualified,&f)==LQ_OK);
+    assert(lqc_set_transport(&c,lease_send,lease_retire)==LQ_OK);
+    f.fail_wire=1;
+    assert(lqc_start(&c,0,1000)==LQC_REFUSED && f.intent==LQC_INTENT_NEXT);
+    assert(f.retire_count==1 && f.retire_status==LQC_REFUSED && f.wire==LQC_WIRE_ATTEMPTED);
+    assert(f.wire_gen==1 && f.wire_before==8 && f.wire_token==10 && !f.wire_after);
+    unsigned ticket=f.lease.ticket;uint64_t serial=f.lease.serial;
+    lqc_destroy(&c);assert(f.retire_count==1 && rsg_held(&f.gate,ticket));
+    assert(!lql_lease_claim(&f.lease,&f.gate,1));
+    assert(lql_lease_prove_released(&f.lease,ticket,serial,1));
+    f.fail_wire=0;
+    reset(&f,q);
+    assert(lqc_init(&c,q,db,&qualified,&f)==LQ_OK && lqc_set_transport(&c,lease_send,lease_retire)==LQ_OK);
+    assert(lqc_enable_segments(&c)==LQ_OK && lqc_set_window_end(&c,ended)==LQ_OK);
+    assert(lqc_start_full(&c,0,1000)==LQC_PENDING && f.intent==LQC_INTENT_NEXT);
+    confirmed(&c,&f,1500,1,"/x",LQC_WINDOW_WAIT);
+    serial=f.lease.serial;
+    sched=(scheduled){0};lqr_init(&r,&c,schedule,&sched);next_window(&r,&sched,&f,3000);
+    assert(f.intent==LQC_INTENT_END && f.lease.serial>serial);
+    lqc_cancel(&c);assert(f.retire_count==2 && f.wire==LQC_WIRE_ACCEPTED &&
+        f.retire_status==LQC_CANCELLED && f.wire_after!=f.wire_before);
+    ticket=f.lease.ticket;lqc_destroy(&c);
+    assert(!lql_lease_prove_released(&f.lease,ticket,serial,1));
+    assert(lql_lease_prove_released(&f.lease,ticket,f.lease.serial,1));
+    reset(&f,q);
+    assert(lqc_init(&c,q,db,&qualified,&f)==LQ_OK && lqc_set_transport(&c,lease_send,lease_retire)==LQ_OK);
+    assert(lqc_start(&c,0,1000)==LQC_PENDING);
+    confirmed(&c,&f,1500,1,"/x",LQC_PLAYING);
+    assert(f.retire_count==3 && f.wire==LQC_WIRE_STARTED && f.lease.retired);
+    lqc_destroy(&c);
+    assert(lql_lease_prove_released(&f.lease,f.lease.ticket,f.lease.serial,1));
     lq_close(q);sqlite3_close(f.db);unlink(db);unlink(store);puts("full-plan and multi-window continuation tests passed");return 0;
 }

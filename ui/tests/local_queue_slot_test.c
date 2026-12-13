@@ -32,6 +32,9 @@ int main(void){
     sql(d,"UPDATE LIST_SONG_3 SET POS_ID=2 WHERE ID=1");assert(lqs_stage(file,&q,&o,&p,1,0,1,0)==LQ_STALE);
     sql(d,"UPDATE LIST_SONG_3 SET POS_ID=1 WHERE ID=1;UPDATE CUSTOM_PLAYLIST_INDEX SET LIST_NAME='foreign' WHERE LIST_ID=-1000;");
     assert(lqs_stage(file,&q,&o,&p,1,0,0,1)==LQ_STALE);
+    sql(d,"UPDATE CUSTOM_PLAYLIST_INDEX SET LIST_NAME='diskos-book'||char(0)||'foreign' WHERE LIST_ID=-1000;");
+    assert(lqs_stage(file,&q,&o,&p,1,0,0,1)==LQ_STALE);
+    assert(scalar(d,"SELECT count(*) FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000")==3);
     sql(d,"UPDATE CUSTOM_PLAYLIST_INDEX SET LIST_NAME='diskos-book' WHERE LIST_ID=-1000;DELETE FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000;INSERT INTO CUSTOM_PLAYLIST(PLAYLIST_ID,PATH,TRACK) VALUES(-1000,'/old',0);CREATE UNIQUE INDEX cp_key ON CUSTOM_PLAYLIST(PLAYLIST_ID,PATH,TRACK);");
     assert(lqs_stage(file,&q,&o,&p,1,0,0,1)==LQS_UNSUPPORTED);
     assert(scalar(d,"SELECT count(*) FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000 AND PATH='/old'")==1);

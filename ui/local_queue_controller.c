@@ -4,7 +4,14 @@
 #include "local_queue_perf.h"
 #include <string.h>
 #include <limits.h>
-static void release(lqc *c){if(c->held){c->held=0;c->ops.release(c->ctx);}}
+static void release(lqc *c){
+    if(c->held){
+        c->held=0;
+        if(c->retire)c->retire(c->ctx,c->status,c->wire_state,c->wire_generation,
+                              c->wire_before,c->wire_after,c->wire_token);
+        c->ops.release(c->ctx);
+    }
+}
 static int stop(lqc *c,int state,int error){c->status=state;c->error=error;release(c);return state;}
 static int observe(lqc *c,lqc_sample *s){
     memset(s,0,sizeof *s);
@@ -26,6 +33,11 @@ int lqc_init_deferred(lqc *c,const char *queue_path,const char *db,const lqc_ops
        !ops->observe || !ops->send || (preview!=0 && preview!=1) || revision<0)return LQ_INVALID;
     memset(c,0,sizeof *c);c->ops=*ops;c->ctx=ctx;c->db=db;c->queue_path=queue_path;
     c->preview=preview;c->expected_revision=revision;c->owns_queue=1;return LQ_OK;
+}
+int lqc_set_transport(lqc *c,int (*send)(void *,const lqc_sample *,int,unsigned *),
+                      void (*retire)(void *,int,int,unsigned,unsigned,unsigned,uint64_t)){
+    if(!c || c->status!=LQC_READY || c->held || c->preview || !send || !retire)return LQ_INVALID;
+    c->send_intent=send;c->retire=retire;return LQ_OK;
 }
 void lqc_close_owned(lqc *c){
     if(c && c->owns_queue && c->queue){lq_close(c->queue);c->queue=NULL;}
@@ -82,7 +94,7 @@ static int target_at(const lqc *c,lq_item *target,int64_t *revision){
     strcpy(target->song.path,row->path);target->song.track=row->track;target->song.flags=row->flags;
     return 1;
 }
-static int dispatch(lqc *c,const lqc_sample *fresh,unsigned now){
+static int dispatch(lqc *c,const lqc_sample *fresh,unsigned now,int intent){
     lq_item target;int64_t revision;
     if(!target_at(c,&target,&revision))return stop(c,LQC_REFUSED,LQ_INVALID);
     lq_view one={.items=&target,.n=1,.revision=revision};
@@ -90,7 +102,14 @@ static int dispatch(lqc *c,const lqc_sample *fresh,unsigned now){
     if(lqb_ack_arm(&c->ack,&one,&fresh->e,fresh->e.transport+1u,now)!=LQ_OK)
         return stop(c,LQC_REFUSED,LQ_INVALID);
     unsigned epoch=0;
-    if(!c->ops.send(c->ctx,fresh,LQC_PLAY_FRAME,&epoch))return stop(c,LQC_REFUSED,LQ_ERROR);
+    /* A failed/ambiguous send is NOT proof that nothing reached stock. */
+    c->wire_state=LQC_WIRE_ATTEMPTED;c->wire_intent=intent;
+    c->wire_generation=fresh->e.generation;c->wire_before=fresh->e.transport;
+    c->wire_after=0;c->wire_token=fresh->e.token;
+    int accepted=c->send_intent?c->send_intent(c->ctx,fresh,intent,&epoch):
+                                c->ops.send(c->ctx,fresh,LQC_PLAY_FRAME,&epoch);
+    if(!accepted)return stop(c,LQC_REFUSED,LQ_ERROR);
+    c->wire_state=LQC_WIRE_ACCEPTED;c->wire_after=epoch;
     int rc=lqb_ack_arm(&c->ack,&one,&fresh->e,epoch,now);
     if(rc!=LQ_OK)return stop(c,LQC_REFUSED,rc);
     c->poll_at=now-250u;c->status=LQC_PENDING;return c->status;
@@ -147,7 +166,7 @@ static int start(lqc *c,int include_current,unsigned now,int follow,const lqc_sa
     rc=check_queue(c);
     if(rc!=LQ_OK || !observe(c,&fresh) || !same(&before,&fresh))return stop(c,LQC_REFUSED,rc==LQ_OK?LQ_STALE:rc);
     if(previous && !lq_boundary_early(&fresh))return stop(c,LQC_REFUSED,LQ_STALE);
-    return dispatch(c,&fresh,now);
+    return dispatch(c,&fresh,now,previous?LQC_INTENT_BOUNDARY:LQC_INTENT_NEXT);
 }
 int lqc_start(lqc *c,int include_current,unsigned now){return start(c,include_current,now,0,NULL);}
 int lqc_start_full(lqc *c,int include_current,unsigned now){return start(c,include_current,now,1,NULL);}
@@ -225,7 +244,7 @@ int lqc_dispatch_prepared(lqc *c,unsigned now){
     if(c->preview || c->status!=LQC_STAGED || !c->held)return LQC_REFUSED;
     lqc_sample fresh;
     if(!owner_boundary(c,&fresh))return stop(c,LQC_REFUSED,LQ_STALE);
-    return dispatch(c,&fresh,now);
+    return dispatch(c,&fresh,now,c->explicit_next?LQC_INTENT_NEXT:LQC_INTENT_BOUNDARY);
 }
 static int finish_persist(lqc *c,int rc){
     if(rc!=LQ_OK)return stop(c,LQC_SAVE_FAILED,rc);
@@ -339,7 +358,7 @@ int lqc_continue_dispatch(lqc *c,unsigned now){
     lqc_sample fresh;
     if(!end_sample(c,&fresh) || !same(&c->before,&fresh))return stop(c,LQC_CANCELLED,LQ_STALE);
     if(c->dynamic && !c->plan.n)return stop(c,LQC_DRAINED,LQ_OK);
-    return dispatch(c,&fresh,now);
+    return dispatch(c,&fresh,now,LQC_INTENT_END);
 }
 static int arm_next(lqc *c,unsigned now){
     lqb_ack a={0};
@@ -353,6 +372,7 @@ static int apply_ack(lqc *c,const lqc_sample *s,unsigned now){
     if(c->follow && c->index>0 && s->mode!=0)return stop(c,LQC_CANCELLED,LQ_STALE);
     int rc=lqb_ack_poll(&c->ack,&s->e,now);
     if(rc==LQB_STARTED){
+        c->wire_state=LQC_WIRE_STARTED;
         if(c->index>=c->view.n)return finish_persist(c,LQ_OK); /* original tail: no DB deletion */
         c->status=LQC_SAVING;return c->status;
     }
@@ -446,4 +466,4 @@ void lqc_cancel(lqc *c){
     if(c->status==LQC_SAVED)lqc_save_finish(c);
     if(c->held)stop(c,LQC_CANCELLED,LQ_STALE);
 }
-void lqc_destroy(lqc *c){if(c){release(c);lqc_close_owned(c);lq_view_free(&c->view);lqb_stock_free(&c->original);lqb_plan_free(&c->plan);memset(c,0,sizeof *c);}}
+void lqc_destroy(lqc *c){if(c){if(c->held)lqc_cancel(c);lqc_close_owned(c);lq_view_free(&c->view);lqb_stock_free(&c->original);lqb_plan_free(&c->plan);memset(c,0,sizeof *c);}}

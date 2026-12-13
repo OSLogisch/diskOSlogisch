@@ -14,6 +14,10 @@ typedef struct {
  * verify that the slot is idle. send must revalidate the guard at the send
  * boundary, select sequential mode without changing the saved preference,
  * and return the transport epoch of the accepted play frame. No live adapter yet. */
+/* Every dispatch is classified independently of its position. End dispatch
+ * needs independent idle proof; a paused track is not an end. */
+enum { LQC_INTENT_BOUNDARY=0,LQC_INTENT_NEXT=1,LQC_INTENT_END=2 };
+enum { LQC_WIRE_NONE=0,LQC_WIRE_ATTEMPTED=1,LQC_WIRE_ACCEPTED=2,LQC_WIRE_STARTED=3 };
 typedef struct {
     int (*acquire)(void *);
     void (*release)(void *);
@@ -37,6 +41,13 @@ typedef struct {
     int (*window_end)(void *,const lqc_sample *); /* independently qualified end AND idle-slot proof */
     int segmented; /* explicit opt-in, qualified test adapter only for now */
     int dynamic,replanned; /* one manual track per qualified window */
+    int wire_state,wire_intent;
+    unsigned wire_generation,wire_before,wire_after;
+    uint64_t wire_token;
+    /* Optional qualified adapter, set before start. Retire is a logical
+     * notification, never independent proof of stock slot consumption. */
+    int (*send_intent)(void *,const lqc_sample *,int,unsigned *);
+    void (*retire)(void *,int,int,unsigned,unsigned,unsigned,uint64_t);
 } lqc;
 /* Initialize once; queue, db string and adapter must outlive the controller.
  * Original context and plan remain available after completion for continuation.
@@ -50,6 +61,13 @@ int lqc_init(lqc *c,lq *queue,const char *db,const lqc_ops *ops,void *ctx);
  * after terminal state (live). Never destroy while a worker is pending. */
 int lqc_init_deferred(lqc *c,const char *queue_path,const char *db,
                       const lqc_ops *ops,void *ctx,int preview,int64_t revision);
+/* Qualified adapter can distinguish natural/explicit/end dispatch and
+ * retain its writer ticket after logical release. retire receives terminal
+ * status, latest wire state, generation, pre/post transport and pre-token.
+ * It must NOT interpret an ACK, timeout, or failure as release proof.
+ * Both callbacks run on the owner thread; release follows retire once. */
+int lqc_set_transport(lqc *c,int (*send)(void *,const lqc_sample *,int,unsigned *),
+                      void (*retire)(void *,int,int,unsigned,unsigned,unsigned,uint64_t));
 void lqc_close_owned(lqc *c); /* worker-only for deferred handles */
 /* Worker-only read-only qualification using the same planner as live start.
  * No lease, callback, staging or player command. Expected revision >= 0. */

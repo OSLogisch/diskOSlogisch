@@ -75,7 +75,7 @@ static int stage_range(const char *db,const lq_view *q,const lqb_stock *o,const 
     rc=sqlite3_step(s);
     if(rc==SQLITE_ROW && sqlite3_column_int64(s,0)==SLOT){
         const unsigned char *name=sqlite3_column_text(s,1);
-        if(!name || strcmp((const char*)name,"diskos-book")){result=LQ_STALE;goto done;}
+        if(!name || sqlite3_column_bytes(s,1)!=11 || memcmp(name,"diskos-book",11)){result=LQ_STALE;goto done;}
     }else if(rc==SQLITE_DONE || (rc==SQLITE_ROW && sqlite3_column_int64(s,0)>SLOT)){
         sqlite3_finalize(s);s=0;
         if(!prep(d,&s,"SELECT 1 FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=" SLOT_TEXT " LIMIT 1"))goto done;
