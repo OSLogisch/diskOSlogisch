@@ -64,7 +64,16 @@ static int comments(FILE *f,uint32_t left,enum release_kind *out){
         if(len<=sizeof text){
             if(!read_bytes(f,&left,text,len))return 0;
             kind=release_merge(kind,release_tag(text,len));
-        }else if(!skip(f,&left,len))return 0;
+        }else{
+            /* Unrelated large tags (lyrics, etc.) can be skipped, but never
+             * silently ignore an oversized classification field. */
+            char prefix[32];
+            if(!read_bytes(f,&left,prefix,sizeof prefix))return 0;
+            const char *sep=memchr(prefix,'=',sizeof prefix);
+            if(sep && (eq(prefix,(size_t)(sep-prefix),"RELEASETYPE") ||
+                       eq(prefix,(size_t)(sep-prefix),"MUSICBRAINZ_ALBUMTYPE")))return 0;
+            if(!skip(f,&left,len-sizeof prefix))return 0;
+        }
     }
     if(left)return 0; /* malformed Vorbis-comment block */
     *out=kind;return 1;
@@ -79,6 +88,8 @@ int release_flac_read(FILE *fp,enum release_kind *out){
         unsigned type=b[0]&127,last=b[0]&128;
         uint32_t len=(uint32_t)b[1]<<16|(uint32_t)b[2]<<8|b[3];
         if(!block && (type!=0 || len!=34))return 0;
+        /* STREAMINFO must occur exactly once and type 127 is forbidden. */
+        if((block && type==0) || type==127)return 0;
         if(type==4){
             enum release_kind k;
             if(!comments(fp,len,&k))return 0;
