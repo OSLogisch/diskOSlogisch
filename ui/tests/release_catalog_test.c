@@ -9,7 +9,8 @@
 #include <unistd.h>
 
 static atomic_uint_fast64_t library=1,media=1;
-static atomic_int allowed=1,leases=0;
+static atomic_int allowed=1,leases=0,parsed=0;
+void rc_test_parsed(void){atomic_fetch_add(&parsed,1);}
 uint64_t ipc_library_epoch(void){return atomic_load(&library);}
 uint64_t sd_io_media_generation(void){return atomic_load(&media);}
 int sd_io_allowed(void){return atomic_load(&allowed);}
@@ -48,7 +49,7 @@ int main(void){
     for(int i=0;i<4;i++)snprintf(p[i],sizeof p[i],"%s/%d.flac",dir,i);
     tags(p[0],"RELEASETYPE=album");tags(p[1],"MUSICBRAINZ_ALBUMTYPE=EP");
     tags(p[2],"RELEASETYPE=single");tags(p[3],"TITLE=No type");
-    unlink(RC_DB_PATH);sqlite3 *db=NULL;assert(sqlite3_open(RC_DB_PATH,&db)==SQLITE_OK);
+    unlink(RC_CACHE_PATH);unlink(RC_DB_PATH);sqlite3 *db=NULL;assert(sqlite3_open(RC_DB_PATH,&db)==SQLITE_OK);
     assert(sqlite3_exec(db,"CREATE TABLE SONG(ALBUM_ARTIST TEXT,ARTIST TEXT,ALBUM TEXT,PATH TEXT,DISC INT)",NULL,NULL,NULL)==SQLITE_OK);
     row(db,"Artist A","Shared",p[0],1);row(db,"Artist A","Shared",p[0],2);
     row(db,"Artist B","Shared",p[1],1);
@@ -71,9 +72,13 @@ int main(void){
     assert(find(r,n,"","Unknown")->kind==RELEASE_SINGLE);
     assert(find(r,n,"Artist A","MP3")->kind==RELEASE_UNKNOWN);
     assert(release_catalog_get(&r)==7); /* same generation, no extra scan */
+    assert(atomic_load(&parsed)==4); /* repeated paths share persistent entry */
+    atomic_fetch_add(&library,1);assert(release_catalog_get(&r)==-2);assert(ready(&r)==7);
+    assert(atomic_load(&parsed)==4); /* unchanged files need stat only */
     tags(p[1],"RELEASETYPE=album");atomic_fetch_add(&library,1);
     assert(release_catalog_get(&r)==-2);n=ready(&r);
     assert(n==7 && find(r,n,"Artist B","Shared")->kind==RELEASE_ALBUM);
+    assert(atomic_load(&parsed)==5); /* only edited file opened */
     atomic_fetch_add(&media,1);atomic_store(&allowed,0);
     assert(release_catalog_get(&r)==-1 && !r);
     atomic_store(&allowed,1);assert(release_catalog_get(&r)==-2);
@@ -82,6 +87,7 @@ int main(void){
     rmdir(dir);unlink(RC_DB_PATH);
     atomic_fetch_add(&media,1);
     assert(release_catalog_get(&r)==-2);assert(ready(&r)==-1 && !r);
+    unlink(RC_CACHE_PATH);
     puts("release catalogue: exact owners, multi-disc, conflicts, unknown, generation and SD gating passed");
     return 0;
 }

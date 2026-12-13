@@ -69,20 +69,27 @@ static int comments(FILE *f,uint32_t left,enum release_kind *out){
     if(left)return 0; /* malformed Vorbis-comment block */
     *out=kind;return 1;
 }
-enum release_kind release_flac(FILE *fp){
+int release_flac_read(FILE *fp,enum release_kind *out){
+    if(!out)return 0;
+    *out=RELEASE_UNKNOWN;
     unsigned char b[4];enum release_kind kind=RELEASE_UNKNOWN;
-    if(!fp || fread(b,1,4,fp)!=4 || memcmp(b,"fLaC",4))return RELEASE_UNKNOWN;
+    if(!fp || fread(b,1,4,fp)!=4 || memcmp(b,"fLaC",4))return 0;
     for(unsigned block=0;block<256;block++){
-        if(fread(b,1,4,fp)!=4)return RELEASE_UNKNOWN;
+        if(fread(b,1,4,fp)!=4)return 0;
         unsigned type=b[0]&127,last=b[0]&128;
         uint32_t len=(uint32_t)b[1]<<16|(uint32_t)b[2]<<8|b[3];
-        if(!block && (type!=0 || len!=34))return RELEASE_UNKNOWN;
+        if(!block && (type!=0 || len!=34))return 0;
         if(type==4){
             enum release_kind k;
-            if(!comments(fp,len,&k))return RELEASE_UNKNOWN;
+            if(!comments(fp,len,&k))return 0;
             kind=release_merge(kind,k);
-        }else if(fseek(fp,(long)len,SEEK_CUR)!=0)return RELEASE_UNKNOWN;
-        if(last)return kind;
+        }else if(fseek(fp,(long)len,SEEK_CUR)!=0)return 0;
+        if(last){*out=kind;return 1;}
     }
-    return RELEASE_UNKNOWN;
+    return 0;
+}
+
+enum release_kind release_flac(FILE *fp){
+    enum release_kind kind=RELEASE_UNKNOWN;
+    return release_flac_read(fp,&kind)?kind:RELEASE_UNKNOWN;
 }

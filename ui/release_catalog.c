@@ -16,9 +16,13 @@
 
 /* Snapshot paths quickly, release the SQLite read transaction, then read
  * FLAC metadata on a one-shot worker. Never hold a card lease between files.
- * Keep the result in RAM only for the current media/library generation. */
+ * Keep the result in RAM for the current media/library generation and
+ * persist only stable per-file tag reads in a separate, disposable index. */
 #ifndef RC_DB_PATH
 #define RC_DB_PATH "/usr/data/fiio/db/song.db"
+#endif
+#ifndef RC_CACHE_PATH
+#define RC_CACHE_PATH "/usr/data/diskos_release_tags_v1.db"
 #endif
 #define RC_PATH_BYTES (12u*1024u*1024u)
 #define RC_MAX_TRACKS 100000u
@@ -40,18 +44,89 @@ static int cmp(const void *a,const void *b){
     if(!c)c=strcmp(x->key.owner,y->key.owner);
     return c?c:x->key.owner_null-y->key.owner_null;
 }
-static int read_type(const char *path,enum release_kind *kind){
+typedef struct {
+    sqlite3 *db;sqlite3_stmt *get,*put;int writing;
+} rc_store;
+static void store_close(rc_store *s,int commit){
+    sqlite3_finalize(s->get);sqlite3_finalize(s->put);
+    if(s->db){
+        if(s->writing)sqlite3_exec(s->db,commit?"COMMIT":"ROLLBACK",NULL,NULL,NULL);
+        sqlite3_close(s->db);
+    }
+    memset(s,0,sizeof *s);
+}
+static void store_open(rc_store *s){
+    if(sqlite3_open_v2(RC_CACHE_PATH,&s->db,SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE|SQLITE_OPEN_NOMUTEX,NULL)!=SQLITE_OK){store_close(s,0);return;}
+    sqlite3_busy_timeout(s->db,0);
+    if(sqlite3_exec(s->db,"CREATE TABLE IF NOT EXISTS TAGS(PATH TEXT PRIMARY KEY,DEV INTEGER,INO INTEGER,SIZE INTEGER,"
+        "MT INTEGER,MN INTEGER,CT INTEGER,CN INTEGER,KIND INTEGER NOT NULL);",NULL,NULL,NULL)!=SQLITE_OK ||
+        sqlite3_prepare_v2(s->db,"SELECT KIND FROM TAGS WHERE PATH=? AND DEV=? AND INO=? AND SIZE=? AND MT=? AND MN=? AND CT=? AND CN=?",-1,&s->get,NULL)!=SQLITE_OK ||
+        sqlite3_prepare_v2(s->db,"INSERT OR REPLACE INTO TAGS VALUES(?,?,?,?,?,?,?,?,?)",-1,&s->put,NULL)!=SQLITE_OK)
+        store_close(s,0);
+}
+static int bind_file(sqlite3_stmt *s,const char *path,const struct stat *st){
+    return sqlite3_bind_text(s,1,path,-1,SQLITE_TRANSIENT)==SQLITE_OK &&
+        sqlite3_bind_int64(s,2,(sqlite3_int64)st->st_dev)==SQLITE_OK &&
+        sqlite3_bind_int64(s,3,(sqlite3_int64)st->st_ino)==SQLITE_OK &&
+        sqlite3_bind_int64(s,4,(sqlite3_int64)st->st_size)==SQLITE_OK &&
+        sqlite3_bind_int64(s,5,(sqlite3_int64)st->st_mtim.tv_sec)==SQLITE_OK &&
+        sqlite3_bind_int64(s,6,(sqlite3_int64)st->st_mtim.tv_nsec)==SQLITE_OK &&
+        sqlite3_bind_int64(s,7,(sqlite3_int64)st->st_ctim.tv_sec)==SQLITE_OK &&
+        sqlite3_bind_int64(s,8,(sqlite3_int64)st->st_ctim.tv_nsec)==SQLITE_OK;
+}
+static int same_file(const struct stat *a,const struct stat *b){
+    return a->st_dev==b->st_dev && a->st_ino==b->st_ino && a->st_size==b->st_size &&
+        a->st_mtim.tv_sec==b->st_mtim.tv_sec && a->st_mtim.tv_nsec==b->st_mtim.tv_nsec &&
+        a->st_ctim.tv_sec==b->st_ctim.tv_sec && a->st_ctim.tv_nsec==b->st_ctim.tv_nsec;
+}
+static int store_get(rc_store *s,const char *path,const struct stat *st,enum release_kind *kind){
+    if(!s->get)return 0;
+    int ok=bind_file(s->get,path,st) && sqlite3_step(s->get)==SQLITE_ROW;
+    int k=ok?sqlite3_column_int(s->get,0):-1;
+    sqlite3_reset(s->get);sqlite3_clear_bindings(s->get);
+    if(k<RELEASE_UNKNOWN || k>RELEASE_CONFLICT)return 0;
+    *kind=(enum release_kind)k;return 1;
+}
+static void store_put(rc_store *s,const char *path,const struct stat *st,enum release_kind kind){
+    if(!s->put)return;
+    if(!s->writing){
+        if(sqlite3_exec(s->db,"BEGIN IMMEDIATE",NULL,NULL,NULL)!=SQLITE_OK){store_close(s,0);return;}
+        s->writing=1;
+    }
+    int ok=bind_file(s->put,path,st) && sqlite3_bind_int(s->put,9,kind)==SQLITE_OK &&
+        sqlite3_step(s->put)==SQLITE_DONE;
+    sqlite3_reset(s->put);sqlite3_clear_bindings(s->put);
+    if(!ok)store_close(s,0);
+}
+#ifdef RC_TEST
+extern void rc_test_parsed(void);
+#endif
+static int read_type(rc_store *store,const char *path,enum release_kind *kind){
     *kind=RELEASE_UNKNOWN;
     size_t n=strlen(path);
     if(n<5 || strcasecmp(path+n-5,".flac"))return 1;
     if(!sd_io_begin())return 0;
     if(!current()){sd_io_end();return 0;}
-    int fd=open(path,O_RDONLY|O_NONBLOCK|O_CLOEXEC);
-    if(fd>=0){
-        struct stat st;
-        FILE *f=NULL;
-        if(fstat(fd,&st)==0 && S_ISREG(st.st_mode))f=fdopen(fd,"rb");
-        if(f){*kind=release_flac(f);fclose(f);}else close(fd);
+    struct stat before,opened,after;
+    if(stat(path,&before)==0 && S_ISREG(before.st_mode)){
+        if(!store_get(store,path,&before,kind)){
+            int fd=open(path,O_RDONLY|O_NONBLOCK|O_CLOEXEC);
+            if(fd>=0){
+                FILE *f=NULL;
+                if(fstat(fd,&opened)==0 && S_ISREG(opened.st_mode) && same_file(&before,&opened))
+                    f=fdopen(fd,"rb");
+                if(f){
+#ifdef RC_TEST
+                    rc_test_parsed();
+#endif
+                    int parsed=release_flac_read(f,kind);
+                    int stable=parsed && fstat(fd,&after)==0 && same_file(&opened,&after);
+                    fclose(f);
+                    if(stable && current())store_put(store,path,&after,*kind);
+                    else *kind=RELEASE_UNKNOWN;
+                }else close(fd);
+            }
+        }
     }
     sd_io_end();return current();
 }
@@ -94,11 +169,14 @@ static void *build(void *unused){
     }
     if(step!=SQLITE_DONE)ok=0;
     sqlite3_finalize(s);if(d)sqlite3_close(d);
+    rc_store store={0};
+    if(ok && nt)store_open(&store);
     for(size_t i=0;ok && i<nt;i++){
         enum release_kind kind;
-        ok=read_type(tracks[i].path,&kind);
+        ok=read_type(&store,tracks[i].path,&kind);
         if(ok)rows[tracks[i].release].kind=release_merge(rows[tracks[i].release].kind,kind);
     }
+    store_close(&store,ok && current());
     for(size_t i=0;i<nt;i++)free(tracks[i].path);
     free(tracks);
     if(ok && current()){

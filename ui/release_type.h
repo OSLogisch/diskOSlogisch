@@ -10,5 +10,7 @@ enum release_kind release_tag(const char *tag,size_t n);
 enum release_kind release_merge(enum release_kind a,enum release_kind b);
 /* Read bounded native FLAC metadata, without decoding audio or allocating
  * a cover/comment block. The caller owns the stream and its SD lease. */
+/* 1 = complete metadata read (including untagged); 0 = malformed/read error. */
+int release_flac_read(FILE *fp,enum release_kind *out);
 enum release_kind release_flac(FILE *fp);
 #endif
