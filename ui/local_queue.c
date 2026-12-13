@@ -21,12 +21,12 @@ static int valid_song(const lq_song *s){
 }
 static int stats(lq *q,int64_t *rev,int *n){
     sqlite3_stmt *s=0;
-    if(!prepare(q,&s,"SELECT rev,(SELECT count(*) FROM items),(SELECT count(DISTINCT pos) FROM items),(SELECT coalesce(min(pos),0) FROM items),(SELECT coalesce(max(pos),-1) FROM items) FROM meta WHERE id=1"))return LQ_ERROR;
+    if(!prepare(q,&s,"SELECT rev,n,unique_n,min_pos,max_pos,bad_pos FROM meta CROSS JOIN (SELECT count(*) AS n,count(DISTINCT pos) AS unique_n,coalesce(min(pos),0) AS min_pos,coalesce(max(pos),-1) AS max_pos,count(CASE WHEN typeof(pos)<>'integer' THEN 1 END) AS bad_pos FROM items) WHERE id=1"))return LQ_ERROR;
     int rc=LQ_ERROR;
-    if(sqlite3_step(s)==SQLITE_ROW){
+    if(sqlite3_step(s)==SQLITE_ROW && sqlite3_column_type(s,0)==SQLITE_INTEGER){
         int64_t count=sqlite3_column_int64(s,1),r=sqlite3_column_int64(s,0);
         if(r>=0 && count>=0 && count<=LQ_LIMIT && sqlite3_column_int64(s,2)==count &&
-           sqlite3_column_int64(s,3)==0 && sqlite3_column_int64(s,4)==count-1){
+           sqlite3_column_int64(s,3)==0 && sqlite3_column_int64(s,4)==count-1 && sqlite3_column_int64(s,5)==0){
             *rev=r; *n=(int)count; rc=LQ_OK;
         }
     }
@@ -45,7 +45,7 @@ int lq_open(lq **out,const char *path){
         "CREATE TABLE IF NOT EXISTS items(occ INTEGER PRIMARY KEY AUTOINCREMENT,pos INTEGER NOT NULL,path TEXT NOT NULL,title TEXT NOT NULL,artist TEXT NOT NULL,track INTEGER NOT NULL,flags INTEGER NOT NULL,dur INTEGER NOT NULL);"))goto fail;
     sqlite3_stmt *s=0;
     if(!prepare(q,&s,"SELECT version FROM meta WHERE id=1"))goto fail;
-    int ok=sqlite3_step(s)==SQLITE_ROW && sqlite3_column_int(s,0)==1;
+    int ok=sqlite3_step(s)==SQLITE_ROW && sqlite3_column_type(s,0)==SQLITE_INTEGER && sqlite3_column_int64(s,0)==1;
     sqlite3_finalize(s);
     int64_t rev;int n;
     if(!ok || stats(q,&rev,&n)!=LQ_OK || !sql(q,"COMMIT"))goto fail;
@@ -63,7 +63,7 @@ int lq_open_readonly(lq **out,const char *path){
     if(sqlite3_open_v2(path,&q->db,SQLITE_OPEN_READONLY|SQLITE_OPEN_FULLMUTEX,0)!=SQLITE_OK)goto fail;
     sqlite3_busy_timeout(q->db,0);
     if(!prepare(q,&s,"SELECT version FROM meta WHERE id=1") ||
-       sqlite3_step(s)!=SQLITE_ROW || sqlite3_column_int(s,0)!=1)goto fail;
+       sqlite3_step(s)!=SQLITE_ROW || sqlite3_column_type(s,0)!=SQLITE_INTEGER || sqlite3_column_int64(s,0)!=1)goto fail;
     sqlite3_finalize(s);*out=q;return LQ_OK;
 fail:
     sqlite3_finalize(s);if(q->db)sqlite3_close(q->db);free(q);return LQ_ERROR;
@@ -71,6 +71,7 @@ fail:
 void lq_close(lq *q){if(q){sqlite3_close(q->db);free(q);}}
 void lq_view_free(lq_view *v){if(v){free(v->items);memset(v,0,sizeof *v);}}
 static int get_text(sqlite3_stmt *s,int col,char *out,size_t cap){
+    if(sqlite3_column_type(s,col)!=SQLITE_TEXT)return 0;
     const unsigned char *p=sqlite3_column_text(s,col);int n=sqlite3_column_bytes(s,col);
     if(!p || n<0 || (size_t)n>=cap || memchr(p,0,(size_t)n))return 0;
     memcpy(out,p,(size_t)n);out[n]=0;return 1;
@@ -91,6 +92,10 @@ static int snapshot_read(lq *q,lq_view *out,int materialize,const lq_view *expec
     while((step=sqlite3_step(s))==SQLITE_ROW){
         if(v.n>=(size_t)n){rc=LQ_ERROR;break;}
         lq_item *it=materialize?&v.items[v.n]:&scratch;lq_song *m=&it->song;
+        /* SQLite affinity does not enforce storage types in legacy tables. */
+        if(sqlite3_column_type(s,0)!=SQLITE_INTEGER || sqlite3_column_type(s,1)!=SQLITE_INTEGER ||
+           sqlite3_column_type(s,5)!=SQLITE_INTEGER || sqlite3_column_type(s,6)!=SQLITE_INTEGER ||
+           sqlite3_column_type(s,7)!=SQLITE_INTEGER){rc=LQ_ERROR;break;}
         it->occurrence=sqlite3_column_int64(s,0);
         int64_t tr=sqlite3_column_int64(s,5),fl=sqlite3_column_int64(s,6),du=sqlite3_column_int64(s,7);
         if(it->occurrence<=0 || sqlite3_column_int64(s,1)!=(int64_t)v.n ||
@@ -140,15 +145,19 @@ int lq_validate_revision(lq *q,int64_t *revision){
 static int begin_checked(lq *q,int64_t expected,int *n,const lq_view *guard){
     if(!q || expected<0)return LQ_INVALID;
     if(!sql(q,"BEGIN IMMEDIATE"))return LQ_ERROR;
-    int64_t rev;int rc=stats(q,&rev,n);
-    if(rc!=LQ_OK)return end(q,rc);
-    if(rev!=expected)return end(q,LQ_STALE);
-    if(rev==INT64_MAX)return end(q,LQ_ERROR);
+    int64_t rev;int rc;
     if(guard){
+        /* The full guarded read already validates positions and revision. */
         lq_view scratch;
         rc=snapshot_read(q,&scratch,0,guard);
         if(rc!=LQ_OK)return end(q,rc);
+        rev=scratch.revision;*n=(int)scratch.n;
+    }else{
+        rc=stats(q,&rev,n);
+        if(rc!=LQ_OK)return end(q,rc);
     }
+    if(rev!=expected)return end(q,LQ_STALE);
+    if(rev==INT64_MAX)return end(q,LQ_ERROR);
     return LQ_OK;
 }
 static int begin(lq *q,int64_t expected,int *n){return begin_checked(q,expected,n,NULL);}
@@ -202,7 +211,9 @@ static int head_matches(lq *q,const lq_item *item){
         if(step==SQLITE_DONE)rc=LQ_STALE;
         else if(step==SQLITE_ROW){
             lq_song actual={0};const lq_song *m=&item->song;
-            if(get_text(s,0,actual.path,sizeof actual.path) && get_text(s,1,actual.title,sizeof actual.title) &&
+            if(sqlite3_column_type(s,3)==SQLITE_INTEGER && sqlite3_column_type(s,4)==SQLITE_INTEGER &&
+               sqlite3_column_type(s,5)==SQLITE_INTEGER &&
+               get_text(s,0,actual.path,sizeof actual.path) && get_text(s,1,actual.title,sizeof actual.title) &&
                get_text(s,2,actual.artist,sizeof actual.artist) &&
                !strcmp(actual.path,m->path) && !strcmp(actual.title,m->title) && !strcmp(actual.artist,m->artist) &&
                sqlite3_column_int64(s,3)==m->track && sqlite3_column_int64(s,4)==m->flags &&
