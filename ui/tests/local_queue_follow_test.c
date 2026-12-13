@@ -34,6 +34,10 @@ static int send(void *v,const lqc_sample *s,const char *frame,unsigned *epoch){
     }else sql(f->db,"DELETE FROM LIST_SONG_0;INSERT INTO LIST_SONG_0(PATH,TRACK,IS_CUE,IS_ISO) SELECT PATH,TRACK,IS_CUE,IS_ISO FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000;");
     f->s.mode=0;f->ended=0;*epoch=++f->s.e.transport;return 1;
 }
+static int copy_next(void *v,const lqc_sample *s,unsigned *epoch){
+    fake *f=v;assert(f->held && s->e.token==f->s.e.token);
+    f->sends++;*epoch=++f->s.e.transport;return 1;
+}
 static int lease_acquire(void *v){
     fake *f=v;if(!lql_lease_claim(&f->lease,&f->gate,1))return 0;
     assert(acquire(v));return 1;
@@ -113,6 +117,17 @@ int main(void){
     confirmed(&c,&f,62000,3,"/y",LQC_DRAINED);assert(count(q)==0 && !f.held && f.sends==1);
     sqlite3_stmt *s=0;assert(sqlite3_prepare_v2(f.db,"SELECT group_concat(PATH,',') FROM (SELECT PATH FROM LIST_SONG_0 ORDER BY ID)",-1,&s,0)==SQLITE_OK);
     assert(sqlite3_step(s)==SQLITE_ROW && !strcmp((const char*)sqlite3_column_text(s,0),"/x,/x,/y,/c,/b"));sqlite3_finalize(s);lqc_destroy(&c);
+    /* Native Next inside the already copied list does not rebuild it
+     * or consume the next entry until fresh stock playback is verified. */
+    reset(&f,q);int copy_sends=f.sends;
+    assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK && lqc_start_full(&c,0,1000)==LQC_PENDING);
+    confirmed(&c,&f,1500,1,"/x",LQC_PLAYING);f.s.duration_ms=5000;
+    assert(lqc_copy_next(&c,2250,copy_next) && c.status==LQC_PENDING && count(q)==2);
+    assert(!lqc_copy_next(&c,2251,copy_next) && f.sends==copy_sends+2);
+    confirmed(&c,&f,2500,2,"/x",LQC_PLAYING);assert(count(q)==1);
+    assert(lqc_copy_next(&c,3250,copy_next));
+    confirmed(&c,&f,3500,3,"/y",LQC_DRAINED);assert(!count(q) && f.sends==copy_sends+3);
+    lqc_destroy(&c);
     reset(&f,q);assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK);assert(lqc_start_full(&c,0,1000)==LQC_PENDING);
     confirmed(&c,&f,1500,1,"/x",LQC_PLAYING);arrive(&f,3,"/y");progress(&f);
     assert(lqc_poll(&c,2500)==LQC_CANCELLED && count(q)==2 && !f.held);lqc_destroy(&c);

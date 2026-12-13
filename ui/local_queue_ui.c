@@ -61,8 +61,7 @@ static lqc *shadow;
 static lqr shadow_runner;
 static lql_anchor shadow_anchor;
 static unsigned shadow_started;
-/* Real batch adapter: deliberately unreachable until independent stock
- * lifetime qualification is implemented. One owner, same worker as preview. */
+/* Opt-in experimental stock-copy adapter. One owner, same worker as preview. */
 static lqc *live;
 static lqr live_runner;
 static unsigned live_ticket;
@@ -685,7 +684,7 @@ static void live_complete(void){
      * live IPC adapter. Refuse before sending any such manual target. */
     if(phase==LQR_PREPARE && !live->dynamic && live->status==LQC_PREPARED)
         for(size_t i=0;i<live->view.n;i++)if(live->view.items[i].song.flags){
-            ui_toast("Queue subtracks need editable support");
+            ui_toast("Queue CUE/ISO subtracks unsupported");
             lqr_cancel(&live_runner);break;
         }
     lqr_complete(&live_runner,phase,serial,lv_tick_get());
@@ -743,6 +742,17 @@ static int begin_live(const lql_anchor *previous,const lql_anchor *current,int e
     }
     return 1;
 }
+static int live_copy_next(void *ctx,const lqc_sample *s,unsigned *after){
+    (void)ctx;
+    track_state_t raw;unsigned tx;
+    if(!s || !local() || !ui_queue_slot_qualified() ||
+       !mdb_reserved_slot_held(live_ticket) || !ipc_queue_identity(&raw,&tx) ||
+       tx!=s->e.transport || raw.player_generation!=s->e.generation ||
+       raw.playback_token!=s->e.token || raw.pos_id!=s->e.row_id ||
+       raw.path_seq!=s->e.path_seq || strcmp(raw.path,s->path) ||
+       s->e.library!=ipc_library_epoch() || s->e.media!=sd_io_media_generation())return 0;
+    return ipc_queue_copy_next_guarded(&raw,tx,after)==0;
+}
 int lqui_transport_next(void){
     if(!local() || !ui_queue_slot_qualified())return 0;
     if(live){
@@ -761,6 +771,10 @@ int lqui_transport_next(void){
         if(live->dynamic && (live->status==LQC_WINDOW_WAIT || tail_navigation)){
             lqc_sample request;
             if(ui_queue_follow_sample(&request) && lqr_window_next(&live_runner,&request))return 1;
+            finish_live();ui_toast("Queue not ready - try again");return -1;
+        }
+        if(!live->dynamic && live->status==LQC_PLAYING){
+            if(lqc_copy_next(live,lv_tick_get(),live_copy_next))return 1;
             finish_live();ui_toast("Queue not ready - try again");return -1;
         }
         lqr_cancel(&live_runner);finish_live();return 0;

@@ -101,6 +101,8 @@ int ipc_queue_start_guarded(const track_state_t *before,unsigned transport,unsig
 /* Same qualified slot contract, but for explicit user Next from a still
  * playing row at any position. Does not perform an ordinary stock Next. */
 int ipc_queue_start_next_guarded(const track_state_t *before,unsigned transport,unsigned *after);
+/* Exact current identity: one native Next within an acknowledged copy. */
+int ipc_queue_copy_next_guarded(const track_state_t *before,unsigned transport,unsigned *after);
 /* Qualified natural-end caller only. A complete stopped A2 for the same
  * retained identity is an additional guard, not independent EOF proof. */
 int ipc_queue_start_end_guarded(const track_state_t *before,unsigned transport,unsigned *after);

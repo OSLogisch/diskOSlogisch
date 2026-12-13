@@ -652,6 +652,23 @@ static int arm_next(lqc *c,unsigned now){
     a.pre_token=c->last_token;a.pre_seq=c->last_seq;a.at=now;a.result=LQB_WAIT;
     c->ack=a;c->status=LQC_PENDING;return 1;
 }
+int lqc_copy_next(lqc *c,unsigned now,int (*send_next)(void *,const lqc_sample *,unsigned *)){
+    if(!c || !send_next || !c->held || c->preview || c->dynamic ||
+       c->status!=LQC_PLAYING || c->index>=c->view.n ||
+       c->index>=c->window_first+c->window_count)return 0;
+    lqc_sample current;
+    if(!observe(c,&current)){stop(c,LQC_CANCELLED,LQ_ERROR);return 0;}
+    rebase_soft(c,&current);
+    if(!window_identity(c,&current) || !next_anchor(&current))return 0;
+    unsigned after;
+    if(!send_next(c->ctx,&current,&after) || after!=current.e.transport+1u){
+        stop(c,LQC_CANCELLED,LQ_STALE);return 0;
+    }
+    c->ack.transport=after;
+    if(!arm_next(c,now)){stop(c,LQC_CANCELLED,LQ_STALE);return 0;}
+    c->poll_at=now-250u;
+    return 1;
+}
 static int apply_ack(lqc *c,const lqc_sample *s,unsigned now){
     if(c->follow && c->index>0 && s->mode!=0)return stop(c,LQC_CANCELLED,LQ_STALE);
     int rc=lqb_ack_poll(&c->ack,&s->e,now);

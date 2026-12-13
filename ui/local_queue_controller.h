@@ -143,6 +143,9 @@ int lqc_set_window_next(lqc *c,int (*window_next)(void *,const lqc_sample *));
 /* Edits are allowed only after the current manual occurrence was durably
  * consumed, before planning the next dynamic window. No worker may own c. */
 int lqc_window_editable(const lqc *c);
+/* Explicit Next in an acknowledged full stock copy: one native Next,
+ * no slot rewrite; keep the exact next-occurrence ACK active. */
+int lqc_copy_next(lqc *c,unsigned now,int (*send_next)(void *,const lqc_sample *,unsigned *));
 #define LQC_HISTORY_LIMIT 16u
 int lqc_enable_history(lqc *c);
 int lqc_continue_previous_begin(lqc *c,const lqc_sample *requested);

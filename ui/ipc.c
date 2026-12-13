@@ -1863,7 +1863,8 @@ static int queue_start_guarded(const track_state_t *before,unsigned transport,un
          * Caller must prove the slot lease and sequential mode. */
         g_transport_seq++;
         unsigned generation=g_generation;
-        rc=lqm_send_start(original_mode,queue_pair_send,&generation,mode_result);
+        rc=intent==3?queue_pair_send(&generation,"0201000C0001"):
+            lqm_send_start(original_mode,queue_pair_send,&generation,mode_result);
         if(rc==0)*after=lqe_read(&g_queue_epoch);
     }
     pthread_mutex_unlock(&g_tx_mu);pthread_mutex_unlock(&g_mu);pthread_mutex_unlock(&g_recov_mu);
@@ -1876,6 +1877,10 @@ int ipc_queue_start_guarded(const track_state_t *before,unsigned transport,unsig
 int ipc_queue_start_next_guarded(const track_state_t *before,unsigned transport,unsigned *after){
     int mode_result;
     return queue_start_guarded(before,transport,after,1,0,&mode_result);
+}
+int ipc_queue_copy_next_guarded(const track_state_t *before,unsigned transport,unsigned *after){
+    int mode_result;
+    return queue_start_guarded(before,transport,after,3,0,&mode_result);
 }
 int ipc_queue_start_end_guarded(const track_state_t *before,unsigned transport,unsigned *after){
     int mode_result;
