@@ -152,6 +152,24 @@ with tempfile.TemporaryDirectory() as folder:
     assert "stock=2 slot=2 equal=0" in sorted_copy.stdout
     assert "private title" not in sorted_copy.stdout and "/a.flac" not in sorted_copy.stdout
     assert path.read_bytes() == before
+    assert "copy_source_equal=-1" in sorted_copy.stdout
+    db.execute("ALTER TABLE LIST_SONG_0 ADD COLUMN POS_ID INTEGER")
+    db.execute("ALTER TABLE LIST_SONG_0 ADD COLUMN SONG_TYPE INTEGER")
+    db.execute("UPDATE LIST_SONG_0 SET POS_ID=3-ID,SONG_TYPE=5")
+    db.commit()
+    before = path.read_bytes()
+    check(path, "copy_equal=1 copy_source_equal=1")
+    assert path.read_bytes() == before
+    # Same paths and order, but an earlier copy's source ID or wrong type.
+    db.execute("UPDATE LIST_SONG_0 SET POS_ID=POS_ID+100")
+    db.commit()
+    check(path, "copy_equal=1 copy_source_equal=0")
+    db.execute("UPDATE LIST_SONG_0 SET POS_ID=3-ID,SONG_TYPE=1")
+    db.commit()
+    check(path, "copy_equal=1 copy_source_equal=0")
+    db.execute("UPDATE LIST_SONG_0 SET SONG_TYPE=5")
+    db.commit()
+    check(path, "copy_equal=1 copy_source_equal=1")
     db.close()
 
 print("queue slot diagnostic: content, row identity, registry, rollback and error scenarios passed")

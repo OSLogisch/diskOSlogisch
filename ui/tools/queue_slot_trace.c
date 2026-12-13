@@ -81,23 +81,40 @@ done:
 /* Compare the full V2.57 sorted projection using BINARY collation.
  * For ordinary user/stock TEXT codes the real collation can differ;
  * for generated BLOB codes it cannot. Neither is a reader-idle proof. */
-static const char *sorted_copy(sqlite3 *db,unsigned n,uint64_t stock_hash,int *equal){
-    sqlite3_stmt *s=NULL;uint64_t h=UINT64_C(14695981039346656037);
-    unsigned rows=0;const char *state="unavailable";int rc;
-    *equal=-1;
+static const char *sorted_copy(sqlite3 *db,unsigned n,uint64_t stock_hash,int *equal,int *source_equal){
+    sqlite3_stmt *s=NULL,*source=NULL;uint64_t h=UINT64_C(14695981039346656037);
+    unsigned rows=0;const char *state="unavailable";int rc,source_match=1;
+    *equal=*source_equal=-1;
     if(sqlite3_prepare_v2(db,LQSO_QUERY,-1,&s,NULL)!=SQLITE_OK ||
        sqlite3_bind_int(s,1,5)!=SQLITE_OK || sqlite3_bind_int(s,2,-1000)!=SQLITE_OK)goto done;
+    /* Exact identity comparison, no hash collision. An old firmware
+     * schema may lack the source columns; report unavailable, not false. */
+    if(sqlite3_prepare_v2(db,"SELECT POS_ID,SONG_TYPE FROM LIST_SONG_0 ORDER BY ID",-1,&source,NULL)!=SQLITE_OK){
+        sqlite3_finalize(source);source=NULL;
+    }
+    int sr=source?sqlite3_step(source):SQLITE_DONE;
     while((rc=sqlite3_step(s))==SQLITE_ROW){
         if(++rows>LIMIT){state="limit";goto done;}
+        if(source){
+            if(sr!=SQLITE_ROW || sqlite3_column_type(source,0)!=SQLITE_INTEGER ||
+               sqlite3_column_type(source,1)!=SQLITE_INTEGER ||
+               sqlite3_column_int64(source,0)!=sqlite3_column_int64(s,0) ||
+               sqlite3_column_int64(source,1)!=5)source_match=0;
+            if(sr==SQLITE_ROW)sr=sqlite3_step(source);
+        }
         const unsigned char *p=sqlite3_column_text(s,1);int len=sqlite3_column_bytes(s,1);
         if(!p || len<=0 || len>4096 || memchr(p,0,(size_t)len)){state="invalid";goto done;}
         hash_int(&h,(uint64_t)len);for(int i=0;i<len;i++)hash_byte(&h,p[i]);
         hash_int(&h,(uint64_t)sqlite3_column_int64(s,8));
         hash_int(&h,(uint64_t)((!!sqlite3_column_int(s,9))|((!!sqlite3_column_int(s,10))<<1)));
     }
-    if(rc==SQLITE_DONE){state="binary-candidate";*equal=rows>0 && rows==n && h==stock_hash;}
+    if(rc==SQLITE_DONE){
+        state="binary-candidate";*equal=rows>0 && rows==n && h==stock_hash;
+        if(source && (sr==SQLITE_DONE || sr==SQLITE_ROW))
+            *source_equal=source_match && sr==SQLITE_DONE && rows>0 && rows==n;
+    }
 done:
-    sqlite3_finalize(s);return state;
+    sqlite3_finalize(s);sqlite3_finalize(source);return state;
 }
 /* Separate DB: saved mode/folder-jump hints are NOT atomic with song.db
  * and are not proof of actual mode application or a natural end. */
@@ -121,7 +138,7 @@ static int sample(const char *path,const char *config,unsigned i){
     uint64_t start=now_ms(),a=UINT64_C(14695981039346656037),b=a;
     uint64_t stock_ids=a,slot_ids=a,shuffle_hash=a;
     sqlite3_int64 ids[LIMIT];unsigned shuffle_count=0;
-    int id_order=1,sorted_equal=-1;const char *shuffle="unavailable",*sorted="unavailable";
+    int id_order=1,sorted_equal=-1,source_equal=-1;const char *shuffle="unavailable",*sorted="unavailable";
     const char *owner="unknown";sqlite3_int64 first=0;
     unsigned na=0,nb=0;int match=1,ok=0,rc=SQLITE_ERROR;
     const char *reason="sqlite";
@@ -156,7 +173,7 @@ static int sample(const char *path,const char *config,unsigned i){
         if(ri==SQLITE_ROW)ri=sqlite3_step(identity);
     }
     shuffle=shuffle_snapshot(db,ids,na,&shuffle_count,&shuffle_hash);
-    sorted=sorted_copy(db,na,a,&sorted_equal);
+    sorted=sorted_copy(db,na,a,&sorted_equal,&source_equal);
     ok=1;
 done:
     sqlite3_finalize(stock);sqlite3_finalize(slot);sqlite3_finalize(identity);
@@ -166,9 +183,9 @@ done:
         if(nb && (!strcmp(owner,"absent") || !strcmp(owner,"empty")))owner="orphaned";
         printf("sample=%u ms=%" PRIu64 " elapsed=%" PRIu64 " stock=%u slot=%u equal=%d stock_hash=%016" PRIx64 " slot_hash=%016" PRIx64
                " stock_ids=%016" PRIx64 " slot_ids=%016" PRIx64 " registry=%s first_id=%" PRId64
-               " slot_id_order=%d shuffle=%s shuffle_count=%u shuffle_hash=%016" PRIx64 " saved_mode=%d folder_jump=%d copy_order=%s copy_equal=%d\n",
+               " slot_id_order=%d shuffle=%s shuffle_count=%u shuffle_hash=%016" PRIx64 " saved_mode=%d folder_jump=%d copy_order=%s copy_equal=%d copy_source_equal=%d\n",
                i,start,now_ms()-start,na,nb,match&&na>0,a,b,stock_ids,slot_ids,owner,(int64_t)first,
-               id_order,shuffle,shuffle_count,shuffle_hash,mode,folder,sorted,sorted_equal);
+               id_order,shuffle,shuffle_count,shuffle_hash,mode,folder,sorted,sorted_equal,source_equal);
     }
     else printf("sample=%u ms=%" PRIu64 " elapsed=%" PRIu64 " unavailable=%s rc=%d\n",i,start,now_ms()-start,reason,rc);
     fflush(stdout);return ok;

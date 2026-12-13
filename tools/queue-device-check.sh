@@ -13,7 +13,7 @@ scenario=$2
 [[ $host =~ ^[a-zA-Z0-9_]+@[a-zA-Z0-9.:-]+$ ]] || { usage; exit 2; }
 case "$scenario" in
     A) instruction="Play a normal album; allow a natural transition." ;;
-    B) instruction="Start a normal user playlist and let it advance." ;;
+    B) instruction="Start a small normal user playlist and let it advance. This captures the exact stock source-ID projection." ;;
     C) instruction="Use pause/resume, Next, Previous and seek separately." ;;
     D) instruction="Allow the last track to end in sequential mode." ;;
     E) instruction="Start another playlist normally, then an album." ;;
