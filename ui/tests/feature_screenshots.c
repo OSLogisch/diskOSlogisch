@@ -97,10 +97,18 @@ void ui_on(lv_obj_t *o,lv_event_cb_t cb,lv_event_code_t code,void *ud,const char
 lv_obj_t *indic_label_create(lv_obj_t *o){return lv_label_create(o);}
 lv_obj_t *ui_header(lv_obj_t *root,const char *title){
     lv_obj_t *back=lv_label_create(root);lv_label_set_text(back,LV_SYMBOL_LEFT);
-    lv_obj_set_style_text_font(back,TF(UI_20),0);lv_obj_set_style_text_color(back,TC(TEXT_SECONDARY),0);
-    lv_obj_set_pos(back,84,32);
-    lv_obj_t *l=lv_label_create(root);lv_label_set_text(l,title);lv_obj_set_pos(l,104,30);lv_obj_set_size(l,152,40);
-    lv_obj_set_style_text_font(l,TF(HEADER),0);lv_obj_set_style_text_color(l,TC(TEXT_PRIMARY),0);
+    lv_obj_set_style_text_font(back,theme_font_base(20),0);lv_obj_set_style_text_color(back,TC(TEXT_SECONDARY),0);
+    lv_obj_set_pos(back,58,32);
+    lv_obj_t *l=lv_label_create(root);lv_label_set_text(l,title);
+    const lv_font_t *face=TF(HEADER);lv_point_t measured;
+    lv_text_get_size(&measured,title,face,0,0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);
+    if(measured.x>222 || measured.y>38){
+        const lv_font_t *small=fixture_def && fixture_def->font[THEME_FONT_HEADER_SM].face?fixture_def->font[THEME_FONT_HEADER_SM].face:TF(UI_18);
+        face=small;lv_text_get_size(&measured,title,face,0,0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);
+        if(measured.x>222 || measured.y>38)face=TF(UI_14);
+    }
+    lv_obj_set_pos(l,78,30);lv_obj_set_size(l,230,40);
+    lv_obj_set_style_text_font(l,face,0);lv_obj_set_style_text_color(l,TC(TEXT_PRIMARY),0);
     lv_obj_set_style_text_align(l,LV_TEXT_ALIGN_CENTER,0);return l;
 }
 /* Default shared row chrome: host equivalent, not the full theme kit. */

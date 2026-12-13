@@ -1241,7 +1241,7 @@ static lv_obj_t *page_label(lv_obj_t *root,const char *s,int y,int width,int siz
     lv_label_set_long_mode(l,LV_LABEL_LONG_DOT);
     lv_obj_set_style_text_font(l,size==12?TF(UI_12):TF(UI_14),0);
     lv_obj_set_style_text_color(l,TC(TEXT_MUTED),0);
-    lv_obj_set_style_text_align(l,LV_TEXT_ALIGN_CENTER,0);return l;
+    lv_obj_set_style_text_align(l,LV_TEXT_ALIGN_CENTER,0);kit_keep(l);return l;
 }
 static lv_obj_t *page_button(lv_obj_t *root,int x,int w,const char *s,lv_event_cb_t cb,void *ud,int enabled){
     lv_obj_t *b=lv_button_create(root);lv_obj_remove_style_all(b);kit_button(b);
@@ -1270,9 +1270,17 @@ static void editor(void){
      * The short static header has a reserved 70px band. */
     lv_obj_t *body=lv_obj_create(modal);lv_obj_remove_style_all(body);
     lv_obj_set_size(body,360,360);lv_obj_clear_flag(body,LV_OBJ_FLAG_CLICKABLE|LV_OBJ_FLAG_SCROLLABLE);
-    ui_header_cb(modal,"Queue",close_cb);
+    kit_keep(body);
+    lv_obj_t *heading=ui_header_cb(modal,"Queue",close_cb);
+    /* The native header can be taller in large/dot-matrix themes. Measure
+     * it once at creation, then take space from the scrollable list instead
+     * of covering captions or pushing the fixed footer off the round glass. */
+    kit_pass(modal);lv_obj_update_layout(modal);
+    int top=LV_MAX(70,lv_obj_get_y(heading)+lv_obj_get_height(heading)+8);
+    int pitch=LV_MAX(16,lv_font_get_line_height(TF(UI_12))+2);
+    int list_top=LV_MIN(192,top+2*pitch+4);
     page_label(body,live?"Playing queue":!ui_queue_slot_qualified()?"Saved queue - playback off":
-        lqp_queue_mode_supported(ui_play_mode_now())?"Up next":"Waiting for Order or Shuffle",70,224,12);
+        lqp_queue_mode_supported(ui_play_mode_now())?"Up next":"Waiting for Order or Shuffle",top,224,12);
     page=lqp_page_clamp(page,cache_ok?cache.n:0);
     size_t end=(page+1)*PAGE;if(end>cache.n)end=cache.n;
     char caption[80];
@@ -1280,9 +1288,9 @@ static void editor(void){
         size_t unknown;uint64_t minutes=lqp_duration(&cache,&unknown)/60000u;
         snprintf(caption,sizeof caption,"%zu-%zu of %zu | %llu min%s",page*PAGE+1,end,cache.n,
                  (unsigned long long)minutes,unknown?" + ?":"");
-        page_label(body,caption,86,248,12);
+        page_label(body,caption,top+pitch,248,12);
         lv_obj_t *viewport=lv_obj_create(body);lv_obj_remove_style_all(viewport);
-        lv_obj_set_pos(viewport,54,104);lv_obj_set_size(viewport,252,172);
+        lv_obj_set_pos(viewport,54,list_top);lv_obj_set_size(viewport,252,276-list_top);
         lv_obj_set_scroll_dir(viewport,LV_DIR_VER);lv_obj_add_flag(viewport,LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_clear_flag(viewport,LV_OBJ_FLAG_SCROLL_CHAIN);
         lv_obj_set_scrollbar_mode(viewport,LV_SCROLLBAR_MODE_AUTO);
