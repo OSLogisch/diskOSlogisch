@@ -690,7 +690,7 @@ static void live_complete(void){
         int stock_tail=live_stock_tail;
         if(lqc_tail_handoff(live))stock_tail=1;
         else if(phase==LQR_CONTINUE && live->status==LQC_PENDING &&
-                live->index<live->view.n)stock_tail=0;
+                (live->replay_active || live->index<live->view.n))stock_tail=0;
         if(stock_tail!=live_stock_tail){live_stock_tail=stock_tail;changed=1;}
         if(live->status==LQC_WINDOW_WAIT)changed|=publish_forward();
     }
@@ -765,7 +765,10 @@ int lqui_transport_previous(void){
     if(busy || live_runner.pending || live->status==LQC_PENDING){
         ui_toast("Queue is starting - try again");return -1;
     }
-    if(live_stock_tail || !live->dynamic || live->status!=LQC_WINDOW_WAIT){
+    /* The last confirmed original-tail row still has a valid history
+     * cursor. Previous must not abandon it merely because Up Next uses
+     * the stock suffix display. Intermediate stock rows remain native. */
+    if(!live->dynamic || live->status!=LQC_WINDOW_WAIT){
         lqr_cancel(&live_runner);finish_live();return 0;
     }
     lqc_sample request;

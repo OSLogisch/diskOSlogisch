@@ -522,6 +522,63 @@ int main(void){
         assert(c.handback_result==(failure==2?0:failure==1?-1:1));
         lqc_destroy(&c);
     }
+    /* Every actually played original-tail occurrence remains navigable.
+     * No extra stock copy for natural tail transitions; replay must not
+     * consume newly added manual occurrences, even for duplicate paths. */
+    for(int skip=0;skip<2;skip++){
+        reset(&f,q);sends=f.sends;int handbacks=f.handbacks;f.fail_handback=0;
+        sql(f.db,"INSERT INTO LIST_SONG_0 VALUES(4,'/x',0,0,0);"
+                 "DELETE FROM LIST_SONG_3;INSERT INTO LIST_SONG_3 VALUES(1,1),(2,3),(3,4),(4,2);");
+        f.s.soft_valid=1;f.s.soft_epoch=20;
+        assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK && lqc_enable_segments(&c)==LQ_OK &&
+            lqc_set_window_end(&c,ended)==LQ_OK && lqc_enable_dynamic(&c)==LQ_OK &&
+            lqc_set_window_next(&c,idle_next)==LQ_OK && lqc_enable_history(&c)==LQ_OK &&
+            lqc_enable_tail_end(&c)==LQ_OK && lqc_set_handback(&c,handback)==LQ_OK);
+        assert(lqc_start_full(&c,0,1000)==LQC_PENDING);
+        confirmed(&c,&f,1500,1,"/x",LQC_WINDOW_WAIT);
+        sched=(scheduled){0};lqr_init(&r,&c,schedule,&sched);
+        next_window(&r,&sched,&f,3000);
+        confirmed(&c,&f,3250,1,"/x",LQC_WINDOW_WAIT);
+        next_window(&r,&sched,&f,4500);
+        confirmed(&c,&f,4750,1,"/y",LQC_WINDOW_WAIT);
+        next_window(&r,&sched,&f,6000);
+        assert(c.window_count==3);
+        confirmed(&c,&f,6250,1,"/c",LQC_TAIL_WAIT);
+        assert(c.history_count==5 && !count(q) && f.sends==sends+4);
+        if(skip){
+            /* A later row is not proof that the skipped row played. */
+            arrive(&f,3,"/b");progress(&f);
+            assert(lqc_poll(&c,7500)==LQC_CANCELLED);
+            assert(c.history_count==5 && !f.held && !count(q) && f.sends==sends+4);
+            lqc_destroy(&c);continue;
+        }
+        f.s.e.playing=0;f.s.e.transport++;f.s.soft_epoch++;
+        assert(lqc_poll(&c,7000)==LQC_TAIL_WAIT);
+        f.s.e.playing=1;f.s.e.transport+=2;f.s.soft_epoch+=2;progress(&f);
+        assert(lqc_poll(&c,7250)==LQC_TAIL_WAIT);
+        confirmed(&c,&f,7500,2,"/x",LQC_TAIL_WAIT);
+        confirmed(&c,&f,8500,3,"/b",LQC_WINDOW_WAIT);
+        assert(c.history_count==7 && c.history_cursor==6 && lqc_tail_handoff(&c));
+        assert(!strcmp(c.history[5].song.path,"/x") &&
+               !strcmp(c.history[6].song.path,"/b") && f.sends==sends+4);
+        f.s.duration_ms=10000;f.idle=1;request=f.s;
+        assert(lqr_window_previous(&r,&request));complete(&r,&sched,10000);
+        confirmed(&c,&f,10250,1,"/x",LQC_WINDOW_WAIT);
+        assert(c.history_cursor==5 && c.history_count==7 && !lqc_tail_handoff(&c));
+        assert(lq_snapshot(q,&edit)==LQ_OK);
+        assert(lq_add(q,edit.revision,&added,1,1)==LQ_OK);lq_view_free(&edit);
+        f.s.duration_ms=10000;f.idle=1;request=f.s;
+        assert(lqr_window_next(&r,&request));complete(&r,&sched,12000);
+        confirmed(&c,&f,12250,1,"/b",LQC_WINDOW_WAIT);
+        assert(c.history_cursor==6 && c.history_count==7 && count(q)==1);
+        next_window(&r,&sched,&f,14000);
+        confirmed(&c,&f,14250,1,added.path,LQC_WINDOW_WAIT);
+        assert(c.history_count==8 && !count(q) && f.sends==sends+7);
+        f.s.e.playing=0;f.ended=1;
+        assert(lqr_continue(&r));complete(&r,&sched,16000);
+        assert(c.status==LQC_TAIL_ENDED && f.handbacks==handbacks+1 && !f.held);
+        lqc_destroy(&c);
+    }
     /* Revoke a real continuation worker at its last check. The original
      * copied row and saved queue survive; no follow-up command is sent. */
     reset(&f,q);sends=f.sends;f.fence_calls=0;f.fence_deny=100;

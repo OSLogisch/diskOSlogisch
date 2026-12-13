@@ -379,7 +379,7 @@ static int newer(unsigned a,unsigned b){return a!=b && (unsigned)(a-b)<0x8000000
  * A changed token/row, hard command, or provisional gap cannot rebase. */
 static void rebase_soft(lqc *c,const lqc_sample *s){
     if(!c->soft_valid || !s->soft_valid || !usable(s) || s->mode!=0 ||
-       (c->status!=LQC_WINDOW_WAIT && c->status!=LQC_PLAYING) ||
+       (c->status!=LQC_WINDOW_WAIT && c->status!=LQC_PLAYING && c->status!=LQC_TAIL_WAIT) ||
        c->ack.result!=LQB_STARTED || s->e.generation!=c->ack.generation ||
        s->e.library!=c->ack.library || s->e.media!=c->ack.media ||
        s->e.token!=c->last_token || s->e.row_id!=c->ack.row ||
@@ -609,7 +609,10 @@ int lqc_poll_begin(lqc *c,unsigned now){
             if(newer(a.e.pos_seq,c->last_seq) && newer(a.e.pos_seq,a.e.path_seq))c->last_seq=a.e.pos_seq;
             return c->status; /* no timeout while the current track plays */
         }
-        if(tail_wait){
+        /* History must record actual acknowledged tail occurrences, not
+         * infer unheard songs from the materialized order. Keep the cheap
+         * final-row-only path for callers that did not enable history. */
+        if(tail_wait && !c->history){
             if(a.e.row_id!=c->tail_row)return c->status;
             const lqb_ref *last=&c->plan.rows[c->plan.n-1];
             if(last->manual || last->index>=c->original.n)return stop(c,LQC_CANCELLED,LQ_STALE);
