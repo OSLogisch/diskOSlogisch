@@ -622,14 +622,16 @@ static int live_schedule(void *ctx,int phase,uint64_t serial,lqc *controller){
 }
 static void finish_live(void){
     if(!live || live_runner.pending || live->held)return;
-    int status=live->status,handback=live->handback_result;
+    int status=live->status,handback=live->handback_result,error=live->error;
     fprintf(stderr,"queue live batch: terminal=%d error=%d wire=%d consumed=%zu\n",
             status,live->error,live->wire_state,live->index);
     lqc_destroy(live);free(live);live=NULL;live_runner.controller=NULL;
     free(live_tail);live_tail=NULL;live_tail_count=live_tail_total=live_tail_remaining=0;live_tail_known=0;
     live_forward_count=0;live_stock_tail=0;
     if(screen_current()==SCR_UPNEXT && local())upnext_manual_changed();
-    if(status<0 && local())ui_toast("Queue stopped - saved songs retained");
+    if(status<0 && local())ui_toast(error==LQS_UNSUPPORTED?
+        "Queue track or order unsupported - saved songs retained":
+        "Queue stopped - saved songs retained");
     else if(handback<0 && local())ui_toast("Play mode restore pending");
 }
 static void live_complete(void){

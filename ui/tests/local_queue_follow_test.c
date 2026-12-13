@@ -65,7 +65,7 @@ static void reset(fake *f,lq *q){
     if(v.n){assert(lq_clear(q,v.revision)==LQ_OK);v.revision++;}
     lq_song songs[3]={{.path="/x"},{.path="/x"},{.path="/y"}};
     assert(lq_add(q,v.revision,songs,3,0)==LQ_OK);lq_view_free(&v);
-    sql(f->db,"DELETE FROM LIST_SONG_0;INSERT INTO LIST_SONG_0 VALUES(1,'/a',0,0,0),(2,'/b',0,0,0),(3,'/c',0,0,0);DELETE FROM LIST_SONG_3;INSERT INTO LIST_SONG_3 VALUES(1,1),(2,3),(3,2);");
+    sql(f->db,"DELETE FROM LIST_SONG_0;INSERT INTO LIST_SONG_0(ID,PATH,TRACK,IS_CUE,IS_ISO) VALUES(1,'/a',0,0,0),(2,'/b',0,0,0),(3,'/c',0,0,0);DELETE FROM LIST_SONG_3;INSERT INTO LIST_SONG_3 VALUES(1,1),(2,3),(3,2);");
     f->s=(lqc_sample){.e={.generation=1,.transport=8,.token=10,.library=5,.media=2,.local=1,.confirmed=1,.playing=1,.row_id=1,.pos_seq=100,.path_seq=90,.position_ms=500},.path="/a",.mode=1};
 }
 static void arrive(fake *f,int row,const char *path){
@@ -793,5 +793,34 @@ int main(void){
     f.s.e.playing=0;f.ended=1;assert(lqr_continue(&r));complete(&r,&sched,5000);
     assert(c.status==LQC_REFUSED && c.error==LQ_STALE && !f.held && count(q)==1 && f.sends==sends+2);
     lqc_destroy(&c);
+    /* An unsupported subtrack must never reach IPC: both an initial
+     * head and a later entry are kept intact. Ordinary FLACs continue
+     * using the same strict source acknowledgement. */
+    for(int flags=1;flags<=2;flags++){
+        for(int later=0;later<=1;later++){
+            reset(&f,q);sends=f.sends;
+            sql(f.db,"UPDATE LIST_SONG_0 SET POS_ID=ID,SONG_TYPE=1");
+            assert(lq_snapshot(q,&edit)==LQ_OK);
+            assert(lq_clear(q,edit.revision)==LQ_OK);lq_view_free(&edit);
+            lq_song mixed[2]={{.path="/x"},{.path="/y",.track=2,.flags=flags}};
+            assert(lq_snapshot(q,&edit)==LQ_OK);
+            assert(lq_add(q,edit.revision,mixed+(later?0:1),later?2:1,0)==LQ_OK);lq_view_free(&edit);
+            assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK && lqc_enable_segments(&c)==LQ_OK &&
+                   lqc_set_window_end(&c,ended)==LQ_OK && lqc_enable_dynamic(&c)==LQ_OK &&
+                   lqc_enable_tail_end(&c)==LQ_OK && lqc_enable_editable_tail(&c)==LQ_OK &&
+                   lqc_require_source_id(&c)==LQ_OK);
+            if(later){
+                assert(lqc_start_full(&c,0,1000)==LQC_PENDING);
+                confirmed(&c,&f,1500,1,"/x",LQC_WINDOW_WAIT);
+                sched=(scheduled){0};lqr_init(&r,&c,schedule,&sched);
+                f.s.e.playing=0;f.ended=1;
+                assert(lqr_continue(&r));complete(&r,&sched,3000);
+            }else assert(lqc_start_full(&c,0,1000)==LQC_REFUSED);
+            assert(c.status==LQC_REFUSED && c.error==LQS_UNSUPPORTED &&
+                   !f.held && count(q)==1 && f.sends==sends+later);
+            assert(lq_snapshot(q,&edit)==LQ_OK && edit.items[0].song.flags==flags);
+            lq_view_free(&edit);lqc_destroy(&c);
+        }
+    }
     lq_close(q);sqlite3_close(f.db);unlink(db);unlink(store);puts("full-plan and multi-window continuation tests passed");return 0;
 }

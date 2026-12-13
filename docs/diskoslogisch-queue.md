@@ -333,3 +333,7 @@ Unedited transitions now also avoid the initial materialized queue snapshot: the
 ### Remove passive preview simulations
 
 Preview no longer launches background shadow controllers, captures the stock playlist or logs an order simulation on each ordinary track transition. This work could never start playback while the qualification gate was closed. Saved queue management and the explicit order-check action remain, including the CUE/ISO order-only check; qualified live observation remains available behind its existing gate. Removed the duplicate automatic boundary worker path. This reduces work on the actual currently usable preview, rather than only optimizing hypothetical live execution.
+
+### Audit: unsupported subtracks must not be sent
+
+The strict live adapter can currently confirm ordinary files only, not CUE/ISO subtracks. It now rejects such a logical target before staging or sending it, even when the unsupported target follows an ordinary track. The saved occurrence remains available rather than playing an unacknowledgeable track and timing out. Native tests cover both CUE and ISO at the head and later in the queue. This is a deliberate capability limitation, not full subtrack support; the explicit preview order check remains available.
