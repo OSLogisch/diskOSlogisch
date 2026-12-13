@@ -145,3 +145,26 @@ int lqs_stage_segment(const char *db,const lq_view *q,const lqb_stock *o,const l
         count=count>128?64:count/2;
     }
 }
+
+int lqs_probe_plan(const char *db,const lq_view *q,const lqb_stock *o,
+                   const lqb_plan *p,int shuffle,size_t max_windows,lqs_probe_summary *out){
+    if(!out)return LQ_INVALID;
+    *out=(lqs_probe_summary){0};
+    if(!p || !q || !q->n || !p->n || q->n>p->n || !max_windows || max_windows>LQS_PROBE_WINDOWS)return LQ_INVALID;
+    int rc=lqs_stage(db,q,o,p,shuffle,0,1,0);
+    size_t staged=0;
+    if(rc==LQ_OK)staged=p->n;
+    else if(rc==LQS_UNSUPPORTED){
+        lqb_plan prefix=*p;prefix.n=q->n;
+        rc=lqs_stage_segment(db,q,o,&prefix,o,shuffle,0,1,0,&staged);
+    }
+    if(rc!=LQ_OK)return rc;
+    out->checked=out->first=staged;out->windows=1;
+    while(out->checked<p->n && out->windows<max_windows){
+        rc=lqs_stage_segment(db,q,o,p,o,shuffle,out->checked,1,0,&staged);
+        if(rc!=LQ_OK)return rc;
+        if(!staged || staged>p->n-out->checked)return LQ_ERROR;
+        out->checked+=staged;out->windows++;
+    }
+    return LQ_OK;
+}

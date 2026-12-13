@@ -22,6 +22,8 @@ int main(void){
     lq_view q={.n=2,.revision=3,.items=it};lqb_plan p={0};assert(lqb_make_plan(&q,&o,0,&p)==LQ_OK && p.n==3);
     assert(lqs_stage(file,&q,&o,&p,1,0,0,0)==LQ_INVALID);
     assert(lqs_stage(file,&q,&o,&p,1,0,1,0)==LQ_OK);
+    lqs_probe_summary probe={0};
+    assert(lqs_probe_plan(file,&q,&o,&p,1,8,&probe)==LQ_OK && probe.checked==3 && probe.first==3 && probe.windows==1);
     assert(scalar(d,"SELECT count(*) FROM CUSTOM_PLAYLIST_INDEX")==1 && scalar(d,"SELECT count(*) FROM CUSTOM_PLAYLIST")==1);
     assert(lqs_stage(file,&q,&o,&p,1,0,0,1)==LQ_OK);
     assert(scalar(d,"SELECT count(*) FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000")==3);
@@ -39,6 +41,12 @@ int main(void){
      * sequence and copy smaller windows. Probe must not touch the old slot. */
     size_t staged=99;
     assert(lqs_stage_segment(file,&q,&o,&p,&o,1,0,1,0,&staged)==LQ_OK && staged==1);
+    assert(lqs_probe_plan(file,&q,&o,&p,1,1,&probe)==LQ_OK && probe.checked==1 && probe.windows==1);
+    assert(lqs_probe_plan(file,&q,&o,&p,1,8,&probe)==LQ_OK && probe.checked==3 && probe.windows==3 && probe.first==1);
+    assert(lqs_probe_plan(file,&q,&o,&p,1,9,&probe)==LQ_INVALID && !probe.checked);
+    sql(d,"DELETE FROM SONG WHERE ID=1");
+    assert(lqs_probe_plan(file,&q,&o,&p,1,8,&probe)==LQ_STALE);
+    sql(d,"INSERT INTO SONG VALUES(1,'/a','a','A','Album','Artist','',1,0,0,0,0,0,1000,'Artist',0,'');");
     assert(scalar(d,"SELECT count(*) FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000 AND PATH='/old'")==1);
     assert(lqs_stage_segment(file,&q,&o,&p,&o,1,0,0,0,&staged)==LQ_INVALID && !staged);
     assert(lqs_stage_segment(file,&q,&o,&p,&o,1,0,0,1,&staged)==LQ_OK && staged==1);

@@ -40,7 +40,8 @@ static struct {
     lq_view result_view;
     lql_anchor anchor,previous;
     unsigned submitted_at;
-    size_t stock_count,remaining,planned,staged;
+    size_t stock_count,remaining,planned;
+    lqs_probe_summary probe;
     int phase; uint64_t serial; lqc *controller;
 } job;
 static atomic_int done;
@@ -265,7 +266,7 @@ static void *worker(void *unused){
                             unsigned ticket=mdb_reserved_slot_claim();
                             if(!ticket)job.result=LQ_STALE;
                             else{
-                                job.result=lqs_stage_segment(SONG_DB,&v,&stock,&plan,&stock,job.anchor.mode==1,0,1,0,&job.staged);
+                                job.result=lqs_probe_plan(SONG_DB,&v,&stock,&plan,job.anchor.mode==1,LQS_PROBE_WINDOWS,&job.probe);
                                 mdb_reserved_slot_release(ticket);
                             }
                         }
@@ -338,8 +339,10 @@ static void finished(lv_timer_t *t){
            !lql_same(&job.anchor,&now) || cache.revision!=job.revision))job.result=LQ_STALE;
         if(job.result==LQ_OK){
             char msg[128];
-            if(job.staged<job.planned)snprintf(msg,sizeof msg,"First section fits: %zu of %zu tracks. More sections needed.",job.staged,job.planned);
-            else snprintf(msg,sizeof msg,"Order check passed: %zu manual + %zu remaining",job.planned-job.remaining,job.remaining);
+            if(job.probe.checked<job.planned)snprintf(msg,sizeof msg,"Partial check: %zu/%zu tracks, %zu sections. More untested.",job.probe.checked,job.planned,job.probe.windows);
+            else snprintf(msg,sizeof msg,"Order check: %zu tracks fit in %zu section%s. Preview only.",job.planned,job.probe.windows,job.probe.windows==1?"":"s");
+            fprintf(stderr,"queue plan probe: checked=%zu planned=%zu windows=%zu first=%zu elapsed=%u ms (rollback only)\n",
+                    job.probe.checked,job.planned,job.probe.windows,job.probe.first,(unsigned)(lv_tick_get()-job.submitted_at));
             ui_toast(msg);
         }else ui_toast(job.result==LQS_UNSUPPORTED?"Player cannot preserve this queue order":job.result==LQ_FULL?"Player list too large for queue":job.result==LQ_INVALID?"Add a track to the queue first":"Player or library changed - try again");
     }else if(job.op!=J_READ){

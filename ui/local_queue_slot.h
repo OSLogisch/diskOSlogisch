@@ -19,4 +19,14 @@ int lqs_stage(const char *db,const lq_view *q,const lqb_stock *original,
  * busy, missing song or IO failure. Never call from an unqualified UI path. */
 int lqs_stage_segment(const char *db,const lq_view *q,const lqb_stock *original,const lqb_plan *p,
                       const lqb_stock *guard,int shuffle,size_t first,int probe,int slot_idle,size_t *staged);
+/* Explicit user qualification only. Simulate the controller's initial
+ * full/manual-prefix strategy and later suffixes using rollback-only
+ * transactions against the SAME stock snapshot. Bounded to at most eight
+ * successful sections; checked < total is an incomplete check, not an
+ * error or a promise that the rest fits. A real end/idle proof remains
+ * necessary for every live transition. Caller owns the local writer gate. */
+#define LQS_PROBE_WINDOWS 8u
+typedef struct { size_t checked,windows,first; } lqs_probe_summary;
+int lqs_probe_plan(const char *db,const lq_view *q,const lqb_stock *original,
+                   const lqb_plan *p,int shuffle,size_t max_windows,lqs_probe_summary *out);
 #endif
