@@ -81,7 +81,7 @@ static lv_obj_t *text(lv_obj_t *p,const char *s,int w,int size,int muted){
     lv_obj_set_style_text_font(l,size==20?TF(USER_20):size==16?TF(USER_16):TF(USER_14),0);
     lv_obj_set_style_text_color(l,muted?TC(TEXT_MUTED):TC(TEXT_PRIMARY),0);
     lv_obj_set_style_text_align(l,LV_TEXT_ALIGN_CENTER,0);
-    lv_obj_clear_flag(l,LV_OBJ_FLAG_CLICKABLE);return l;
+    lv_obj_clear_flag(l,LV_OBJ_FLAG_CLICKABLE);kit_keep(l);return l;
 }
 static lv_obj_t *panel(lv_obj_t *p,int w,int h){
     lv_obj_t *o=lv_obj_create(p);lv_obj_remove_style_all(o);lv_obj_set_size(o,w,h);
@@ -269,8 +269,8 @@ static void build_rows(const rc_release *all,int n){
         int radius=theme_coverflow_radius()*AP_W/AP_SRC;
         if(radius<0)radius=0;
         if(radius>AP_W/2)radius=AP_W/2;
-        make_card(&r->cards[0],r->body,42,4,42,AP_W,radius);
-        make_card(&r->cards[2],r->body,202,4,42,AP_W,radius);
+        make_card(&r->cards[0],r->body,42,4,42,AP_W,radius*42/AP_W);
+        make_card(&r->cards[2],r->body,202,4,42,AP_W,radius*42/AP_W);
         make_card(&r->cards[1],r->body,95,0,AP_W,AP_W,radius);
         r->label=text(r->body,"",246,16,0);lv_obj_align(r->label,LV_ALIGN_TOP_MID,0,AP_H+2);
         r->counter=text(r->body,"",246,14,1);lv_obj_align(r->counter,LV_ALIGN_TOP_MID,0,AP_H+25);

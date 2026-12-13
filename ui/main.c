@@ -3359,6 +3359,7 @@ static lv_obj_t *ui_active_scroller(void){
         case SCR_SEARCH:  return search_scroller();
         case SCR_APPS:    return apps_scroller();
         case SCR_LISTENING_STATS: return listening_stats_scroller();
+        case SCR_BLACKJACK: return blackjack_scroller();
         default:          return NULL;
     }
 }

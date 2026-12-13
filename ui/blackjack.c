@@ -8,14 +8,21 @@
 #include <time.h>
 
 static lv_obj_t *dealer_score,*dealer_cards,*player_score,*player_cards,*second_score,*second_cards,*result,*hit,*stand,*split,*deal;
+static lv_obj_t *bj_body;
 static bj_game game;
 static uint32_t seed;
 static int started;
+/* Body text may share a font with the theme header. Explicitly preserve
+ * its role and fit its height to the compact score rows. */
+static const lv_font_t *score_font(void){
+    const lv_font_t *f=TF(UI_14);
+    return lv_font_get_line_height(f)<=20?f:theme_font_fixed(THEME_FONT_UI_12);
+}
 static lv_obj_t *label(lv_obj_t *root,int y,int w,const char *s,int large){
     lv_obj_t *l=lv_label_create(root);lv_label_set_text(l,s);
     lv_obj_set_width(l,w);lv_obj_align(l,LV_ALIGN_TOP_MID,0,y);
     lv_label_set_long_mode(l,LV_LABEL_LONG_DOT);
-    lv_obj_set_style_text_font(l,large?TF(UI_16):TF(UI_14),0);
+    lv_obj_set_style_text_font(l,large?TF(UI_16):score_font(),0);kit_keep(l);
     lv_obj_set_style_text_align(l,LV_TEXT_ALIGN_CENTER,0);
     lv_obj_set_style_text_color(l,TC(TEXT_PRIMARY),0);return l;
 }
@@ -41,6 +48,7 @@ static void cards(lv_obj_t *g,const bj_hand *h,int hide){
     static const char *spaced[]={" A"," 2"," 3"," 4"," 5"," 6"," 7"," 8"," 9"," 10"," J"," Q"," K"};
     static const char *suit[]={"\xE2\x99\xA0","\xE2\x99\xA5","\xE2\x99\xA6","\xE2\x99\xA3"};
     const lv_font_t *face=h->n>9?TF(UI_12):h->n>7?TF(UI_14):TF(UI_16);
+    if(lv_font_get_line_height(face)>26)face=theme_font_fixed(THEME_FONT_UI_14);
     while(lv_spangroup_get_span_count(g))lv_spangroup_delete_span(g,lv_spangroup_get_child(g,0));
     for(unsigned i=0;i<h->n;i++){
         unsigned c=h->card[i];if(c>=52)continue;
@@ -99,16 +107,29 @@ static lv_obj_t *button(lv_obj_t *root,int x,int y,int w,const char *name,int op
     lv_obj_set_style_opa(b,LV_OPA_40,LV_STATE_DISABLED);
     lv_obj_t *l=lv_label_create(b);lv_label_set_text(l,name);lv_obj_center(l);
     lv_obj_set_style_text_font(l,TF(UI_16),0);lv_obj_set_style_text_color(l,TC(TEXT_PRIMARY),0);
+    /* Keep the button label from being mistaken for a page title. */
+    lv_point_t sz;lv_text_get_size(&sz,name,TF(UI_16),1,0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);
+    if(sz.x>w-8)lv_obj_set_style_text_font(l,theme_font_fixed(THEME_FONT_UI_14),0);
+    kit_keep(l);
     ui_on(b,action,LV_EVENT_CLICKED,(void*)(intptr_t)op,"blackjack.action",UI_CORE);return b;
 }
 void blackjack_create(lv_obj_t *root){
     lv_obj_set_style_bg_color(root,TC(CANVAS),0);lv_obj_set_style_bg_opa(root,LV_OPA_COVER,0);
     ui_header(root,"Blackjack");
-    dealer_score=label(root,72,216,"Dealer",0);dealer_cards=card_row(root,92,234);
-    player_score=label(root,120,240,"You",0);player_cards=card_row(root,140,246);
-    second_score=label(root,168,240,"",0);second_cards=card_row(root,188,246);
-    result=label(root,216,250,"",0);
-    hit=button(root,58,239,78,"Hit",0);stand=button(root,141,239,78,"Stand",1);
-    split=button(root,224,239,78,"Split",3);deal=button(root,115,291,130,"New hand",2);
+    /* Header fitting can consume extra space (e.g. Bauhaus). The shared
+     * header fitter shrinks this vertical viewport instead of pushing the
+     * action buttons outside the 360px glass. No timers or extra framebuffer. */
+    bj_body=lv_obj_create(root);lv_obj_remove_style_all(bj_body);kit_keep(bj_body);
+    lv_obj_set_pos(bj_body,30,72);lv_obj_set_size(bj_body,300,264);
+    lv_obj_set_scroll_dir(bj_body,LV_DIR_VER);lv_obj_add_flag(bj_body,LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollbar_mode(bj_body,LV_SCROLLBAR_MODE_AUTO);
+    lv_obj_set_style_pad_bottom(bj_body,16,0);
+    dealer_score=label(bj_body,0,216,"Dealer",0);dealer_cards=card_row(bj_body,20,234);
+    player_score=label(bj_body,48,240,"You",0);player_cards=card_row(bj_body,68,246);
+    second_score=label(bj_body,96,240,"",0);second_cards=card_row(bj_body,116,246);
+    result=label(bj_body,144,250,"",0);
+    hit=button(bj_body,28,167,78,"Hit",0);stand=button(bj_body,111,167,78,"Stand",1);
+    split=button(bj_body,194,167,78,"Split",3);deal=button(bj_body,85,219,130,"New hand",2);
 }
+lv_obj_t *blackjack_scroller(void){return bj_body;}
 void blackjack_open(void){if(!started)new_round();screen_show(SCR_BLACKJACK);}

@@ -124,7 +124,7 @@ static lv_obj_t *line(const char *s,int size,int accent){
     lv_label_set_long_mode(l,LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_font(l,size==20?TF(UI_20):TF(UI_14),0);
     lv_obj_set_style_text_color(l,accent?TC(ACCENT_PRIMARY):TC(TEXT_PRIMARY),0);
-    lv_obj_set_style_text_align(l,LV_TEXT_ALIGN_CENTER,0);return l;
+    lv_obj_set_style_text_align(l,LV_TEXT_ALIGN_CENTER,0);kit_keep(l);return l;
 }
 static void fmt(char *b,size_t n,sqlite3_int64 ms){
     long long m=(long long)(ms/60000);

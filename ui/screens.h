@@ -191,6 +191,7 @@ void apps_create(lv_obj_t *root);
 void apps_reload(void);
 void blackjack_create(lv_obj_t *root);
 void blackjack_open(void);
+lv_obj_t *blackjack_scroller(void);
 void listening_stats_create(lv_obj_t *root);
 void listening_stats_open(void);
 lv_obj_t *listening_stats_scroller(void);
