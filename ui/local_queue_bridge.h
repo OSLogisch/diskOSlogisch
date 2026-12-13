@@ -9,6 +9,10 @@
 typedef struct { int id, track, flags; char *path; } lqb_row;
 typedef struct { size_t n, current; lqb_row *base; size_t *order; } lqb_stock;
 int lqb_capture(const char *db,int shuffle,int current_id,const char *path,lqb_stock *out);
+/* Only on the background live worker: bounded wait for a stock DB write.
+ * The owner must still revalidate playback after returning. */
+#define LQB_LIVE_WAIT_MS 300
+int lqb_capture_wait(const char *db,int shuffle,int current_id,const char *path,lqb_stock *out,int wait_ms);
 void lqb_stock_free(lqb_stock *s);
 /* References, not deduplicated song IDs. Keep both input snapshots alive. */
 typedef struct { int manual; size_t index; int64_t occurrence; } lqb_ref;

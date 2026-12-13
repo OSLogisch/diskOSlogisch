@@ -70,7 +70,8 @@ static int prepare_plan(lqc *c,const lqc_sample *before,int include_current,cons
     int rc=lq_snapshot(c->queue,&c->view);
     if(rc!=LQ_OK || !c->view.n || c->view.revision==INT64_MAX)return rc==LQ_OK?LQ_INVALID:rc;
     if(revision>=0 && c->view.revision!=revision)return LQ_STALE;
-    rc=lqb_capture(c->db,before->mode==1,before->e.row_id,before->path,&c->original);
+    rc=lqb_capture_wait(c->db,before->mode==1,before->e.row_id,before->path,&c->original,
+                        !c->preview && c->stage_fence?LQB_LIVE_WAIT_MS:0);
     if(rc!=LQ_OK)return rc;
     const lqb_row *anchor=&c->original.base[c->original.order[c->original.current]];
     if(!lq_boundary_track_matches(before,anchor))return LQ_STALE;
@@ -559,7 +560,8 @@ static int replay_stage(lqc *c,const lqb_stock *guard){
 int lqc_continue_worker(lqc *c){
     if(!c || c->status!=LQC_CONTINUING || !c->held || c->preview)return LQC_REFUSED;
     int rc=c->dynamic?LQ_OK:check_queue(c);lqb_stock guard={0};size_t staged=0;
-    if(rc==LQ_OK)rc=lqb_capture(c->db,0,c->before.e.row_id,c->before.path,&guard);
+    if(rc==LQ_OK)rc=lqb_capture_wait(c->db,0,c->before.e.row_id,c->before.path,&guard,
+                                     c->stage_fence?LQB_LIVE_WAIT_MS:0);
     if(rc==LQ_OK && !(c->replay_active?replay_verify(c,c->history_cursor,&guard):
         lqb_verify_segment(&c->plan,&c->view,&c->original,&guard,
             c->window_first,c->window_count,c->index-c->window_first-1)))rc=LQ_STALE;
@@ -677,7 +679,8 @@ int lqc_poll_worker(lqc *c){
     if(!c || c->status!=LQC_VERIFYING || !c->held)return LQC_REFUSED;
     const lqc_sample *a=&c->before;
     lqb_stock actual={0};
-    if(lqb_capture(c->db,0,a->e.row_id,a->path,&actual)==LQ_OK){
+    if(lqb_capture_wait(c->db,0,a->e.row_id,a->path,&actual,
+                        c->stage_fence?LQB_LIVE_WAIT_MS:0)==LQ_OK){
         size_t relative=c->index-c->window_first;
         if(c->replay_active)c->verified_row=replay_verify(c,c->replay_target,&actual);
         else c->verified_row=lqb_verify_segment(&c->plan,&c->view,&c->original,&actual,c->window_first,c->window_count,relative);

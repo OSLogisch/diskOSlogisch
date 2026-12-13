@@ -60,9 +60,24 @@ static int has_col(sqlite3 *d,const char *name){
     while((rc=sqlite3_step(s))==SQLITE_ROW){const unsigned char *n=sqlite3_column_text(s,1);if(n && !sqlite3_stricmp((const char*)n,name))found=1;}
     sqlite3_finalize(s);return rc==SQLITE_DONE?found:-1;
 }
+/* A short lock held by stock during a transition is not a permanent
+ * stage failure. Let SQLite retry only SQLITE_BUSY, never re-send IPC or
+ * repeat a committed transaction. One budget covers every smaller-window
+ * attempt, and a revoked live fence stops the wait immediately. */
+typedef struct {lqs_fence fence;void *ctx;int remaining,revoked;} stage_busy;
+static int wait_busy(void *v,int attempts){
+    (void)attempts;stage_busy *b=v;
+    if(!b->fence(b->ctx)){b->revoked=1;return 0;}
+    if(b->remaining<=0)return 0;
+    int ms=b->remaining<15?b->remaining:15;
+    b->remaining-=ms;
+    sqlite3_sleep(ms);
+    if(!b->fence(b->ctx)){b->revoked=1;return 0;}
+    return 1;
+}
 static int stage_range(const char *db,const lq_view *q,const lqb_stock *o,const lqb_plan *p,
                        const lqb_stock *guard,int shuffle,size_t first,size_t count,int probe,int slot_idle,
-                       lqs_fence fence,void *ctx){
+                       lqs_fence fence,void *ctx,stage_busy *busy){
     if(!db || !q || (q->n && !q->items) || q->n>LQ_LIMIT || !o || !o->base || !o->order || !o->n || o->n>LQB_STOCK_LIMIT || o->current>=o->n ||
        !p || !p->rows || !p->n || p->n>LQB_STOCK_LIMIT || p->revision!=q->revision || (q->n ? (!p->rows[0].manual || p->rows[0].index!=0) : p->rows[0].manual) ||
        !guard || !guard->base || !guard->order || !guard->n || guard->n>LQB_STOCK_LIMIT || guard->current>=guard->n ||
@@ -71,7 +86,9 @@ static int stage_range(const char *db,const lq_view *q,const lqb_stock *o,const 
     if(fence && !fence(ctx))return LQ_STALE;
     sqlite3 *d=0;sqlite3_stmt *s=0,*ins=0;int result=LQ_ERROR,rc;
     if(sqlite3_open_v2(db,&d,SQLITE_OPEN_READWRITE,0)!=SQLITE_OK)goto done;
-    sqlite3_busy_timeout(d,0);sqlite3_extended_result_codes(d,1);
+    if(!probe && busy && busy->fence)sqlite3_busy_handler(d,wait_busy,busy);
+    else sqlite3_busy_timeout(d,0);
+    sqlite3_extended_result_codes(d,1);
     if(!exec(d,"BEGIN IMMEDIATE"))goto done;
     result=stock_matches(d,guard,shuffle);if(result!=LQ_OK)goto done;
     if(fence && !fence(ctx)){result=LQ_STALE;goto done;}
@@ -183,12 +200,13 @@ static int stage_range(const char *db,const lq_view *q,const lqb_stock *o,const 
 done:
     sqlite3_finalize(s);sqlite3_finalize(ins);
     if(d){if(!sqlite3_get_autocommit(d))exec(d,"ROLLBACK");sqlite3_close(d);}
-    return result;
+    return result!=LQ_OK && busy && busy->revoked?LQ_STALE:result;
 }
 
 int lqs_stage_fenced(const char *db,const lq_view *q,const lqb_stock *o,const lqb_plan *p,int shuffle,int head_only,int probe,int slot_idle,lqs_fence fence,void *ctx){
     if(!q || !q->n || !p || (head_only!=0 && head_only!=1))return LQ_INVALID;
-    return stage_range(db,q,o,p,o,shuffle,0,head_only?1:p->n,probe,slot_idle,fence,ctx);
+    stage_busy busy={fence,ctx,LQB_LIVE_WAIT_MS,0};
+    return stage_range(db,q,o,p,o,shuffle,0,head_only?1:p->n,probe,slot_idle,fence,ctx,&busy);
 }
 int lqs_stage(const char *db,const lq_view *q,const lqb_stock *o,const lqb_plan *p,int shuffle,int head_only,int probe,int slot_idle){
     return lqs_stage_fenced(db,q,o,p,shuffle,head_only,probe,slot_idle,NULL,NULL);
@@ -204,8 +222,9 @@ int lqs_stage_segment_fenced(const char *db,const lq_view *q,const lqb_stock *o,
     *staged=0;
     if(!p || first>=p->n)return LQ_INVALID;
     size_t count=p->n-first;
+    stage_busy busy={fence,ctx,LQB_LIVE_WAIT_MS,0};
     for(;;){
-        int rc=stage_range(db,q,o,p,guard,shuffle,first,count,probe,slot_idle,fence,ctx);
+        int rc=stage_range(db,q,o,p,guard,shuffle,first,count,probe,slot_idle,fence,ctx,&busy);
         if(rc==LQ_OK){*staged=count;return rc;}
         if(rc!=LQS_UNSUPPORTED || count==1)return rc;
         count=count>128?64:count/2;

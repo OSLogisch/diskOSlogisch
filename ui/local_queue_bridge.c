@@ -16,14 +16,15 @@ static size_t find_id(const lqb_stock *s,int id){
     while(lo<hi){size_t m=lo+(hi-lo)/2;if(s->base[m].id<id)lo=m+1;else hi=m;}
     return lo<s->n && s->base[lo].id==id?lo:s->n;
 }
-int lqb_capture(const char *db,int shuffle,int current_id,const char *path,lqb_stock *out){
+int lqb_capture_wait(const char *db,int shuffle,int current_id,const char *path,lqb_stock *out,int wait_ms){
     if(!out)return LQ_INVALID;
     memset(out,0,sizeof *out);
-    if(!db || !path || !*path || current_id<=0 || (shuffle!=0 && shuffle!=1))return LQ_INVALID;
+    if(!db || !path || !*path || current_id<=0 || (shuffle!=0 && shuffle!=1) ||
+       wait_ms<0 || wait_ms>LQB_LIVE_WAIT_MS)return LQ_INVALID;
     sqlite3 *d=0;sqlite3_stmt *st=0;lqb_stock s={0};unsigned char *seen=0;
     int result=LQ_ERROR,step;
     if(sqlite3_open_v2(db,&d,SQLITE_OPEN_READONLY,0)!=SQLITE_OK)goto done;
-    sqlite3_busy_timeout(d,0);
+    sqlite3_busy_timeout(d,wait_ms);
     if(sqlite3_exec(d,"BEGIN",0,0,0)!=SQLITE_OK)goto done;
     if(sqlite3_prepare_v2(d,"SELECT count(*) FROM LIST_SONG_0",-1,&st,0)!=SQLITE_OK || sqlite3_step(st)!=SQLITE_ROW)goto done;
     sqlite3_int64 n=sqlite3_column_int64(st,0);
@@ -68,6 +69,9 @@ int lqb_capture(const char *db,int shuffle,int current_id,const char *path,lqb_s
     *out=s;memset(&s,0,sizeof s);result=LQ_OK;
 done:
     free(seen);sqlite3_finalize(st);if(d)sqlite3_close(d);lqb_stock_free(&s);return result;
+}
+int lqb_capture(const char *db,int shuffle,int current_id,const char *path,lqb_stock *out){
+    return lqb_capture_wait(db,shuffle,current_id,path,out,0);
 }
 void lqb_plan_free(lqb_plan *p){if(p){free(p->rows);memset(p,0,sizeof *p);}}
 int lqb_make_plan(const lq_view *q,const lqb_stock *s,int include_current,lqb_plan *out){

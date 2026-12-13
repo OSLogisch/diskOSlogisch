@@ -13,6 +13,12 @@ typedef struct {unsigned calls,deny;} test_fence;
 static int allow_stage(void *v){
     test_fence *f=v;return ++f->calls<f->deny;
 }
+typedef struct {sqlite3 *lock;unsigned calls;int release_on,deny_on;} lock_fence;
+static int lock_check(void *v){
+    lock_fence *f=v;f->calls++;
+    if(f->release_on && f->calls==(unsigned)f->release_on)sql(f->lock,"ROLLBACK");
+    return !f->deny_on || f->calls<(unsigned)f->deny_on;
+}
 int main(void){
     char file[]="/tmp/diskos-lqs-XXXXXX";int fd=mkstemp(file);assert(fd>=0);close(fd);
     sqlite3 *d=0;assert(sqlite3_open(file,&d)==SQLITE_OK);
@@ -105,6 +111,26 @@ int main(void){
     assert(lqb_make_plan(&q,&o,0,&p)==LQ_OK);
     assert(lqs_stage(file,&q,&o,&p,0,0,1,0)==LQ_OK);
     assert(scalar(d,"SELECT count(*) FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000")==1); /* rollback */
+    /* Real SQLite contention: stock's connection owns the database
+     * until the live worker encounters BUSY. Read-only probes still fail
+     * immediately; a fenced live write can wait, but revocation cannot. */
+    int original_id=scalar(d,"SELECT ID FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000");
+    sql(d,"BEGIN EXCLUSIVE");
+    lock_fence locked={.lock=d,.release_on=2};
+    assert(lqs_stage_fenced(file,&q,&o,&p,0,1,0,1,lock_check,&locked)==LQ_OK);
+    assert(locked.calls>2 && scalar(d,"SELECT ID FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000")>original_id);
+    original_id=scalar(d,"SELECT ID FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000");
+    sql(d,"BEGIN EXCLUSIVE");
+    locked=(lock_fence){.lock=d,.deny_on=2};
+    assert(lqs_stage_fenced(file,&q,&o,&p,0,1,0,1,lock_check,&locked)==LQ_STALE && locked.calls==2);
+    sql(d,"ROLLBACK");
+    assert(scalar(d,"SELECT ID FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000")==original_id);
+    sql(d,"BEGIN EXCLUSIVE");
+    locked=(lock_fence){.lock=d};
+    assert(lqs_stage_fenced(file,&q,&o,&p,0,1,0,1,lock_check,&locked)==LQ_ERROR);
+    assert(locked.calls>2 && locked.calls<=44);
+    sql(d,"ROLLBACK");
+    assert(scalar(d,"SELECT ID FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=-1000")==original_id);
     /* Revoke before open, after capture, before deletion, mid-transaction
      * and immediately before commit. Every cancellation rolls back. */
     for(unsigned deny=1;deny<=5;deny++){
