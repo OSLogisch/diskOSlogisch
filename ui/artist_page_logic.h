@@ -3,6 +3,19 @@
 #define DISKOS_ARTIST_PAGE_LOGIC_H
 #include "musicdb.h"
 #include <string.h>
+#include <stdlib.h>
+/* Sort a temporary album-sized ID index, not the library. Preserve the
+ * stock plan's exact order while finding each cached song in one pass. */
+typedef struct {int id,pos;} ap_song_slot;
+static inline int ap_song_slot_cmp(const void *a,const void *b){
+    int x=((const ap_song_slot*)a)->id,y=((const ap_song_slot*)b)->id;
+    return (x>y)-(x<y);
+}
+static inline int ap_song_slot_find(const ap_song_slot *slots,int n,int id){
+    ap_song_slot key={.id=id};
+    const ap_song_slot *found=bsearch(&key,slots,(size_t)n,sizeof *slots,ap_song_slot_cmp);
+    return found?found->pos:-1;
+}
 static inline int ap_key_cmp(const void *a,const void *b){
     const mdb_album_key_t *x=a,*y=b;int c=x->owner_null-y->owner_null;
     if(!c)c=strcmp(x->owner,y->owner);

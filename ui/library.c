@@ -10,6 +10,7 @@
 #include "musicdb.h"
 #include "release_catalog.h"
 #include "artist_page.h"
+#include "artist_page_logic.h"
 #include "local_queue_ui.h"
 #include "fwcaps.h"
 #include "artcache.h"
@@ -894,13 +895,20 @@ static void library_reload_read(void){
             n=mdb_album_key_song_ids(&g_release_key,NULL,0);
             if(n>0 && n<=cap){
                 int *ids=malloc((size_t)n*sizeof *ids);
-                if(!ids || mdb_album_key_song_ids(&g_release_key,ids,n)!=n)n=0;
-                else for(int i=0;i<n;i++){
-                    g_buf[i]=NULL;
-                    for(int j=0;j<mdb_song_count();j++){const mdb_song_t *song=mdb_song(j);if(song && song->id==ids[i]){g_buf[i]=song;break;}}
-                    if(!g_buf[i]){n=0;break;}
+                ap_song_slot *slots=malloc((size_t)n*sizeof *slots);
+                if(!ids || !slots || mdb_album_key_song_ids(&g_release_key,ids,n)!=n)n=0;
+                else{
+                    for(int i=0;i<n;i++){slots[i]=(ap_song_slot){ids[i],i};g_buf[i]=NULL;}
+                    qsort(slots,(size_t)n,sizeof *slots,ap_song_slot_cmp);
+                    int found=0;
+                    for(int j=0;j<mdb_song_count() && found<n;j++){
+                        const mdb_song_t *song=mdb_song(j);
+                        int pos=song?ap_song_slot_find(slots,n,song->id):-1;
+                        if(pos>=0 && !g_buf[pos]){g_buf[pos]=song;found++;}
+                    }
+                    if(found!=n)n=0; /* never substitute a different release */
                 }
-                free(ids);
+                free(slots);free(ids);
             }else n=0;
         }
         else if(g_view==VIEW_GROUP && g_drill_kind!=1 && g_scope_lvl==2) n=mdb_scope_album_songs(scope_kind(),g_drill,g_scope_album,g_buf,cap);

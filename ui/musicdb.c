@@ -1537,8 +1537,17 @@ int mdb_artist_songs(const char *artist, const mdb_song_t **out, int cap){
 int mdb_artist_release_keys(const char *artist,mdb_album_key_t **out){
     *out=NULL;if(!artist)return -1;
     sqlite3 *d=db();sqlite3_stmt *s=NULL;
-    if(!d || sqlite3_prepare_v2(d,"SELECT DISTINCT COALESCE(ALBUM_ARTIST,ARTIST),ALBUM,ARTIST FROM SONG "
-      "WHERE ALBUM IS NOT NULL AND ALBUM<>'' AND lower(PATH) NOT LIKE '%.m4b'",-1,&s,NULL)!=SQLITE_OK)return -1;
+    /* The common album-artist view can filter and deduplicate inside
+     * SQLite instead of exporting every artist/credit combination. */
+    int exact=g_artist_mode && artist[0];
+    const char *sql=exact?
+      "SELECT DISTINCT COALESCE(ALBUM_ARTIST,ARTIST),ALBUM,NULL FROM SONG "
+      "WHERE ALBUM IS NOT NULL AND ALBUM<>'' AND lower(PATH) NOT LIKE '%.m4b' "
+      "AND COALESCE(ALBUM_ARTIST,ARTIST)=? COLLATE BINARY":
+      "SELECT DISTINCT COALESCE(ALBUM_ARTIST,ARTIST),ALBUM,ARTIST FROM SONG "
+      "WHERE ALBUM IS NOT NULL AND ALBUM<>'' AND lower(PATH) NOT LIKE '%.m4b'";
+    if(!d || sqlite3_prepare_v2(d,sql,-1,&s,NULL)!=SQLITE_OK)return -1;
+    if(exact && sqlite3_bind_text(s,1,artist,-1,SQLITE_TRANSIENT)!=SQLITE_OK){sqlite3_finalize(s);return -1;}
     mdb_album_key_t *keys=NULL;int n=0,cap=0,rc;
     while((rc=sqlite3_step(s))==SQLITE_ROW){
         const char *owner=colt(s,0),*album=colt(s,1),*credit=colt(s,2);

@@ -33,6 +33,11 @@ int main(void){
     assert(bsearch(&probe,keys,5,sizeof keys[0],ap_key_cmp));
     snprintf(probe.owner,sizeof probe.owner,"Artist C");
     assert(!bsearch(&probe,keys,5,sizeof keys[0],ap_key_cmp));
+    ap_song_slot slots[]={{91,0},{5,1},{27,2},{12,3}};
+    qsort(slots,4,sizeof slots[0],ap_song_slot_cmp);
+    assert(ap_song_slot_find(slots,4,91)==0 && ap_song_slot_find(slots,4,5)==1);
+    assert(ap_song_slot_find(slots,4,27)==2 && ap_song_slot_find(slots,4,12)==3);
+    assert(ap_song_slot_find(slots,4,8)==-1);
     puts("artist page: independent bounded strips, swipe/tap and exact release keys passed");
     return 0;
 }
