@@ -45,6 +45,13 @@ int main(void){
     assert(lqp_row_current(&key,7,&v));assert(!lqp_row_current(&key,8,&v));
     key.index=2;assert(!lqp_row_current(&key,7,&v));key.index=0;
     key.occurrence=2;assert(!lqp_row_current(&key,7,&v));key.occurrence=1;
+    assert(lqp_page_clamp(5,0)==0);
+    assert(lqp_page_clamp(5,3)==0);
+    assert(lqp_page_clamp(5,4)==1);
+    assert(lqp_page_for(3,4)==1);
+    assert(lqp_page_for(2,4)==0);
+    assert(lqp_page_for(399,400)==133);
+    assert(lqp_page_for(400,400)==133);
     int centres[]={45,100,170,224,290};
     assert(lqp_drag_target(centres,5,2,170)==2);
     assert(lqp_drag_target(centres,5,2,224)==2);

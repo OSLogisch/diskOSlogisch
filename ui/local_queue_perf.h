@@ -40,6 +40,16 @@ static inline int lqp_row_current(const lqp_row_key *key,uint64_t publication,co
     return key && key->publication==publication && v && v->items &&
         key->index<v->n && v->items[key->index].occurrence==key->occurrence;
 }
+/* Small screen pages: clamp after removal, focus a moved occurrence, and
+ * never create an empty trailing page. */
+#define LQP_EDITOR_PAGE 3u
+static inline size_t lqp_page_clamp(size_t page,size_t n){
+    size_t last=n?(n-1)/LQP_EDITOR_PAGE:0;
+    return page>last?last:page;
+}
+static inline size_t lqp_page_for(size_t index,size_t n){
+    return lqp_page_clamp(index/LQP_EDITOR_PAGE,n);
+}
 /* Page-local drag reorder: cross a neighbouring row's centre, not a
  * fixed height (themes and text may change it). Only the moving row changes
  * position; no wrapping, no out-of-page destination, no scroll timer. */

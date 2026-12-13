@@ -25,7 +25,7 @@
 #include <string.h>
 
 #define SONG_DB "/usr/data/fiio/db/song.db"
-#define PAGE 5u
+#define PAGE LQP_EDITOR_PAGE
 enum { J_READ, J_NEXT, J_ADD, J_MOVE, J_REMOVE, J_CLEAR, J_PROBE, J_BOUNDARY, J_CONTROLLER };
 static struct {
     int op,result,read_ok,reopen,single;
@@ -69,6 +69,7 @@ static uint64_t selection_library,selection_media;
 static size_t page,edit_index;
 static int64_t edit_revision,edit_occ;
 static void editor(void);
+static void page_cb(lv_event_t *e);
 static int submit(int op,int reopen);
 static struct {
     lv_obj_t *row,*list,*viewport,*scrim,*handle;
@@ -129,7 +130,7 @@ static void edit_cb(lv_event_t *e);
 static void row_key_delete(lv_event_t *e){free(lv_event_get_user_data(e));}
 /* The value label is an independent handle; the song row still opens the
  * usual move/remove menu. No per-row allocation besides the existing key.
- * Reorder only the five displayed rows, and write once on clean release. */
+ * Reorder only the three displayed rows, and write once on clean release. */
 static void drag_cb(lv_event_t *e){
     lv_event_code_t code=lv_event_get_code(e);
     lv_obj_t *handle=lv_event_get_target(e);
@@ -144,7 +145,7 @@ static void drag_cb(lv_event_t *e){
         int32_t idx=lv_obj_get_index(row);
         size_t first=page*PAGE;
         if(idx<0 || (size_t)idx>=PAGE || key->index!=first+(size_t)idx)return;
-        lv_obj_t *content=lv_obj_get_parent(list),*viewport=lv_obj_get_parent(content);
+        lv_obj_t *viewport=lv_obj_get_parent(list);
         drag.row=row;drag.list=list;drag.viewport=viewport;drag.scrim=modal;drag.handle=handle;
         drag.key=*key;drag.revision=cache.revision;drag.first=first;drag.original=(size_t)idx;drag.start_y=p.y;
         drag.scrollable=lv_obj_has_flag(viewport,LV_OBJ_FLAG_SCROLLABLE);
@@ -196,7 +197,7 @@ static void track_row(lv_obj_t *parent,size_t i,int reorder){
     const char *artist=s->artist[0]?s->artist:"Unknown artist";
     if(reorder && duration[0])snprintf(secondary,sizeof secondary,"%s | %s",artist,duration);
     else snprintf(secondary,sizeof secondary,"%s",artist);
-    lv_obj_t *row=ui_menu_list_row(parent,s->title[0]?s->title:"Untitled",secondary,reorder?"::":duration,
+    lv_obj_t *row=ui_menu_list_row(parent,s->title[0]?s->title:"Untitled",secondary,reorder?":::":duration,
                      THEME_CLR_TEXT_PRIMARY,key?edit_cb:NULL,key,"localqueue.track");
     if(key){
         lv_obj_add_event_cb(row,row_key_delete,LV_EVENT_DELETE,key);
@@ -204,7 +205,10 @@ static void track_row(lv_obj_t *parent,size_t i,int reorder){
             lv_obj_t *handle=lv_obj_get_child(row,2);
             lv_obj_add_flag(handle,LV_OBJ_FLAG_CLICKABLE|LV_OBJ_FLAG_PRESS_LOCK);
             lv_obj_clear_flag(handle,LV_OBJ_FLAG_EVENT_BUBBLE|LV_OBJ_FLAG_GESTURE_BUBBLE|LV_OBJ_FLAG_SCROLLABLE);
-            lv_obj_set_ext_click_area(handle,6);
+            kit_menu_row(row,KIT_MENU_SUB|KIT_MENU_VALUE|KIT_MENU_HANDLE);
+            lv_obj_set_ext_click_area(handle,0);
+            lv_obj_set_style_text_font(handle,TF(UI_20),0);
+            ui_menu_row_refit(row);
             lv_obj_set_style_text_align(handle,LV_TEXT_ALIGN_CENTER,0);
             ui_on(handle,drag_cb,LV_EVENT_PRESSED,key,"localqueue.drag",UI_CORE);
             lv_obj_add_event_cb(handle,drag_cb,LV_EVENT_PRESSING,key);
@@ -366,6 +370,7 @@ static void finished(lv_timer_t *t){
             job.result==LQ_FULL?"Queue is full":job.result==LQ_STALE?"Queue or library changed - try again":"Couldn't update queue";
         ui_toast(msg);
     }
+    if(job.op==J_MOVE && job.result==LQ_OK && cache_ok)page=lqp_page_for(job.to,cache.n);
     if(screen_current()==SCR_UPNEXT && local()){
         /* Rebuild the modal as well as the screen whenever the published
          * snapshot changes. Old page row indices must never address new items. */
@@ -587,44 +592,80 @@ static void clear_cb(lv_event_t *e){
 }
 static void probe_cb(lv_event_t *e){(void)e;if(local() && submit(J_PROBE,1))lqui_close();}
 static void page_cb(lv_event_t *e){
+    if(busy || drag.row || !local() || !cache_ok)return;
     intptr_t dir=(intptr_t)lv_event_get_user_data(e);
     if(dir<0 && page)page--;else if(dir>0 && (page+1)*PAGE<cache.n)page++;
     editor();
 }
+static void editor_options(lv_event_t *e){
+    (void)e;if(busy || !local() || !cache_ok || !cache.n)return;
+    ui_dialog_t d=dialog("Queue Options");modal_kind=2;
+    subtitle(&d,"Drag ::: to reorder a page");
+    button(d.content,"Check Player",probe_cb,NULL);
+    danger(d.content,"Clear Queue",clear_cb,NULL);
+    footer(&d,"Back",back_editor);ui_dialog_finalize(&d);
+}
+static lv_obj_t *page_label(lv_obj_t *root,const char *s,int y,int width,int size){
+    lv_obj_t *l=indic_label_create(root);lv_label_set_text(l,s);
+    lv_obj_set_width(l,width);lv_obj_align(l,LV_ALIGN_TOP_MID,0,y);
+    lv_label_set_long_mode(l,LV_LABEL_LONG_DOT);
+    lv_obj_set_style_text_font(l,size==12?TF(UI_12):TF(UI_14),0);
+    lv_obj_set_style_text_color(l,TC(TEXT_MUTED),0);
+    lv_obj_set_style_text_align(l,LV_TEXT_ALIGN_CENTER,0);return l;
+}
+static lv_obj_t *page_button(lv_obj_t *root,int x,int w,const char *s,lv_event_cb_t cb,void *ud,int enabled){
+    lv_obj_t *b=lv_button_create(root);lv_obj_remove_style_all(b);kit_button(b);
+    lv_obj_set_pos(b,x,280);lv_obj_set_size(b,w,44);
+    lv_obj_set_style_radius(b,12,0);lv_obj_set_style_bg_color(b,TC(SURFACE_RAISED),0);
+    lv_obj_set_style_bg_opa(b,LV_OPA_COVER,0);
+    lv_obj_set_style_bg_color(b,TC(SURFACE_PRESSED),LV_STATE_PRESSED);
+    lv_obj_t *l=indic_label_create(b);lv_label_set_text(l,s);
+    lv_obj_set_style_text_font(l,TF(UI_16),0);
+    lv_obj_set_style_text_color(l,enabled?TC(TEXT_PRIMARY):TC(TEXT_DISABLED),0);
+    lv_obj_center(l);
+    if(enabled)ui_on(b,cb,LV_EVENT_CLICKED,ud,"localqueue.page",UI_CORE);
+    else lv_obj_add_state(b,LV_STATE_DISABLED);
+    return b;
+}
 static void editor(void){
     if(!local()){lqui_close();return;}
-    char title[64];if(cache_ok)snprintf(title,sizeof title,"Queue (%zu)",cache.n);else snprintf(title,sizeof title,"Queue unavailable");
-    ui_dialog_t d=dialog(title);modal_kind=2;
-    lv_obj_t *note=ui_dialog_label(&d,"Saved queue - playback off");
-    lv_obj_set_style_text_color(note,TC(TEXT_MUTED),0);
-    lv_obj_set_style_text_font(note,TF(UI_14),0);
-    if(cache_ok){
-        if(!cache.n)ui_dialog_label(&d,"No songs queued");
-        if(page*PAGE>=cache.n)page=cache.n?(cache.n-1)/PAGE:0;
-        size_t end=(page+1)*PAGE;if(end>cache.n)end=cache.n;
-        if(cache.n){
-            size_t unknown;uint64_t minutes=lqp_duration(&cache,&unknown)/60000u;
-            char caption[80];
-            if(unknown)snprintf(caption,sizeof caption,"%zu-%zu of %zu | %llu min + ?",page*PAGE+1,end,cache.n,(unsigned long long)minutes);
-            else snprintf(caption,sizeof caption,"%zu-%zu of %zu | %llu min",page*PAGE+1,end,cache.n,(unsigned long long)minutes);
-            subtitle(&d,caption);
-        }
-        if(cache.n){
-            /* Keep all row siblings in their own flex list, separate from
-             * the heading and page buttons. The shared dialog still scrolls. */
-            lv_obj_t *list=lv_obj_create(d.content);lv_obj_remove_style_all(list);
-            lv_obj_set_size(list,LV_PCT(100),LV_SIZE_CONTENT);
-            lv_obj_set_flex_flow(list,LV_FLEX_FLOW_COLUMN);
-            lv_obj_set_flex_align(list,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
-            lv_obj_set_style_pad_row(list,4,0);lv_obj_clear_flag(list,LV_OBJ_FLAG_SCROLLABLE);
-            for(size_t i=page*PAGE;i<end;i++)track_row(list,i,1);
-            subtitle(&d,"Drag :: to reorder this page");
-        }
-        if(page)button(d.content,"Previous page",page_cb,(void*)(intptr_t)-1);
-        if(end<cache.n)button(d.content,"Next page",page_cb,(void*)(intptr_t)1);
-        if(cache.n){button(d.content,"Check Player",probe_cb,NULL);danger(d.content,"Clear Queue",clear_cb,NULL);}
-    }else ui_dialog_label(&d,busy?"Loading...":"Reopen Up Next to retry");
-    footer(&d,"Done",close_cb);ui_dialog_finalize(&d);
+    lqui_close();
+    modal=lv_obj_create(lv_layer_top());modal_kind=2;
+    lv_obj_remove_style_all(modal);lv_obj_set_size(modal,360,360);lv_obj_center(modal);
+    lv_obj_set_style_bg_color(modal,TC(CANVAS),0);lv_obj_set_style_bg_opa(modal,LV_OPA_COVER,0);
+    lv_obj_add_flag(modal,LV_OBJ_FLAG_CLICKABLE);lv_obj_clear_flag(modal,LV_OBJ_FLAG_SCROLLABLE);
+    kit_overlay_page(modal);lv_obj_add_event_cb(modal,deleted,LV_EVENT_DELETE,NULL);
+    /* Use native header/back and the theme kit, but group the fixed body
+     * separately so header reflow cannot push the footer off the glass.
+     * The short static header has a reserved 70px band. */
+    lv_obj_t *body=lv_obj_create(modal);lv_obj_remove_style_all(body);
+    lv_obj_set_size(body,360,360);lv_obj_clear_flag(body,LV_OBJ_FLAG_CLICKABLE|LV_OBJ_FLAG_SCROLLABLE);
+    ui_header_cb(modal,"Queue",close_cb);
+    page_label(body,"Saved queue - playback off",70,224,12);
+    page=lqp_page_clamp(page,cache_ok?cache.n:0);
+    size_t end=(page+1)*PAGE;if(end>cache.n)end=cache.n;
+    char caption[80];
+    if(cache_ok && cache.n){
+        size_t unknown;uint64_t minutes=lqp_duration(&cache,&unknown)/60000u;
+        snprintf(caption,sizeof caption,"%zu-%zu of %zu | %llu min%s",page*PAGE+1,end,cache.n,
+                 (unsigned long long)minutes,unknown?" + ?":"");
+        page_label(body,caption,86,248,12);
+        lv_obj_t *viewport=lv_obj_create(body);lv_obj_remove_style_all(viewport);
+        lv_obj_set_pos(viewport,54,104);lv_obj_set_size(viewport,252,172);
+        lv_obj_set_scroll_dir(viewport,LV_DIR_VER);lv_obj_add_flag(viewport,LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_clear_flag(viewport,LV_OBJ_FLAG_SCROLL_CHAIN);
+        lv_obj_set_scrollbar_mode(viewport,LV_SCROLLBAR_MODE_AUTO);
+        lv_obj_t *list=lv_obj_create(viewport);lv_obj_remove_style_all(list);
+        lv_obj_set_size(list,LV_PCT(100),LV_SIZE_CONTENT);
+        lv_obj_set_flex_flow(list,LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_flex_align(list,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_row(list,2,0);lv_obj_clear_flag(list,LV_OBJ_FLAG_SCROLLABLE);
+        for(size_t i=page*PAGE;i<end;i++)track_row(list,i,1);
+    }else page_label(body,cache_ok?"No songs queued":busy?"Loading...":"Reopen Up Next to retry",164,240,14);
+    page_button(body,78,44,"<",page_cb,(void*)(intptr_t)-1,cache_ok && page>0);
+    page_button(body,128,104,"Options",editor_options,NULL,cache_ok && cache.n);
+    page_button(body,238,44,">",page_cb,(void*)(intptr_t)1,cache_ok && end<cache.n);
+    kit_pass(modal);
 }
 int lqui_section(lv_obj_t *parent){
     if(!local())return 0;

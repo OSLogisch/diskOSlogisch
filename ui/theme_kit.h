@@ -61,7 +61,8 @@ uint32_t kit_host_style_calls(void);           /* host tests: how many times a s
 void kit_keep(lv_obj_t *obj);           /* a layout hook styled obj itself: the pass leaves it (not its children) */
 void kit_isolate(lv_obj_t *obj);        /* reserve obj user_data; both passes leave its whole subtree alone */
 void kit_button(lv_obj_t *obj);         /* explicit action identity: a wide button is never a list row */
-enum { KIT_MENU_SUB=1, KIT_MENU_VALUE=2 };
+enum { KIT_MENU_SUB=1, KIT_MENU_VALUE=2, KIT_MENU_HANDLE=4 };
+void kit_overlay_page(lv_obj_t *obj); /* opaque screen-style page on the top layer */
 void kit_menu_row(lv_obj_t *obj,int flags); /* explicit row identity, including narrow dialog viewports */
 int kit_menu_row_flags(const lv_obj_t *obj); /* -1 for ordinary rows, otherwise KIT_MENU_* bits */
 void kit_section(lv_obj_t *label);      /* tag a label as a list section heading: the pass gives it KIT_SECTION (never a row) */

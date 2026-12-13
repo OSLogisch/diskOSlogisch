@@ -233,7 +233,9 @@ void ui_menu_row_refit(lv_obj_t *r){
     int inset=!strcmp(theme_kit()->id,"bauhaus")?24:12;
     int th=menu_line(l,21),sh=s?menu_line(s,17):0,vh=v?menu_line(v,18):0;
     int vw=v?menu_text_size(v,LV_COORD_MAX).x+4:0;
-    menu_row_layout m=menu_row_measure(w,inset,th,sh,vh,vw);
+    int handle=v && (flags&KIT_MENU_HANDLE);
+    int boxh=handle?LV_MAX(vh,MENU_HANDLE_MIN):vh;
+    menu_row_layout m=menu_row_measure(w,inset,th,sh,boxh,vw);
     if(!flags){
         /* Native menu words keep their spelling. Fit the current face and
          * letter spacing; if a translation is still long, wrap it rather
@@ -252,7 +254,13 @@ void ui_menu_row_refit(lv_obj_t *r){
     }
     menu_label_box(l,m.x,m.title_y,m.text_w,th);
     if(s)menu_label_box(s,m.x,m.sub_y,m.text_w,sh);
-    if(v)menu_label_box(v,m.value_x,m.value_y,m.value_w,vh);
+    if(v){
+        menu_label_box(v,m.value_x,m.value_y,m.value_w,boxh);
+        if(handle){
+            lv_obj_set_style_pad_top(v,(boxh-vh)/2,0);
+            lv_obj_set_style_text_align(v,LV_TEXT_ALIGN_CENTER,0);
+        }
+    }
     if(lv_obj_get_style_height(r,0)!=m.height)lv_obj_set_height(r,m.height);
 }
 static void menu_size_changed(lv_event_t *e){ui_menu_row_refit(lv_event_get_target(e));}

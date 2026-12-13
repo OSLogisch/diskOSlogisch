@@ -3,6 +3,9 @@
 #define DISKOS_MENU_ROW_LAYOUT_H
 /* Geometry only: input widths/heights are measured in the active theme. */
 typedef struct { int x, text_w, title_y, sub_y, value_x, value_w, value_y, height; } menu_row_layout;
+/* At least a 44x44 actual handle, not an invisible extension into adjacent rows.
+ * A 44px line box is fitted independently from its glyph's measured height. */
+#define MENU_HANDLE_MIN 44
 static inline int mr_max(int a,int b){return a>b?a:b;}
 static inline int mr_min(int a,int b){return a<b?a:b;}
 static inline menu_row_layout menu_row_measure(int width,int inset,int title_h,int sub_h,int value_h,int value_need){

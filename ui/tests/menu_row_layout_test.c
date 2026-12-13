@@ -18,5 +18,10 @@ int main(void){
     }
     assert(menu_row_measure(50,12,20,0,0,0).height==0);
     assert(menu_row_measure(200,12,0,0,0,0).height==0);
-    printf("menu layout: %u cases passed\n",count);return 0;
+    for(int w=180;w<=280;w++)for(int inset=12;inset<=24;inset+=12){
+        menu_row_layout m=menu_row_measure(w,inset,21,17,MENU_HANDLE_MIN,44);
+        assert(m.value_w>=44 && m.value_y>=0 && m.value_y+44<=m.height && m.text_w>0);
+        assert(m.height>=56);
+    }
+    printf("menu layout: %u cases + drag handle geometry passed\n",count);return 0;
 }
