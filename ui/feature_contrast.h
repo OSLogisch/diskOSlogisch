@@ -32,24 +32,31 @@ static inline fc_range fc_tint(fc_range r,uint32_t shade,unsigned opacity){
     if(opacity && opacity<255){o.lo=fc_pad(o.lo,-2);o.hi=fc_pad(o.hi,2);}
     return o;
 }
-static inline float fc_ratio(uint32_t ink,fc_range bg){
-    float x=fc_lum(ink),lo=fc_lum(bg.lo),hi=fc_lum(bg.hi);
+static inline float fc_ratio_lum(float x,float lo,float hi){
     if(x>=hi)return (x+0.05f)/(hi+0.05f);
     if(x<=lo)return (lo+0.05f)/(x+0.05f);
     return 1.0f;
 }
+static inline float fc_ratio(uint32_t ink,fc_range bg){
+    return fc_ratio_lum(fc_lum(ink),fc_lum(bg.lo),fc_lum(bg.hi));
+}
+static inline int fc_ink_equal(fc_lyrics_ink a,fc_lyrics_ink b){
+    return a.active==b.active && a.muted==b.muted && a.plate==b.plate &&
+        a.opacity==b.opacity && a.underline==b.underline;
+}
 /* Minimum blend toward black or white; unchanged if already readable.
  * The component bounds are conservative for all pixels of the image. */
 static inline int fc_fit(uint32_t ink,fc_range bg,float target,uint32_t *out){
-    if(fc_ratio(ink,bg)>=target){*out=ink;return 1;}
+    const float low=fc_lum(bg.lo),high=fc_lum(bg.hi);
+    if(fc_ratio_lum(fc_lum(ink),low,high)>=target){*out=ink;return 1;}
     unsigned best=256;
     for(unsigned side=0;side<2;side++){
         uint32_t end=side?0xffffffu:0;
-        if(fc_ratio(end,bg)<target)continue;
+        if(fc_ratio_lum(fc_lum(end),low,high)<target)continue;
         unsigned lo=1,hi=255;
         while(lo<hi){
             unsigned mid=(lo+hi)/2;
-            if(fc_ratio(fc_mix(ink,end,mid),bg)>=target)hi=mid;
+            if(fc_ratio_lum(fc_lum(fc_mix(ink,end,mid)),low,high)>=target)hi=mid;
             else lo=mid+1;
         }
         if(lo<best){best=lo;*out=fc_mix(ink,end,lo);}
