@@ -3071,6 +3071,14 @@ const char *ui_current_backdrop_src(void)
 {
     return backdrop_valid ? backdrop_src : NULL;
 }
+/* Lyrics follow local/Cast tracks, not receiver artwork. Never borrow the
+ * old song's blur during a cross-album decode or an identity gap. */
+const char *ui_lyrics_backdrop_src(const char *path)
+{
+    receiver_art_key receiver; receiver_art_get(&receiver);
+    return backdrop_valid && !receiver.session && path && path[0] &&
+        !strcmp(path,g_art_displayed_track) ? backdrop_src : NULL;
+}
 
 /* Montserrat covers Latin + Latin-Extended only; it has no Cyrillic/Greek (issue #3:
  * "Cyrillic metadata" rendered as boxes) and no CJK ("CJK metadata"). Build a per-size fallback chain:
