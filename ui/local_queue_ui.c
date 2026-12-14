@@ -1024,6 +1024,7 @@ void lqui_watch_tick(unsigned now,const track_state_t *report,int playing){
     if(!local()){if(modal)lqui_close();lqw_reset(&boundary_watch);watch_report.valid=0;initial_key.valid=0;key_anchor_valid=0;return;}
     if(!cache_ok){
         lqw_reset(&boundary_watch);watch_report.valid=0;
+        initial_key.valid=0;key_anchor_valid=0;
         if(!busy && lqp_load_due(load_attempted,now,load_attempt,
             screen_current()==SCR_UPNEXT && ui_screen_backlight_on(),ui_queue_slot_qualified()))submit(J_READ,0);
         return;
