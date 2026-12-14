@@ -1,0 +1,108 @@
+name: diskOSlogisch signed release
+# A deliberate version tag is required. Ordinary commits never publish.
+on:
+  push:
+    tags: ['v[0-9]*']
+permissions:
+  contents: read
+concurrency:
+  group: logisch-release
+  cancel-in-progress: false
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check tag and source
+        run: |
+          set -eu
+          test "$GITHUB_REPOSITORY" = OSLogisch/diskOSlogisch
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/feature/immersive-mode
+          version=$(sed -n 's/^#define DISKOS_VERSION "\([^"]*\)"$/\1/p' ui/version.h)
+          test "$GITHUB_REF_NAME" = "v$version"
+          python3 -c 'import re,sys; assert re.fullmatch(r"(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})",sys.argv[1])' "$version"
+  native:
+    needs: gate
+    uses: ./.github/workflows/native-tests.yml
+  target:
+    needs: gate
+    uses: ./.github/workflows/target-qualification.yml
+  publish:
+    needs: [gate, native, target]
+    runs-on: ubuntu-24.04
+    # Configure the environment with required approval and permitted tags.
+    environment: diskoslogisch-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: v257-queue-preview-${{ github.sha }}
+          path: target
+      - name: Check release prerequisites
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ENABLED: ${{ vars.DISKOS_OTA_RELEASE_ENABLED }}
+          ROOT_HASH: ${{ vars.DISKOS_OTA_ROOT_SHA256 }}
+        run: |
+          set -eu
+          test "$ENABLED" = true
+          test "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" = false
+          test "$(sha256sum release-keys/root.pub.pem | cut -d' ' -f1)" = "$ROOT_HASH"
+          (cd target && sha256sum -c SHA256SUMS)
+          # Never replace an existing release or downgrade the current latest.
+          python3 - <<'PY'
+          import json, os, re, subprocess
+          repo = os.environ["GITHUB_REPOSITORY"]
+          tag = os.environ["GITHUB_REF_NAME"]
+          def get(path):
+              p = subprocess.run(["gh", "api", path], text=True, capture_output=True)
+              if p.returncode == 0:
+                  return json.loads(p.stdout)
+              if "HTTP 404" in p.stderr:
+                  return None
+              raise SystemExit("GitHub API check failed")
+          if get(f"repos/{repo}/releases/tags/{tag}") is not None:
+              raise SystemExit("Release already exists; refusing overwrite")
+          previous = get(f"repos/{repo}/releases/latest")
+          if previous:
+              def parts(t):
+                  if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", t):
+                      raise SystemExit("Unexpected previous release tag")
+                  return tuple(map(int, t[1:].split(".")))
+              if parts(tag) <= parts(previous["tag_name"]):
+                  raise SystemExit("Release version is not newer")
+          PY
+      - name: Sign qualified binary and verify against device trust chain
+        env:
+          LEAF_KEY: ${{ secrets.DISKOS_OTA_LEAF_PRIVATE }}
+        run: |
+          set -eu
+          umask 077
+          test -n "$LEAF_KEY"
+          key=$(mktemp "$RUNNER_TEMP/logisch-leaf.XXXXXX")
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$LEAF_KEY" > "$key"
+          unset LEAF_KEY
+          python3 tools/logisch-ota-sign.py --ui target/mq_ui --keys release-keys \
+            --leaf "$key" --version "${GITHUB_REF_NAME#v}" --out signed
+      - name: Upload as draft, verify downloaded bytes, then publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+            --title "diskOSlogisch ${GITHUB_REF_NAME#v}" --generate-notes signed/diskos-ota-*
+          mkdir downloaded
+          gh release download "$GITHUB_REF_NAME" --dir downloaded --pattern 'diskos-ota-*'
+          for f in signed/diskos-ota-*; do
+            cmp "$f" "downloaded/${f##*/}"
+          done
+          test "$(find downloaded -maxdepth 1 -type f | wc -l)" -eq 6
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest
