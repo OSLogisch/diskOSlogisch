@@ -16,6 +16,7 @@ on:
       - 'ui/toolchain/**'
       - 'ui/third_party/build-stock-audiodec.sh'
   workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 concurrency:
