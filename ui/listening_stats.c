@@ -3,6 +3,7 @@
  * or additional timer/worker. Writes only on boundaries/checkpoints. */
 #include "screens.h"
 #include "theme.h"
+#include "feature_contrast.h"
 #include "theme_kit.h"
 #include "ui_dialog.h"
 #include "musicdb.h"
@@ -135,7 +136,13 @@ static lv_obj_t *line(const char *s,int size,int accent){
     lv_obj_t *l=indic_label_create(list);lv_label_set_text(l,s);lv_obj_set_width(l,248);
     lv_label_set_long_mode(l,LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_font(l,size==20?TF(UI_20):TF(UI_14),0);
-    lv_obj_set_style_text_color(l,accent?TC(ACCENT_PRIMARY):TC(TEXT_PRIMARY),0);
+    lv_color_t ink=TC(TEXT_PRIMARY);
+    if(accent){
+        uint32_t rgb=lv_color_to_u32(TC(ACCENT_PRIMARY))&0xffffffu;
+        uint32_t canvas=lv_color_to_u32(TC(CANVAS))&0xffffffu;
+        ink=theme_color_from_rgb(fc_text_on_canvas(rgb,canvas));
+    }
+    lv_obj_set_style_text_color(l,ink,0);
     lv_obj_set_style_text_align(l,LV_TEXT_ALIGN_CENTER,0);kit_keep(l);return l;
 }
 static void fmt(char *b,size_t n,sqlite3_int64 ms){
