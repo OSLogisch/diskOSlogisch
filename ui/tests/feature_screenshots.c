@@ -274,6 +274,17 @@ static void test_lyrics_lifecycle(void){
     assert(!ly_view_worker_current(1,7,7));
     assert(!ly_view_worker_current(0,8,7));
     assert(ly_view_worker_current(0,8,8));
+    ly_clock c={0};
+    assert(ly_clock_step(&c,0,1,2,3,10000,100,1)==10000);
+    assert(ly_clock_step(&c,0,1,2,3,10000,300,1)==10200);
+    assert(ly_clock_step(&c,0,1,2,3,10000,400,0)==10300);
+    assert(ly_clock_step(&c,0,1,2,3,10000,100000,0)==10300);
+    assert(ly_clock_step(&c,0,1,2,3,10000,100100,1)==10300);
+    assert(ly_clock_step(&c,0,1,2,3,10000,100300,1)==10500);
+    assert(ly_clock_step(&c,0,1,2,3,10000,104000,1)==11500);
+    assert(ly_clock_step(&c,0,2,2,3,10000,104100,1)==10000);
+    assert(ly_clock_step(&c,0,2,2,4,500,104200,1)==500);
+    assert(ly_clock_step(&c,1,2,2,4,500,104300,1)==500);
     fc_range black={0,0};
     fc_lyrics_ink ink=fc_lyrics_colors(0x888888,0xffffff,black);
     assert(ink.underline); /* inactive ink is brighter, not the active line */
