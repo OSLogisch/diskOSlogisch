@@ -36,13 +36,24 @@ static inline void ly_bg_set(lv_obj_t *img,const void *src){
     lv_image_set_src(img,src);
     lv_obj_clear_flag(img,LV_OBJ_FLAG_HIDDEN);
 }
+/* Reusing the verified pixels across tracks is not a new publication.
+ * A rotating file path is not an identity: the revision changes on every
+ * actual new publication, including reuse of a path after two decodes. */
+static inline int ly_bg_publish(lv_obj_t *img,uint64_t *bound,const void *src,uint64_t revision){
+    if(!img)return 0;
+    if(!src)revision=0;
+    if(*bound==revision)return 0;
+    ly_bg_set(img,src);
+    *bound=revision;
+    return 1;
+}
 /* The producer publishes exact 360x360, 24-bit BMPs in tmpfs. Read only
  * the current borrowed buffer, never music files or a second decoder. */
-static inline fc_range ly_bg_bounds(const char *src){
-    fc_range full={0,0xffffffu};
-    if(!src || (strcmp(src,"A:/tmp/backdrop0.bmp") && strcmp(src,"A:/tmp/backdrop1.bmp")))return full;
+static inline int ly_bg_bounds(const char *src,fc_range *result){
+    *result=(fc_range){0,0xffffffu};
+    if(!src || (strcmp(src,"A:/tmp/backdrop0.bmp") && strcmp(src,"A:/tmp/backdrop1.bmp")))return 0;
     FILE *f=fopen(src+2,"rb");
-    if(!f)return full;
+    if(!f)return 0;
     unsigned char header[54],row[360*3];
     unsigned lo[3]={255,255,255},hi[3]={0,0,0};
     int ok=fread(header,1,sizeof header,f)==sizeof header &&
@@ -61,9 +72,9 @@ static inline fc_range ly_bg_bounds(const char *src){
         }
     }
     fclose(f);
-    if(!ok)return full;
-    fc_range r={lo[0]|lo[1]<<8|lo[2]<<16,hi[0]|hi[1]<<8|hi[2]<<16};
-    return r;
+    if(!ok)return 0;
+    *result=(fc_range){lo[0]|lo[1]<<8|lo[2]<<16,hi[0]|hi[1]<<8|hi[2]<<16};
+    return 1;
 }
 static inline fc_lyrics_ink ly_bg_ink(fc_range raw,int has_cover){
     uint32_t active=lv_color_to_u32(TC(TEXT_LYRICS))&0xffffffu;
@@ -72,11 +83,14 @@ static inline fc_lyrics_ink ly_bg_ink(fc_range raw,int has_cover){
     fc_range bg=has_cover?fc_tint(raw,lv_color_to_u32(TC(IMAGE_TINT))&0xffffffu,LV_OPA_50):(fc_range){canvas,canvas};
     return fc_lyrics_colors(active,muted,bg);
 }
-static inline void ly_ink_apply(lv_obj_t *label,fc_lyrics_ink ink,int active,int timed){
+static inline void ly_ink_highlight(lv_obj_t *label,fc_lyrics_ink ink,int active,int timed){
     lv_obj_set_style_text_color(label,theme_color_from_rgb(active?ink.active:ink.muted),0);
+    lv_obj_set_style_text_decor(label,active && timed && ink.underline?LV_TEXT_DECOR_UNDERLINE:LV_TEXT_DECOR_NONE,0);
+}
+static inline void ly_ink_apply(lv_obj_t *label,fc_lyrics_ink ink,int active,int timed){
+    ly_ink_highlight(label,ink,active,timed);
     lv_obj_set_style_bg_color(label,theme_color_from_rgb(ink.plate),0);
     lv_obj_set_style_bg_opa(label,ink.opacity,0);
     lv_obj_set_style_radius(label,6,0);
-    lv_obj_set_style_text_decor(label,active && timed && ink.underline?LV_TEXT_DECOR_UNDERLINE:LV_TEXT_DECOR_NONE,0);
 }
 #endif
