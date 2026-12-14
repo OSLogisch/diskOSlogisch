@@ -74,6 +74,7 @@ lv_color_t theme_color(theme_color_role_t role){
     default:break;
     }return lv_color_hex(rgb);
 }
+lv_color_t theme_color_from_rgb(uint32_t rgb){return lv_color_hex(rgb);}
 const lv_font_t *theme_font(theme_font_role_t r){
     if(fixture_def && fixture_def->font[r].face)return fixture_def->font[r].face;
     switch(r){
@@ -249,6 +250,9 @@ static void render_immersive(void){
 #include "../lrc.h"
 #define LY_MAXL 400
 static lv_obj_t *g_lyrics_bg,*g_scroll,*g_text,*g_lines_box;
+static fc_lyrics_ink g_lyrics_ink;
+static int g_lyrics_plain,g_lyrics_ink_dirty;
+static char g_lyrics_src[48];
 static lrc_line_t g_ll[LY_MAXL];
 static char g_ltext[16384],g_lplain[16384];
 static int g_nll,g_lcur,g_holding;
@@ -259,6 +263,14 @@ static long lyrics_position(void){return fixture_position;}
 static void scroll_cb(lv_event_t *e){(void)e;}
 static void show_text(const char *txt,int message){(void)message;lv_label_set_text(g_text,txt);}
 #include "fixture_lyrics.h"
+static void assert_ly_ink(fc_range raw,int has){
+    uint32_t tint=lv_color_to_u32(TC(IMAGE_TINT))&0xffffffu;
+    uint32_t canvas=lv_color_to_u32(TC(CANVAS))&0xffffffu;
+    fc_range range=has?fc_tint(raw,tint,LV_OPA_50):(fc_range){canvas,canvas};
+    if(g_lyrics_ink.opacity)range=fc_tint(range,g_lyrics_ink.plate,g_lyrics_ink.opacity);
+    assert(fc_ratio(g_lyrics_ink.active,range)>=4.49f);
+    assert(fc_ratio(g_lyrics_ink.muted,range)>=4.49f);
+}
 static void render_lyrics(void){
     const uint32_t *old_palette=fixture_palette;
     if(!fixture_palette)fixture_palette=DEFAULT_DARK;
@@ -267,16 +279,22 @@ static void render_lyrics(void){
     assert(lv_obj_has_flag(g_lyrics_bg,LV_OBJ_FLAG_HIDDEN));
     assert(!lv_obj_has_flag(g_lyrics_bg,LV_OBJ_FLAG_CLICKABLE));
     assert(!lv_obj_has_flag(g_lyrics_bg,LV_OBJ_FLAG_SCROLLABLE));
+    assert(lv_obj_get_style_image_recolor_opa(g_lyrics_bg,0)==LV_OPA_50);
     /* Smooth synthetic blurred cover: no additional production blur pass. */
+    unsigned low[3]={255,255,255},high[3]={0,0,0};
     for(int y=0;y<360;y++)for(int x=0;x<360;x++){
         double a=exp(-((x-85)*(x-85)+(y-85)*(y-85))/15000.0);
         double b=exp(-((x-270)*(x-270)+(y-260)*(y-260))/21000.0);
         sample_cover[y*360+x]=0xff000000u|((uint32_t)(45+190*a)<<16)|
             ((uint32_t)(45+100*a+50*b)<<8)|(uint32_t)(60+150*b);
+        for(int i=0;i<3;i++){unsigned v=sample_cover[y*360+x]>>(i*8)&255;
+            if(v<low[i])low[i]=v;if(v>high[i])high[i]=v;}
     }
+    fc_range sample={low[0]|low[1]<<8|low[2]<<16,high[0]|high[1]<<8|high[2]<<16};
     ly_bg_set(g_lyrics_bg,&sample_cover_dsc);
     assert(!lv_obj_has_flag(g_lyrics_bg,LV_OBJ_FLAG_HIDDEN));
     assert(lv_image_get_src(g_lyrics_bg)==&sample_cover_dsc);
+    lyrics_apply_ink(sample,1);assert_ly_ink(sample,1);
     assert(show_timed("[00:00]A quiet night\n[00:04]The city lights\n[00:08]We follow the sound\n[00:12]Until the morning\n[00:16]A new day begins"));
     fixture_position=9000;lyrics_follow();assert(g_lcur==2);
     lv_obj_scroll_to_y(g_scroll,g_scroll_target,LV_ANIM_OFF);
@@ -284,10 +302,27 @@ static void render_lyrics(void){
     ly_bg_set(g_lyrics_bg,NULL);
     assert(lv_obj_has_flag(g_lyrics_bg,LV_OBJ_FLAG_HIDDEN));
     assert(lv_image_get_src(g_lyrics_bg)==NULL);
+    lyrics_apply_ink((fc_range){0,0},0);assert_ly_ink((fc_range){0,0},0);
     capture("lyrics-no-cover");
     ly_bg_set(g_lyrics_bg,&sample_cover_dsc);
     assert(!lv_obj_has_flag(g_lyrics_bg,LV_OBJ_FLAG_HIDDEN));
     assert(g_lcur==2);
+    /* Bounds include both black and white even on an adverse custom palette.
+     * The global cover tint remains exactly 50%, including the fallback. */
+    fc_range full={0,0xffffffu};
+    lyrics_apply_ink(full,1);assert_ly_ink(full,1);
+    for(int i=0;i<5;i++){
+        lv_obj_t *label=lv_obj_get_child(g_lines_box,i);
+        assert((lv_color_to_u32(lv_obj_get_style_text_color(label,0))&0xffffffu)==
+            (i==g_lcur?g_lyrics_ink.active:g_lyrics_ink.muted));
+    }
+    for(int y=0;y<360;y++)for(int x=0;x<360;x++){
+        unsigned v=(unsigned)(255*x/359);
+        sample_cover[y*360+x]=0xff000000u|v<<16|v<<8|v;
+    }
+    lv_image_cache_drop(&sample_cover_dsc);
+    capture("lyrics-extreme-cover");
+    assert(lv_obj_get_style_image_recolor_opa(g_lyrics_bg,0)==LV_OPA_50);
     ly_bg_set(g_lyrics_bg,NULL);lv_image_cache_drop(&sample_cover_dsc);
     fixture_palette=old_palette;
     puts("lyrics backdrop: real layout, timed lines, hide, rebind and touch flags passed");
@@ -340,7 +375,15 @@ static void render_features(void){
         "(strftime('%s','now'),'a','Dior 2001','RIN','Eros',86400000,320),"
         "(strftime('%s','now'),'b','Bros','RIN','Nimmerland',64800000,240),"
         "(strftime('%s','now'),'c','Fever','Example Artist','Example Album',36000000,120)",NULL,NULL,NULL)==SQLITE_OK);
-    sqlite3_close(d);listening_stats_open();capture("listening-stats");
+    sqlite3_close(d);listening_stats_open();
+    lv_obj_t *hours=lv_obj_get_child(listening_stats_scroller(),1);
+    assert(hours && lv_obj_check_type(hours,&lv_label_class));
+    uint32_t actual=lv_color_to_u32(lv_obj_get_style_text_color(hours,0))&0xffffffu;
+    uint32_t canvas=lv_color_to_u32(TC(CANVAS))&0xffffffu;
+    uint32_t accent=lv_color_to_u32(TC(ACCENT_PRIMARY))&0xffffffu;
+    assert(contrast(actual,canvas)>=4.499);
+    if(contrast(accent,canvas)>=4.5)assert(actual==accent);
+    capture("listening-stats");
     lv_obj_scroll_to_y(listening_stats_scroller(),200,LV_ANIM_OFF);capture("listening-stats-albums");
     root=fresh();ui_header(root,"RIN");
     lv_obj_t *scroll=lv_obj_create(root);lv_obj_remove_style_all(scroll);lv_obj_set_pos(scroll,30,72);lv_obj_set_size(scroll,286,260);
