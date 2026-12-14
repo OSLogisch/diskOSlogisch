@@ -501,11 +501,11 @@ void lyrics_update_backdrop(const track_state_t *st)
 static int lyrics_idle_state(const track_state_t *st)
 {
     return ly_view_idle(playback_source()==PB_SRC_LOCAL,st->have_track,
-                        st->player_confirmed,st->provisional,st->path_unavailable);
+                        st->player_confirmed || st->playback_token!=0,st->provisional,st->path_unavailable);
 }
 static void lyrics_enter_idle(const track_state_t *st)
 {
-    if(g_idle)return;
+    if(g_idle){show_status(st->path_unavailable?"Track unavailable.":"No track playing.");return;}
     g_idle=1;g_req++; /* supersede the worker, including an unconsumed result */
     g_path[0]=g_q_title[0]=g_q_artist[0]=0;
     g_local_done=g_local_found=g_title_pending=0;
