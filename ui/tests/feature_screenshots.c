@@ -254,6 +254,7 @@ static lv_obj_t *g_lyrics_bg,*g_scroll,*g_text,*g_lines_box;
 static fc_lyrics_ink g_lyrics_ink;
 static int g_lyrics_plain,g_lyrics_ink_dirty;
 static char g_lyrics_src[48];
+static uint64_t g_lyrics_bound_rev,g_lyrics_raw_rev;
 static lrc_line_t g_ll[LY_MAXL];
 static char g_ltext[16384],g_lplain[16384];
 static int g_nll,g_lcur,g_holding;
@@ -317,7 +318,9 @@ static void render_lyrics(void){
             if(v<low[i])low[i]=v;if(v>high[i])high[i]=v;}
     }
     fc_range sample={low[0]|low[1]<<8|low[2]<<16,high[0]|high[1]<<8|high[2]<<16};
-    ly_bg_set(g_lyrics_bg,&sample_cover_dsc);
+    assert(ly_bg_publish(g_lyrics_bg,&g_lyrics_bound_rev,&sample_cover_dsc,1));
+    assert(!ly_bg_publish(g_lyrics_bg,&g_lyrics_bound_rev,&sample_cover_dsc,1));
+    assert(ly_bg_publish(g_lyrics_bg,&g_lyrics_bound_rev,&sample_cover_dsc,2));
     assert(!lv_obj_has_flag(g_lyrics_bg,LV_OBJ_FLAG_HIDDEN));
     assert(lv_image_get_src(g_lyrics_bg)==&sample_cover_dsc);
     lyrics_apply_ink(sample,1);assert_ly_ink(sample,1);
@@ -325,12 +328,13 @@ static void render_lyrics(void){
     fixture_position=9000;lyrics_follow();assert(g_lcur==2);
     lv_obj_scroll_to_y(g_scroll,g_scroll_target,LV_ANIM_OFF);
     capture("lyrics-blur");
-    ly_bg_set(g_lyrics_bg,NULL);
+    assert(ly_bg_publish(g_lyrics_bg,&g_lyrics_bound_rev,NULL,0));
+    assert(!ly_bg_publish(g_lyrics_bg,&g_lyrics_bound_rev,NULL,0));
     assert(lv_obj_has_flag(g_lyrics_bg,LV_OBJ_FLAG_HIDDEN));
     assert(lv_image_get_src(g_lyrics_bg)==NULL);
     lyrics_apply_ink((fc_range){0,0},0);assert_ly_ink((fc_range){0,0},0);
     capture("lyrics-no-cover");
-    ly_bg_set(g_lyrics_bg,&sample_cover_dsc);
+    assert(ly_bg_publish(g_lyrics_bg,&g_lyrics_bound_rev,&sample_cover_dsc,2));
     assert(!lv_obj_has_flag(g_lyrics_bg,LV_OBJ_FLAG_HIDDEN));
     assert(g_lcur==2);
     /* Bounds include both black and white even on an adverse custom palette.
@@ -349,7 +353,7 @@ static void render_lyrics(void){
     lv_image_cache_drop(&sample_cover_dsc);
     capture("lyrics-extreme-cover");
     assert(lv_obj_get_style_image_recolor_opa(g_lyrics_bg,0)==LV_OPA_50);
-    ly_bg_set(g_lyrics_bg,NULL);lv_image_cache_drop(&sample_cover_dsc);
+    assert(ly_bg_publish(g_lyrics_bg,&g_lyrics_bound_rev,NULL,0));lv_image_cache_drop(&sample_cover_dsc);
     fixture_palette=old_palette;
     puts("lyrics backdrop: real layout, timed lines, hide, rebind and touch flags passed");
 }
