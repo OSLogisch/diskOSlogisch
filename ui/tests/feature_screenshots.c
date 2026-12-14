@@ -247,6 +247,7 @@ static void render_immersive(void){
 }
 /* Real lyrics layout and timed rendering; media/IPC are fixture inputs. */
 #include "../lyrics_backdrop.h"
+#include "../lyrics_view_state.h"
 #include "../lrc.h"
 #define LY_MAXL 400
 static lv_obj_t *g_lyrics_bg,*g_scroll,*g_text,*g_lines_box;
@@ -263,6 +264,20 @@ static long lyrics_position(void){return fixture_position;}
 static void scroll_cb(lv_event_t *e){(void)e;}
 static void show_text(const char *txt,int message){(void)message;lv_label_set_text(g_text,txt);}
 #include "fixture_lyrics.h"
+static void test_lyrics_lifecycle(void){
+    assert(!ly_view_idle(1,0,0,0,0)); /* startup DB fallback */
+    assert(!ly_view_idle(1,0,1,1,0)); /* provisional gap */
+    assert(ly_view_idle(1,0,1,0,0));  /* stopped after known identity */
+    assert(ly_view_idle(1,0,0,0,1));  /* unavailable path */
+    assert(ly_view_idle(0,0,0,0,0));  /* remote unloaded */
+    assert(!ly_view_idle(1,1,1,0,0)); /* loaded, including pause */
+    assert(!ly_view_worker_current(1,7,7));
+    assert(!ly_view_worker_current(0,8,7));
+    assert(ly_view_worker_current(0,8,8));
+    fc_range black={0,0};
+    fc_lyrics_ink ink=fc_lyrics_colors(0x888888,0xffffff,black);
+    assert(ink.underline); /* inactive ink is brighter, not the active line */
+}
 static void assert_ly_ink(fc_range raw,int has){
     uint32_t tint=lv_color_to_u32(TC(IMAGE_TINT))&0xffffffu;
     uint32_t canvas=lv_color_to_u32(TC(CANVAS))&0xffffffu;
@@ -409,6 +424,7 @@ int main(void){
     lv_display_set_color_format(display,LV_COLOR_FORMAT_XRGB8888);
     lv_display_set_buffers(display,fb,NULL,sizeof fb,LV_DISPLAY_RENDER_MODE_FULL);lv_display_set_flush_cb(display,flush);
 
+    test_lyrics_lifecycle();
     render_features();
     for(unsigned i=0;i<sizeof fixture_themes/sizeof fixture_themes[0];i++)for(int light=0;light<2;light++){
         char prefix[64];snprintf(prefix,sizeof prefix,"%s-%s-",fixture_themes[i].name,light?"light":"dark");
