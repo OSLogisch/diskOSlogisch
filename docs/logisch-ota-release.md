@@ -1,0 +1,96 @@
+# diskOSlogisch WLAN releases
+
+The app now checks this fork's public GitHub Releases. Never use the official
+diskOS private keys, never share a private key in chat, and never publish a
+private key in Git. The release process is disabled by default.
+
+## One-time enrollment (trusted local computer, Linux/WSL)
+
+Use a checkout of `feature/immersive-mode`, with openssl, python3, git and the
+authenticated GitHub CLI (`gh auth login`). Create a GitHub Actions environment
+named `diskoslogisch-release` in repository Settings > Environments. Restrict
+deployment to reviewed version tags, and require an independent approval where
+the GitHub plan supports that. Restrict write access to the repository and tags.
+
+Run from the repository root. This intentionally refuses existing keys.
+
+```sh
+sh tools/logisch-ota-keys.sh "$HOME/diskoslogisch-ota"
+mkdir -p release-keys
+cp "$HOME/diskoslogisch-ota/public/"* release-keys/
+git add release-keys/root.pub.pem release-keys/leafpub.pem \
+  release-keys/keyauthz release-keys/keyauthz.sig
+git commit -m "Enroll diskOSlogisch public OTA trust"
+git push origin feature/immersive-mode
+gh secret set DISKOS_OTA_LEAF_PRIVATE --repo OSLogisch/diskOSlogisch \
+  --env diskoslogisch-release < "$HOME/diskoslogisch-ota/leaf.private.pem"
+gh variable set DISKOS_OTA_ROOT_SHA256 --repo OSLogisch/diskOSlogisch \
+  --env diskoslogisch-release --body "$(sha256sum release-keys/root.pub.pem | cut -d' ' -f1)"
+```
+
+Keep the root private key backed up offline (prefer encrypted storage).
+The root private key must NEVER enter GitHub Actions. Only the leaf private
+key is placed in an environment secret. Do not run the signing job on
+unreviewed commits; the job has access to that leaf key. Keep a secure backup
+of the leaf for recovery, and do not routinely regenerate either key.
+
+Set the **repository-level** Actions variable DISKOS_OTA_RELEASE_ENABLED to
+`true` only when ready to authorize signed release publication. Until then, the
+publish job is skipped even if a tag is pushed.
+
+## First installation
+
+A UI compiled from this fork and the matching installer are required. After
+normal device qualification, use the official unmodified firmware archive
+matching the installed stock base (currently V2.57) and explicitly bake the
+public root key from this enrollment:
+
+```sh
+./diskos-installer install --firmware SNOWSKY_DISC_update_*.zip \
+  --ui /path/to/qualified/mq_ui --ota-key release-keys/root.pub.pem
+```
+
+Follow INSTALL.md's prerequisites, backup and recovery guidance. Do not flash
+an unqualified preview. The installed UI version is read from ui/version.h.
+Until the first flash and real-device verification are complete, no WLAN
+update is claimed to be device-qualified. The root fingerprint must match the
+release environment variable. The stock firmware and original project OTA
+trust are distinct from this fork.
+
+## Publish an update
+
+1. Integrate and review the source changes, keep the fork's repository URL
+   and version independent of upstream.
+2. Bump DISKOS_VERSION in ui/version.h to a strictly newer canonical N.N.N
+   (components 0..999); the signed anti-rollback epoch is
+   major * 1000000 + minor * 1000 + patch. Start above the installed version.
+3. Commit and push to the feature branch; inspect the native and target tests.
+   Complete hardware qualification, including playback and OTA rollback.
+4. Only after authorizing publication, create a matching version tag on that
+   reviewed commit and push it. E.g. if ui/version.h is 2.0.0:
+
+```sh
+git tag v2.0.0
+git push origin v2.0.0
+```
+
+The tag workflow re-runs the full native/theme and V2.57 target builds for the
+exact tagged source. Its gated publish job checks the public root fingerprint,
+the build artifact checksums and version monotonicity, signs the six OTA assets
+using the authorized leaf, and verifies them with payload/diskos-verify.sh.
+It uploads a draft release, downloads every asset to compare exact bytes, then
+makes it the latest release. An existing release is never overwritten. If a
+draft upload fails, inspect it manually; never bypass verification. Ordinary
+pushes and pull requests do not publish.
+
+On the Disc: Settings > Device > Update diskOS, install the verified update,
+then use Keep or Go back. An app update does not change the stock firmware,
+baked root key, boot scripts, or image-level dependencies. Those changes may
+require a full flash. This is not a replacement for hardware testing.
+
+## Upstream merges
+
+Use a separate upstream integration branch and preserve the fork-specific OTA
+URL, public trust, version scheme and release workflow. Merge only after
+reviewing conflicts, especially IPC, playback/queue, UI and installer changes.
+Re-run native, target, signature and physical-device tests.
