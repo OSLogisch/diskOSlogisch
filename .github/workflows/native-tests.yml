@@ -62,5 +62,6 @@ jobs:
         run: |
           python3 tools/logisch-ota-test.py
           python3 tools/logisch-ota-enrollment-test.py
+          python3 tools/logisch-ota-transport-test.py
       - name: Test real boot selector and stock fallback decisions
         run: python3 tools/logisch-install-test.py
