@@ -5452,7 +5452,7 @@ int main(int argc, char **argv){
                 snprintf(np_last_path, sizeof np_last_path, "%s", idnow);
                 home_set_art_src(ui_current_thumb_src());
                 home_set_backdrop(ui_current_backdrop_src());
-            lyrics_update_backdrop(&vs);
+                lyrics_update_backdrop(&vs);
             }
             if(art_changed || song_changed){
                 snprintf(np_last_title, sizeof np_last_title, "%s", tnow);
@@ -5482,7 +5482,7 @@ int main(int argc, char **argv){
         if(bl_state != 2 && ui_take_art_applied()){
             home_set_art_src(ui_current_thumb_src());
             home_set_backdrop(ui_current_backdrop_src());
-                lyrics_update_backdrop(&vs);
+            lyrics_update_backdrop(&vs);
             saver_set_track(vs.have_track?ipc_display_title(&vs):NULL,
                             vs.have_track?vs.artist:NULL,
                             ui_current_backdrop_src(), vs.have_track?vs.path:NULL);
