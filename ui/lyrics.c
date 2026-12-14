@@ -29,6 +29,8 @@ static lv_obj_t *g_lyrics_bg;
 static fc_lyrics_ink g_lyrics_ink;
 static int g_lyrics_ink_dirty, g_lyrics_plain;
 static char g_lyrics_src[48];
+static uint64_t g_lyrics_bound_rev,g_lyrics_raw_rev;
+static fc_range g_lyrics_raw;
 static lv_obj_t *g_scroll;
 static lv_obj_t *g_text;           /* plain lyrics / status messages */
 static lv_obj_t *g_lines_box;      /* timed lyrics: one label per line (hidden otherwise) */
@@ -400,9 +402,9 @@ static void lyrics_follow(void)
     if(!g_nll || !g_lines_box) return;
     int idx = lrc_index_at(g_ll, g_nll, lyrics_position());
     if(idx != g_lcur){
-        if(g_lcur >= 0 && g_lcur < g_nll) ly_ink_apply(lv_obj_get_child(g_lines_box,g_lcur),g_lyrics_ink,0,1);
+        if(g_lcur >= 0 && g_lcur < g_nll) ly_ink_highlight(lv_obj_get_child(g_lines_box,g_lcur),g_lyrics_ink,0,1);
         g_lcur = idx;
-        if(idx >= 0) ly_ink_apply(lv_obj_get_child(g_lines_box,idx),g_lyrics_ink,1,1);
+        if(idx >= 0) ly_ink_highlight(lv_obj_get_child(g_lines_box,idx),g_lyrics_ink,1,1);
     }
     if(g_lcur < 0) return;
     if(g_holding && (int32_t)(lv_tick_get() - g_hold_until) < 0) return;   /* the user is reading elsewhere */
@@ -471,7 +473,9 @@ static void lyrics_query(const track_state_t *st)
  * screens defer the scan until entry. The published file is in tmpfs. */
 static void lyrics_apply_ink(fc_range raw,int has)
 {
-    g_lyrics_ink=ly_bg_ink(raw,has);
+    fc_lyrics_ink next=ly_bg_ink(raw,has);
+    if(fc_ink_equal(next,g_lyrics_ink))return;
+    g_lyrics_ink=next;
     if(g_lyrics_plain && g_text)ly_ink_apply(g_text,g_lyrics_ink,1,0);
     for(int i=0;i<g_nll;i++)
         ly_ink_apply(lv_obj_get_child(g_lines_box,i),g_lyrics_ink,i==g_lcur,1);
@@ -480,13 +484,21 @@ static void lyrics_refresh_ink(void)
 {
     if(!g_lyrics_ink_dirty || !g_lyrics_bg)return;
     g_lyrics_ink_dirty=0;
-    int has=g_lyrics_src[0]!=0;
-    lyrics_apply_ink(has?ly_bg_bounds(g_lyrics_src):(fc_range){0,0},has);
+    int has=g_lyrics_bound_rev!=0;
+    fc_range raw={0,0};
+    if(has){
+        if(g_lyrics_raw_rev==g_lyrics_bound_rev)raw=g_lyrics_raw;
+        else if(ly_bg_bounds(g_lyrics_src,&raw)){
+            g_lyrics_raw=raw;g_lyrics_raw_rev=g_lyrics_bound_rev;
+        }
+    }
+    lyrics_apply_ink(raw,has);
 }
 void lyrics_update_backdrop(const track_state_t *st)
 {
-    const char *src=st && st->have_track ? ui_lyrics_backdrop_src(st->path) : NULL;
-    ly_bg_set(g_lyrics_bg,src);
+    uint64_t revision=0;
+    const char *src=st && st->have_track ? ui_lyrics_backdrop_src(st->path,&revision) : NULL;
+    if(!ly_bg_publish(g_lyrics_bg,&g_lyrics_bound_rev,src,revision))return;
     snprintf(g_lyrics_src,sizeof g_lyrics_src,"%s",src?src:"");
     g_lyrics_ink_dirty=1;
     if(screen_current()==SCR_LYRICS)lyrics_refresh_ink();
@@ -599,6 +611,7 @@ void lyrics_create(lv_obj_t *root)
 
     g_lyrics_bg=ly_bg_create(root); /* first child: below header and scroller */
     g_lyrics_src[0]=0;g_lyrics_ink_dirty=g_lyrics_plain=0;
+    g_lyrics_bound_rev=g_lyrics_raw_rev=0;
     g_lyrics_ink=ly_bg_ink((fc_range){0,0},0);
     ui_header(root, "Lyrics");   /* shared standard header */
 
