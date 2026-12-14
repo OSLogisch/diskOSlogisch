@@ -7,6 +7,12 @@
 signing/
 *.pem
 !payload/diskos-root.pub.pem
+!/release-keys/root.pub.pem
+!/release-keys/leafpub.pem
+!/payload/diskoslogisch-root.pub.pem
+# Never stage generated private keys.
+*.private.pem
+/diskoslogisch-ota/
 *.key
 
 # --- FiiO-derived images (contain FiiO rootfs - never redistribute) ---
