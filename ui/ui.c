@@ -131,6 +131,7 @@ static char thumb_src[48]; /* tiny 42px thumb for the Home pill */
 static int  thumb_valid;
 static char backdrop_src[48]; /* full-screen blurred backdrop */
 static int  backdrop_valid;
+static uint64_t backdrop_revision; /* changes only when new pixels are published */
 static int displayed_idx;   /* art buffer (0/1) currently shown; new decodes target ^1 */
 static int32_t shown_progress;
 static int  g_scrubbing;     /* finger on the seek arc - don't fight it */
@@ -2149,6 +2150,7 @@ static void apply_art(const art_req_t *job)
     snprintf(cover_src,    sizeof cover_src,    "A:/tmp/cover%d.bmp",    job->idx);
     snprintf(thumb_src,    sizeof thumb_src,    "A:/tmp/thumb%d.bmp",    job->idx);
     snprintf(backdrop_src, sizeof backdrop_src, "A:/tmp/backdrop%d.bmp", job->idx);
+    if(++backdrop_revision==0)++backdrop_revision; /* zero denotes no cover */
     coverdsc_valid = (load_cover_dsc(job->out) == 0);
     g_art_displayed_dsc_valid = coverdsc_valid;   /* track whether g_coverdsc is THIS track's */
     cover_valid = thumb_valid = backdrop_valid = 1;
@@ -3073,11 +3075,13 @@ const char *ui_current_backdrop_src(void)
 }
 /* Lyrics follow local/Cast tracks, not receiver artwork. Never borrow the
  * old song's blur during a cross-album decode or an identity gap. */
-const char *ui_lyrics_backdrop_src(const char *path)
+const char *ui_lyrics_backdrop_src(const char *path,uint64_t *revision)
 {
     receiver_art_key receiver; receiver_art_get(&receiver);
-    return backdrop_valid && !receiver.session && path && path[0] &&
-        !strcmp(path,g_art_displayed_track) ? backdrop_src : NULL;
+    int valid=backdrop_valid && backdrop_src[0] && !receiver.session && path && path[0] &&
+        !strcmp(path,g_art_displayed_track);
+    if(revision)*revision=valid?backdrop_revision:0;
+    return valid?backdrop_src:NULL;
 }
 
 /* Montserrat covers Latin + Latin-Extended only; it has no Cyrillic/Greek (issue #3:
