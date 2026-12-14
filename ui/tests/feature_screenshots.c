@@ -277,7 +277,7 @@ static void render_lyrics(void){
     ly_bg_set(g_lyrics_bg,&sample_cover_dsc);
     assert(!lv_obj_has_flag(g_lyrics_bg,LV_OBJ_FLAG_HIDDEN));
     assert(lv_image_get_src(g_lyrics_bg)==&sample_cover_dsc);
-    assert(show_timed("[00:00]A quiet night\\n[00:04]The city lights\\n[00:08]We follow the sound\\n[00:12]Until the morning\\n[00:16]A new day begins"));
+    assert(show_timed("[00:00]A quiet night\n[00:04]The city lights\n[00:08]We follow the sound\n[00:12]Until the morning\n[00:16]A new day begins"));
     fixture_position=9000;lyrics_follow();assert(g_lcur==2);
     lv_obj_scroll_to_y(g_scroll,g_scroll_target,LV_ANIM_OFF);
     capture("lyrics-blur");
