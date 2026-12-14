@@ -658,11 +658,13 @@ def _patch_fiio_init(path, rep):
 # /etc/diskos-ota/{root.pub.pem, epochs, diskos-verify.sh}. Without a root key the image is built with OTA OFF
 # (nothing is written, and S97/the UI treat the install as "updates not supported"): a public build never
 # trusts a key nobody chose. Key sources, first hit wins: the build_image() argument, $DISKOS_OTA_ROOTPUB,
-# payload/diskos-root.pub.pem. Floors: argument, environment, then defaults below.
+# fork-specific payload/diskoslogisch-root.pub.pem. Never implicitly trust upstream.
+# Floors: argument, environment, then defaults below.
 OTA_DIR = "etc/diskos-ota"
 DEFAULT_MIN_KEY_EPOCH = 1
-# Match the UI release epoch shipped by this installer.
-DEFAULT_MIN_UI_EPOCH = 8
+# Fork baseline 1.2.3 under major*1000000+minor*1000+patch.
+# Later custom bootstraps must supply their own floor.
+DEFAULT_MIN_UI_EPOCH = 1002003
 _P256_SPKI_PREFIX = bytes.fromhex("3059301306072a8648ce3d020106082a8648ce3d030107034200")   # SubjectPublicKeyInfo, id-ecPublicKey/prime256v1, uncompressed point
 _OTA_FILES = (("root.pub.pem", 0o644), ("epochs", 0o644), ("diskos-verify.sh", 0o644))
 
@@ -689,8 +691,8 @@ def _check_rootpub_pem(raw):
 
 def _epoch(val, name):
     v = str(val).strip()
-    if not v.isdigit() or len(v) > 15:
-        raise BuildError(f"{name} must be a non-negative integer (got {val!r})", code="E241")
+    if not v.isascii() or not v.isdigit() or len(v) > 9:
+        raise BuildError(f"{name} must be an ASCII integer of at most 9 digits (got {val!r})", code="E241")
     return int(v)
 
 
@@ -701,7 +703,7 @@ def resolve_ota_config(rootpub=None, min_key_epoch=None, min_ui_epoch=None, no_o
         if rootpub:
             raise BuildError("--no-ota and an OTA root key (--ota-key) contradict each other", code="E242")
         return None
-    path = rootpub or os.environ.get("DISKOS_OTA_ROOTPUB") or bundle.data("diskos-root.pub.pem", required=False)
+    path = rootpub or os.environ.get("DISKOS_OTA_ROOTPUB") or bundle.data("diskoslogisch-root.pub.pem", required=False)
     if not path:
         return None
     try:
