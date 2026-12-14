@@ -71,7 +71,15 @@ static struct {
     uint8_t *pixels;
     int retry;
 } job;
-static const int kinds[AP_ROWS]={RELEASE_ALBUM,RELEASE_EP,RELEASE_SINGLE,RELEASE_UNKNOWN};
+static int release_row(enum release_kind kind){
+    switch(kind){
+    case RELEASE_ALBUM:return 0;
+    case RELEASE_EP:return 1;
+    case RELEASE_SINGLE:return 2;
+    case RELEASE_UNKNOWN:case RELEASE_CONFLICT:return 3;
+    default:return -1;
+    }
+}
 static const char *headings[AP_ROWS]={"Albums","EPs","Singles","Unclassified"};
 
 static lv_obj_t *text(lv_obj_t *p,const char *s,int w,int size,int muted){
@@ -114,6 +122,7 @@ static int job_current(void){
         job.lib==ipc_library_epoch() && job.media==sd_io_generation() && sd_io_allowed();
 }
 static uint8_t *read_sprite(const char *path,int w,int is_portrait,int radius){
+    if(w<=0 || w>AP_W)return NULL;
     FILE *f=fopen(path,"rb");if(!f)return NULL;
     unsigned char b[54];uint8_t *src=NULL,*out=NULL;
     if(fread(b,1,54,f)!=54 || b[0]!='B' || b[1]!='M')goto end;
@@ -126,11 +135,19 @@ static uint8_t *read_sprite(const char *path,int w,int is_portrait,int radius){
     if(!src || !out || fseek(f,(long)off,SEEK_SET) || fread(src,1,AP_SRC*AP_SRC*3,f)!=AP_SRC*AP_SRC*3){
         free(out);out=NULL;goto end;
     }
-    for(int y=0;y<h;y++)for(int x=0;x<w;x++){
-        const uint8_t *s=src+((AP_SRC-1-y*AP_SRC/h)*AP_SRC+x*AP_SRC/w)*3;
-        uint8_t *d=out+(y*w+x)*4;
-        for(int k=0;k<3;k++)d[k]=(uint8_t)(!is_portrait && w!=AP_W?s[k]*174/256:s[k]);
-        d[3]=255;
+    /* The source column is identical for every row. Precompute it once
+     * instead of performing thousands of divisions for each cover. */
+    unsigned col[AP_W];
+    for(int x=0;x<w;x++)col[x]=(unsigned)(x*AP_SRC/w)*3;
+    int dim=!is_portrait && w!=AP_W;
+    for(int y=0;y<h;y++){
+        const uint8_t *row=src+(AP_SRC-1-y*AP_SRC/h)*AP_SRC*3;
+        uint8_t *d=out+y*w*4;
+        for(int x=0;x<w;x++,d+=4){
+            const uint8_t *s=row+col[x];
+            for(int k=0;k<3;k++)d[k]=(uint8_t)(dim?s[k]*174/256:s[k]);
+            d[3]=255;
+        }
     }
     if(!is_portrait)for(int y=0;y<AP_REFL;y++)for(int x=0;x<w;x++){
         uint8_t *d=out+((h+AP_GAP+y)*w+x)*4;
@@ -261,15 +278,25 @@ static void build_rows(const rc_release *all,int n){
     if(!mdb_ui_read_begin()){lv_label_set_text(status,"Library busy - reopen");waiting=0;return;}
     int m=mdb_artist_release_keys(artist,&matches);mdb_ui_read_end();
     if(m<0){lv_label_set_text(status,"Library busy - reopen");waiting=0;return;}
-    int incomplete=0;
+    /* Partition in two passes over the catalog, not two per category.
+     * Preserve the original catalog order and exact-sized allocations. */
+    int counts[AP_ROWS]={0},incomplete=0;
+    for(int j=0;m>0 && j<n;j++){
+        int i=release_row(all[j].kind);
+        if(i>=0 && bsearch(&all[j].key,matches,(size_t)m,sizeof *matches,ap_key_cmp))counts[i]++;
+    }
+    for(int i=0;i<AP_ROWS;i++)if(counts[i]){
+        rows[i].keys=malloc((size_t)counts[i]*sizeof *rows[i].keys);
+        if(!rows[i].keys)incomplete=1;
+    }
+    for(int j=0;m>0 && j<n;j++){
+        int i=release_row(all[j].kind);
+        if(i>=0 && rows[i].keys && bsearch(&all[j].key,matches,(size_t)m,sizeof *matches,ap_key_cmp))
+            rows[i].keys[rows[i].n++]=all[j].key;
+    }
     for(int i=0;i<AP_ROWS;i++){
-        ap_row *r=&rows[i];int count=0;
-        for(int j=0;m>0 && j<n;j++)if(rc_matches(&all[j],kinds[i]) && bsearch(&all[j].key,matches,(size_t)m,sizeof *matches,ap_key_cmp))count++;
-        if(!count)continue;
-        r->keys=malloc((size_t)count*sizeof *r->keys);
-        if(!r->keys){incomplete=1;continue;}
-        for(int j=0;j<n;j++)if(rc_matches(&all[j],kinds[i]) && bsearch(&all[j].key,matches,(size_t)m,sizeof *matches,ap_key_cmp))
-            r->keys[r->n++]=all[j].key;
+        ap_row *r=&rows[i];
+        if(!r->n)continue;
         if(saved_valid[i])for(int j=0;j<r->n;j++)if(rc_key_equal(&r->keys[j],&saved_key[i])){r->cur=j;break;}
         lv_obj_t *heading=text(sections,headings[i],266,16,0);kit_section(heading);
         r->body=panel(sections,286,160);lv_obj_add_flag(r->body,LV_OBJ_FLAG_CLICKABLE);
