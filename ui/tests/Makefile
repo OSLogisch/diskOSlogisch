@@ -138,10 +138,10 @@ touch: $(TOUCH_DIR)/touch_test
 	./$(TOUCH_DIR)/touch_test
 
 FEATURE_FONTS := $(wildcard ../font_mono_*.c ../font_dot_*.c ../font_bauh_*.c ../font_blue_*.c ../font_hifi_*.c ../font_term_*.c ../font_stone_*.c ../font_zine_*.c)
-$(TOUCH_DIR)/fixture_default_palettes.h: ../theme.c ../ui.c fixture_default_palettes.py
+$(TOUCH_DIR)/fixture_default_palettes.h: ../theme.c ../ui.c ../lyrics.c fixture_default_palettes.py
 	@mkdir -p $(dir $@)
 	python3 fixture_default_palettes.py
-$(TOUCH_DIR)/feature_screenshots: feature_screenshots.c ../immersive_scrub.h ../immersive_vinyl.h ../artist_page.c ../blackjack.c ../blackjack_suits.h ../listening_stats.c ../apps.c ../theme_defs.c ../theme_presets.inc $(FEATURE_FONTS) $(TOUCH_DIR)/fixture_default_palettes.h $(TOUCH_OBJS)
+$(TOUCH_DIR)/feature_screenshots: feature_screenshots.c ../lyrics_backdrop.h ../lrc.h ../lyrics.c ../immersive_scrub.h ../immersive_vinyl.h ../artist_page.c ../blackjack.c ../blackjack_suits.h ../listening_stats.c ../apps.c ../theme_defs.c ../theme_presets.inc $(FEATURE_FONTS) $(TOUCH_DIR)/fixture_default_palettes.h $(TOUCH_OBJS)
 	$(CC) $(TOUCH_FLAGS) -I$(TOUCH_DIR) $< ../theme_defs.c $(FEATURE_FONTS) $(TOUCH_OBJS) -Wl,--gc-sections -lm -pthread -lsqlite3 -o $@
 .PHONY: feature-screenshots
 feature-screenshots: $(TOUCH_DIR)/feature_screenshots
