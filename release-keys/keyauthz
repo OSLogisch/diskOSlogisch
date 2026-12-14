@@ -1,0 +1,5 @@
+diskos-keyauthz-v1
+keyid=logisch-release-1
+keyepoch=1
+role=tier-a
+pubkey_sha256=db486a7a91d946bd16e3c01d5800b19a20e6203e711d7f54396c300979719b51
