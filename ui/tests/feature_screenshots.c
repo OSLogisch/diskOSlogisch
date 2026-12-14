@@ -244,8 +244,57 @@ static void render_immersive(void){
     fixture_palette=old_palette;
     puts("production immersive overlay: three modes, animation stop, texture release, metadata passed");
 }
+/* Real lyrics layout and timed rendering; media/IPC are fixture inputs. */
+#include "../lyrics_backdrop.h"
+#include "../lrc.h"
+#define LY_MAXL 400
+static lv_obj_t *g_lyrics_bg,*g_scroll,*g_text,*g_lines_box;
+static lrc_line_t g_ll[LY_MAXL];
+static char g_ltext[16384],g_lplain[16384];
+static int g_nll,g_lcur,g_holding;
+static uint32_t g_hold_until;
+static int32_t g_scroll_target;
+static long fixture_position;
+static long lyrics_position(void){return fixture_position;}
+static void scroll_cb(lv_event_t *e){(void)e;}
+static void show_text(const char *txt,int message){(void)message;lv_label_set_text(g_text,txt);}
+#include "fixture_lyrics.h"
+static void render_lyrics(void){
+    const uint32_t *old_palette=fixture_palette;
+    if(!fixture_palette)fixture_palette=DEFAULT_DARK;
+    lv_obj_t *root=fresh();lyrics_create(root);
+    assert(lv_obj_get_child(root,0)==g_lyrics_bg);
+    assert(lv_obj_has_flag(g_lyrics_bg,LV_OBJ_FLAG_HIDDEN));
+    assert(!lv_obj_has_flag(g_lyrics_bg,LV_OBJ_FLAG_CLICKABLE));
+    assert(!lv_obj_has_flag(g_lyrics_bg,LV_OBJ_FLAG_SCROLLABLE));
+    /* Smooth synthetic blurred cover: no additional production blur pass. */
+    for(int y=0;y<360;y++)for(int x=0;x<360;x++){
+        double a=exp(-((x-85)*(x-85)+(y-85)*(y-85))/15000.0);
+        double b=exp(-((x-270)*(x-270)+(y-260)*(y-260))/21000.0);
+        sample_cover[y*360+x]=0xff000000u|((uint32_t)(45+190*a)<<16)|
+            ((uint32_t)(45+100*a+50*b)<<8)|(uint32_t)(60+150*b);
+    }
+    ly_bg_set(g_lyrics_bg,&sample_cover_dsc);
+    assert(!lv_obj_has_flag(g_lyrics_bg,LV_OBJ_FLAG_HIDDEN));
+    assert(lv_image_get_src(g_lyrics_bg)==&sample_cover_dsc);
+    assert(show_timed("[00:00]A quiet night\\n[00:04]The city lights\\n[00:08]We follow the sound\\n[00:12]Until the morning\\n[00:16]A new day begins"));
+    fixture_position=9000;lyrics_follow();assert(g_lcur==2);
+    lv_obj_scroll_to_y(g_scroll,g_scroll_target,LV_ANIM_OFF);
+    capture("lyrics-blur");
+    ly_bg_set(g_lyrics_bg,NULL);
+    assert(lv_obj_has_flag(g_lyrics_bg,LV_OBJ_FLAG_HIDDEN));
+    assert(lv_image_get_src(g_lyrics_bg)==NULL);
+    capture("lyrics-no-cover");
+    ly_bg_set(g_lyrics_bg,&sample_cover_dsc);
+    assert(!lv_obj_has_flag(g_lyrics_bg,LV_OBJ_FLAG_HIDDEN));
+    assert(g_lcur==2);
+    ly_bg_set(g_lyrics_bg,NULL);lv_image_cache_drop(&sample_cover_dsc);
+    fixture_palette=old_palette;
+    puts("lyrics backdrop: real layout, timed lines, hide, rebind and touch flags passed");
+}
 static void render_features(void){
     render_immersive();
+    render_lyrics();
     lv_obj_t *root=fresh();apps_create(root);
     /* The actual production app tile is the third built-in entry. */
     lv_obj_t *tile=lv_obj_get_child(apps_scroller(),2);
