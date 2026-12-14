@@ -416,19 +416,19 @@ static int notice_save(const char *key, const char *version, int bundle){
     if(g_notice.blocked) return 0;
     cfg_begin();
     cfg_set_str_deferred(key, version);
-    if(bundle >= 0) cfg_set_str_deferred("ota_bundle", bundle ? "1" : "0");
+    if(bundle >= 0) cfg_set_str_deferred("logisch_ota_bundle", bundle ? "1" : "0");
     if(cfg_commit() != 0){ g_notice.blocked = 1; return 0; }
     return 1;
 }
 int system_ota_available(void){
-    return !g_notice.blocked && ota_allowed() && *g_notice.available &&
+    return !g_notice.blocked && ota_allowed() && ota_supported(&OTA_DEV) && g_notice.bundle && *g_notice.available &&
         sys_ver_cmp(DISKOS_VERSION, g_notice.available) == -1 &&
         sys_ver_cmp(g_notice.dismissed, g_notice.available) == -1;
 }
 static void notice_result(const char *tag, int bundle){
     char v[24];
     if(!notice_version(tag, v)) return;
-    if(!notice_save("ota_available", v, bundle)) return;
+    if(!notice_save("logisch_ota_available", v, bundle)) return;
     strcpy(g_notice.available, v); g_notice.bundle = !!bundle;
     settings_row_values_refresh();
 }
@@ -441,7 +441,7 @@ static void notice_poll(void){
     /* Save once before display, then retry a refused hint on later idle polls.
      * Reboot clears waiting: a crash may suppress a note, but cannot repeat it. */
     if(cmp == -1){
-        if(!notice_save("ota_announced", g_notice.available, -1)) return;
+        if(!notice_save("logisch_ota_announced", g_notice.available, -1)) return;
         strcpy(g_notice.announced, g_notice.available);
         g_notice.waiting = 1;
     }
@@ -453,7 +453,7 @@ static void cb_ota_later(lv_event_t *e){
     const char *tag = lv_obj_get_user_data(lv_event_get_target(e));
     char v[24];
     if(notice_version(tag, v) && sys_ver_cmp(g_notice.dismissed, v) == -1){
-        if(!notice_save("ota_dismissed", v, -1)){
+        if(!notice_save("logisch_ota_dismissed", v, -1)){
             ui_toast(tr("Couldn't save your choice. Try again.")); return;
         }
         strcpy(g_notice.dismissed, v);
@@ -565,10 +565,10 @@ static void chk_tick(lv_timer_t *t){
     if(st == 2) notice_result(g_chk.tag, g_chk.bundle);
     if(g_check.origin == CHECK_AUTO){ atomic_store(&g_chk.state, 0); return; }
     if(st == 3){ atomic_store(&g_chk.state, 0); modal_simple("Check failed", "Couldn't reach GitHub. Check the Wi-Fi connection and try again."); return; }
-    char body[260]; int c = sys_ver_cmp(DISKOS_VERSION, g_chk.tag);
+    char body[320]; int c = sys_ver_cmp(DISKOS_VERSION, g_chk.tag);
     atomic_store(&g_chk.state, 0);
     if(c == -1 && g_chk.bundle && ota_supported(&OTA_DEV) && !ota_allowed()){    /* reported, never downloaded */
-        snprintf(body, sizeof body, tr("diskOS %s is available (you have %s). Updates are turned off in Settings. Turn on Allow diskOS Updates, or install it with the installer from github.com/b0hemia/diskos."), g_chk.tag, DISKOS_VERSION);
+        snprintf(body, sizeof body, tr("diskOS %s is available (you have %s). Updates are turned off in Settings. Turn on Allow diskOS Updates."), g_chk.tag, DISKOS_VERSION);
         modal_simple(tr("diskOS updates"), body);
         return;
     }
@@ -586,7 +586,8 @@ static void chk_tick(lv_timer_t *t){
         ui_dialog_finalize(&d);
         return;
     }
-    if(c == -1) snprintf(body, sizeof body, "diskOS %s is available (you have %s), but it has no in-app update. Download it from github.com/b0hemia/diskos and install it with the installer.", g_chk.tag, DISKOS_VERSION);
+    if(c == -1 && !ota_supported(&OTA_DEV)) snprintf(body, sizeof body, "diskOS %s is available (you have %s). This installation has no update trust configured. Reinstall with the fork public key. See github.com/%s.", g_chk.tag, DISKOS_VERSION, DISKOS_OTA_REPO);
+    else if(c == -1) snprintf(body, sizeof body, "diskOS %s is available (you have %s), but there is no complete in-app update. See github.com/%s/releases.", g_chk.tag, DISKOS_VERSION, DISKOS_OTA_REPO);
     else if(c == 0) snprintf(body, sizeof body, "You have the latest release (%s).", DISKOS_VERSION);
     else if(c == 1) snprintf(body, sizeof body, "You have %s, newer than the latest release (%s).", DISKOS_VERSION, g_chk.tag);
     else snprintf(body, sizeof body, "Latest release: %s. Couldn't compare it with %s.", g_chk.tag, DISKOS_VERSION);
@@ -635,13 +636,13 @@ static int auto_wifi_up(void){
 }
 void system_ota_auto_init(void){
     memset(&g_notice, 0, sizeof g_notice);
-    const char *keys[] = {"ota_available", "ota_announced", "ota_dismissed"};
+    const char *keys[] = {"logisch_ota_available", "logisch_ota_announced", "logisch_ota_dismissed"};
     char *values[] = {g_notice.available, g_notice.announced, g_notice.dismissed};
     for(int i = 0; i < 3; i++){
         const char *v = cfg_get_str(keys[i], "0.0.0");
         if(!notice_version(v, values[i]) || strcmp(v, values[i])) g_notice.blocked = 1;
     }
-    const char *bundle = cfg_get_str("ota_bundle", "0");
+    const char *bundle = cfg_get_str("logisch_ota_bundle", "0");
     if(strcmp(bundle, "0") && strcmp(bundle, "1")) g_notice.blocked = 1;
     g_notice.bundle = !strcmp(bundle, "1");
     ota_policy_io_t io = ota_policy_device_io();
