@@ -22,3 +22,8 @@ end=ui.index("    apply_accent();",start)
 code="\n".join(function(name) for name in names)
 code+="\nstatic void fixture_fsart_create(lv_obj_t *scr){\n"+ui[start:end]+"\n}\n"
 pathlib.Path(".touch-build/fixture_immersive.h").write_text(code)
+
+# Exercise the production lyrics screen without bringing up network/IPC.
+ui=pathlib.Path("../lyrics.c").read_text()
+names=("show_timed","lyrics_follow","lyrics_create")
+pathlib.Path(".touch-build/fixture_lyrics.h").write_text("\n".join(function(name) for name in names)+"\n")
