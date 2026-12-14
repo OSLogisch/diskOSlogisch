@@ -32,6 +32,7 @@ jobs:
     uses: ./.github/workflows/target-qualification.yml
   publish:
     needs: [gate, native, target]
+    if: vars.DISKOS_OTA_RELEASE_ENABLED == 'true'
     runs-on: ubuntu-24.04
     # Configure the environment with required approval and permitted tags.
     environment: diskoslogisch-release
@@ -48,11 +49,9 @@ jobs:
       - name: Check release prerequisites
         env:
           GH_TOKEN: ${{ github.token }}
-          ENABLED: ${{ vars.DISKOS_OTA_RELEASE_ENABLED }}
           ROOT_HASH: ${{ vars.DISKOS_OTA_ROOT_SHA256 }}
         run: |
           set -eu
-          test "$ENABLED" = true
           test "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" = false
           test "$(sha256sum release-keys/root.pub.pem | cut -d' ' -f1)" = "$ROOT_HASH"
           (cd target && sha256sum -c SHA256SUMS)
