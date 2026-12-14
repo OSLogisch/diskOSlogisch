@@ -3,6 +3,7 @@
 #include "screens.h"
 #include "theme.h"
 #include "theme_kit.h"
+#include "lyrics_backdrop.h"
 #include "sdio.h"
 #include "ipc.h"
 #include "playback.h"   /* playback_display_state: the Cast view */
@@ -23,6 +24,7 @@
  * or lrclib's syncedLyrics) show one row per line: the line at the playback position is highlighted and kept in
  * the middle, unless the user has just scrolled. Untimed lyrics show as one block of text. */
 
+static lv_obj_t *g_lyrics_bg;
 static lv_obj_t *g_scroll;
 static lv_obj_t *g_text;           /* plain lyrics / status messages */
 static lv_obj_t *g_lines_box;      /* timed lyrics: one label per line (hidden otherwise) */
@@ -457,9 +459,15 @@ static void lyrics_query(const track_state_t *st)
     urlenc(artist, g_q_artist, sizeof g_q_artist);
 }
 
+void lyrics_update_backdrop(const track_state_t *st)
+{
+    ly_bg_set(g_lyrics_bg,st && st->have_track ? ui_lyrics_backdrop_src(st->path) : NULL);
+}
+
 void lyrics_open(void)
 {
     track_state_t st; ly_state(&st);
+    lyrics_update_backdrop(&st);
     int needs_db=playback_source()==PB_SRC_LOCAL && (!st.have_track || st.title_ready) && !st.title[0];
     if(needs_db && !mdb_ui_read_begin()){ ui_toast("Library busy - try again"); return; }
     g_req++;   /* path/view request supersedes any in-flight fetch */
@@ -542,6 +550,7 @@ void lyrics_create(lv_obj_t *root)
     lv_obj_set_style_bg_color(root, TC(CANVAS), 0);
     lv_obj_set_style_bg_opa(root, LV_OPA_COVER, 0);
 
+    g_lyrics_bg=ly_bg_create(root); /* first child: below header and scroller */
     ui_header(root, "Lyrics");   /* shared standard header */
 
     g_scroll = lv_obj_create(root);
