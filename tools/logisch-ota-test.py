@@ -6,6 +6,7 @@ import importlib.util
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 
 repo = Path(__file__).resolve().parents[1]
@@ -19,7 +20,12 @@ with tempfile.TemporaryDirectory() as d:
     keys = d / "keys"
     subprocess.run(["sh", str(repo / "tools/logisch-ota-keys.sh"), str(keys)], check=True)
     ui = d / "test-only-not-executable"
-    ui.write_bytes(b"\x7fELF\x01\x01" + bytes(12) + b"\x08\x00" + bytes(44))
+    if len(sys.argv) == 2:
+        shutil.copyfile(sys.argv[1], ui)
+    elif len(sys.argv) == 1:
+        ui.write_bytes(b"\x7fELF\x01\x01" + bytes(12) + b"\x08\x00" + bytes(44))
+    else:
+        raise SystemExit("Usage: logisch-ota-test.py [qualified-mq_ui]")
     out = d / "assets"
     signer.sign(ui, keys / "public", keys / "leaf.private.pem", version, out)
     assert sorted(p.name for p in out.iterdir()) == sorted("diskos-ota-" + n for n in signer.NAMES)
@@ -36,7 +42,7 @@ with tempfile.TemporaryDirectory() as d:
     assert verify(ui_floor=epoch + 1) != 0
     assert verify(key_floor=2) != 0
     original = (bundle / "mq_ui").read_bytes()
-    (bundle / "mq_ui").write_bytes(original[:-1] + b"x")
+    (bundle / "mq_ui").write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
     assert verify() != 0
     (bundle / "mq_ui").write_bytes(original)
     assert verify() == 0
