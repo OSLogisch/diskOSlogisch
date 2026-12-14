@@ -25,6 +25,9 @@
  * the middle, unless the user has just scrolled. Untimed lyrics show as one block of text. */
 
 static lv_obj_t *g_lyrics_bg;
+static fc_lyrics_ink g_lyrics_ink;
+static int g_lyrics_ink_dirty, g_lyrics_plain;
+static char g_lyrics_src[48];
 static lv_obj_t *g_scroll;
 static lv_obj_t *g_text;           /* plain lyrics / status messages */
 static lv_obj_t *g_lines_box;      /* timed lyrics: one label per line (hidden otherwise) */
@@ -323,18 +326,22 @@ static void start_fetch(void)
 /* block-text mode: one label (status messages, untimed lyrics) */
 static void show_text(const char *txt, int message)
 {
-    g_nll = 0; g_lcur = -2;
+    g_nll = 0; g_lcur = -2; g_lyrics_plain=!message;
     if(g_lines_box){ lv_obj_clean(g_lines_box); lv_obj_add_flag(g_lines_box, LV_OBJ_FLAG_HIDDEN); }
     if(g_text){ lv_obj_remove_flag(g_text, LV_OBJ_FLAG_HIDDEN); lv_label_set_text(g_text, txt);
         lv_obj_set_style_translate_y(g_text, 0, 0);
-        if(message) theme_kit()->empty_state(KIT_EMPTY_LYRICS, g_text);
+        if(message){
+            lv_obj_set_style_bg_opa(g_text,LV_OPA_TRANSP,0);
+            lv_obj_set_style_text_decor(g_text,LV_TEXT_DECOR_NONE,0);
+            theme_kit()->empty_state(KIT_EMPTY_LYRICS, g_text);
+        }
         else {
             lv_obj_set_width(g_text, 280);
             lv_obj_set_style_pad_all(g_text, 0, 0);   /* a message style may have padded it */
             lv_obj_set_style_translate_x(g_text, 0, 0);
             lv_obj_set_style_text_align(g_text, LV_TEXT_ALIGN_CENTER, 0);
             lv_obj_set_style_text_font(g_text, TF(USER_16), 0);
-            lv_obj_set_style_text_color(g_text, TC(TEXT_LYRICS), 0);
+            ly_ink_apply(g_text,g_lyrics_ink,1,0);
         } }
     if(g_scroll) lv_obj_scroll_to_y(g_scroll, 0, LV_ANIM_OFF);
 }
@@ -351,6 +358,7 @@ static int show_timed(const char *lrc)
         show_text(g_lplain[0] ? g_lplain : "No lyrics found.", !g_lplain[0]);
         return 0;
     }
+    g_lyrics_plain=0;
     lv_obj_clean(g_lines_box);
     for(int i = 0; i < n; i++){
         lv_obj_t *l = lv_label_create(g_lines_box);
@@ -358,7 +366,8 @@ static int show_timed(const char *lrc)
         lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
         lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_set_style_text_font(l, TF(USER_16), 0);
-        lv_obj_set_style_text_color(l, TC(TEXT_MUTED), 0);
+        ly_ink_apply(l,g_lyrics_ink,0,1);
+        kit_isolate(l); /* retain locally contrast-fitted text, with theme font */
         lv_label_set_text(l, g_ltext[g_ll[i].text] ? g_ltext + g_ll[i].text : " ");   /* an empty timed line is a pause */
     }
     g_nll = n; g_lcur = -2; g_holding = 0; g_scroll_target = -1;
@@ -392,9 +401,9 @@ static void lyrics_follow(void)
     if(!g_nll || !g_lines_box) return;
     int idx = lrc_index_at(g_ll, g_nll, lyrics_position());
     if(idx != g_lcur){
-        if(g_lcur >= 0 && g_lcur < g_nll) lv_obj_set_style_text_color(lv_obj_get_child(g_lines_box, g_lcur), TC(TEXT_MUTED), 0);
+        if(g_lcur >= 0 && g_lcur < g_nll) ly_ink_apply(lv_obj_get_child(g_lines_box,g_lcur),g_lyrics_ink,0,1);
         g_lcur = idx;
-        if(idx >= 0) lv_obj_set_style_text_color(lv_obj_get_child(g_lines_box, idx), TC(TEXT_LYRICS), 0);
+        if(idx >= 0) ly_ink_apply(lv_obj_get_child(g_lines_box,idx),g_lyrics_ink,1,1);
     }
     if(g_lcur < 0) return;
     if(g_holding && (int32_t)(lv_tick_get() - g_hold_until) < 0) return;   /* the user is reading elsewhere */
@@ -459,15 +468,33 @@ static void lyrics_query(const track_state_t *st)
     urlenc(artist, g_q_artist, sizeof g_q_artist);
 }
 
+/* Main-thread only. No reads or color fitting on position ticks. Hidden
+ * screens defer the scan until entry. The published file is in tmpfs. */
+static void lyrics_refresh_ink(void)
+{
+    if(!g_lyrics_ink_dirty || !g_lyrics_bg)return;
+    g_lyrics_ink_dirty=0;
+    int has=g_lyrics_src[0]!=0;
+    fc_range raw=has?ly_bg_bounds(g_lyrics_src):(fc_range){0,0};
+    g_lyrics_ink=ly_bg_ink(raw,has);
+    if(g_lyrics_plain && g_text)ly_ink_apply(g_text,g_lyrics_ink,1,0);
+    for(int i=0;i<g_nll;i++)
+        ly_ink_apply(lv_obj_get_child(g_lines_box,i),g_lyrics_ink,i==g_lcur,1);
+}
 void lyrics_update_backdrop(const track_state_t *st)
 {
-    ly_bg_set(g_lyrics_bg,st && st->have_track ? ui_lyrics_backdrop_src(st->path) : NULL);
+    const char *src=st && st->have_track ? ui_lyrics_backdrop_src(st->path) : NULL;
+    ly_bg_set(g_lyrics_bg,src);
+    snprintf(g_lyrics_src,sizeof g_lyrics_src,"%s",src?src:"");
+    g_lyrics_ink_dirty=1;
+    if(screen_current()==SCR_LYRICS)lyrics_refresh_ink();
 }
 
 void lyrics_open(void)
 {
     track_state_t st; ly_state(&st);
     lyrics_update_backdrop(&st);
+    lyrics_refresh_ink();
     int needs_db=playback_source()==PB_SRC_LOCAL && (!st.have_track || st.title_ready) && !st.title[0];
     if(needs_db && !mdb_ui_read_begin()){ ui_toast("Library busy - try again"); return; }
     g_req++;   /* path/view request supersedes any in-flight fetch */
@@ -519,7 +546,7 @@ void lyrics_poll(lv_timer_t *t)
     }
     int on = screen_current() == SCR_LYRICS;
     if(t) lv_timer_set_period(t, (on && g_nll) ? 200 : 500);   /* follow timed lines closely only while they show */
-    if(on) lyrics_follow();
+    if(on){lyrics_refresh_ink();lyrics_follow();}
     int ready = 0, inflight, phase; unsigned done = 0;
     pthread_mutex_lock(&g_ly_mu);
     if(g_lready){ g_lready = 0; ready = 1; done = g_done_req; }
@@ -551,6 +578,8 @@ void lyrics_create(lv_obj_t *root)
     lv_obj_set_style_bg_opa(root, LV_OPA_COVER, 0);
 
     g_lyrics_bg=ly_bg_create(root); /* first child: below header and scroller */
+    g_lyrics_src[0]=0;g_lyrics_ink_dirty=g_lyrics_plain=0;
+    g_lyrics_ink=ly_bg_ink((fc_range){0,0},0);
     ui_header(root, "Lyrics");   /* shared standard header */
 
     g_scroll = lv_obj_create(root);
@@ -566,7 +595,7 @@ void lyrics_create(lv_obj_t *root)
     lv_label_set_long_mode(g_text, LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_align(g_text, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_font(g_text, TF(USER_16), 0);   /* CJK lyrics render via Source Han Sans fallback */
-    lv_obj_set_style_text_color(g_text, TC(TEXT_LYRICS), 0);
+    ly_ink_apply(g_text,g_lyrics_ink,1,0);
     lv_label_set_text(g_text, "");
 
     g_lines_box = lv_obj_create(g_scroll);
