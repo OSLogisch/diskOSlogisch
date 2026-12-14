@@ -11,7 +11,8 @@ static inline lv_obj_t *ly_bg_create(lv_obj_t *root){
     lv_obj_set_size(img,360,360);
     lv_obj_center(img);
     lv_obj_set_style_image_recolor(img,TC(IMAGE_TINT),0);
-    lv_obj_set_style_image_recolor_opa(img,LV_OPA_80,0);
+    /* Match the Home screen's 50% theme-dependent tint. */
+    lv_obj_set_style_image_recolor_opa(img,LV_OPA_50,0);
     lv_obj_clear_flag(img,LV_OBJ_FLAG_CLICKABLE|LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(img,LV_OBJ_FLAG_HIDDEN);
     kit_isolate(img);
