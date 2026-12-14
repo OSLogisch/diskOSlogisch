@@ -365,6 +365,8 @@ on this install". Untick the GUI checkbox when flashing or use `--no-ota` to lea
 
 ## diskOSlogisch update channel
 
+**Fork-specific behavior:** the historical upstream installer guidance above describes original diskOS releases. This fork never implicitly uses `payload/diskos-root.pub.pem`. Only an explicitly supplied root key, `DISKOS_OTA_ROOTPUB`, or a fork-specific `payload/diskoslogisch-root.pub.pem` enables OTA. The default minimum UI epoch is 1002003 (fork baseline 1.2.3). For a later initial UI use its corresponding epoch. See [fork enrollment and release instructions](logisch-ota-release.md).
+
 The diskOSlogisch application defaults to `OSLogisch/diskOSlogisch` on GitHub for update
 checks and downloads, rather than the upstream repository. The official diskOS signing
 key is not a signing key for this fork. For a fork installation with OTA, explicitly
