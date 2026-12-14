@@ -10,6 +10,11 @@ on:
       - 'tools/queue-device-check.sh'
       - 'docs/queue-device-qualification.md'
       - 'tools/logisch-ota-*.py'
+      - 'tools/logisch-install-test.py'
+      - 'payload/**'
+      - 'diskos_installer/**'
+      - 'src/**'
+      - 'build/**'
       - 'tools/logisch-ota-keys.sh'
       - 'payload/diskos-verify.sh'
       - 'release-keys/**'
@@ -104,6 +109,9 @@ jobs:
           fi
       - name: Verify signed OTA assets for the actual MIPS binary with disposable keys
         run: python3 tools/logisch-ota-test.py "$RUNNER_TEMP/queue-target/mq_ui"
+      - name: Build and verify the complete V2.57 installation image (no USB or firmware upload)
+        run: |
+          python3 tools/logisch-install-test.py --stock "$RUNNER_TEMP/target-inputs/rootfs.squashfs" --ui "$RUNNER_TEMP/queue-target/mq_ui"
       - name: Package read-only device capture helper and checklist
         run: |
           bash -n tools/queue-device-check.sh tools/diskos-deploy.sh
