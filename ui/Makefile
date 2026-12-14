@@ -138,7 +138,7 @@ check-theme:
 # normal include/feature flags without needing the stock linker or MIPS compiler.
 .PHONY: check-feature-syntax
 check-feature-syntax:
-	cc $(filter-out -MMD -MP -static,$(CFLAGS)) -fsyntax-only $(addprefix $(APP)/,main.c ipc.c musicdb.c ui.c albumwall.c art.c library.c playlistview.c screenmgr.c settings.c theme.c theme_defs.c theme_kit.c theme_kits.c ui_dialog.c local_queue_ui.c upnext.c apps.c blackjack.c listening_stats.c release_type.c release_catalog.c artist_page.c)
+	cc $(filter-out -MMD -MP -static,$(CFLAGS)) -fsyntax-only $(addprefix $(APP)/,main.c ipc.c musicdb.c ui.c albumwall.c art.c library.c playlistview.c screenmgr.c settings.c theme.c theme_defs.c theme_kit.c theme_kits.c ui_dialog.c local_queue_ui.c upnext.c apps.c blackjack.c listening_stats.c release_type.c release_catalog.c artist_page.c lyrics.c)
 
 DEPS_RUNNER := $(APP)/tools/build-native-deps.py
 DEPS_ARGS := --app "$(APP)" --third-party "$(TLS_DIR)" --output "$(DEP_OUT)"
