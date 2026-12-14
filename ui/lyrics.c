@@ -42,9 +42,7 @@ static int g_lcur = -2;            /* highlighted line (-1 = before the first, -
 static int g_holding = 0;          /* the user scrolled: no auto-scroll until g_hold_until */
 static uint32_t g_hold_until = 0;
 static int32_t g_scroll_target = -1; /* the scroll position last asked for (-1 = none) */
-static unsigned g_last_pos_seq = 0;
-static long g_pos_base = 0;        /* last reported position (a1 frames arrive about once a second) */
-static uint32_t g_pos_tick = 0;    /* ...and when it arrived, to interpolate between frames */
+static ly_clock g_ly_clock;
 
 /* worker->main handoff guarded by a mutex (volatile gives no cross-thread memory
  * ordering - on the dual-core X2000 the main thread could see g_lready set before the
@@ -391,13 +389,9 @@ static void ly_state(track_state_t *out){ track_state_t raw; ipc_get_state(&raw)
 static long lyrics_position(void)
 {
     track_state_t st; ly_state(&st);
-    uint32_t now = lv_tick_get();
-    if(st.pos_seq != g_last_pos_seq || st.position_ms != g_pos_base){   /* a new report (or a seeded/first one) */
-        g_last_pos_seq = st.pos_seq; g_pos_base = st.position_ms; g_pos_tick = now;
-    }
-    long est = g_pos_base;
-    if(ui_view_playing()){ uint32_t d = now - g_pos_tick; est += d > 1500 ? 1500 : (long)d; }
-    return est;
+    long est=ly_clock_step(&g_ly_clock,playback_source(),st.playback_token,
+        st.player_generation,st.pos_seq,st.position_ms,lv_tick_get(),ui_view_playing());
+    return st.duration_ms>0 && est>st.duration_ms?st.duration_ms:est;
 }
 
 /* highlight the line at the playback position and keep it in the middle */
@@ -509,7 +503,7 @@ static void lyrics_enter_idle(const track_state_t *st)
     g_idle=1;g_req++; /* supersede the worker, including an unconsumed result */
     g_path[0]=g_q_title[0]=g_q_artist[0]=0;
     g_local_done=g_local_found=g_title_pending=0;
-    g_holding=0;g_scroll_target=-1;
+    g_holding=0;g_scroll_target=-1;g_ly_clock.valid=0;
     lyrics_update_backdrop(NULL);lyrics_refresh_ink();
     show_text(st->path_unavailable?"Track unavailable.":"No track playing.",1);
 }
@@ -517,7 +511,7 @@ void lyrics_open(void)
 {
     track_state_t st; ly_state(&st);
     if(lyrics_idle_state(&st)){lyrics_enter_idle(&st);screen_show(SCR_LYRICS);return;}
-    g_idle=0;
+    g_idle=0;g_ly_clock.valid=0;
     lyrics_update_backdrop(&st);
     lyrics_refresh_ink();
     int needs_db=playback_source()==PB_SRC_LOCAL && (!st.have_track || st.title_ready) && !st.title[0];
