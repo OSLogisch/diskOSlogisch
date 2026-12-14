@@ -5,6 +5,10 @@ on:
   pull_request:
     paths:
       - 'ui/**'
+      - 'tools/logisch-ota-*'
+      - 'diskos_installer/**'
+      - 'payload/diskos-verify.sh'
+      - '.gitignore'
       - '.github/workflows/native-tests.yml'
   workflow_dispatch:
   workflow_call:
@@ -51,5 +55,7 @@ jobs:
           python3 -m py_compile ui/tools/prepare-target-inputs.py ui/tools/stock-slot-locate.py
           python3 ui/tests/stock_slot_locator_test.py
           bash -n tools/queue-device-check.sh
-      - name: Verify fork OTA signing with disposable keys
-        run: python3 tools/logisch-ota-test.py
+      - name: Verify fork OTA signing and enrollment with disposable keys
+        run: |
+          python3 tools/logisch-ota-test.py
+          python3 tools/logisch-ota-enrollment-test.py
