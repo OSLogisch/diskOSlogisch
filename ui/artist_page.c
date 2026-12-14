@@ -183,7 +183,7 @@ static void remember(void){
     if(parent)saved_y=lv_obj_get_scroll_y(parent);
     for(int i=0;i<AP_ROWS;i++)if(rows[i].n && rows[i].cur>=0 && rows[i].cur<rows[i].n){
         saved_key[i]=rows[i].keys[rows[i].cur];saved_valid[i]=1;
-    }
+    }else if(indexed) saved_valid[i]=0;
 }
 void artist_page_clear(void){
     if(!page)return;
