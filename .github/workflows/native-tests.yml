@@ -6,6 +6,9 @@ on:
     paths:
       - 'ui/**'
       - 'tools/logisch-ota-*'
+      - 'tools/logisch-install-test.py'
+      - 'payload/S96diskos_select'
+      - 'payload/diskos-selected'
       - 'diskos_installer/**'
       - 'payload/diskos-verify.sh'
       - '.gitignore'
@@ -59,3 +62,5 @@ jobs:
         run: |
           python3 tools/logisch-ota-test.py
           python3 tools/logisch-ota-enrollment-test.py
+      - name: Test real boot selector and stock fallback decisions
+        run: python3 tools/logisch-install-test.py
