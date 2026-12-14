@@ -9,6 +9,9 @@ on:
       - 'ui/tools/queue_slot_trace.c'
       - 'tools/queue-device-check.sh'
       - 'docs/queue-device-qualification.md'
+      - 'tools/logisch-ota-*.py'
+      - 'tools/logisch-ota-keys.sh'
+      - 'payload/diskos-verify.sh'
       - 'ui/*.c'
       - 'ui/*.h'
       - 'ui/Makefile'
@@ -89,6 +92,8 @@ jobs:
               cd /output
               sha256sum mq_ui queue-slot-trace > SHA256SUMS
             '
+      - name: Verify signed OTA assets for the actual MIPS binary with disposable keys
+        run: python3 tools/logisch-ota-test.py "$RUNNER_TEMP/queue-target/mq_ui"
       - name: Package read-only device capture helper and checklist
         run: |
           bash -n tools/queue-device-check.sh tools/diskos-deploy.sh
