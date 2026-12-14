@@ -166,6 +166,50 @@ static void sample(ap_card *c,int w,int h,int color,int portrait_image){
     aw_round_sprite(p,w,base,portrait_image?0:AP_GAP,portrait_image?0:AP_REFL,portrait_image?40:theme_coverflow_radius()*AP_W/AP_SRC);
     install(c,p,w,h);
 }
+/* Compare every output byte to the original per-pixel sampling formula,
+ * including dimmed neighbours, reflections and rounded corners. */
+static void test_artist_sprite(void){
+    char path[]="/tmp/diskos-artist-test-XXXXXX";
+    int fd=mkstemp(path);assert(fd>=0);
+    FILE *f=fdopen(fd,"wb");assert(f);
+    unsigned char header[54]={0};
+    header[0]='B';header[1]='M';header[10]=54;
+    header[18]=header[22]=AP_SRC;header[28]=24;
+    size_t src_size=AP_SRC*AP_SRC*3;
+    uint8_t *src=malloc(src_size);assert(src);
+    for(size_t i=0;i<src_size;i++)src[i]=(uint8_t)(i*37u+i/11u);
+    assert(fwrite(header,1,sizeof header,f)==sizeof header);
+    assert(fwrite(src,1,src_size,f)==src_size);
+    assert(fclose(f)==0);
+    const int widths[]={AP_W,42,AP_PORTRAIT};
+    for(int i=0;i<3;i++){
+        int w=widths[i],p=i==2,h=p?AP_PORTRAIT:AP_W,oh=p?h:AP_H;
+        int radius=p?40:8*w/AP_W;
+        size_t size=(size_t)w*oh*4;
+        uint8_t *ref=calloc(1,size),*got=read_sprite(path,w,p,radius);
+        assert(ref && got);
+        for(int y=0;y<h;y++)for(int x=0;x<w;x++){
+            const uint8_t *s=src+((AP_SRC-1-y*AP_SRC/h)*AP_SRC+x*AP_SRC/w)*3;
+            uint8_t *d=ref+(y*w+x)*4;
+            for(int k=0;k<3;k++)d[k]=(uint8_t)(!p && w!=AP_W?s[k]*174/256:s[k]);
+            d[3]=255;
+        }
+        if(!p)for(int y=0;y<AP_REFL;y++)for(int x=0;x<w;x++){
+            uint8_t *d=ref+((h+AP_GAP+y)*w+x)*4;
+            memcpy(d,ref+((h-1-y)*w+x)*4,3);d[3]=(uint8_t)(64-64*y/(AP_REFL-1));
+        }
+        aw_round_sprite(ref,w,h,p?0:AP_GAP,p?0:AP_REFL,radius);
+        assert(!memcmp(ref,got,size));
+        free(ref);free(got);
+    }
+    assert(!read_sprite(path,0,0,0));
+    assert(!read_sprite(path,AP_W+1,0,0));
+    unlink(path);free(src);
+    assert(release_row(RELEASE_ALBUM)==0 && release_row(RELEASE_EP)==1);
+    assert(release_row(RELEASE_SINGLE)==2 && release_row(RELEASE_UNKNOWN)==3);
+    assert(release_row(RELEASE_CONFLICT)==3 && release_row((enum release_kind)99)==-1);
+    puts("Artist sprite sampling: byte-identical center, neighbour and portrait");
+}
 static lv_obj_t *fresh(void){
     lv_obj_t *r=lv_screen_active();lv_obj_clean(r);lv_obj_remove_style_all(r);
     lv_obj_set_style_bg_color(r,TC(CANVAS),0);lv_obj_set_style_bg_opa(r,LV_OPA_COVER,0);
@@ -422,6 +466,9 @@ static void render_features(void){
     for(int i=0;i<7;i++){snprintf(demo[i].key.owner,MDB_STR,"RIN");snprintf(demo[i].key.album,MDB_STR,"%s",names[i]);demo[i].kind=i<3?RELEASE_ALBUM:i==3?RELEASE_EP:RELEASE_SINGLE;}
     artist_page_build(scroll,"RIN");
     assert(rows[0].n==3 && rows[1].n==1 && rows[2].n==3);
+    for(int i=0;i<3;i++)assert(rc_key_equal(&rows[0].keys[i],&demo[i].key));
+    assert(rc_key_equal(&rows[1].keys[0],&demo[3].key));
+    for(int i=0;i<3;i++)assert(rc_key_equal(&rows[2].keys[i],&demo[4+i].key));
     for(int i=0;i<3;i++){if(rows[i].n>1){rows[i].cur=1;row_render(i);}
         for(int j=0;j<3;j++)if(rows[i].cards[j].idx>=0 && rows[i].cards[j].idx<rows[i].n)
             sample(&rows[i].cards[j],j==1?AP_W:42,AP_H,1+i*3+j,0);}
@@ -440,6 +487,7 @@ int main(void){
     lv_display_set_buffers(display,fb,NULL,sizeof fb,LV_DISPLAY_RENDER_MODE_FULL);lv_display_set_flush_cb(display,flush);
 
     test_lyrics_lifecycle();
+    test_artist_sprite();
     render_features();
     for(unsigned i=0;i<sizeof fixture_themes/sizeof fixture_themes[0];i++)for(int light=0;light<2;light++){
         char prefix[64];snprintf(prefix,sizeof prefix,"%s-%s-",fixture_themes[i].name,light?"light":"dark");
