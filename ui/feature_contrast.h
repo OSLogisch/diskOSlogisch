@@ -86,7 +86,8 @@ static inline fc_lyrics_ink fc_lyrics_colors(uint32_t active,uint32_t muted,fc_r
         fc_fit(active,bg,4.5f,&out.active);
         fc_fit(muted,bg,4.5f,&out.muted);
     }
-    out.underline=fabsf(fc_lum(out.active)-fc_lum(out.muted))<0.12f;
+    out.underline=fc_ratio(out.active,bg)<=fc_ratio(out.muted,bg)+0.5f ||
+        fabsf(fc_lum(out.active)-fc_lum(out.muted))<0.12f;
     return out;
 }
 #endif
