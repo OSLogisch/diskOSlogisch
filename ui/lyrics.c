@@ -4,6 +4,7 @@
 #include "theme.h"
 #include "theme_kit.h"
 #include "lyrics_backdrop.h"
+#include "lyrics_view_state.h"
 #include "sdio.h"
 #include "ipc.h"
 #include "playback.h"   /* playback_display_state: the Cast view */
@@ -53,13 +54,14 @@ static char g_lbuf[16384];         /* result text (lyrics or message)  (see hand
 static int g_lkind = 0;            /* what g_lbuf holds: 0 = a message, 1 = plain lyrics, 2 = LRC text (guarded) */
 static int g_lready = 0;           /* a fetch finished                 (guarded) */
 static int g_linflight = 0;        /* a fetch thread is running        (guarded) */
+static unsigned g_worker_req;       /* request owning the in-flight status (guarded) */
 static int g_lphase = 0;           /* 0=local, 1=online, 2=local found, 3=local absent (guarded) */
 static unsigned g_req = 0;         /* bumps on each lyrics_open         (main thread only) */
 static unsigned g_done_req = 0;    /* request id the finished fetch was for (guarded) */
 static char g_q_title[512], g_q_artist[512];  /* url-encoded query (main thread only); 3x MDB_STR(160)
                                                * expansion for %-encoded non-ASCII/CJK titles + margin */
 /* Path lifecycle (main thread): local outcome survives same-path identities. */
-static int g_local_done, g_local_found;
+static int g_local_done, g_local_found, g_idle;
 /* Online-title identity (main thread): only identities first seen pending arm it. */
 static int g_title_pending;
 static uint64_t g_token;
@@ -294,7 +296,8 @@ static void start_fetch(void)
 {
     int start = 0, online_only = 0;
     pthread_mutex_lock(&g_ly_mu);
-    if(!g_linflight){
+    if(!g_linflight && !g_idle){
+        g_worker_req=g_req;
         /* A consumed miss for this path request needs only the online stage.
          * New path/view requests bump g_req, so they always start locally. */
         online_only = g_done_req == g_req && g_lphase == 3;
@@ -339,6 +342,7 @@ static void show_text(const char *txt, int message)
             lv_obj_set_width(g_text, 280);
             lv_obj_set_style_pad_all(g_text, 0, 0);   /* a message style may have padded it */
             lv_obj_set_style_translate_x(g_text, 0, 0);
+            lv_obj_align(g_text,LV_ALIGN_TOP_MID,0,0); /* undo theme empty-state alignment */
             lv_obj_set_style_text_align(g_text, LV_TEXT_ALIGN_CENTER, 0);
             lv_obj_set_style_text_font(g_text, TF(USER_16), 0);
             ly_ink_apply(g_text,g_lyrics_ink,1,0);
@@ -494,9 +498,26 @@ void lyrics_update_backdrop(const track_state_t *st)
     if(screen_current()==SCR_LYRICS)lyrics_refresh_ink();
 }
 
+static int lyrics_idle_state(const track_state_t *st)
+{
+    return ly_view_idle(playback_source()==PB_SRC_LOCAL,st->have_track,
+                        st->player_confirmed,st->provisional,st->path_unavailable);
+}
+static void lyrics_enter_idle(const track_state_t *st)
+{
+    if(g_idle)return;
+    g_idle=1;g_req++; /* supersede the worker, including an unconsumed result */
+    g_path[0]=g_q_title[0]=g_q_artist[0]=0;
+    g_local_done=g_local_found=g_title_pending=0;
+    g_holding=0;g_scroll_target=-1;
+    lyrics_update_backdrop(NULL);lyrics_refresh_ink();
+    show_text(st->path_unavailable?"Track unavailable.":"No track playing.",1);
+}
 void lyrics_open(void)
 {
     track_state_t st; ly_state(&st);
+    if(lyrics_idle_state(&st)){lyrics_enter_idle(&st);screen_show(SCR_LYRICS);return;}
+    g_idle=0;
     lyrics_update_backdrop(&st);
     lyrics_refresh_ink();
     int needs_db=playback_source()==PB_SRC_LOCAL && (!st.have_track || st.title_ready) && !st.title[0];
@@ -545,30 +566,31 @@ void lyrics_poll(lv_timer_t *t)
      * fires once per change. Only while SCR_LYRICS is visible - no wasted fetches. */
     if(screen_current() == SCR_LYRICS){
         track_state_t st; ly_state(&st);
-        if(st.path[0] && strcmp(st.path, g_path)){ lyrics_open(); return; }
-        lyrics_commit_title(&st);
+        if(lyrics_idle_state(&st))lyrics_enter_idle(&st);
+        else if(st.have_track && (g_idle || (st.path[0] && strcmp(st.path,g_path)))){lyrics_open();return;}
+        else if(!g_idle)lyrics_commit_title(&st);
     }
     int on = screen_current() == SCR_LYRICS;
     if(t) lv_timer_set_period(t, (on && g_nll) ? 200 : 500);   /* follow timed lines closely only while they show */
     if(on){lyrics_refresh_ink();lyrics_follow();}
-    int ready = 0, inflight, phase; unsigned done = 0;
+    int ready = 0, inflight, phase; unsigned done = 0, worker;
     pthread_mutex_lock(&g_ly_mu);
     if(g_lready){ g_lready = 0; ready = 1; done = g_done_req; }
-    inflight = g_linflight; phase = g_lphase;
+    inflight = g_linflight; phase = g_lphase;worker=g_worker_req;
     pthread_mutex_unlock(&g_ly_mu);
     if(!ready){
         /* still fetching: reflect the phase so the wait isn't a silent "Checking SD card..." */
-        if(inflight && g_text && !lv_obj_has_flag(g_text, LV_OBJ_FLAG_HIDDEN))
+        if(inflight && ly_view_worker_current(g_idle,g_req,worker) && g_text && !lv_obj_has_flag(g_text, LV_OBJ_FLAG_HIDDEN))
             show_status(phase ? "Searching online..." : "Checking SD card...");
         return;
     }
-    if(done == g_req){
+    if(ly_view_worker_current(g_idle,g_req,done)){
         g_local_done = 1; g_local_found = phase == 2;
         /* result is for the current track; g_lbuf is visible (published under the lock)
          * and no worker is running, so reading it here is race-free. */
         if(g_lkind == 2){ if(show_timed(g_lbuf) && on) lyrics_follow(); }
         else show_text(g_lbuf, g_lkind == 0);
-    } else if(on && (g_q_title[0] || (g_title_pending && g_path[0]))){
+    } else if(on && !g_idle && (g_q_title[0] || (g_title_pending && g_path[0]))){
         /* finished fetch was for a superseded track - fetch the current one
          * (start_fetch no-ops if a newer fetch is already running). */
         (void)inflight;
