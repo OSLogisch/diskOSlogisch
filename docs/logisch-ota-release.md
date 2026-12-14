@@ -12,12 +12,14 @@ named `diskoslogisch-release` in repository Settings > Environments. Restrict
 deployment to reviewed version tags, and require an independent approval where
 the GitHub plan supports that. Restrict write access to the repository and tags.
 
-Run from the repository root. This intentionally refuses existing keys.
+Run from the repository root. The key-generation command intentionally refuses an existing directory. If you already generated the keys, skip that command and reuse the same public/ directory.
 
 ```sh
 sh tools/logisch-ota-keys.sh "$HOME/diskoslogisch-ota"
 mkdir -p release-keys
-cp "$HOME/diskoslogisch-ota/public/"* release-keys/
+for file in root.pub.pem leafpub.pem keyauthz keyauthz.sig; do
+  cp "$HOME/diskoslogisch-ota/public/$file" release-keys/
+done
 git add release-keys/root.pub.pem release-keys/leafpub.pem \
   release-keys/keyauthz release-keys/keyauthz.sig
 git commit -m "Enroll diskOSlogisch public OTA trust"
@@ -43,7 +45,7 @@ publish job is skipped even if a tag is pushed.
 A UI compiled from this fork and the matching installer are required. After
 normal device qualification, use the official unmodified firmware archive
 matching the installed stock base (currently V2.57) and explicitly bake the
-public root key from this enrollment:
+public root key from this enrollment. Use the source revision corresponding to the qualified binary. The default floor is 1002003 for version 1.2.3. For any newer bootstrap, explicitly set DISKOS_MIN_UI_EPOCH to its version-derived epoch (e.g. 2000000 for 2.0.0) before invoking the installer. The fork no longer implicitly trusts the original bundled diskOS key:
 
 ```sh
 ./diskos-installer install --firmware SNOWSKY_DISC_update_*.zip \
