@@ -363,6 +363,23 @@ downloads. Off still allows a release check, but nothing is downloaded or staged
 while an update is pending offers Discard or Cancel. An install without a key shows "Not supported
 on this install". Untick the GUI checkbox when flashing or use `--no-ota` to leave the key out.
 
+## diskOSlogisch update channel
+
+The diskOSlogisch application defaults to `OSLogisch/diskOSlogisch` on GitHub for update
+checks and downloads, rather than the upstream repository. The official diskOS signing
+key is not a signing key for this fork. For a fork installation with OTA, explicitly
+supply the fork's own trusted public root using `--ota-key`; until that root is
+provisioned, use `--no-ota`. Never embed or commit a private signing key. The fork
+must publish valid signed bundles with increasing update versions/epochs compatible
+with the installed verifier. Changing the repository URL alone does not enable OTA.
+
+Upstream integration: keep the original diskOS repository as a separate Git remote,
+merge upstream changes on an integration branch based on the fork, resolve conflicts,
+and run native, MIPS, theme and playback regression checks before publishing.
+Do not replace the fork branch with upstream or publish an unsigned update.
+A change to the boot script, root trust key or image-level dependencies may require
+a full installation rather than an app update.
+
 ## Downgrading or installing your own build
 
 The installer can flash an older diskOS release, or your own build of the UI (`--ui PATH`), on top
