@@ -342,6 +342,7 @@ static void show_text(const char *txt, int message)
             lv_obj_set_style_text_align(g_text, LV_TEXT_ALIGN_CENTER, 0);
             lv_obj_set_style_text_font(g_text, TF(USER_16), 0);
             ly_ink_apply(g_text,g_lyrics_ink,1,0);
+            kit_keep(g_text); /* preserve the fitted text on the next screen entry */
         } }
     if(g_scroll) lv_obj_scroll_to_y(g_scroll, 0, LV_ANIM_OFF);
 }
@@ -470,16 +471,19 @@ static void lyrics_query(const track_state_t *st)
 
 /* Main-thread only. No reads or color fitting on position ticks. Hidden
  * screens defer the scan until entry. The published file is in tmpfs. */
+static void lyrics_apply_ink(fc_range raw,int has)
+{
+    g_lyrics_ink=ly_bg_ink(raw,has);
+    if(g_lyrics_plain && g_text)ly_ink_apply(g_text,g_lyrics_ink,1,0);
+    for(int i=0;i<g_nll;i++)
+        ly_ink_apply(lv_obj_get_child(g_lines_box,i),g_lyrics_ink,i==g_lcur,1);
+}
 static void lyrics_refresh_ink(void)
 {
     if(!g_lyrics_ink_dirty || !g_lyrics_bg)return;
     g_lyrics_ink_dirty=0;
     int has=g_lyrics_src[0]!=0;
-    fc_range raw=has?ly_bg_bounds(g_lyrics_src):(fc_range){0,0};
-    g_lyrics_ink=ly_bg_ink(raw,has);
-    if(g_lyrics_plain && g_text)ly_ink_apply(g_text,g_lyrics_ink,1,0);
-    for(int i=0;i<g_nll;i++)
-        ly_ink_apply(lv_obj_get_child(g_lines_box,i),g_lyrics_ink,i==g_lcur,1);
+    lyrics_apply_ink(has?ly_bg_bounds(g_lyrics_src):(fc_range){0,0},has);
 }
 void lyrics_update_backdrop(const track_state_t *st)
 {
