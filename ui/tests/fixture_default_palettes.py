@@ -25,5 +25,5 @@ pathlib.Path(".touch-build/fixture_immersive.h").write_text(code)
 
 # Exercise the production lyrics screen without bringing up network/IPC.
 ui=pathlib.Path("../lyrics.c").read_text()
-names=("show_timed","lyrics_follow","lyrics_create")
+names=("show_timed","lyrics_follow","lyrics_apply_ink","lyrics_create")
 pathlib.Path(".touch-build/fixture_lyrics.h").write_text("\n".join(function(name) for name in names)+"\n")
