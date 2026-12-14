@@ -820,16 +820,54 @@ def _validate_sd_guards(rf, expected_busybox_sha=None):
 
 # --- ELF sanity for the UI binary -------------------------------------------
 def _validate_ui_elf(ui_path):
-    if not os.path.exists(ui_path):
-        raise BuildError(f"UI binary not found: {ui_path}", code="E222")
-    with open(ui_path, "rb") as f:
-        hdr = f.read(20)
-    if hdr[:4] != b"\x7fELF":
-        raise BuildError(f"'{ui_path}' is not an ELF", code="E222")
-    if hdr[4:6] != b"\x01\x01":
-        raise BuildError(f"'{ui_path}' is not ELF32 little-endian (EI_CLASS/DATA)", code="E222")
-    if hdr[18:20] != b"\x08\x00":
-        raise BuildError(f"'{ui_path}' e_machine is not MIPS-LE", code="E222")
+    """Reject a truncated or non-loadable UI before building a flash image.
+
+    The public UI is a static little-endian MIPS32 executable. This is a
+    structural check, not a claim that arbitrary executable code is safe.
+    """
+    import struct
+
+    def bad(reason):
+        raise BuildError(f"'{ui_path}': {reason} - refusing UI binary", code="E222")
+
+    try:
+        with open(ui_path, "rb") as f:
+            size = os.fstat(f.fileno()).st_size
+            hdr = f.read(52)
+            if len(hdr) != 52 or hdr[:7] != b"\x7fELF\x01\x01\x01":
+                bad("not a complete ELF32 little-endian header")
+            fields = struct.unpack_from("<HHIIIIIHHHHHH", hdr, 16)
+            typ, machine, version, entry, phoff, shoff, flags, ehsize, phsize, phnum, shsize, shnum, shstr = fields
+            if typ != 2 or machine != 8 or version != 1 or ehsize != 52:
+                bad("not a MIPS executable")
+            if phsize != 32 or not 1 <= phnum <= 128 or phoff < ehsize or phoff + phnum * phsize > size:
+                bad("invalid or truncated program header table")
+            if shoff:
+                if shsize != 40 or not shnum or shoff + shsize * shnum > size:
+                    bad("invalid or truncated section header table")
+            elif shnum:
+                bad("missing section header table")
+            f.seek(phoff)
+            ph = f.read(phnum * phsize)
+            if len(ph) != phnum * phsize:
+                bad("truncated program headers")
+            entry_ok = False
+            for i in range(phnum):
+                kind, off, va, pa, filesz, memsz, perm, align = struct.unpack_from("<8I", ph, i * phsize)
+                if kind == 3:
+                    bad("dynamic ELF interpreter is not supported for the flashed UI")
+                if kind != 1:
+                    continue
+                if filesz > memsz or off > size or filesz > size - off or va + memsz > 0x100000000:
+                    bad("invalid or truncated load segment")
+                if align > 1 and (align & (align - 1) or (va - off) % align):
+                    bad("invalid load-segment alignment")
+                if perm & 1 and va <= entry < va + filesz:
+                    entry_ok = True
+            if not entry_ok:
+                bad("entry point not in an executable file-backed segment")
+    except OSError as exc:
+        bad(f"could not read UI ({exc})")
 
 
 def _run(cmd, msys_paths=(), **kw):
