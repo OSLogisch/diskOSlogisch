@@ -53,6 +53,10 @@ jobs:
         run: |
           set -eu
           test "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" = false
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          remote=$(git ls-remote origin "refs/tags/$GITHUB_REF_NAME" "refs/tags/$GITHUB_REF_NAME^{}")
+          target=$(printf '%s\n' "$remote" | awk '$2 ~ /\^\{\}$/ {print $1; found=1} NR==1 {first=$1} END {if(!found) print first}')
+          test "$target" = "$GITHUB_SHA"
           test "$(sha256sum release-keys/root.pub.pem | cut -d' ' -f1)" = "$ROOT_HASH"
           (cd target && sha256sum -c SHA256SUMS)
           # Never replace an existing release or downgrade the current latest.
@@ -104,4 +108,7 @@ jobs:
             cmp "$f" "downloaded/${f##*/}"
           done
           test "$(find downloaded -maxdepth 1 -type f | wc -l)" -eq 6
+          remote=$(git ls-remote origin "refs/tags/$GITHUB_REF_NAME" "refs/tags/$GITHUB_REF_NAME^{}")
+          target=$(printf '%s\n' "$remote" | awk '$2 ~ /\^\{\}$/ {print $1; found=1} NR==1 {first=$1} END {if(!found) print first}')
+          test "$target" = "$GITHUB_SHA"
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest
