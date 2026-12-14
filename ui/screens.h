@@ -412,6 +412,8 @@ void custom_ov_feed_track(const char *title, const char *artist);   /* title NUL
 void custom_ov_feed_playing(int playing);
 /* lyrics.c */
 void lyrics_create(lv_obj_t *root);
+void lyrics_update_backdrop(const track_state_t *st); /* main-thread art publication */
+const char *ui_lyrics_backdrop_src(const char *path); /* verified current local/Cast cover */
 void lyrics_open(void);                     /* fetch current track lyrics + show */
 void lyrics_poll(lv_timer_t *t);            /* apply a finished fetch (main thread) */
 void home_set_now_playing(const char *title, const char *artist, lv_color_t accent, bool playing);
