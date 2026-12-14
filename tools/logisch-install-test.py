@@ -5,7 +5,7 @@ import argparse
 import hashlib
 import os
 from pathlib import Path
-import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -82,6 +82,38 @@ def boot_matrix(work, selector, helper):
     print("Boot matrix passed: default XOR Vol-Up, failed probe, invalid records, one decision per boot")
 
 
+def elf_validation(work):
+    # Minimal structural fixture (not a runnable program), plus mutations.
+    # Real production ELF is checked again in image_roundtrip.
+    ident = b"\x7fELF\x01\x01\x01" + bytes(9)
+    header = struct.pack("<16sHHIIIIIHHHHHH", ident, 2, 8, 1, 0x400054,
+                         52, 0, 0x70001407, 52, 32, 1, 0, 0, 0)
+    ph = struct.pack("<8I", 1, 0, 0x400000, 0x400000, 88, 88, 5, 4096)
+    valid = header + ph + bytes(4)
+    path = work / "ui-fixture"
+    path.write_bytes(valid)
+    imagebuild._validate_ui_elf(str(path))
+    def changed(offset, value, fmt="<I"):
+        buf = bytearray(valid)
+        struct.pack_into(fmt, buf, offset, value)
+        return bytes(buf)
+    invalid = [
+        valid[:20], valid[:-1], changed(16, 1, "<H"), changed(18, 62, "<H"),
+        changed(24, 0x500000), changed(28, 0), changed(44, 0, "<H"),
+        changed(52, 3), changed(68, 0xffffffff), changed(72, 4),
+        changed(76, 4), changed(80, 3), changed(32, 0xffffff00),
+    ]
+    for i, payload in enumerate(invalid):
+        path.write_bytes(payload)
+        try:
+            imagebuild._validate_ui_elf(str(path))
+        except imagebuild.BuildError as exc:
+            check(exc.code == "E222", f"Unexpected error for ELF fixture {i}")
+        else:
+            raise RuntimeError(f"Malformed ELF fixture {i} was accepted")
+    print("Installer ELF validation passed: complete header, load bounds, static entry, 13 malformed fixtures")
+
+
 def extract(unsq, image, rel):
     return run(unsq, "-cat", str(image), rel).stdout
 
@@ -136,6 +168,7 @@ def main():
         p.error("--stock and --ui must be supplied together")
     with tempfile.TemporaryDirectory(prefix="logisch-install-") as td:
         work = Path(td)
+        elf_validation(work)
         matrix = work / "source-boot-matrix"
         matrix.mkdir()
         boot_matrix(matrix, repo / "payload/S96diskos_select", repo / "payload/diskos-selected")
