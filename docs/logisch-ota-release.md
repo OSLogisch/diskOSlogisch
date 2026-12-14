@@ -67,6 +67,11 @@ trust are distinct from this fork.
    (components 0..999); the signed anti-rollback epoch is
    major * 1000000 + minor * 1000 + patch. Start above the installed version.
 3. Commit and push to the feature branch; inspect the native and target tests.
+   The initial bootstrap is 1.2.3; the first OTA must be strictly newer.
+   The release gate compares read-only payloads, boot sources, image builder
+   and enrolled root key with the qualified bootstrap commit. Any difference
+   blocks publication for explicit compatibility review. This is conservative,
+   not a complete proof that all future app changes are backward-compatible.
    Complete hardware qualification, including playback and OTA rollback.
 4. Only after authorizing publication, create a matching version tag on that
    reviewed commit and push it. E.g. if ui/version.h is 2.0.0:
@@ -88,7 +93,13 @@ pushes and pull requests do not publish.
 On the Disc: Settings > Device > Update diskOS, install the verified update,
 then use Keep or Go back. An app update does not change the stock firmware,
 baked root key, boot scripts, or image-level dependencies. Those changes may
-require a full flash. This is not a replacement for hardware testing.
+require a full flash. The embedded public root key is permanent for this image;
+keep its private counterpart backed up offline. A replacement leaf can be
+root-authorized, but the baked minimum key epoch cannot revoke the previous
+leaf through an ordinary app update. Loss of the root, a compromised trust
+anchor, new incompatible stock firmware or changes to the boot verifier may
+require recovery/reinstallation. Test the first OTA on a real Disc before
+relying on the channel. This is not a replacement for hardware testing.
 
 ## Upstream merges
 
