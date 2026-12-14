@@ -12,6 +12,8 @@ on:
       - 'tools/logisch-ota-*.py'
       - 'tools/logisch-ota-keys.sh'
       - 'payload/diskos-verify.sh'
+      - 'release-keys/**'
+      - 'diskos_installer/imagebuild.py'
       - 'ui/*.c'
       - 'ui/*.h'
       - 'ui/Makefile'
@@ -92,6 +94,14 @@ jobs:
               cd /output
               sha256sum mq_ui queue-slot-trace > SHA256SUMS
             '
+      - name: Verify enrolled public OTA authorization (when present)
+        run: |
+          set -eu
+          if [ -d release-keys ]; then
+            openssl dgst -sha256 -verify release-keys/root.pub.pem -signature release-keys/keyauthz.sig release-keys/keyauthz
+            test "$(sha256sum release-keys/leafpub.pem | cut -d' ' -f1)" = "$(sed -n 's/^pubkey_sha256=//p' release-keys/keyauthz)"
+            grep -qx 'role=tier-a' release-keys/keyauthz
+          fi
       - name: Verify signed OTA assets for the actual MIPS binary with disposable keys
         run: python3 tools/logisch-ota-test.py "$RUNNER_TEMP/queue-target/mq_ui"
       - name: Package read-only device capture helper and checklist
