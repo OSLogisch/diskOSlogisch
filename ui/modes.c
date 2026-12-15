@@ -26,6 +26,9 @@ static const modeinfo_t MODES[] = {
     { SOURCE_AIRPLAY, "AirPlay Receiving", "Play audio sent from an iPhone or Mac" },
     { 1, "USB DAC",             "Be a USB sound card for a PC" },
     { 3, "USB Storage",         "Open the card on a computer" },
+#ifdef DISKOS_SERVER_PREVIEW
+    { 0x302, "Server Mode",      "Wireless test folder" },
+#endif
 #ifdef DISKOS_TEST_OUTPUTS
     { SOURCE_USB_AUDIO, "USB Audio",           "Play through an external USB DAC" },   /* device-unverified: test builds only */
 #endif
@@ -318,9 +321,17 @@ static void settle_cb(lv_timer_t *t){
     mark_selected_mode(shown_mode(show));
 }
 
+#ifdef DISKOS_SERVER_PREVIEW
+#include "server_preview_ui.h"
+#endif
+
 static void row_cb(lv_event_t *e){
     if(lv_event_get_code(e)!=LV_EVENT_CLICKED) return;
     int m = (int)(uintptr_t)lv_event_get_user_data(e);
+#ifdef DISKOS_SERVER_PREVIEW
+    if(m == 0x302){ sp_mode_open(); return; }
+    if(sp.pid>0){ sp_stop(&sp,lv_tick_get()); ui_toast("Stopping server; retry mode switch"); return; }
+#endif
     /* Serialise: ignore taps while the previous switch is still applying (the player's gadget
      * state-machine is asynchronous). NB we do NOT early-return on "same mode" - re-issuing must
      * always be allowed so Local works as a recover even if our cached mode is stale. */

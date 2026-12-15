@@ -27,6 +27,11 @@ jobs:
           python3 write_smoke.py ./server-preview
           python3 tag_smoke.py ./server-preview
           node album_browser_test.js
+          cc -std=c11 -Os -Wall -Wextra -Werror process_smoke.c -o /tmp/server-process-smoke
+          mkdir -p /tmp/server-process-music
+          /tmp/server-process-smoke "$PWD/server-preview" /tmp/server-process-music
+      - name: Check experimental UI integration and themes
+        run: make -C ui check-server-preview-syntax check-theme
       - name: Cross-compile standalone MIPS ABI experiment (not firmware)
         run: |
           sudo apt-get update

@@ -759,6 +759,20 @@ static void handle(int fd,long long end) {
     else if(cover)fc_get(fd,decoded,until);
     else list_dir(fd,decoded,until);
 }
+/* Send FIN after the response, then briefly drain pending request data.
+ * Closing with unread TCP data can reset a valid rejection response. Bounds
+ * prevent an unauthorized sender from keeping the single worker occupied. */
+static void finish_connection(int fd,long long end){
+    (void)shutdown(fd,SHUT_WR);
+    long long until=now_ms()+150;if(until>end)until=end;
+    char b[2048];size_t drained=0;
+    while(drained<32768&&wait_fd(fd,POLLIN,until)){
+        ssize_t n=recv(fd,b,sizeof b,MSG_DONTWAIT);
+        if(n<0&&(errno==EAGAIN||errno==EINTR))continue;
+        if(n<=0)break;
+        drained+=(size_t)n;
+    }
+}
 static int random_token(void) {
     unsigned char bytes[16];int fd=open("/dev/urandom",O_RDONLY|O_CLOEXEC);
     if(fd<0)return -1;
@@ -791,7 +805,7 @@ int main(int argc,char **argv) {
     while(!stop&&wait_fd(server,POLLIN,end)){
         int fd=accept(server,NULL,NULL);
         if(fd<0){if(errno==EINTR)continue;break;}
-        handle(fd,end);close(fd);
+        handle(fd,end);finish_connection(fd,end);close(fd);
     }
     close(server);close(rootfd);return 0;
 }

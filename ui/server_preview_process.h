@@ -1,0 +1,92 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Isolated preview child supervision; no SD handles, no shell, no stock IPC. */
+#ifndef DISKOS_SERVER_PREVIEW_PROCESS_H
+#define DISKOS_SERVER_PREVIEW_PROCESS_H
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <sys/stat.h>
+#include <sys/prctl.h>
+#include <sys/syscall.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <errno.h>
+#include <unistd.h>
+#include <stdio.h>
+#include <string.h>
+#include <stdint.h>
+
+enum sp_state { SP_IDLE, SP_STARTING, SP_RUNNING, SP_STOPPING, SP_FAILED };
+typedef struct {
+    pid_t pid;int fd;enum sp_state state;uint32_t since;
+    size_t used;char output[160],url[64],code[33];
+} sp_process;
+static int sp_private_ip(const char *ip){
+    unsigned a,b,c,d;char tail;
+    if(sscanf(ip,"%u.%u.%u.%u%c",&a,&b,&c,&d,&tail)!=4||a>255||b>255||c>255||d>255)return 0;
+    return a==10||(a==172&&b>=16&&b<=31)||(a==192&&b==168)||a==127;
+}
+static void sp_init(sp_process *p){memset(p,0,sizeof *p);p->fd=-1;}
+static void sp_close_pipe(sp_process *p){if(p->fd>=0){close(p->fd);p->fd=-1;}}
+static void sp_clear_secrets(sp_process *p){memset(p->output,0,sizeof p->output);memset(p->code,0,sizeof p->code);memset(p->url,0,sizeof p->url);p->used=0;}
+static void sp_stop(sp_process *p,uint32_t now){
+    if(p->pid<=0)return;
+    if(p->state!=SP_STOPPING){(void)kill(p->pid,SIGTERM);p->state=SP_STOPPING;p->since=now;sp_clear_secrets(p);}
+}
+static int sp_start(sp_process *p,const char *binary,const char *root,const char *ip,uint32_t now){
+    if(p->pid>0||!sp_private_ip(ip))return -1;
+    sp_init(p);
+    int pipefd[2];
+    if(pipe2(pipefd,O_CLOEXEC)<0)goto fail;
+    if(fcntl(pipefd[0],F_SETFL,O_NONBLOCK)<0){close(pipefd[0]);close(pipefd[1]);goto fail;}
+    long maxfd=sysconf(_SC_OPEN_MAX);
+    if(maxfd<0||maxfd>1048576){close(pipefd[0]);close(pipefd[1]);goto fail;}
+    pid_t parent=getpid(),child=fork();
+    if(child<0){close(pipefd[0]);close(pipefd[1]);goto fail;}
+    if(!child){
+        if(prctl(PR_SET_PDEATHSIG,SIGTERM)<0||getppid()!=parent)_exit(126);
+        close(pipefd[0]);
+        if(dup2(pipefd[1],STDOUT_FILENO)<0)_exit(126);
+        if(pipefd[1]!=STDOUT_FILENO)close(pipefd[1]);
+        /* Do not inherit player sockets, SD fds, etc. Older kernels lack close_range. */
+        int closed=0;
+#ifdef SYS_close_range
+        closed=syscall(SYS_close_range,3u,~0u,0u)==0;
+#endif
+        if(!closed)for(int fd=3;fd<maxfd;fd++)close(fd);
+        char *const argv[]={(char*)binary,(char*)ip,(char*)"8080",(char*)root,(char*)"--write-test",NULL};
+        execv(binary,argv);_exit(127);
+    }
+    close(pipefd[1]);p->pid=child;p->fd=pipefd[0];p->since=now;p->state=SP_STARTING;return 0;
+fail:p->state=SP_FAILED;return -1;
+}
+static void sp_tick(sp_process *p,uint32_t now,const char *expected_ip){
+    if(p->pid<=0)return;
+    int status=0;pid_t r=waitpid(p->pid,&status,WNOHANG);
+    if(r==p->pid||(r<0&&errno==ECHILD)){
+        int clean=r>0&&WIFEXITED(status)&&WEXITSTATUS(status)==0&&p->state!=SP_STARTING;
+        p->pid=0;sp_close_pipe(p);sp_clear_secrets(p);p->state=clean?SP_IDLE:SP_FAILED;return;
+    }
+    if(p->state==SP_STOPPING){
+        if((uint32_t)(now-p->since)>=2500)(void)kill(p->pid,SIGKILL);
+        return;
+    }
+    if(!expected_ip||!sp_private_ip(expected_ip)){sp_stop(p,now);return;}
+    char expected[64];snprintf(expected,sizeof expected,"http://%s:8080/",expected_ip);
+    if(p->state==SP_RUNNING){if(strcmp(p->url,expected))sp_stop(p,now);return;}
+    if((uint32_t)(now-p->since)>=5000){sp_stop(p,now);return;}
+    if(p->fd<0){sp_stop(p,now);return;}
+    ssize_t n=read(p->fd,p->output+p->used,sizeof p->output-1-p->used);
+    if(n<0&&(errno==EAGAIN||errno==EINTR))return;
+    if(n<=0){sp_stop(p,now);return;}
+    p->used+=(size_t)n;p->output[p->used]=0;
+    char *first=strchr(p->output,'\n'),*second=first?strchr(first+1,'\n'):NULL;
+    if(!second){if(p->used==sizeof p->output-1)sp_stop(p,now);return;}
+    *first=0;*second=0;
+    const char *line=first+1;
+    if(strncmp(p->output,"URL ",4)||strcmp(p->output+4,expected)||strncmp(line,"CODE ",5)||strlen(line+5)!=32){sp_stop(p,now);return;}
+    for(const char *s=line+5;*s;s++)if(!((*s>='0'&&*s<='9')||(*s>='a'&&*s<='f'))){sp_stop(p,now);return;}
+    snprintf(p->url,sizeof p->url,"%s",expected);memcpy(p->code,line+5,33);
+    memset(p->output,0,sizeof p->output);p->used=0;
+    sp_close_pipe(p);p->state=SP_RUNNING;
+}
+#endif

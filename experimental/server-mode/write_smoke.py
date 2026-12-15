@@ -50,6 +50,22 @@ with tempfile.TemporaryDirectory() as tmp:
         assert req("PUT","/api/upload?path=empty.mp3",guard,b"")[0]==201
         assert (root/"empty.mp3").stat().st_size==0
         assert req("PUT","/api/upload?path=blocked",auth,b"abc")[0]==403
+        # Deliberately split rejected request headers and body across TCP writes.
+        for _ in range(8):
+            with socket.create_connection(("127.0.0.1",port),timeout=5) as s:
+                s.sendall(("PUT /api/upload?path=blocked HTTP/1.1\r\n"
+                           f"Host: 127.0.0.1:{port}\r\nAuthorization: Bearer {code}\r\n"
+                           "Content-Length: 3\r\n\r\n").encode())
+                time.sleep(0.01)
+                s.sendall(b"abc")
+                chunks=[]
+                while True:
+                    b=s.recv(4096)
+                    if not b:break
+                    chunks.append(b)
+                response=b"".join(chunks)
+                assert b"403 Forbidden" in response and response.endswith(b"Write guard required\n")
+        assert not (root/"blocked").exists()
         for invalid in ("../bad","%2e%2e/bad","%00",".hidden","/absolute"):
             assert req("PUT","/api/upload?path="+invalid,guard,b"x")[0]==400
         assert req("PUT","/api/upload?path=escape/outside",guard,b"x")[0]==404
