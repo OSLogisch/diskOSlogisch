@@ -1,19 +1,29 @@
 #!/usr/bin/env python3
 import http.client
+import os
 import pathlib
 import socket
 import subprocess
 import sys
 import tempfile
+from urllib.parse import quote
 
 with tempfile.TemporaryDirectory() as tmp:
     root=pathlib.Path(tmp)/"music"
     root.mkdir()
-    (root/"album").mkdir()
+    album=root/"album ü &"
+    album.mkdir()
+    track=album/"01 # Song.flac"
+    content=bytes(range(256))*16385
+    track.write_bytes(content)
     (root/"song.flac").write_bytes(b"test")
     (root/"<script>.mp3").write_bytes(b"test")
     (root/".hidden").write_bytes(b"secret")
     (root/"escape").symlink_to("/etc/passwd")
+    (root/"outside").symlink_to("/etc",target_is_directory=True)
+    (album/"escape").symlink_to("/etc/passwd")
+    os.link(root/"song.flac",root/"hardlink")
+    os.mkfifo(root/"pipe")
     with socket.socket() as s:
         s.bind(("127.0.0.1",0))
         port=s.getsockname()[1]
@@ -23,28 +33,50 @@ with tempfile.TemporaryDirectory() as tmp:
         code=p.stdout.readline().strip().split()[1]
         assert len(code)==32
         def request(path, headers=None, method="GET"):
-            conn=http.client.HTTPConnection("127.0.0.1",port,timeout=6)
+            conn=http.client.HTTPConnection("127.0.0.1",port,timeout=8)
             try:
                 conn.request(method,path,headers=headers or {})
                 r=conn.getresponse()
-                return r.status,r.read(),r.getheader("Cache-Control")
+                return r.status,r.read(),dict(r.getheaders())
             finally:
                 conn.close()
         auth={"Authorization":"Bearer "+code}
-        status,body,cache=request("/")
-        assert status==200 and b"Server Preview" in body and cache=="no-store"
+        status,body,h=request("/")
+        assert status==200 and b"Server Preview" in body and h["Cache-Control"]=="no-store"
         assert code.encode() not in body
         assert request("/api/files")[0]==401
         assert request("/api/files",{"Authorization":"Bearer "+"0"*32})[0]==401
         assert request("/api/files",{**auth,"Host":"attacker.example"})[0]==400
-        status,body,_=request("/api/files",auth)
-        assert status==200 and b"album" in body and b"song.flac" in body
-        assert b"<script>.mp3" in body and b"escape" not in body and b".hidden" not in body
+        assert request("/api/session",method="POST")[0]==401
+        status,body,h=request("/api/session",auth,"POST")
+        assert status==204 and "HttpOnly" in h["Set-Cookie"] and "SameSite=Strict" in h["Set-Cookie"]
+        cookie={"Cookie":h["Set-Cookie"].split(";")[0]}
+        status,body,_=request("/api/files",cookie)
+        folder=quote(album.name,safe="")
+        name=quote(track.name,safe="")
+        assert status==200 and ("D\t"+folder).encode() in body
+        assert b"%3Cscript%3E.mp3" in body
+        for forbidden in (b"escape",b".hidden",b"outside",b"hardlink",b"song.flac",b"pipe"):
+            assert forbidden not in body
+        status,body,_=request("/api/files?path="+folder,cookie)
+        assert status==200 and ("F\t"+name).encode() in body and b"escape" not in body
+        target="/api/download?path="+folder+"/"+name
+        assert request(target)[0]==401
+        status,body,h=request(target,cookie)
+        assert status==200 and body==content and int(h["Content-Length"])==len(content)
+        assert "attachment" in h["Content-Disposition"] and name in h["Content-Disposition"]
+        for invalid in ("../etc/passwd","%2e%2e/etc/passwd","/etc/passwd","%2Fetc","album//file","%00","%ZZ",".hidden","a%5Cb"):
+            assert request("/api/download?path="+invalid,cookie)[0]==400,invalid
+        for absent in ("escape","outside/passwd","pipe","hardlink",folder,folder+"/escape"):
+            assert request("/api/download?path="+absent,cookie)[0]==404,absent
+        assert request("/api/files?path=outside",cookie)[0]==404
         assert request("/api/files",auth,"DELETE")[0]==405
-        assert request("/api/../etc/passwd",auth)[0]==404
-        assert request("/api/files",auth)[0]==200
-        assert (root/"song.flac").read_bytes()==b"test"
-        print("PASS: browser shell, authentication, host guard, read-only listing, symlink exclusion, repeat request, mutation refusal")
+        assert request("/api/logout",cookie,"POST")[0]==405
+        status,_,h=request("/api/logout",{**cookie,"X-Server-Preview":"1"},"POST")
+        assert status==204 and "Max-Age=0" in h["Set-Cookie"]
+        assert request("/api/files")[0]==401
+        assert track.read_bytes()==content and (root/"song.flac").read_bytes()==b"test"
+        print("PASS: browser shell, session, nested browsing, encoded names, exact streaming download, path guards, symlink/hardlink/FIFO exclusion, mutation refusal")
     finally:
         p.terminate()
         p.wait(timeout=6)

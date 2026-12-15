@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Standalone, read-only Server Mode proof. Not part of the firmware. */
 #define _POSIX_C_SOURCE 200809L
+#define _FILE_OFFSET_BITS 64
 #include <arpa/inet.h>
 #include <dirent.h>
 #include <errno.h>
@@ -18,9 +19,12 @@
 
 #define LIMIT 8192
 #define LIST_LIMIT 65536
+#define PATH_LIMIT 1024
+#define TRANSFER_LIMIT_MS 120000
 static volatile sig_atomic_t stop;
 static char token[33], authority[64];
 static int rootfd;
+static dev_t rootdev;
 static void stopped(int s) { (void)s; stop=1; }
 static long long now_ms(void) {
     struct timespec ts;
@@ -62,55 +66,181 @@ static void plain(int fd,int status,const char *reason,const char *body,long lon
     reply(fd,status,reason,"text/plain; charset=utf-8",body,strlen(body),until);
 }
 static const char page[] =
-"<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
-"<title>diskOSlogisch Server Preview</title><style>"
-":root{color-scheme:light dark;font:16px system-ui}body{max-width:42rem;margin:auto;padding:24px}h1{font-size:25px}"
-"input,button{font:inherit;padding:12px;border-radius:10px;margin:5px 0;max-width:100%;box-sizing:border-box}input{width:100%}"
-"pre{white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid #8885;padding:12px;border-radius:10px}"
-"</style><h1>diskOSlogisch</h1><p>Server Preview / Read-only</p>"
-"<p>Enter the temporary access code shown on the server. Use a trusted private network only.</p>"
-"<input id=code type=password autocomplete=off autocapitalize=none spellcheck=false aria-label='Access code'>"
-"<button id=open>Open library</button> <button id=lock>Lock</button><pre id=out aria-live=polite>Locked</pre>"
-"<script>const code=document.getElementById('code'),out=document.getElementById('out');let generation=0;"
-"document.getElementById('open').onclick=async()=>{const g=++generation;out.textContent='Loading...';"
-"try{const r=await fetch('/api/files',{headers:{Authorization:'Bearer '+code.value.trim()},cache:'no-store',redirect:'error'});"
-"const t=await r.text();if(g===generation)out.textContent=r.ok?t:'Access failed ('+r.status+')';}"
-"catch(e){if(g===generation)out.textContent='Connection failed';}};"
-"document.getElementById('lock').onclick=()=>{generation++;code.value='';out.textContent='Locked';};"
-"</script></html>";
+"<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>diskOSlogisch Server Preview</title><style>\n"
+":root{color-scheme:light dark;font:16px system-ui}body{max-width:42rem;margin:auto;padding:20px}h1{font-size:25px}small{opacity:.7}\n"
+"input,button,a.download{font:inherit;padding:12px;border-radius:10px;margin:4px 0;max-width:100%;box-sizing:border-box}input{width:100%}button,a.download{cursor:pointer}\n"
+"#files{list-style:none;padding:0}li{border-bottom:1px solid #8884;padding:9px 0;display:flex;align-items:center;gap:10px}li button{width:100%;text-align:left}li span{flex:1;min-width:0;overflow-wrap:anywhere}a.download{color:inherit;text-decoration:none;border:1px solid #8887}\n"
+"#path{overflow-wrap:anywhere}#status{min-height:1.5em}button:disabled{opacity:.5}\n"
+"</style><h1>diskOSlogisch</h1><small>SERVER PREVIEW / READ-ONLY</small><p>Use a trusted private test network only.</p>\n"
+"<section id=\"login\"><input id=\"code\" type=\"password\" autocomplete=\"off\" autocapitalize=\"none\" spellcheck=\"false\" aria-label=\"Access code\"><button id=\"open\">Open library</button></section>\n"
+"<section id=\"browser\" hidden><button id=\"up\">Up</button> <button id=\"reload\">Refresh</button> <button id=\"lock\">Lock</button><p id=\"path\"></p><ul id=\"files\"></ul></section><p id=\"status\" aria-live=\"polite\">Locked</p>\n"
+"<script>\n"
+"const el=id=>document.getElementById(id), code=el('code'), status=el('status'), files=el('files');\n"
+"let parts=[],generation=0,busy=false;\n"
+"function nameOf(s){try{return decodeURIComponent(s)}catch{return s}}\n"
+"function reset(message){generation++;parts=[];files.replaceChildren();el('browser').hidden=true;el('login').hidden=false;code.value='';status.textContent=message;}\n"
+"async function browse(next){const g=++generation;status.textContent='Loading...';files.replaceChildren();\n"
+"try{const r=await fetch('/api/files?path='+next.join('/'),{cache:'no-store',redirect:'error'});if(g!==generation)return;\n"
+"if(r.status===401){reset('Session expired');return}if(!r.ok){status.textContent='Folder unavailable ('+r.status+')';return}\n"
+"const body=await r.text();if(g!==generation)return;parts=next;el('path').textContent='/'+parts.map(nameOf).join('/');el('up').disabled=!parts.length;let count=0,limited=false;\n"
+"for(const line of body.split('\\n')){if(line==='!'){limited=true;continue}if(!/^[DF]\\t/.test(line))continue;const type=line[0],encoded=line.slice(2),label=nameOf(encoded),li=document.createElement('li');\n"
+"if(type==='D'){const b=document.createElement('button');b.textContent='Folder: '+label;b.onclick=()=>browse([...parts,encoded]);li.append(b)}\n"
+"else{const s=document.createElement('span');s.textContent=label;const a=document.createElement('a');a.textContent='Download';a.className='download';a.href='/api/download?path='+[...parts,encoded].join('/');a.download='';li.append(s,a)}files.append(li);count++}\n"
+"status.textContent=count+' items'+(limited?' (listing limited)':'');}\n"
+"catch{if(g===generation)status.textContent='Connection failed';}}\n"
+"el('open').onclick=async()=>{if(busy)return;busy=true;const g=++generation;status.textContent='Connecting...';\n"
+"try{const r=await fetch('/api/session',{method:'POST',headers:{Authorization:'Bearer '+code.value.trim()},redirect:'error'});if(g!==generation)return;\n"
+"if(!r.ok){status.textContent='Access failed ('+r.status+')';return}code.value='';el('login').hidden=true;el('browser').hidden=false;await browse([])}\n"
+"catch{if(g===generation)status.textContent='Connection failed'}finally{busy=false}};\n"
+"el('up').onclick=()=>browse(parts.slice(0,-1));el('reload').onclick=()=>browse(parts);\n"
+"el('lock').onclick=async()=>{reset('Locking...');const g=generation;try{const r=await fetch('/api/logout',{method:'POST',headers:{'X-Server-Preview':'1'},redirect:'error'});if(g===generation)status.textContent=r.ok?'Locked':'Lock failed; stop server'}catch{if(g===generation)status.textContent='Lock failed; stop server'}};\n"
+"</script></html>\n";
 static int equal_token(const char *v) {
     if(strlen(v)!=39 || strncmp(v,"Bearer ",7)) return 0;
     unsigned diff=0;
     for(size_t i=0;i<32;i++) diff|=(unsigned char)v[i+7]^(unsigned char)token[i];
     return diff==0;
 }
-static void list_root(int fd,long long until) {
-    int d=openat(rootfd,".",O_RDONLY|O_DIRECTORY|O_CLOEXEC);
-    if(d<0){plain(fd,503,"Unavailable","Library unavailable\n",until);return;}
+static int hexval(unsigned char c) {
+    if(c>='0'&&c<='9')return c-'0';
+    if(c>='a'&&c<='f')return c-'a'+10;
+    if(c>='A'&&c<='F')return c-'A'+10;
+    return -1;
+}
+static int safe_byte(unsigned char c) {
+    return c>=32 && c!=127 && c!='\\';
+}
+static int unreserved(unsigned char c) {
+    return (c>='A'&&c<='Z')||(c>='a'&&c<='z')||(c>='0'&&c<='9')||c=='-'||c=='_'||c=='.'||c=='~';
+}
+static size_t encode_name(char *out,const char *name) {
+    static const char hex[]="0123456789ABCDEF";
+    size_t n=0;
+    for(const unsigned char *p=(const unsigned char*)name;*p;p++){
+        if(unreserved(*p))out[n++]=(char)*p;
+        else{out[n++]='%';out[n++]=hex[*p>>4];out[n++]=hex[*p&15];}
+    }
+    out[n]=0;return n;
+}
+static int decode_path(const char *in,char out[PATH_LIMIT+1]) {
+    size_t n=0;
+    for(;*in;in++){
+        unsigned char ch=(unsigned char)*in;
+        if(ch=='%'){
+            if(!in[1]||!in[2])return -1;
+            int a=hexval((unsigned char)in[1]),b=hexval((unsigned char)in[2]);
+            if(a<0||b<0)return -1;
+            ch=(unsigned char)(a*16+b);in+=2;
+            /* Separators must be explicit; encoded slash cannot create a component. */
+            if(ch=='/')return -1;
+        }else if(ch!='/'&&!unreserved(ch))return -1;
+        if(!safe_byte(ch)||n==PATH_LIMIT)return -1;
+        out[n++]=(char)ch;
+    }
+    out[n]=0;
+    if(!n)return 0;
+    for(const char *p=out;;){
+        const char *slash=strchr(p,'/');
+        size_t len=slash?(size_t)(slash-p):strlen(p);
+        if(!len||len>255||p[0]=='.')return -1;
+        if(!slash)break;
+        p=slash+1;
+    }
+    return 0;
+}
+/* Every component is opened relative to a held directory descriptor, never
+ * via a concatenated absolute path. Refuse symlinks, other mounts and special files. */
+static int open_path(char *path,int directory) {
+    int parent=openat(rootfd,".",O_RDONLY|O_DIRECTORY|O_CLOEXEC);
+    if(parent<0)return -1;
+    if(!*path){if(directory)return parent;close(parent);return -1;}
+    for(char *p=path;;){
+        char *slash=strchr(p,'/');
+        if(slash)*slash=0;
+        int wantdir=slash!=NULL||directory;
+        int flags=O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK|(wantdir?O_DIRECTORY:0);
+        /* Avoid opening known special files; fstat the opened fd again against races. */
+        struct stat st;
+        int ok=fstatat(parent,p,&st,AT_SYMLINK_NOFOLLOW)==0&&st.st_dev==rootdev&&
+          (wantdir?S_ISDIR(st.st_mode):(S_ISREG(st.st_mode)&&st.st_nlink==1));
+        int next=ok?openat(parent,p,flags):-1;
+        if(slash)*slash='/';
+        close(parent);
+        if(next<0)return -1;
+        if(fstat(next,&st)<0||st.st_dev!=rootdev||
+           (wantdir?!S_ISDIR(st.st_mode):(!S_ISREG(st.st_mode)||st.st_nlink!=1))){close(next);return -1;}
+        if(!slash)return next;
+        parent=next;p=slash+1;
+    }
+}
+static int visible(const char *name) {
+    if(name[0]=='.'||strlen(name)>255)return 0;
+    for(const unsigned char *p=(const unsigned char*)name;*p;p++)if(!safe_byte(*p))return 0;
+    return 1;
+}
+static void list_dir(int fd,char *path,long long until) {
+    int d=open_path(path,1);
+    if(d<0){plain(fd,404,"Not Found","Folder unavailable\n",until);return;}
     DIR *dir=fdopendir(d);
     if(!dir){close(d);plain(fd,503,"Unavailable","Library unavailable\n",until);return;}
     char *out=malloc(LIST_LIMIT);
     if(!out){closedir(dir);plain(fd,503,"Unavailable","Memory unavailable\n",until);return;}
-    size_t used=0; unsigned count=0; struct dirent *e;
-    int truncated=0;
-    while((e=readdir(dir))) {
-        if(stop || now_ms()>=until || ++count>4096){truncated=1;break;}
-        if(e->d_name[0]=='.') continue;
+    size_t used=0;unsigned count=0;struct dirent *e;int truncated=0;
+    while((e=readdir(dir))){
+        if(stop||now_ms()>=until||++count>4096){truncated=1;break;}
+        if(!visible(e->d_name))continue;
         struct stat st;
-        if(fstatat(d,e->d_name,&st,AT_SYMLINK_NOFOLLOW)<0) continue;
-        if(!S_ISDIR(st.st_mode) && !S_ISREG(st.st_mode)) continue;
-        size_t n=strlen(e->d_name);
-        if(used+n+16>=LIST_LIMIT){truncated=1;break;}
-        const char *prefix=S_ISDIR(st.st_mode)?"[Folder] ":"[File]   ";
-        memcpy(out+used,prefix,9);used+=9;
-        for(size_t i=0;i<n;i++){unsigned char ch=(unsigned char)e->d_name[i];out[used++]=(ch<32 || ch==127)?'?':(char)ch;}
-        out[used++]='\n';
+        if(fstatat(d,e->d_name,&st,AT_SYMLINK_NOFOLLOW)<0||st.st_dev!=rootdev)continue;
+        if(!S_ISDIR(st.st_mode)&&(!S_ISREG(st.st_mode)||st.st_nlink!=1))continue;
+        char encoded[766];size_t n=encode_name(encoded,e->d_name);
+        if(used+n+6>=LIST_LIMIT){truncated=1;break;}
+        out[used++]=S_ISDIR(st.st_mode)?'D':'F';out[used++]='\t';
+        memcpy(out+used,encoded,n);used+=n;out[used++]='\n';
     }
     closedir(dir);
-    if(truncated){const char msg[]="... (listing limited)\n";if(used+sizeof msg<LIST_LIMIT){memcpy(out+used,msg,sizeof msg-1);used+=sizeof msg-1;}}
-    if(!used){memcpy(out,"No visible files\n",17);used=17;}
-    reply(fd,200,"OK","text/plain; charset=utf-8",out,used,until);
-    free(out);
+    if(truncated){out[used++]='!';out[used++]='\n';}
+    reply(fd,200,"OK","text/plain; charset=utf-8",out,used,until);free(out);
+}
+static void download_file(int fd,char *path,long long until) {
+    int f=open_path(path,0);struct stat st;
+    if(f<0||fstat(f,&st)<0||st.st_size<0){if(f>=0)close(f);plain(fd,404,"Not Found","File unavailable\n",until);return;}
+    const char *name=strrchr(path,'/');name=name?name+1:path;
+    char encoded[766],header[1400];encode_name(encoded,name);
+    int n=snprintf(header,sizeof header,"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: %lld\r\n"
+       "Content-Disposition: attachment; filename=\"download\"; filename*=UTF-8''%s\r\n"
+       "Connection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n\r\n",
+       (long long)st.st_size,encoded);
+    if(n<=0||(size_t)n>=sizeof header||send_all(fd,header,(size_t)n,until)<0){close(f);return;}
+    char block[16384];long long left=(long long)st.st_size;
+    while(left>0&&!stop&&now_ms()<until){
+        size_t want=left<(long long)sizeof block?(size_t)left:sizeof block;
+        ssize_t k=read(f,block,want);
+        if(k<0&&errno==EINTR)continue;
+        if(k<=0||send_all(fd,block,(size_t)k,until)<0)break;
+        left-=k;
+    }
+    close(f);
+}
+static int cookie_ok(const char *v) {
+    static const char name[]="diskos_preview=";
+    int found=0,ok=0;
+    while(*v){
+        while(*v==' '||*v=='\t'||*v==';')v++;
+        const char *end=strchr(v,';');size_t n=end?(size_t)(end-v):strlen(v);
+        if(n>=sizeof name-1&&!memcmp(v,name,sizeof name-1)){
+            found++;
+            if(n==sizeof name-1+32){char b[40]="Bearer ";memcpy(b+7,v+sizeof name-1,32);b[39]=0;ok=equal_token(b);}
+        }
+        if(!end)break;
+        v=end+1;
+    }
+    return found==1&&ok;
+}
+static void session_reply(int fd,int login,long long until){
+    char h[512];int n=snprintf(h,sizeof h,"HTTP/1.1 204 No Content\r\nConnection: close\r\nCache-Control: no-store\r\n"
+        "Set-Cookie: diskos_preview=%s; Path=/api; HttpOnly; SameSite=Strict; Max-Age=%d\r\n\r\n",
+        login?token:"",login?900:0);
+    if(n>0&&(size_t)n<sizeof h)(void)send_all(fd,h,(size_t)n,until);
 }
 static void handle(int fd,long long end) {
     char buf[LIMIT+1];size_t n=0;char *endhdr=NULL;
@@ -128,26 +258,40 @@ static void handle(int fd,long long end) {
     char *line=strstr(buf,"\r\n");
     if(!line)return;
     *line=0;
-    char method[12],path[256],version[16],extra;
-    if(sscanf(buf,"%11s %255s %15s %c",method,path,version,&extra)!=3 || strcmp(version,"HTTP/1.1")){
+    char method[12],path[4096],version[16],extra;
+    if(sscanf(buf,"%11s %4095s %15s %c",method,path,version,&extra)!=3 || strcmp(version,"HTTP/1.1")){
         plain(fd,400,"Bad Request","Invalid request\n",until);return;}
-    int hosts=0,auths=0,hostok=0,authok=0;
+    int hosts=0,auths=0,hostok=0,authok=0,cookies=0,session=0,preview=0;
     for(char *p=line+2;p<endhdr;){
         char *next=strstr(p,"\r\n");if(!next)return;*next=0;
         char *colon=strchr(p,':');if(!colon){plain(fd,400,"Bad Request","Invalid header\n",until);return;}
         *colon=0;char *v=colon+1;while(*v==' '||*v=='\t')v++;
         if(!strcasecmp(p,"Host")){hosts++;hostok=!strcmp(v,authority);}
         if(!strcasecmp(p,"Authorization")){auths++;authok=equal_token(v);}
+        if(!strcasecmp(p,"Cookie")){cookies++;session=cookie_ok(v);}
+        if(!strcasecmp(p,"X-Server-Preview"))preview=!strcmp(v,"1");
         if(!strcasecmp(p,"Transfer-Encoding")||(!strcasecmp(p,"Content-Length")&&strcmp(v,"0"))){
             plain(fd,400,"Bad Request","Bodies unsupported\n",until);return;}
         p=next+2;
     }
-    if(hosts!=1||!hostok||auths>1){plain(fd,400,"Bad Request","Invalid host or headers\n",until);return;}
+    if(hosts!=1||!hostok||auths>1||cookies>1){plain(fd,400,"Bad Request","Invalid host or headers\n",until);return;}
+    if(!strcmp(method,"POST")&&!strcmp(path,"/api/session")){
+        if(auths==1&&authok)session_reply(fd,1,until);
+        else plain(fd,401,"Unauthorized","Access code required\n",until);
+        return;
+    }
+    if(!strcmp(method,"POST")&&!strcmp(path,"/api/logout")&&preview){session_reply(fd,0,until);return;}
     if(strcmp(method,"GET")){plain(fd,405,"Method Not Allowed","Read-only\n",until);return;}
     if(!strcmp(path,"/")){reply(fd,200,"OK","text/html; charset=utf-8",page,sizeof page-1,until);return;}
-    if(auths!=1||!authok){plain(fd,401,"Unauthorized","Access code required\n",until);return;}
-    if(!strcmp(path,"/api/files")){list_root(fd,until);return;}
-    plain(fd,404,"Not Found","Not found\n",until);
+    if(!(auths?authok:session)){plain(fd,401,"Unauthorized","Access code required\n",until);return;}
+    char decoded[PATH_LIMIT+1];const char *arg=NULL;int download=0;
+    if(!strcmp(path,"/api/files"))arg="";
+    else if(!strncmp(path,"/api/files?path=",16))arg=path+16;
+    else if(!strncmp(path,"/api/download?path=",19)){arg=path+19;download=1;}
+    if(!arg){plain(fd,404,"Not Found","Not found\n",until);return;}
+    if(decode_path(arg,decoded)<0||(download&&!*decoded)){plain(fd,400,"Bad Request","Invalid path\n",until);return;}
+    if(download){until=now_ms()+TRANSFER_LIMIT_MS;if(until>end)until=end;download_file(fd,decoded,until);}
+    else list_dir(fd,decoded,until);
 }
 static int random_token(void) {
     unsigned char bytes[16];int fd=open("/dev/urandom",O_RDONLY|O_CLOEXEC);
@@ -165,7 +309,9 @@ int main(int argc,char **argv) {
     addr.sin_port=htons((unsigned short)port);
     snprintf(authority,sizeof authority,"%s:%ld",argv[1],port);
     rootfd=open(argv[3],O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
-    if(rootfd<0||random_token()<0){perror("initialization");if(rootfd>=0)close(rootfd);return 1;}
+    struct stat rootst;
+    if(rootfd<0||fstat(rootfd,&rootst)<0||random_token()<0){perror("initialization");if(rootfd>=0)close(rootfd);return 1;}
+    rootdev=rootst.st_dev;
     int server=socket(AF_INET,SOCK_STREAM,0);
     if(server<0){perror("socket");close(rootfd);return 1;}
     int yes=1;(void)setsockopt(server,SOL_SOCKET,SO_REUSEADDR,&yes,sizeof yes);
