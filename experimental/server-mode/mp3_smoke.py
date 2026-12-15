@@ -21,6 +21,11 @@ with tempfile.TemporaryDirectory() as tmp:
     (root/"legacy.mp3").write_bytes(tag(b"")+audio+b"TAG"+bytes(125))
     (root/"bad.mp3").write_bytes(b"not music")
     (root/"flag.mp3").write_bytes(b"ID3\x04\x00\x80"+sync(0)+audio)
+    real=root/"real.mp3"
+    subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","sine=frequency=440:sample_rate=44100:duration=1","-c:a","libmp3lame","-id3v2_version","3","-write_id3v1","0","-metadata","title=Original","-y",str(real)],check=True)
+    real_audio=split(real.read_bytes())[1]
+    def pcm():return subprocess.check_output(["ffmpeg","-v","error","-i",str(real),"-map","0:a:0","-f","s16le","-"])
+    pcm_before=pcm()
     with socket.socket() as s:s.bind(("127.0.0.1",0));port=s.getsockname()[1]
     p=subprocess.Popen([sys.argv[1],"127.0.0.1",str(port),str(root),"--write-test"],stdout=subprocess.PIPE,text=True)
     try:
@@ -48,6 +53,10 @@ with tempfile.TemporaryDirectory() as tmp:
             before=(root/name).read_bytes();assert edit(name,"TITLE\tX")==422 and (root/name).read_bytes()==before
         for patch in ("LYRICS\tX","ARTIST\tA\nARTIST\tB"):
             before=(root/"four.mp3").read_bytes();assert edit("four.mp3",patch)==400 and (root/"four.mp3").read_bytes()==before
+        assert edit("real.mp3","TITLE\t"+quote("New ü 😀",safe="")+"\nARTIST\tTest")==200
+        assert split(real.read_bytes())[1]==real_audio
+        assert pcm()==pcm_before
+        assert b"TITLE\tNew%20%C3%BC%20%F0%9F%98%80" in req("real.mp3")[1]
         assert not list(root.rglob(".diskos-tag-*"))
         print("PASS: ID3v2.3/v2.4 text, Unicode, untagged audio, unknown frames and audio preservation, unsafe tag refusal")
     finally:p.terminate();p.wait(timeout=6)

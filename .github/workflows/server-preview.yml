@@ -22,8 +22,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Install FLAC reference codec
-        run: sudo apt-get update && sudo apt-get install -y flac
+      - name: Install FLAC and MP3 reference codecs
+        run: sudo apt-get update && sudo apt-get install -y flac ffmpeg
       - name: Native compile and smoke test
         working-directory: experimental/server-mode
         run: |
