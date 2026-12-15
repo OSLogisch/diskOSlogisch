@@ -133,6 +133,9 @@ with tempfile.TemporaryDirectory() as tmp:
         before=many.read_bytes()
         assert save("many.flac","TITLE\tX")==422 and many.read_bytes()==before
         assert cover_req("many.flac","PUT",png)[0]==422 and many.read_bytes()==before
+        status,summary=req("real.flac",endpoint="summary")
+        assert status==200 and b"TITLE\tReal%20song" in summary and b"SYNCEDLYRICS" not in summary
+        assert req("real.flac",headers={},endpoint="summary")[0]==401
         assert not list(root.rglob(".diskos-tag-*"))
         print("PASS: FLAC reads, repeated artists, patch/clear, unknown tags/vendor/picture/audio preservation, insertion, malformed rejection and real FLAC decode equality")
     finally:p.terminate();p.wait(timeout=6)

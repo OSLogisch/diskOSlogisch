@@ -99,7 +99,9 @@ static int ft_parse_patch(char *p,ft_edit *ed,unsigned *count,uint32_t *mask){
     return *count?0:-1;
 }
 static int ft_extension(const char *path){size_t n=strlen(path);return n>5&&!strcasecmp(path+n-5,".flac");}
-static void ft_get(int client,char *path,long long until){
+/* Library views only need these fields, not lyrics or artwork. */
+static int ft_summary_key(int k){return k>=0&&(k<=3||k==6||k==8);}
+static void ft_get(int client,char *path,long long until,int summary){
     if(!ft_extension(path)){plain(client,415,"Unsupported Media Type","FLAC only\n",until);return;}
     int fd=open_path(path,0);struct stat st;ft_info f;
     if(fd<0||fstat(fd,&st)<0){if(fd>=0)close(fd);plain(client,404,"Not Found","File unavailable\n",until);return;}
@@ -107,12 +109,12 @@ static void ft_get(int client,char *path,long long until){
     close(fd);
     if(!f.data){reply(client,200,"OK","text/plain; charset=utf-8","",0,until);return;}
     ft_view v;if(ft_view_parse(f.data,f.comment_len,&v)<0){free(f.data);plain(client,422,"Unprocessable Content","Invalid tags\n",until);return;}
-    size_t cap=(size_t)f.comment_len*4+64,used=0,at=v.entries;char *out=malloc(cap);
+    size_t cap=(size_t)f.comment_len*4+64,used=0,at=v.entries;if(summary&&cap>65536)cap=65536;char *out=malloc(cap);
     if(!out){free(f.data);plain(client,503,"Unavailable","Memory unavailable\n",until);return;}
     static const char hex[]="0123456789ABCDEF";
     for(uint32_t i=0;i<v.count;i++){
         unsigned z=ft_le(f.data+at);at+=4;const unsigned char *p=f.data+at;at+=z;int k=ft_entry_key(p,z);
-        if(k<0)continue;
+        if(k<0||(summary&&!ft_summary_key(k)))continue;
         const unsigned char *val=memchr(p,'=',z)+1;size_t n=(size_t)(p+z-val);
         /* Refuse to present a lossy editable view of a known malformed field. */
         if(!ft_utf8(val,n)||n>16384){free(out);free(f.data);plain(client,422,"Unprocessable Content","Unsupported existing tag value\n",until);return;}

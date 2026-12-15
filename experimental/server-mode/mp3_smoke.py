@@ -99,6 +99,8 @@ with tempfile.TemporaryDirectory() as tmp:
         before=(root/"many.mp3").read_bytes()
         assert edit("many.mp3","TITLE\tX")==422 and (root/"many.mp3").read_bytes()==before
         assert req("many.mp3",png,"cover")[0]==422 and (root/"many.mp3").read_bytes()==before
+        status,summary=req("four.mp3",endpoint="summary")
+        assert status==200 and b"TITLE\tNew%20%C3%BC" in summary and b"SYNCEDLYRICS" not in summary
         assert not list(root.rglob(".diskos-tag-*"))
         print("PASS: ID3v2.3/v2.4 text, Unicode, untagged audio, unknown frames and audio preservation, unsafe tag refusal")
     finally:p.terminate();p.wait(timeout=6)

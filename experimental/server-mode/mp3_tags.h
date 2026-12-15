@@ -212,21 +212,21 @@ static int mp_encode_special(const ft_edit *e,int ver,unsigned char *out,size_t 
 done:free(tmp);return ok;
 }
 
-static void mp_get(int client,char *path,long long until){
+static void mp_get(int client,char *path,long long until,int summary){
     int fd=open_path(path,0);struct stat st;mp_info m;
     if(fd<0||fstat(fd,&st)<0){if(fd>=0)close(fd);plain(client,404,"Not Found","File unavailable\n",until);return;}
     if(mp_scan(fd,st.st_size,&m)<0){close(fd);plain(client,422,"Unprocessable Content","Unsupported ID3 layout\n",until);return;}close(fd);
-    char *out=malloc(MP_MAX+1);unsigned char *value=malloc(16384);size_t used=0;
+    size_t cap=summary?65536:MP_MAX;char *out=malloc(cap+1);unsigned char *value=malloc(16384);size_t used=0;
     if(!out||!value){plain(client,503,"Unavailable","Memory unavailable\n",until);goto done;}
     static const char hex[]="0123456789ABCDEF";
     uint32_t seen=0;
     for(size_t at=0;at<m.frames;){
         const unsigned char *p=m.data+at;uint32_t z=0;(void)mp_size(p+4,m.version,&z);at+=10+z;
-        int k=mp_special_key(p,z,m.version,value);if(k==-2){plain(client,422,"Unprocessable Content","Invalid ID3 descriptor\n",until);goto done;}if(k<0)continue;
+        int k=summary?mp_key(p,m.version):mp_special_key(p,z,m.version,value);if(summary&&!ft_summary_key(k))continue;if(k==-2){plain(client,422,"Unprocessable Content","Invalid ID3 descriptor\n",until);goto done;}if(k<0)continue;
         size_t n;
         if((seen&(1u<<(unsigned)k))||mp_read_special(p,z,m.version,k,value,&n)<0){plain(client,422,"Unprocessable Content","Unsupported repeated or encoded ID3 text\n",until);goto done;}
         seen|=1u<<(unsigned)k;
-        size_t kn=strlen(ft_keys[k]);if(used+kn+2+n*3>MP_MAX){plain(client,422,"Unprocessable Content","Tag view too large\n",until);goto done;}
+        size_t kn=strlen(ft_keys[k]);if(used+kn+2+n*3>cap){plain(client,422,"Unprocessable Content","Tag view too large\n",until);goto done;}
         memcpy(out+used,ft_keys[k],kn);used+=kn;out[used++]='\t';
         for(size_t j=0;j<n;j++){unsigned char b=value[j];if(unreserved(b))out[used++]=(char)b;else{out[used++]='%';out[used++]=hex[b>>4];out[used++]=hex[b&15];}}
         out[used++]='\n';

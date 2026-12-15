@@ -11,3 +11,7 @@ Only use a disposable backed-up microSD with copies. Use a private isolated WLAN
 7. Record firmware version, artifact hash, mount type, each action and outcome, battery/RAM, and whether unexpected stock activity occurred. Hardware qualification remains mandatory before enabling SD writes.
 
 No OTA, NAND operation, release, production credentials or permanent server installation is part of this proof.
+
+## Optional direct WLAN capability evidence
+
+On the test Disc, run `sh wifi-capability-probe.sh` and save its output. This only inspects available tools, driver and AP-mode capability; it does not change networking. Report the result before implementing station/AP transitions. AP advertisement is not proof that WPA2 and DHCP function or that normal Wi-Fi can be restored. The iPhone's Personal Hotspot can also be tried as an existing Wi-Fi network (subject to carrier/device support and actual reachability); do not assume client routing works until tested.

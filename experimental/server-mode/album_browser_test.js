@@ -40,14 +40,23 @@ const {folderEntries,collectAlbum,parseTagValues,mergeAlbumValues,tagPatch,tagVa
     assert.match(tagValidation(invalid,false,false),/Unicode/);
     assert(html.includes('Edit this album')&&html.includes('Edit song')&&!html.includes('Edit selected FLAC tags'));
     const lib=script.split('/* LIBRARY_HELPERS_BEGIN */')[1].split('/* LIBRARY_HELPERS_END */')[0];
-    vm.runInContext(lib+';globalThis.lib={indexMusic,libraryResults};',context);
-    const result=await context.lib.indexMusic(root,async p=>p.length===1?top:folderEntries('F\t02.FLAC\n'),async p=>parseTagValues('TITLE\tSong\nARTIST\tArtist\nALBUM\tAlbum\n'),()=>true,()=>{});
+    vm.runInContext(lib+';globalThis.lib={scanMusic,libraryResults};',context);
+    async function collect(...args){let tracks=[],last;for await(const b of context.lib.scanMusic(...args)){tracks.push(...b.tracks);last=b;}return {...last,tracks};}
+    const result=await collect(root,async p=>p.length===1?top:folderEntries('F\t02.FLAC\n'),async p=>parseTagValues('TITLE\tSong\nARTIST\tArtist\nALBUM\tAlbum\n'),()=>true);
     assert.equal(result.tracks.length,3);assert.equal(result.partial,false);
     assert.equal(context.lib.libraryResults(result.tracks,'artist','tracks').length,3);
     assert.equal(context.lib.libraryResults(result.tracks,'absent','tracks').length,0);
     assert.equal(context.lib.libraryResults(result.tracks,'','artists').length,1);
-    assert.equal(context.lib.libraryResults(result.tracks,'','albums').length,2);
-    const capped=await context.lib.indexMusic(root,async()=>Array.from({length:513},(_,i)=>({type:'F',encoded:i+'.flac',label:i+'.flac'})),async()=>new Map(),()=>true,()=>{});
-    assert.equal(capped.tracks.length,512);assert(capped.partial);
+    assert.equal(context.lib.libraryResults(result.tracks,'','albums').length,1);
+    const big=Array.from({length:1500},(_,i)=>({type:'F',encoded:i+'.flac',label:i+'.flac'}));
+    const large=await collect(root,async()=>big,async()=>new Map(),()=>true);
+    assert.equal(large.tracks.length,1500);assert(!large.partial&&large.done);
+    const capped=await collect(root,async()=>big,async()=>new Map(),()=>true,{tracks:700});
+    assert.equal(capped.tracks.length,700);assert(capped.partial);
+    let alive=true,calls=0;
+    for await(const b of context.lib.scanMusic(root,async()=>big,async()=>{calls++;return new Map()},()=>alive)){assert.equal(b.tracks.length,64);alive=false;}
+    assert.equal(calls,64);
+    const ordered=context.lib.libraryResults([{...result.tracks[0],title:'Z',track:'1/2',disc:'1'},{...result.tracks[1],title:'A',track:'2/2',disc:'1'}],'','tracks',true);
+    assert.equal(ordered[0].label,'Z');
     console.log('PASS: embedded browser syntax, album scope/recursion, incomplete/oversized refusal, mixed tags, album field protection');
 })().catch(e=>{console.error(e);process.exitCode=1});
