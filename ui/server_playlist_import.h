@@ -8,7 +8,8 @@
 #include <sqlite3.h>
 /* First hardware proof: one explicitly selected small playlist, never a
  * recursive import. Parse before opening the transaction. */
-#define SPL_MAX 64
+#define SPL_IMPORT_MAX 64
+#define SPL_MAX 256
 #define SPL_PATH 512
 #define SPL_NAME 101
 typedef struct {char name[SPL_NAME];char path[SPL_MAX][SPL_PATH];unsigned count;} spl_draft;
@@ -34,7 +35,8 @@ static inline int spl_relative(const char *p){
     size_t n=strlen(p);
     return (n>5&&!strcasecmp(p+n-5,".flac"))||(n>4&&!strcasecmp(p+n-4,".mp3"));
 }
-static inline int spl_parse(FILE *f,const char *root,spl_draft *d){
+static inline int spl_parse_limit(FILE *f,const char *root,spl_draft *d,unsigned limit){
+    if(!limit||limit>SPL_MAX)return 0;
     char line[SPL_PATH];memset(d,0,sizeof *d);
     if(spl_line(f,line,sizeof line)!=1||strcmp(line,"#EXTM3U"))return 0;
     if(spl_line(f,line,sizeof line)!=1||strncmp(line,"#PLAYLIST:",10))return 0;
@@ -43,7 +45,7 @@ static inline int spl_parse(FILE *f,const char *root,spl_draft *d){
     memcpy(d->name,name,n+1);
     int r;
     while((r=spl_line(f,line,sizeof line))==1){
-        if(d->count>=SPL_MAX||!spl_relative(line)||line[0]=='#')return 0;
+        if(d->count>=limit||!spl_relative(line)||line[0]=='#')return 0;
         const char *p=!strncmp(line,"./",2)?line+2:line;
         int z=snprintf(d->path[d->count],SPL_PATH,"%s/%s",root,p);
         if(z<=0||z>=SPL_PATH)return 0;
@@ -52,6 +54,7 @@ static inline int spl_parse(FILE *f,const char *root,spl_draft *d){
     }
     return r==0&&d->count>0;
 }
+static inline int spl_parse(FILE *f,const char *root,spl_draft *d){return spl_parse_limit(f,root,d,SPL_IMPORT_MAX);}
 static inline int spl_count(sqlite3 *d,const char *sql,const char *value,int *out){
     sqlite3_stmt *s=NULL;int ok=0;
     if(sqlite3_prepare_v2(d,sql,-1,&s,NULL)==SQLITE_OK&&sqlite3_bind_text(s,1,value,-1,SQLITE_STATIC)==SQLITE_OK&&sqlite3_step(s)==SQLITE_ROW){
@@ -65,7 +68,7 @@ static inline int spl_count(sqlite3 *d,const char *sql,const char *value,int *ou
  * -1 DB error. All paths must resolve to one ordinary song row. */
 static inline int spl_apply(sqlite3 *d,const spl_draft *p,int (*sync_registry)(void),long (*create)(const char*),int (*add)(long,const char*,int*),long *created_pid){
     if(created_pid)*created_pid=0;
-    if(!d||!p->count||p->count>SPL_MAX||!sqlite3_get_autocommit(d))return -1;
+    if(!d||!p->count||p->count>SPL_IMPORT_MAX||!sqlite3_get_autocommit(d))return -1;
     if(sqlite3_exec(d,"BEGIN IMMEDIATE;",NULL,NULL,NULL)!=SQLITE_OK)return -1;
     int result=-1,n=0;
     if(!sync_registry())goto done;

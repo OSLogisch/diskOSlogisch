@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #define PL_FILE_MAX (1024u*1024u)
+#define PL_NATIVE_MAX 256u
+#define PL_NATIVE_BYTES 131072u
 static int pl_name(const char *path){
     size_t n=strlen(path);
     if(n<6||n>105||strcmp(path+n-5,".m3u8")||path[0]=='.'||strpbrk(path,"/\\:*?\"<>|"))return 0;
@@ -8,7 +10,7 @@ static int pl_name(const char *path){
 /* Only canonical root-level drafts produced by this UI. No comments or
  * arbitrary absolute paths are silently discarded during an update. */
 static int pl_valid(const char *path,const unsigned char *data,size_t n){
-    if(!pl_name(path)||!n||n>PL_FILE_MAX||!ft_utf8(data,n)||data[n-1]!='\n')return 0;
+    if(!pl_name(path)||!n||n>(native_test?PL_NATIVE_BYTES:PL_FILE_MAX)||!ft_utf8(data,n)||data[n-1]!='\n')return 0;
     const char *p=(const char*)data,*end=p+n;
     const char *line=memchr(p,'\n',end-p);
     if(!line||line-p!=7||memcmp(p,"#EXTM3U",7))return 0;
@@ -23,7 +25,7 @@ static int pl_valid(const char *path,const unsigned char *data,size_t n){
     /* Track uniqueness is also enforced server-side without allocating paths. */
     const char *starts[1024];size_t lengths[1024];
     while(p<end){
-        line=memchr(p,'\n',end-p);if(!line||line==p||count>=(native_test?64u:1024u)||*p=='#')return 0;
+        line=memchr(p,'\n',end-p);if(!line||line==p||count>=(native_test?PL_NATIVE_MAX:1024u)||*p=='#')return 0;
         const char *q=p;if(line-q>=2&&!memcmp(q,"./",2))q+=2;
         size_t z=(size_t)(line-q);
         if(!z||z>450)return 0;
@@ -50,7 +52,7 @@ static void pl_get(int client,char *path,long long until,int art){
         struct stat s;int absent=fstatat(rootfd,target,&s,AT_SYMLINK_NOFOLLOW)<0&&errno==ENOENT;
         plain(client,absent?404:422,absent?"Not Found":"Unprocessable Content",absent?"Playlist or cover absent\n":"Unsafe or unavailable file\n",until);return;
     }
-    if(fstat(fd,&st)<0||st.st_size<=0||st.st_size>(art?FC_MAX:PL_FILE_MAX))goto invalid;
+    if(fstat(fd,&st)<0||st.st_size<=0||st.st_size>(art?FC_MAX:(native_test?PL_NATIVE_BYTES:PL_FILE_MAX)))goto invalid;
     size_t n=(size_t)st.st_size;data=malloc(n);
     if(!data){plain(client,503,"Unavailable","Memory unavailable\n",until);goto done;}
     if(ft_read(fd,data,n,0)<0)goto invalid;
@@ -64,7 +66,7 @@ done:free(data);close(fd);
  * Exclusive test root as with metadata writers; compare content before staged
  * publication and check inode/stat again immediately before rename. */
 static void pl_save(int client,char *path,unsigned long long len,const char *initial,size_t have,long long until){
-    if(!pl_name(path)||!len||len>2u*PL_FILE_MAX+16){plain(client,400,"Bad Request","Invalid playlist update\n",until);return;}
+    if(!pl_name(path)||!len||len>2u*(native_test?PL_NATIVE_BYTES:PL_FILE_MAX)+16){plain(client,400,"Bad Request","Invalid playlist update\n",until);return;}
     unsigned char *body=malloc((size_t)len),*prior=NULL;int in=-1,out=-1,dir=-1,owns=0;char temp[96];struct stat old,check;
     if(!body){plain(client,503,"Unavailable","Memory unavailable\n",until);return;}
     memcpy(body,initial,have);size_t n=have;

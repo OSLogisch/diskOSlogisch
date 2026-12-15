@@ -24,6 +24,15 @@ with tempfile.TemporaryDirectory() as tmp:
         assert req("/api/playlist?path=Native.m3u8")== (200,a)
         assert req("/api/playlist?path=Native.m3u8",str(len(a)).encode()+b"\n"+a+b)[0]==200
         assert (root/"Native.m3u8").read_bytes()==b
+        large=b"#EXTM3U\n#PLAYLIST:Example\n"+b"".join(f"track-{i:03}.mp3\n".encode() for i in range(256))
+        too_large=large+b"extra.mp3\n"
+        assert req("/api/playlist?path=Native.m3u8",str(len(b)).encode()+b"\n"+b+large)[0]==200
+        assert req("/api/playlist?path=Native.m3u8")== (200,large)
+        assert req("/api/playlist?path=Native.m3u8",str(len(large)).encode()+b"\n"+large+too_large)[0]==400
+        assert (root/"Native.m3u8").read_bytes()==large
+        catalog=b"#TRUNCATED\n"+b"".join((f"{i:04}-"+"x"*140+".mp3\n").encode() for i in range(2048))
+        (root/"NativeCatalog.txt").write_bytes(catalog)
+        assert len(catalog)>262144 and req("/api/native-catalog")== (200,catalog)
         print("PASS: dedicated native RAM mode, authentication, route isolation and draft update without SD files")
     finally:p.terminate();p.wait(timeout=6)
     assert p.returncode==10

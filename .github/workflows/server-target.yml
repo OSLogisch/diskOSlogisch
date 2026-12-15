@@ -3,7 +3,7 @@ on:
   push:
     branches: [experimental/server-mode]
     paths:
-      - '.github/workflows/server-target.yml' # preview 26: multi-playlist native candidate
+      - '.github/workflows/server-target.yml' # preview 27: larger bounded native drafts; retry transient musl download
   workflow_dispatch:
 permissions:
   contents: read

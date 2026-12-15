@@ -36,5 +36,14 @@ int main(void){
     int n;assert(spl_count(db,"SELECT COUNT(*) FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=8 AND PATH=?;","/test/one.mp3",&n)&&n==1);
     assert(sqlite3_exec(db,"UPDATE DISKOS_PL_EXPORT SET TOKEN='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' WHERE PID=7;",0,0,0)==SQLITE_OK);
     strcpy(next.path[1],"/test/three.mp3");strcpy(next.name,"Renamed");assert(sps_apply(db,"/test",&now,&next,&cat,add,rename_pl)==0);
+    /* Keep the original import proof small but allow larger native drafts. */
+    FILE *f=tmpfile();assert(f);fputs("#EXTM3U\n#PLAYLIST:Large\n",f);
+    for(unsigned i=0;i<SPL_MAX;i++)fprintf(f,"track-%04u.mp3\n",i);
+    rewind(f);assert(!spl_parse(f,"/test",&next));rewind(f);
+    assert(spl_parse_limit(f,"/test",&next,SPL_MAX)&&next.count==SPL_MAX);
+    fseek(f,0,SEEK_END);fputs("overflow.mp3\n",f);rewind(f);
+    assert(!spl_parse_limit(f,"/test",&next,SPL_MAX));fclose(f);
+    assert(sqlite3_exec(db,"WITH RECURSIVE seq(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM seq WHERE i<2048) INSERT INTO SONG SELECT printf('/test/track-%04d.mp3',i),0,0 FROM seq;",0,0,0)==SQLITE_OK);
+    assert(sps_catalog_read(db,"/test",&cat)&&cat.count==SPS_CATALOG_MAX&&cat.truncated);
     sqlite3_close(db);puts("PASS: native lifetime identity, exact order, subset, stale snapshot, rollback, other playlist preservation");
 }

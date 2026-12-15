@@ -82,7 +82,7 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         fs.writeFileSync(path.join(nativeRoot,'Native.m3u8'),'#EXTM3U\n#PLAYLIST:Native example\none.mp3\ntwo.flac\nthree.mp3\n');
         fs.writeFileSync(path.join(nativeRoot,'Native2.m3u8'),'#EXTM3U\n#PLAYLIST:Other playlist\none.mp3\n');
         fs.writeFileSync(path.join(nativeRoot,'NativeIndex.txt'),'Native.m3u8\nNative2.m3u8\n');
-        fs.writeFileSync(path.join(nativeRoot,'NativeCatalog.txt'),'one.mp3\ntwo.flac\nthree.mp3\nfour.mp3\n');
+        fs.writeFileSync(path.join(nativeRoot,'NativeCatalog.txt'),'#TRUNCATED\none.mp3\ntwo.flac\nthree.mp3\nfour.mp3\n');
         server=spawn('./server-preview',['127.0.0.1',String(port),nativeRoot,'--native-playlist-test'],{stdio:['ignore','pipe','inherit']});
         const nativeLines=readline.createInterface({input:server.stdout});let nativeCode;
         for await(const line of nativeLines){if(line.startsWith('CODE ')){nativeCode=line.slice(5);break}}
@@ -96,7 +96,7 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         await nativePage.getByRole('button',{name:'Move down track 1',exact:true}).click();
         await nativePage.getByRole('button',{name:'Remove track 3',exact:true}).click();
         await nativePage.locator('#name').fill('Renamed playlist');
-        await nativePage.locator('summary').click();await nativePage.locator('#search').fill('four');
+        await nativePage.locator('summary').click();assert.match(await nativePage.locator('#catalogCount').innerText(),/partial catalog/);await nativePage.locator('#search').fill('four');
         await nativePage.getByRole('button',{name:'Add four.mp3',exact:true}).click();
         await nativePage.locator('#save').click();
         await nativePage.locator('#status').filter({hasText:'Saved to RAM'}).waitFor({state:'visible'});

@@ -4,8 +4,8 @@
 #include "server_playlist_import.h"
 #include <stdint.h>
 #define SPS_BATCH 4
-#define SPS_CATALOG_MAX 512
-typedef struct {unsigned count;char path[SPS_CATALOG_MAX][SPL_PATH];} sps_catalog;
+#define SPS_CATALOG_MAX 2048
+typedef struct {unsigned count,truncated;char path[SPS_CATALOG_MAX][SPL_PATH];} sps_catalog;
 typedef struct {
     long pid;long long uid;char token[33],name[SPL_NAME];
     unsigned count;sqlite3_int64 row[SPL_MAX];char path[SPL_MAX][SPL_PATH];
@@ -27,16 +27,17 @@ static inline int sps_path(const char *root,const char *path){
     return !strncmp(path,root,n)&&path[n]=='/'&&strlen(path+n+1)<=450&&spl_relative(path+n+1);
 }
 static inline int sps_catalog_read(sqlite3 *d,const char *root,sps_catalog *out){
-    memset(out,0,sizeof *out);sqlite3_stmt *s=NULL;int ok=0,rc=SQLITE_ERROR;
+    memset(out,0,sizeof *out);sqlite3_stmt *s=NULL;int ok=0,rc=SQLITE_ERROR;unsigned seen=0;
     /* Bound returned candidates and use exact prefix, never LIKE wildcards. */
-    const char *sql="SELECT PATH FROM SONG WHERE substr(PATH,1,length(?1)+1)=?1||'/' GROUP BY PATH COLLATE BINARY HAVING COUNT(*)=1 AND MAX(IFNULL(IS_CUE,0))=0 AND MAX(IFNULL(IS_ISO,0))=0 ORDER BY PATH COLLATE BINARY LIMIT 512;";
-    if(sqlite3_prepare_v2(d,sql,-1,&s,NULL)!=SQLITE_OK||sqlite3_bind_text(s,1,root,-1,SQLITE_STATIC)!=SQLITE_OK)goto done;
+    const char *sql="SELECT PATH FROM SONG WHERE substr(PATH,1,length(?1)+1)=?1||'/' GROUP BY PATH COLLATE BINARY HAVING COUNT(*)=1 AND MAX(IFNULL(IS_CUE,0))=0 AND MAX(IFNULL(IS_ISO,0))=0 ORDER BY PATH COLLATE BINARY LIMIT ?2;";
+    if(sqlite3_prepare_v2(d,sql,-1,&s,NULL)!=SQLITE_OK||sqlite3_bind_text(s,1,root,-1,SQLITE_STATIC)!=SQLITE_OK||sqlite3_bind_int(s,2,SPS_CATALOG_MAX+1)!=SQLITE_OK)goto done;
     while((rc=sqlite3_step(s))==SQLITE_ROW){
+        if(seen++>=SPS_CATALOG_MAX){out->truncated=1;break;}
         char path[SPL_PATH];if(!sps_text(s,0,path,sizeof path)||!sps_path(root,path))continue;
         if(out->count>=SPS_CATALOG_MAX)goto done;
         strcpy(out->path[out->count++],path);
     }
-    ok=rc==SQLITE_DONE;
+    ok=rc==SQLITE_DONE||out->truncated;
 done:if(sqlite3_finalize(s)!=SQLITE_OK)ok=0;return ok;
 }
 /* Read one explicit existing playlist. No inference from names or recyclable

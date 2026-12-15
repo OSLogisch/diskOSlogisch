@@ -4428,6 +4428,7 @@ int mdb_server_native_begin(const long *pids,unsigned count){
     if(fclose(f)!=0)good=0;
     f=NULL;if(!good)goto done;
     f=sps_new(dir,"NativeCatalog.txt",32u);if(!f)goto done;
+    if(sps_tracks->truncated&&fputs("#TRUNCATED\n",f)==EOF)good=0;
     for(unsigned i=0;good&&i<sps_tracks->count;i++)good=sps_write_path(f,sps_tracks->path[i]);
     if(fclose(f)!=0)good=0;
     f=NULL;if(!good)goto done;
@@ -4477,9 +4478,9 @@ int mdb_server_native_finish(void){
     txn=1;
     for(unsigned i=0;i<sps_count_active;i++){
         fd=openat(dir,sps_files[i],O_RDONLY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC);
-        if(fd<0||fstat(fd,&st)<0||!S_ISREG(st.st_mode)||st.st_nlink!=1||st.st_size<=0||st.st_size>65536)goto done;
+        if(fd<0||fstat(fd,&st)<0||!S_ISREG(st.st_mode)||st.st_nlink!=1||st.st_size<=0||st.st_size>131072)goto done;
         f=fdopen(fd,"r");if(!f)goto done;fd=-1;
-        int parsed=spl_parse(f,SPS_ROOT,next);fclose(f);f=NULL;
+        int parsed=spl_parse_limit(f,SPS_ROOT,next,SPL_MAX);fclose(f);f=NULL;
         if(!parsed||!sps_live_paths(next)){result=0;goto done;}
         int r=sps_apply(d,SPS_ROOT,sps_original[i],next,sps_tracks,mdb_playlist_add_song_ex,mdb_playlist_rename);
         if(r<=0){result=r;goto done;}
