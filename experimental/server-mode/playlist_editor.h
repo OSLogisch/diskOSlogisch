@@ -99,7 +99,9 @@ static void pl_save(int client,char *path,unsigned long long len,const char *ini
     if(!ok||stop||now_ms()>=until){plain(client,503,"Unavailable","Update not committed\n",until);goto done;}
     if(fstat(in,&check)<0||!ft_same(&old,&check)||fstatat(dir,path,&check,AT_SYMLINK_NOFOLLOW)<0||!ft_same(&old,&check)){plain(client,409,"Conflict","Playlist changed; reopen\n",until);goto done;}
     if(renameat(dir,temp,dir,path)<0){mutation_error(client,errno,until);goto done;}
-    owns=0;synced_result(client,dir,-1,until);
+    owns=0;
+    if(native_test&&fsync(dir)<0){native_sync_failed=1;plain(client,503,"Unavailable","RAM update uncertain; session will not apply\n",until);}
+    else synced_result(client,dir,-1,until);
 done:
     if(out>=0)close(out);
     if(owns)(void)unlinkat(dir,temp,0);

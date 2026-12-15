@@ -31,7 +31,7 @@ static volatile sig_atomic_t stop;
 static char token[33], authority[64];
 static int rootfd;
 static dev_t rootdev;
-static int write_test,session_dirty,native_test;
+static int write_test,session_dirty,native_test,native_sync_failed;
 static unsigned temp_sequence;
 static void stopped(int s) { (void)s; stop=1; }
 static long long now_ms(void) {
@@ -1489,5 +1489,5 @@ int main(int argc,char **argv) {
         if(fd<0){if(errno==EINTR)continue;close(server);close(rootfd);return 1;}
         handle(fd,end);finish_connection(fd,end);close(fd);
     }
-    close(server);close(rootfd);return session_dirty?10:0;
+    close(server);close(rootfd);return native_sync_failed?1:session_dirty?10:0;
 }

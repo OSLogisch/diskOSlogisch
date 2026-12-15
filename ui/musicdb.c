@@ -4365,10 +4365,17 @@ done:
 #define SPS_RAM "/tmp/diskos-server-preview/music"
 #define SPS_ROOT "/tmp/sdcard/diskos-server-test"
 static sps_snapshot *sps_original;
-static int sps_ram_dir(void){return open(SPS_RAM,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);}
+static int sps_owns_draft,sps_owns_name;
+static int sps_ram_dir(void){
+    int fd=open(SPS_RAM,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    struct stat st;
+    if(fd>=0&&(fstat(fd,&st)<0||st.st_uid!=geteuid()||(st.st_mode&077))){close(fd);return -1;}
+    return fd;
+}
 void mdb_server_native_discard(void){
     free(sps_original);sps_original=NULL;
-    int dir=sps_ram_dir();if(dir>=0){(void)unlinkat(dir,"Native.m3u8",0);(void)unlinkat(dir,"NativeName.txt",0);close(dir);}
+    int dir=sps_ram_dir();if(dir>=0){if(sps_owns_draft)(void)unlinkat(dir,"Native.m3u8",0);if(sps_owns_name)(void)unlinkat(dir,"NativeName.txt",0);close(dir);}
+    sps_owns_draft=sps_owns_name=0;
 }
 int mdb_server_native_begin(long pid){
     if(sps_original||!sd_io_begin())return 0;
@@ -4383,6 +4390,7 @@ int mdb_server_native_begin(long pid){
     dir=sps_ram_dir();if(dir<0)goto done;
     fd=openat(dir,"Native.m3u8",O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
     if(fd<0)goto done;
+    sps_owns_draft=1;
     f=fdopen(fd,"w");if(!f)goto done;fd=-1;
     int good=fputs("#EXTM3U\n#PLAYLIST:Native\n",f)!=EOF;
     for(unsigned i=0;good&&i<snap->count;i++){
@@ -4394,6 +4402,7 @@ int mdb_server_native_begin(long pid){
     if(!good)goto done;
     fd=openat(dir,"NativeName.txt",O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
     if(fd<0)goto done;
+    sps_owns_name=1;
     size_t n=strlen(snap->name);if(write(fd,snap->name,n)!=(ssize_t)n)goto done;
     if(close(fd)<0){fd=-1;goto done;}fd=-1;
     sps_original=snap;snap=NULL;ok=1;

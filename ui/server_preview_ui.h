@@ -84,6 +84,7 @@ static void sp_update(lv_timer_t *t){
         sp_last_probe=now;char ip[INET_ADDRSTRLEN];
         if(!sp_wifi_ip(ip)||strcmp(ip,sp_ip)||ui_get_source_mode()!=0||ui_detect_source_mode()!=0||
            ui_source_switch_pending()||ui_is_playing()||screen_current()!=SCR_WORKMODE)sp_exiting=1;
+        if(sp_native&&!ui_server_native_valid()){sp_native_ok=0;sp_exiting=1;}
     }
     if(sp_sd&&!sp_exiting){
         int locked=ui_server_sd_poll();
@@ -92,7 +93,7 @@ static void sp_update(lv_timer_t *t){
             if(!sp_sd_root_ready()||sp_start_mode(&sp,SP_BINARY,SP_SD_ROOT,sp_ip,now,0)<0){sp_exiting=1;sp_sd_error=1;}
         }
     }
-    if(sp_native&&(!ui_server_native_valid()||(sp_exiting&&!sp_close_requested))){sp_native_ok=0;sp_exiting=1;}
+    if(sp_native&&sp_exiting&&!sp_close_requested)sp_native_ok=0;
     if(sp_exiting)sp_stop(&sp,now);
     enum sp_state before=sp.state;sp_tick(&sp,now,sp_ip);
     if(before!=SP_IDLE&&sp.pid<=0){

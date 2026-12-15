@@ -1,10 +1,10 @@
 #!/bin/sh
 # Volatile, manual on-device staging only. Does not launch or replace mq_ui.
-# Usage: sh stage-preview.sh /path/to/verified/server-preview [ram|sd-read|sd-scan|sd-playlist|sd-playlist-cover|native-sync]
+# Usage: sh stage-preview.sh /path/to/verified/server-preview [ram|sd-read|sd-scan|sd-playlist|sd-playlist-cover|native-sync PID]
 set -eu
 umask 077
 base=/tmp/diskos-server-preview
-[ "$#" -ge 1 ] && [ "$#" -le 3 ] || { echo "usage: $0 SERVER_BINARY [ram|sd-read|sd-scan|sd-playlist|sd-playlist-cover|native-sync]" >&2; exit 2; }
+[ "$#" -ge 1 ] && [ "$#" -le 3 ] || { echo "usage: $0 SERVER_BINARY [ram|sd-read|sd-scan|sd-playlist|sd-playlist-cover|native-sync PID]" >&2; exit 2; }
 bin=$1
 mode=${2:-ram}
 case "$mode" in ram|sd-read|sd-scan|sd-playlist|sd-playlist-cover|native-sync) ;; *) exit 2;; esac

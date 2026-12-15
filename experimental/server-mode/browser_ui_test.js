@@ -77,5 +77,27 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         await page.locator('#tab-settings').click();await page.locator('#lock').click();await page.locator('#login').waitFor({state:'visible'});await page.locator('#browser').waitFor({state:'hidden'});
         assert.deepEqual(errors,[]);
         console.log('PASS: real server dashboard, stats, search, album detail, playlist draft, upload, appearance, lock');
+        const oldServer=server;await new Promise(resolve=>{oldServer.once('exit',resolve);oldServer.kill('SIGTERM')});server=null;
+        const nativeRoot=path.join(root,'native-ram');fs.mkdirSync(nativeRoot);
+        fs.writeFileSync(path.join(nativeRoot,'Native.m3u8'),'#EXTM3U\n#PLAYLIST:Native\none.mp3\ntwo.flac\nthree.mp3\n');
+        fs.writeFileSync(path.join(nativeRoot,'NativeName.txt'),'Native example');
+        server=spawn('./server-preview',['127.0.0.1',String(port),nativeRoot,'--native-playlist-test'],{stdio:['ignore','pipe','inherit']});
+        const nativeLines=readline.createInterface({input:server.stdout});let nativeCode;
+        for await(const line of nativeLines){if(line.startsWith('CODE ')){nativeCode=line.slice(5);break}}
+        assert.match(nativeCode,/^[0-9a-f]{32}$/);
+        const nativePage=await browser.newPage({viewport:{width:393,height:852},deviceScaleFactor:2,isMobile:true,hasTouch:true,colorScheme:'dark'});
+        nativePage.on('pageerror',err=>errors.push(String(err)));
+        await nativePage.goto('http://127.0.0.1:'+port+'/');
+        await nativePage.locator('#code').fill(nativeCode);await nativePage.locator('#open').click();
+        await nativePage.locator('#editor').waitFor({state:'visible'});
+        assert.equal(await nativePage.locator('#name').innerText(),'Native example');
+        await nativePage.getByRole('button',{name:'Move down track 1',exact:true}).click();
+        await nativePage.getByRole('button',{name:'Remove track 3',exact:true}).click();
+        await nativePage.locator('#save').click();
+        await nativePage.locator('#status').filter({hasText:'Saved to RAM'}).waitFor({state:'visible'});
+        assert.equal(fs.readFileSync(path.join(nativeRoot,'Native.m3u8'),'utf8'),'#EXTM3U\n#PLAYLIST:Native\ntwo.flac\none.mp3\n');
+        await nativePage.screenshot({path:path.join(out,'native-playlist-dark.png')});
+        assert.deepEqual(errors,[]);
+        console.log('PASS: dedicated native playlist browser, order/remove/save RAM draft');
     }finally{if(browser)await browser.close();if(server){server.kill('SIGTERM');await new Promise(r=>server.once('exit',r));}fs.rmSync(root,{recursive:true,force:true});}
 })().catch(e=>{console.error(e);process.exitCode=1});
