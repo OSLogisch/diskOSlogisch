@@ -47,6 +47,17 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         page.once('dialog',d=>d.accept());await page.locator('#playlistSave').click();
         await page.locator('#playlistStatus').filter({hasText:'Saved Test Cover.m3u8 + cover'}).waitFor({state:'visible'});
         assert(fs.existsSync(path.join(root,'Test Cover.m3u8.png'))&&fs.existsSync(path.join(root,'Test Cover.m3u8')));
+        await page.locator('#playlistClear').click({trial:true});
+        page.once('dialog',d=>d.accept());await page.locator('#playlistClear').click();
+        await page.locator('#playlistExisting').selectOption({label:'Test Cover.m3u8'});
+        await page.locator('#playlistLoad').click();
+        await page.locator('#playlistStatus').filter({hasText:'Opened Test Cover'}).waitFor({state:'visible'});
+        assert(await page.locator('#playlistCoverImage').isVisible());
+        const original=fs.readFileSync(path.join(root,'Test Cover.m3u8'),'utf8'),coverBefore=fs.readFileSync(path.join(root,'Test Cover.m3u8.png'));
+        page.once('dialog',d=>d.accept());await page.locator('#playlistUpdate').click();
+        await page.locator('#playlistStatus').filter({hasText:'Playlist updated'}).waitFor({state:'visible'});
+        assert.equal(fs.readFileSync(path.join(root,'Test Cover.m3u8'),'utf8'),original);
+        assert.deepEqual(fs.readFileSync(path.join(root,'Test Cover.m3u8.png')),coverBefore);
         await page.locator('#playlistClose').click();
         await page.locator('#tab-upload').click();await page.locator('#writes details summary').click();assert(await page.locator('#zipImport').isVisible());await page.screenshot({path:path.join(out,'upload-dark.png')});
         await page.locator('#tab-settings').click();await page.locator('#themeChoice').selectOption('light');await page.locator('#tab-library').click();await page.locator('#libraryRows .musicRow').nth(3).waitFor({state:'visible'});await page.locator('#libraryPause').waitFor({state:'hidden'});assert.equal(await page.locator('#trackCount').innerText(),'8');await page.screenshot({path:path.join(out,'library-light.png')});

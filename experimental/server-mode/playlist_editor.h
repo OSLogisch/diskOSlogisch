@@ -1,0 +1,105 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#define PL_FILE_MAX (1024u*1024u)
+static int pl_name(const char *path){
+    size_t n=strlen(path);
+    if(n<6||n>105||strcmp(path+n-5,".m3u8")||path[0]=='.'||strpbrk(path,"/\\:*?\"<>|"))return 0;
+    return path[0]!=' '&&path[n-6]!=' ';
+}
+/* Only canonical root-level drafts produced by this UI. No comments or
+ * arbitrary absolute paths are silently discarded during an update. */
+static int pl_valid(const char *path,const unsigned char *data,size_t n){
+    if(!pl_name(path)||!n||n>PL_FILE_MAX||!ft_utf8(data,n)||data[n-1]!='\n')return 0;
+    const char *p=(const char*)data,*end=p+n;
+    const char *line=memchr(p,'\n',end-p);
+    if(!line||line-p!=7||memcmp(p,"#EXTM3U",7))return 0;
+    p=line+1;line=memchr(p,'\n',end-p);size_t name=strlen(path)-5;
+    if(!line||(size_t)(line-p)!=10+name||memcmp(p,"#PLAYLIST:",10)||memcmp(p+10,path,name))return 0;
+    p=line+1;unsigned count=0;
+    /* Track uniqueness is also enforced server-side without allocating paths. */
+    const char *starts[1024];size_t lengths[1024];
+    while(p<end){
+        line=memchr(p,'\n',end-p);if(!line||line==p||count>=1024||*p=='#')return 0;
+        const char *q=p;if(line-q>=2&&!memcmp(q,"./",2))q+=2;
+        size_t z=(size_t)(line-q);
+        if(!z||z>450)return 0;
+        char track[PATH_LIMIT+1];memcpy(track,q,z);track[z]=0;
+        if(!ft_extension(track)&&!mp_ext(track))return 0;
+        for(const char *v=q;v<line;){
+            const char *slash=memchr(v,'/',line-v);const char *last=slash?slash:line;
+            if(v==last||last-v>255||*v=='.')return 0;
+            for(const char *x=v;x<last;x++)if(!safe_byte((unsigned char)*x))return 0;
+            if(!slash)break;
+            v=slash+1;if(v==line)return 0;
+        }
+        for(unsigned i=0;i<count;i++)if(lengths[i]==z&&!memcmp(starts[i],q,z))return 0;
+        starts[count]=q;lengths[count++]=z;p=line+1;
+    }
+    return count>0;
+}
+static void pl_get(int client,char *path,long long until,int art){
+    if(!pl_name(path)){plain(client,400,"Bad Request","Root M3U8 only\n",until);return;}
+    char target[PATH_LIMIT+1];snprintf(target,sizeof target,"%s%s",path,art?".png":"");
+    int fd=open_path(target,0);struct stat st;unsigned char *data=NULL;
+    if(fd<0){plain(client,404,"Not Found","Playlist or cover unavailable\n",until);return;}
+    if(fstat(fd,&st)<0||st.st_size<=0||st.st_size>(art?FC_MAX:PL_FILE_MAX))goto invalid;
+    size_t n=(size_t)st.st_size;data=malloc(n);
+    if(!data){plain(client,503,"Unavailable","Memory unavailable\n",until);goto done;}
+    if(ft_read(fd,data,n,0)<0)goto invalid;
+    if(art){uint32_t w,h,d;if(fc_png(data,n,&w,&h,&d)<0)goto invalid;}
+    else if(!pl_valid(path,data,n))goto invalid;
+    reply(client,200,"OK",art?"image/png":"text/plain; charset=utf-8",(const char*)data,n,until);goto done;
+invalid:plain(client,422,"Unprocessable Content","Unsupported playlist or artwork\n",until);
+done:free(data);close(fd);
+}
+/* Body: ASCII old byte length, newline, exact old file bytes, new bytes.
+ * Exclusive test root as with metadata writers; compare content before staged
+ * publication and check inode/stat again immediately before rename. */
+static void pl_save(int client,char *path,unsigned long long len,const char *initial,size_t have,long long until){
+    if(!pl_name(path)||!len||len>2u*PL_FILE_MAX+16){plain(client,400,"Bad Request","Invalid playlist update\n",until);return;}
+    unsigned char *body=malloc((size_t)len),*prior=NULL;int in=-1,out=-1,dir=-1,owns=0;char temp[96];struct stat old,check;
+    if(!body){plain(client,503,"Unavailable","Memory unavailable\n",until);return;}
+    memcpy(body,initial,have);size_t n=have;
+    while(n<(size_t)len){
+        if(!wait_fd(client,POLLIN,until))goto done;
+        ssize_t k=recv(client,body+n,(size_t)len-n,MSG_DONTWAIT);
+        if(k<0&&(errno==EAGAIN||errno==EINTR))continue;
+        if(k<=0)goto done;
+        n+=(size_t)k;
+    }
+    size_t i=0,z=0;while(i<n&&i<8&&body[i]>='0'&&body[i]<='9'){z=z*10+body[i++]-'0';}
+    if(!i||i>=n||body[i++]!='\n'||!z||z>PL_FILE_MAX||z>=n-i||!pl_valid(path,body+i,z)||!pl_valid(path,body+i+z,n-i-z)){plain(client,400,"Bad Request","Invalid canonical playlist update\n",until);goto done;}
+    const unsigned char *next=body+i+z;size_t next_n=n-i-z;
+    in=open_path(path,0);dir=open_path("",1);
+    if(in<0||dir<0||fstat(in,&old)<0||old.st_size!=(off_t)z){plain(client,409,"Conflict","Playlist changed or missing\n",until);goto done;}
+    prior=malloc(z);if(!prior){plain(client,503,"Unavailable","Memory unavailable\n",until);goto done;}
+    if(ft_read(in,prior,z,0)<0||memcmp(prior,body+i,z)){plain(client,409,"Conflict","Playlist changed; reopen\n",until);goto done;}
+    /* Reject updates containing absent or unsafe song paths. */
+    const char *q=(const char*)next,*end=q+next_n;
+    q=memchr(q,'\n',end-q);q++;q=memchr(q,'\n',end-q);q++;
+    while(q<end){
+        const char *line=memchr(q,'\n',end-q);const char *start=q;
+        if(line-q>=2&&!memcmp(q,"./",2))start+=2;
+        char song[PATH_LIMIT+1];size_t size=(size_t)(line-start);memcpy(song,start,size);song[size]=0;
+        int fd=open_path(song,0);if(fd<0){plain(client,409,"Conflict","Song missing or unavailable\n",until);goto done;}close(fd);q=line+1;
+    }
+    if(stop||now_ms()>=until)goto done;
+    for(unsigned k=0;k<32;k++){
+        snprintf(temp,sizeof temp,".diskos-playlist-%ld-%u",(long)getpid(),++temp_sequence);
+        out=openat(dir,temp,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
+        if(out>=0||errno!=EEXIST)break;
+    }
+    if(out<0){mutation_error(client,errno,until);goto done;}owns=1;
+    int ok=write_all_file(out,(const char*)next,next_n)==0&&fchmod(out,old.st_mode&0777)==0&&fsync(out)==0;
+    if(close(out)<0)ok=0;
+    out=-1;
+    if(!ok||stop||now_ms()>=until){plain(client,503,"Unavailable","Update not committed\n",until);goto done;}
+    if(fstat(in,&check)<0||!ft_same(&old,&check)||fstatat(dir,path,&check,AT_SYMLINK_NOFOLLOW)<0||!ft_same(&old,&check)){plain(client,409,"Conflict","Playlist changed; reopen\n",until);goto done;}
+    if(renameat(dir,temp,dir,path)<0){mutation_error(client,errno,until);goto done;}
+    owns=0;synced_result(client,dir,-1,until);
+done:
+    if(out>=0)close(out);
+    if(owns)(void)unlinkat(dir,temp,0);
+    if(in>=0)close(in);
+    if(dir>=0)close(dir);
+    free(prior);free(body);
+}

@@ -4,9 +4,9 @@ const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/st
 const c=fs.readFileSync('server.c','utf8'),raw=c.slice(c.indexOf('static const char page[]'),c.indexOf('static int equal_token'));
 const html=raw.split('\n').filter(x=>x.startsWith('"')).map(x=>JSON.parse(x.replace(/;$/,''))).join('');
 const script=html.split('<script>')[1].split('</script>')[0];new vm.Script(script);
-const ctx=vm.createContext({TextEncoder});
-vm.runInContext(script.split('/* PLAYLIST_HELPERS_BEGIN */')[1].split('/* PLAYLIST_HELPERS_END */')[0]+';globalThis.api={playlistPath,playlistAdd,playlistMove,playlistFile,playlistCheck};',ctx);
-const {playlistPath,playlistAdd,playlistMove,playlistFile,playlistCheck}=ctx.api;
+const ctx=vm.createContext({TextEncoder,Blob});
+vm.runInContext(script.split('/* PLAYLIST_HELPERS_BEGIN */')[1].split('/* PLAYLIST_HELPERS_END */')[0]+';globalThis.api={playlistPath,playlistAdd,playlistMove,playlistFile,playlistCheck,playlistParse,playlistUpdateBody};',ctx);
+const {playlistPath,playlistAdd,playlistMove,playlistFile,playlistCheck,playlistParse,playlistUpdateBody}=ctx.api;
 const a=['Artist','Album','01%20Song.flac'],b=['Artist','Album','02.mp3'];
 let result=playlistAdd([], [a,b,a]);
 assert.equal(result.added,2);assert.equal(result.duplicates,1);
@@ -21,6 +21,10 @@ assert.throws(()=>playlistFile('name',[]));
 assert.throws(()=>playlistMove([a],0,1));
 assert.throws(()=>playlistAdd([],Array.from({length:1025},(_,i)=>[i+'.mp3'])),/1024/);
 assert.equal(result.tracks[0].join('/'),a.join('/'));
+const original=playlistFile('Test ü',reordered);
+assert.equal(playlistParse(original.body,original.name,encodeURIComponent).tracks.length,2);
+assert.throws(()=>playlistParse(original.body,'Other.m3u8',encodeURIComponent));
+assert.throws(()=>playlistParse('#EXTM3U\n#PLAYLIST:Bad\n../bad.mp3\n','Bad.m3u8',encodeURIComponent));
 (async()=>{
     let calls=0;
     await playlistCheck([a,b],async p=>{calls++;assert.equal(p.join('/'),'Artist/Album');return [{type:'F',encoded:a[2]},{type:'F',encoded:b[2]}]});
