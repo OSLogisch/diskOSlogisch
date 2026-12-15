@@ -19,7 +19,7 @@
 #define SP_PLAYLIST_OPT SP_BASE "/import-on-return"
 #define SP_COVER_OPT SP_BASE "/cover-on-return"
 #define SP_NATIVE_OPT SP_BASE "/native-playlist-pid"
-int ui_server_native_begin(long pid);
+int ui_server_native_begin(const long *pids,unsigned count);
 int ui_server_native_valid(void);
 void ui_server_native_end(int commit);
 int ui_server_sd_begin(void);
@@ -137,12 +137,16 @@ static void sp_mode_open(void){
     if(scan<0||playlist<0||cover<0||(playlist&&(!opt||!scan))||(cover&&!playlist)){ui_toast("Invalid scan test marker");return;}
     if(opt<0||!sp_binary_ready()||(!opt&&!sp_scratch_ready())){ui_toast("Server test files not installed");return;}
     if(!sp_wifi_ip(sp_ip)){ui_toast("Connect to a private Wi-Fi first");return;}
-    long pid=0;
+    long pids[4];unsigned count=0;
     if(native){
-        FILE *f=fopen(SP_NATIVE_OPT,"r");char tail;
-        int ok=f&&fscanf(f,"%ld %c",&pid,&tail)==1&&pid>0&&pid<=2147483647L;
+        FILE *f=fopen(SP_NATIVE_OPT,"r");long pid;int rc=0,ok=f!=NULL;
+        while(ok&&(rc=fscanf(f,"%ld",&pid))==1){
+            if(count>=4||pid<=0||pid>2147483647L){ok=0;break;}
+            for(unsigned i=0;i<count;i++)if(pids[i]==pid)ok=0;
+            if(ok)pids[count++]=pid;
+        }
         if(f)fclose(f);
-        if(!ok){ui_toast("Invalid native playlist ID");return;}
+        if(!ok||rc!=EOF||!count){ui_toast("Invalid native playlist IDs");return;}
     }
     uint32_t now=lv_tick_get();
     sp_last_probe=now;sp_timer=lv_timer_create(sp_update,100,NULL);
@@ -152,7 +156,7 @@ static void sp_mode_open(void){
         if(ui_server_sd_begin()<0){lv_timer_del(sp_timer);sp_timer=NULL;ui_toast("SD proof unavailable; reselect Local and pause");return;}
         sp_sd=1;
     }else{
-        if(native&&!ui_server_native_begin(pid)){lv_timer_del(sp_timer);sp_timer=NULL;ui_toast("Native playlist not eligible");return;}
+        if(native&&!ui_server_native_begin(pids,count)){lv_timer_del(sp_timer);sp_timer=NULL;ui_toast("Native playlist not eligible");return;}
         sp_native=sp_native_ok=native>0;
         if(sp_start_mode(&sp,SP_BINARY,SP_ROOT,sp_ip,now,native?2:1)<0){if(sp_native)ui_server_native_end(0);sp_native=sp_native_ok=0;lv_timer_del(sp_timer);sp_timer=NULL;ui_toast("Server start failed");return;}
     }

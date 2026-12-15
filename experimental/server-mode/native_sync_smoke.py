@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 import http.client,pathlib,socket,subprocess,sys,tempfile
 with tempfile.TemporaryDirectory() as tmp:
-    root=pathlib.Path(tmp);a=b"#EXTM3U\n#PLAYLIST:Native\none.mp3\ntwo.flac\n";b=b"#EXTM3U\n#PLAYLIST:Native\ntwo.flac\n"
-    (root/"Native.m3u8").write_bytes(a);(root/"NativeName.txt").write_text("Example");(root/"private.txt").write_text("not exposed")
+    root=pathlib.Path(tmp);a=b"#EXTM3U\n#PLAYLIST:Example\none.mp3\ntwo.flac\n";b=b"#EXTM3U\n#PLAYLIST:Example\ntwo.flac\n"
+    (root/"Native.m3u8").write_bytes(a);(root/"NativeIndex.txt").write_text("Native.m3u8\nNative2.m3u8\n");(root/"NativeCatalog.txt").write_text("one.mp3\ntwo.flac\nthree.mp3\n");(root/"Native2.m3u8").write_bytes(a);(root/"private.txt").write_text("not exposed")
     with socket.socket() as s:s.bind(("127.0.0.1",0));port=s.getsockname()[1]
     p=subprocess.Popen([sys.argv[1],"127.0.0.1",str(port),str(root),"--native-playlist-test"],stdout=subprocess.PIPE,text=True)
     try:
@@ -14,8 +14,10 @@ with tempfile.TemporaryDirectory() as tmp:
                 c.request("GET" if body is None else "PUT",path,body=body,headers=headers)
                 r=c.getresponse();return r.status,r.read()
             finally:c.close()
-        assert req("/api/native-name")== (200,b"Example")
-        assert req("/api/native-name",headers={})[0]==401
+        assert req("/api/native-index")== (200,b"Native.m3u8\nNative2.m3u8\n")
+        assert req("/api/native-index",headers={})[0]==401
+        assert req("/api/native-catalog")[0]==200
+        assert req("/api/playlist?path=Native2.m3u8")== (200,a)
         assert req("/api/files")[0]==404
         assert req("/api/download?path=private.txt")[0]==404
         assert req("/api/upload?path=other",b"x")[0]==404

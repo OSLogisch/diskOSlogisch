@@ -1,17 +1,20 @@
 #!/bin/sh
 # Volatile, manual on-device staging only. Does not launch or replace mq_ui.
-# Usage: sh stage-preview.sh /path/to/verified/server-preview [ram|sd-read|sd-scan|sd-playlist|sd-playlist-cover|native-sync PID]
+# Usage: sh stage-preview.sh /path/to/verified/server-preview [ram|sd-read|sd-scan|sd-playlist|sd-playlist-cover|native-sync PID [PID ...]]
 set -eu
 umask 077
 base=/tmp/diskos-server-preview
-[ "$#" -ge 1 ] && [ "$#" -le 3 ] || { echo "usage: $0 SERVER_BINARY [ram|sd-read|sd-scan|sd-playlist|sd-playlist-cover|native-sync PID]" >&2; exit 2; }
+[ "$#" -ge 1 ] && [ "$#" -le 6 ] || { echo "usage: $0 SERVER_BINARY [ram|sd-read|sd-scan|sd-playlist|sd-playlist-cover|native-sync PID [PID ...]]" >&2; exit 2; }
 bin=$1
 mode=${2:-ram}
 case "$mode" in ram|sd-read|sd-scan|sd-playlist|sd-playlist-cover|native-sync) ;; *) exit 2;; esac
 if [ "$mode" = native-sync ]; then
-    [ "$#" = 3 ] || { echo "native-sync requires a disposable native playlist PID" >&2; exit 2; }
-    case "$3" in ""|*[!0-9]*) exit 2;; esac
-    [ "$3" -gt 0 ] && [ "$3" -le 2147483647 ] || exit 2
+    [ "$#" -ge 3 ] || { echo "native-sync requires 1-4 disposable native playlist PIDs" >&2; exit 2; }
+    shift 2
+    for pid do
+        case "$pid" in ""|*[!0-9]*) exit 2;; esac
+        [ "$pid" -gt 0 ] && [ "$pid" -le 2147483647 ] || exit 2
+    done
 else
     [ "$#" -le 2 ] || exit 2
 fi
@@ -40,7 +43,7 @@ if [ "$mode" = ram ] || [ "$mode" = native-sync ]; then
     mkdir "$base/music"
     mount -t tmpfs -o size=16m,nosuid,nodev,noexec,mode=0700 tmpfs "$base/music"
     mounted=1
-    if [ "$mode" = native-sync ]; then printf '%s\n' "$3" > "$base/native-playlist-pid"; fi
+    if [ "$mode" = native-sync ]; then printf '%s\n' "$@" > "$base/native-playlist-pid"; fi
 else
     # No writes, mkdir or cleanup on the SD. The operator creates a disposable
     # test folder with copies separately while the device is safely offline.

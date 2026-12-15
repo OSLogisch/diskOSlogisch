@@ -8,20 +8,33 @@ static int add(long pid,const char *path,int *hard){
     sqlite3_stmt *s;assert(sqlite3_prepare_v2(db,"INSERT INTO CUSTOM_PLAYLIST(PLAYLIST_ID,PATH,IS_CUE,IS_ISO) VALUES(?,?,0,0);",-1,&s,0)==SQLITE_OK);
     sqlite3_bind_int64(s,1,pid);sqlite3_bind_text(s,2,path,-1,SQLITE_STATIC);assert(sqlite3_step(s)==SQLITE_DONE);sqlite3_finalize(s);return 1;
 }
+static int rename_pl(long pid,const char *name){
+    sqlite3_stmt *s;assert(sqlite3_prepare_v2(db,"UPDATE PLAYLIST_INFO SET NAME=? WHERE ID=?;",-1,&s,0)==SQLITE_OK);
+    sqlite3_bind_text(s,1,name,-1,SQLITE_STATIC);sqlite3_bind_int64(s,2,pid);int ok=sqlite3_step(s)==SQLITE_DONE&&sqlite3_changes(db)==1;sqlite3_finalize(s);return ok;
+}
 int main(void){
     assert(sqlite3_open(":memory:",&db)==SQLITE_OK);
     assert(sqlite3_exec(db,"CREATE TABLE PLAYLIST_INFO(ID INTEGER PRIMARY KEY,NAME TEXT);CREATE TABLE DISKOS_PL_EXPORT(PID INT,UID INT,TOKEN TEXT);CREATE TABLE SONG(PATH TEXT,IS_CUE INT,IS_ISO INT);CREATE TABLE CUSTOM_PLAYLIST(ID INTEGER PRIMARY KEY AUTOINCREMENT,PLAYLIST_ID INT,PATH TEXT,IS_CUE INT,IS_ISO INT);INSERT INTO PLAYLIST_INFO VALUES(7,'Example');INSERT INTO DISKOS_PL_EXPORT VALUES(7,42,'0123456789abcdef0123456789abcdef');INSERT INTO SONG VALUES('/test/one.mp3',0,0),('/test/two.flac',0,0),('/test/three.mp3',0,0);INSERT INTO CUSTOM_PLAYLIST(PLAYLIST_ID,PATH,IS_CUE,IS_ISO) VALUES(7,'/test/one.mp3',0,0),(7,'/test/two.flac',0,0),(7,'/test/three.mp3',0,0),(8,'/test/one.mp3',0,0);",0,0,0)==SQLITE_OK);
     sps_snapshot old,now;assert(sps_read(db,7,"/test",&old));
-    spl_draft next={.name="Native",.count=2,.path={"/test/two.flac","/test/one.mp3"}};
-    fail=1;assert(sps_apply(db,"/test",&old,&next,add)==-1);
+    spl_draft next={.name="Example",.count=2,.path={"/test/two.flac","/test/one.mp3"}};
+    fail=1;assert(sps_apply(db,"/test",&old,&next,NULL,add,rename_pl)==-1);
     assert(sps_read(db,7,"/test",&now)&&sps_equal(&old,&now));
-    fail=0;assert(sps_apply(db,"/test",&old,&next,add)==1);
+    fail=0;assert(sps_apply(db,"/test",&old,&next,NULL,add,rename_pl)==1);
     assert(sps_read(db,7,"/test",&now)&&now.uid==42&&now.count==2&&!strcmp(now.path[0],next.path[0])&&!strcmp(now.path[1],next.path[1]));
-    assert(sps_apply(db,"/test",&old,&next,add)==0);
-    assert(sps_apply(db,"/test",&now,&next,add)==2);
-    strcpy(next.path[1],"/test/three.mp3");assert(sps_apply(db,"/test",&now,&next,add)==0);
+    assert(sps_apply(db,"/test",&old,&next,NULL,add,rename_pl)==0);
+    assert(sps_apply(db,"/test",&now,&next,NULL,add,rename_pl)==2);
+    strcpy(next.path[1],"/test/three.mp3");assert(sps_apply(db,"/test",&now,&next,NULL,add,rename_pl)==0);
+    sps_catalog cat;assert(sps_catalog_read(db,"/test",&cat)&&cat.count==3);
+    strcpy(next.name,"Renamed");assert(sps_apply(db,"/test",&now,&next,&cat,add,rename_pl)==1);
+    assert(sps_read(db,7,"/test",&now)&&!strcmp(now.name,"Renamed")&&now.uid==42&&!strcmp(now.path[1],"/test/three.mp3"));
+    /* Batch rollback must undo a successful edit when a later one conflicts. */
+    assert(sqlite3_exec(db,"BEGIN IMMEDIATE;",0,0,0)==SQLITE_OK);
+    strcpy(next.name,"Temporary");assert(sps_apply(db,"/test",&now,&next,&cat,add,rename_pl)==1);
+    assert(sps_apply(db,"/test",&now,&next,&cat,add,rename_pl)==0);
+    assert(sqlite3_exec(db,"ROLLBACK;",0,0,0)==SQLITE_OK);
+    assert(sps_read(db,7,"/test",&old)&&sps_equal(&old,&now));
     int n;assert(spl_count(db,"SELECT COUNT(*) FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=8 AND PATH=?;","/test/one.mp3",&n)&&n==1);
     assert(sqlite3_exec(db,"UPDATE DISKOS_PL_EXPORT SET TOKEN='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' WHERE PID=7;",0,0,0)==SQLITE_OK);
-    strcpy(next.path[1],"/test/one.mp3");assert(sps_apply(db,"/test",&now,&next,add)==0);
+    strcpy(next.path[1],"/test/one.mp3");assert(sps_apply(db,"/test",&now,&next,NULL,add,rename_pl)==0);
     sqlite3_close(db);puts("PASS: native lifetime identity, exact order, subset, stale snapshot, rollback, other playlist preservation");
 }

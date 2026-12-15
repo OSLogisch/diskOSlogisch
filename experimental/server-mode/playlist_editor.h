@@ -13,12 +13,17 @@ static int pl_valid(const char *path,const unsigned char *data,size_t n){
     const char *line=memchr(p,'\n',end-p);
     if(!line||line-p!=7||memcmp(p,"#EXTM3U",7))return 0;
     p=line+1;line=memchr(p,'\n',end-p);size_t name=strlen(path)-5;
-    if(!line||(size_t)(line-p)!=10+name||memcmp(p,"#PLAYLIST:",10)||memcmp(p+10,path,name))return 0;
+    if(!line||line-p<11||memcmp(p,"#PLAYLIST:",10))return 0;
+    if(native_test){
+        size_t nn=(size_t)(line-p-10);const char *v=p+10;
+        if(nn>100||v[0]=='.'||v[0]==' '||v[nn-1]==' ')return 0;
+        for(size_t j=0;j<nn;j++)if(!safe_byte((unsigned char)v[j])||strchr("/:*?\"<>|",v[j]))return 0;
+    }else if((size_t)(line-p)!=10+name||memcmp(p+10,path,name))return 0;
     p=line+1;unsigned count=0;
     /* Track uniqueness is also enforced server-side without allocating paths. */
     const char *starts[1024];size_t lengths[1024];
     while(p<end){
-        line=memchr(p,'\n',end-p);if(!line||line==p||count>=1024||*p=='#')return 0;
+        line=memchr(p,'\n',end-p);if(!line||line==p||count>=(native_test?64u:1024u)||*p=='#')return 0;
         const char *q=p;if(line-q>=2&&!memcmp(q,"./",2))q+=2;
         size_t z=(size_t)(line-q);
         if(!z||z>450)return 0;

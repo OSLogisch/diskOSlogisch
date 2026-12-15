@@ -79,8 +79,10 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         console.log('PASS: real server dashboard, stats, search, album detail, playlist draft, upload, appearance, lock');
         const oldServer=server;await new Promise(resolve=>{oldServer.once('exit',resolve);oldServer.kill('SIGTERM')});server=null;
         const nativeRoot=path.join(root,'native-ram');fs.mkdirSync(nativeRoot);
-        fs.writeFileSync(path.join(nativeRoot,'Native.m3u8'),'#EXTM3U\n#PLAYLIST:Native\none.mp3\ntwo.flac\nthree.mp3\n');
-        fs.writeFileSync(path.join(nativeRoot,'NativeName.txt'),'Native example');
+        fs.writeFileSync(path.join(nativeRoot,'Native.m3u8'),'#EXTM3U\n#PLAYLIST:Native example\none.mp3\ntwo.flac\nthree.mp3\n');
+        fs.writeFileSync(path.join(nativeRoot,'Native2.m3u8'),'#EXTM3U\n#PLAYLIST:Other playlist\none.mp3\n');
+        fs.writeFileSync(path.join(nativeRoot,'NativeIndex.txt'),'Native.m3u8\nNative2.m3u8\n');
+        fs.writeFileSync(path.join(nativeRoot,'NativeCatalog.txt'),'one.mp3\ntwo.flac\nthree.mp3\nfour.mp3\n');
         server=spawn('./server-preview',['127.0.0.1',String(port),nativeRoot,'--native-playlist-test'],{stdio:['ignore','pipe','inherit']});
         const nativeLines=readline.createInterface({input:server.stdout});let nativeCode;
         for await(const line of nativeLines){if(line.startsWith('CODE ')){nativeCode=line.slice(5);break}}
@@ -90,13 +92,18 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         await nativePage.goto('http://127.0.0.1:'+port+'/');
         await nativePage.locator('#code').fill(nativeCode);await nativePage.locator('#open').click();
         await nativePage.locator('#editor').waitFor({state:'visible'});
-        assert.equal(await nativePage.locator('#name').innerText(),'Native example');
+        assert.equal(await nativePage.locator('#name').inputValue(),'Native example');
         await nativePage.getByRole('button',{name:'Move down track 1',exact:true}).click();
         await nativePage.getByRole('button',{name:'Remove track 3',exact:true}).click();
+        await nativePage.locator('#name').fill('Renamed playlist');
+        await nativePage.locator('summary').click();await nativePage.locator('#search').fill('four');
+        await nativePage.getByRole('button',{name:'Add four.mp3',exact:true}).click();
         await nativePage.locator('#save').click();
         await nativePage.locator('#status').filter({hasText:'Saved to RAM'}).waitFor({state:'visible'});
-        assert.equal(fs.readFileSync(path.join(nativeRoot,'Native.m3u8'),'utf8'),'#EXTM3U\n#PLAYLIST:Native\ntwo.flac\none.mp3\n');
+        assert.equal(fs.readFileSync(path.join(nativeRoot,'Native.m3u8'),'utf8'),'#EXTM3U\n#PLAYLIST:Renamed playlist\ntwo.flac\none.mp3\nfour.mp3\n');
         await nativePage.screenshot({path:path.join(out,'native-playlist-dark.png')});
+        await nativePage.locator('#selection').selectOption('Native2.m3u8');assert.equal(await nativePage.locator('#name').inputValue(),'Other playlist');
+        await nativePage.locator('#selection').selectOption('Native.m3u8');assert.equal(await nativePage.locator('#name').inputValue(),'Renamed playlist');
         assert.deepEqual(errors,[]);
         console.log('PASS: dedicated native playlist browser, order/remove/save RAM draft');
     }finally{if(browser)await browser.close();if(server){server.kill('SIGTERM');await new Promise(r=>server.once('exit',r));}fs.rmSync(root,{recursive:true,force:true});}

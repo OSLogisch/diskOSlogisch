@@ -1352,7 +1352,9 @@ static void handle(int fd,long long end) {
     if(hosts!=1||!hostok||auths>1||cookies>1||lengths>1||previews>1){plain(fd,400,"Bad Request","Invalid host or headers\n",until);return;}
     /* Dedicated native proof serves one RAM draft, never generic files. */
     if(native_test&&strcmp(path,"/")&&strcmp(path,"/api/session")&&strcmp(path,"/api/logout")&&
-       strcmp(path,"/api/playlist?path=Native.m3u8")&&strcmp(path,"/api/native-name")){
+       strcmp(path,"/api/playlist?path=Native.m3u8")&&strcmp(path,"/api/playlist?path=Native2.m3u8")&&
+       strcmp(path,"/api/playlist?path=Native3.m3u8")&&strcmp(path,"/api/playlist?path=Native4.m3u8")&&
+       strcmp(path,"/api/native-index")&&strcmp(path,"/api/native-catalog")){
         plain(fd,404,"Not Found","Native playlist test only\n",until);return;
     }
     int is_upload=!strcmp(method,"PUT")&&!strncmp(path,"/api/upload?path=",17);
@@ -1405,13 +1407,17 @@ static void handle(int fd,long long end) {
     if(strcmp(method,"GET")){plain(fd,405,"Method Not Allowed","Read-only\n",until);return;}
     if(!strcmp(path,"/")){reply(fd,200,"OK","text/html; charset=utf-8",native_test?native_page:page,native_test?sizeof native_page-1:sizeof page-1,until);return;}
     if(!(auths?authok:session)){plain(fd,401,"Unauthorized","Access code required\n",until);return;}
-    if(native_test&&!strcmp(path,"/api/native-name")){
-        char name[]="NativeName.txt",data[101];int f=open_path(name,0);struct stat st;
-        if(f<0||fstat(f,&st)<0||st.st_size<=0||st.st_size>100||ft_read(f,data,(size_t)st.st_size,0)<0||!ft_utf8((unsigned char*)data,(size_t)st.st_size)){
-            if(f>=0)close(f);
-            plain(fd,422,"Unprocessable Content","Native playlist unavailable\n",until);return;
-        }
-        close(f);reply(fd,200,"OK","text/plain; charset=utf-8",data,(size_t)st.st_size,until);return;
+    if(native_test&&(!strcmp(path,"/api/native-index")||!strcmp(path,"/api/native-catalog"))){
+        char name[32];strcpy(name,!strcmp(path,"/api/native-index")?"NativeIndex.txt":"NativeCatalog.txt");
+        int f=open_path(name,0);struct stat st;unsigned char *data=NULL;
+        if(f<0||fstat(f,&st)<0||st.st_size<0||st.st_size>262144)goto native_invalid;
+        size_t sz=(size_t)st.st_size;data=malloc(sz?sz:1);
+        if(!data||ft_read(f,data,sz,0)<0||!ft_utf8(data,sz))goto native_invalid;
+        reply(fd,200,"OK","text/plain; charset=utf-8",(const char*)data,sz,until);
+        free(data);close(f);return;
+native_invalid:
+        free(data);if(f>=0)close(f);
+        plain(fd,422,"Unprocessable Content","Native snapshot unavailable\n",until);return;
     }
     if(!strcmp(path,"/api/capabilities")){plain(fd,200,"OK",write_test?"write-test\n":"read-only\n",until);return;}
     if(!strcmp(path,"/api/storage")){
