@@ -1215,10 +1215,13 @@ void ui_sd_quiesce_begin(void){
     sd_io_hold();
     atomic_store(&g_sd_writable, 0);
     custom_picker_dark();
+#ifdef DISKOS_SERVER_PREVIEW
+    modes_server_stop();
+#endif
 }
 int ui_sd_quiesce_drained(void){
 #ifdef DISKOS_SERVER_PREVIEW
-    if(atomic_load(&g_server_owns_sd)) return 0;
+    if(atomic_load(&g_server_owns_sd)||modes_server_active()) return 0;
 #endif
     return !aps_sender_active(&g_sender) && !g_sender_pending && sd_io_active() == 0 && atomic_load(&g_sd_writers) == 0; }
 void ui_sd_quiesce_end(void){
@@ -1312,7 +1315,7 @@ static void storage_unknown(const char *why){
 }
 int ui_set_source_mode(int mode){
 #ifdef DISKOS_SERVER_PREVIEW
-    if(atomic_load(&g_server_owns_sd)){ ui_toast("Exit Server Mode first"); return -1; }
+    if(atomic_load(&g_server_owns_sd)||modes_server_active()){ ui_toast("Exit Server Mode first"); return -1; }
 #endif
     route_loss_invalidate_seek();
     if(modes_output_busy()){ ui_toast("Switching output - try again"); return -1; }
@@ -2139,11 +2142,11 @@ static int server_sd_fault(void){
 static int server_sd_resume(int request_scan){
     if(!storage_media_local()||!sd_io_healthy()||sd_io_active()!=0||atomic_load(&g_sd_writers)!=0)return server_sd_fault();
     int returned=g_svg.phase==SVG_RETURN;
+    if(unlink(SD_EXPORT_MARKER)!=0)return server_sd_fault();
     if(!atomic_load(&g_sd_quiesce)){
         if(!sd_io_resume())return server_sd_fault();
         atomic_store(&g_sd_writable,1);
     }
-    if(unlink(SD_EXPORT_MARKER)!=0)return server_sd_fault();
     atomic_store(&g_server_owns_sd,0);
     int scan=returned&&svg_scan_allowed(&g_svg,request_scan,ui_local_playback_allowed(),sd_io_allowed(),!ui_is_playing(),scanner_active(),atomic_load(&g_sd_quiesce)||power_shutdown_phase()!=PW_OFF);
     g_svg.phase=SVG_IDLE;
@@ -2178,7 +2181,7 @@ int ui_server_sd_poll(void){
     if(g_svg.phase==SVG_READY)return svg_locked(&g_svg,&e)?1:-1;
     if(svg_expired(&g_svg,now))return -1;
     if(g_svg.phase==SVG_DRAIN){
-        if(!e.valid||e.mode!=8)return -1;
+        if(!e.valid||e.mode!=8||e.change!=g_svg.change)return -1;
         if(!e.drained||ui_is_playing())return 0;
         /* The qualified 2.57 NO_WORK_MODE command closes paused PCM handles.
          * It must actually produce a fresh mode-2 report before we serve. */
@@ -2202,18 +2205,21 @@ int ui_server_sd_end(int request_scan){
     sv_evidence e=server_evidence();uint32_t now=lv_tick_get();
     if(!svg_same(&g_svg,&e))return server_sd_fault();
     if(g_svg.phase==SVG_DRAIN){
-        if(!e.valid||e.mode!=8||!e.drained)return server_sd_fault();
+        int cancel=svg_cancel_drain(&g_svg,&e,now);
+        if(cancel<0)return server_sd_fault();
+        if(!cancel)return 0;
         return server_sd_resume(0)==0?1:-1;
     }
     if(g_svg.phase==SVG_LOCK||g_svg.phase==SVG_READY){
-        if(g_svg.phase==SVG_READY?!svg_locked(&g_svg,&e):!svg_transition(&g_svg,&e,2)||!e.drained||!e.quiet)return server_sd_fault();
+        if(g_svg.phase==SVG_READY){if(!svg_locked(&g_svg,&e))return server_sd_fault();}
+        else{int cancel=svg_cancel_lock(&g_svg,&e,now);if(cancel<0)return server_sd_fault();if(!cancel)return 0;}
         g_svg.seq=e.seq;g_svg.change=e.change;g_svg.phase=SVG_RETURN;g_svg.since=now;
         if(modes_beam_unlock()!=0)return server_sd_fault();
         return 0;
     }
     if(g_svg.phase!=SVG_RETURN||svg_expired(&g_svg,now))return server_sd_fault();
     if(e.change>g_svg.change+UINT64_C(1))return server_sd_fault();
-    if(svg_transition(&g_svg,&e,8))return server_sd_resume(request_scan)==0?1:-1;
+    if(svg_transition(&g_svg,&e,8)&&e.drained)return server_sd_resume(request_scan)==0?1:-1;
     return 0;
 }
 #endif
@@ -4286,6 +4292,12 @@ static struct {
     int pending,n;uint32_t deadline;char screen[64];
     struct {char key[28];int previous;} rollback[8];
 } g_theme_reload;
+#ifdef DISKOS_SERVER_PREVIEW
+int ui_server_preview_can_start(void){
+    return !g_theme_reload.pending&&!atomic_load(&g_sd_quiesce)&&
+           power_shutdown_phase()==PW_OFF&&!shutdown_anim_active()&&!atomic_load(&g_server_owns_sd);
+}
+#endif
 static int theme_reload_defer(const char *screen){
     snprintf(g_theme_reload.screen,sizeof g_theme_reload.screen,"%s",screen ? screen : "home");
     if(!g_theme_reload.pending)g_theme_reload.deadline=lv_tick_get()+15000;
@@ -4294,7 +4306,7 @@ static int theme_reload_defer(const char *screen){
 }
 int ui_theme_reload(const char *screen){
 #ifdef DISKOS_SERVER_PREVIEW
-    if(atomic_load(&g_server_owns_sd)){ ui_toast("Exit Server Mode first"); return -1; }
+    if(atomic_load(&g_server_owns_sd)||modes_server_active()){ ui_toast("Exit Server Mode first"); return -1; }
 #endif
     if(power_shutdown_phase() != PW_OFF || shutdown_anim_active()){
         ui_toast(power_shutdown_phase() == PW_PROTECTED ?

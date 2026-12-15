@@ -18,7 +18,7 @@
 enum sp_state { SP_IDLE, SP_STARTING, SP_RUNNING, SP_STOPPING, SP_FAILED };
 typedef struct {
     pid_t pid;int fd;enum sp_state state;uint32_t since;
-    int changed,requested_stop;
+    int changed,requested_stop,start_failed;
     size_t used;char output[160],url[64],code[33];
 } sp_process;
 static int sp_private_ip(const char *ip){
@@ -33,6 +33,7 @@ static void sp_stop(sp_process *p,uint32_t now){
     if(p->pid<=0)return;
     if(p->state!=SP_STOPPING){p->requested_stop=1;(void)kill(p->pid,SIGTERM);p->state=SP_STOPPING;p->since=now;sp_clear_secrets(p);}
 }
+static void sp_start_abort(sp_process *p,uint32_t now){p->start_failed=1;sp_stop(p,now);}
 static int sp_start_mode(sp_process *p,const char *binary,const char *root,const char *ip,uint32_t now,int writable){
     if(p->pid>0||!sp_private_ip(ip))return -1;
     sp_init(p);
@@ -66,7 +67,7 @@ static void sp_tick(sp_process *p,uint32_t now,const char *expected_ip){
     int status=0;pid_t r=waitpid(p->pid,&status,WNOHANG);
     if(r==p->pid||(r<0&&errno==ECHILD)){
         int code=r>0&&WIFEXITED(status)?WEXITSTATUS(status):-1;
-        int clean=(code==0||code==10)&&p->state!=SP_STARTING;
+        int clean=(code==0||code==10)&&p->state!=SP_STARTING&&!p->start_failed;
         p->changed=clean&&code==10;
         p->pid=0;sp_close_pipe(p);sp_clear_secrets(p);p->state=clean?SP_IDLE:SP_FAILED;return;
     }
@@ -77,18 +78,18 @@ static void sp_tick(sp_process *p,uint32_t now,const char *expected_ip){
     if(!expected_ip||!sp_private_ip(expected_ip)){sp_stop(p,now);return;}
     char expected[64];snprintf(expected,sizeof expected,"http://%s:8080/",expected_ip);
     if(p->state==SP_RUNNING){if(strcmp(p->url,expected))sp_stop(p,now);return;}
-    if((uint32_t)(now-p->since)>=5000){sp_stop(p,now);return;}
-    if(p->fd<0){sp_stop(p,now);return;}
+    if((uint32_t)(now-p->since)>=5000){sp_start_abort(p,now);return;}
+    if(p->fd<0){sp_start_abort(p,now);return;}
     ssize_t n=read(p->fd,p->output+p->used,sizeof p->output-1-p->used);
     if(n<0&&(errno==EAGAIN||errno==EINTR))return;
-    if(n<=0){sp_stop(p,now);return;}
+    if(n<=0){sp_start_abort(p,now);return;}
     p->used+=(size_t)n;p->output[p->used]=0;
     char *first=strchr(p->output,'\n'),*second=first?strchr(first+1,'\n'):NULL;
-    if(!second){if(p->used==sizeof p->output-1)sp_stop(p,now);return;}
+    if(!second){if(p->used==sizeof p->output-1)sp_start_abort(p,now);return;}
     *first=0;*second=0;
     const char *line=first+1;
-    if(strncmp(p->output,"URL ",4)||strcmp(p->output+4,expected)||strncmp(line,"CODE ",5)||strlen(line+5)!=32){sp_stop(p,now);return;}
-    for(const char *s=line+5;*s;s++)if(!((*s>='0'&&*s<='9')||(*s>='a'&&*s<='f'))){sp_stop(p,now);return;}
+    if(strncmp(p->output,"URL ",4)||strcmp(p->output+4,expected)||strncmp(line,"CODE ",5)||strlen(line+5)!=32){sp_start_abort(p,now);return;}
+    for(const char *s=line+5;*s;s++)if(!((*s>='0'&&*s<='9')||(*s>='a'&&*s<='f'))){sp_start_abort(p,now);return;}
     snprintf(p->url,sizeof p->url,"%s",expected);memcpy(p->code,line+5,33);
     memset(p->output,0,sizeof p->output);p->used=0;
     sp_close_pipe(p);p->state=SP_RUNNING;

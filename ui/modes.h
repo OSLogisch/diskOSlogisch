@@ -22,6 +22,13 @@ int  modes_pcm_quiet(void);             /* 1 only when every playback PCM node i
 int  modes_output_busy(void);           /* 1 while a switch waits for silence or recovers: play/next/source/BT must refuse */
 int  modes_local_init(int with_gadget); /* route-aware local init: 0642/0666/0657 for the current route; -1 if a send failed */
 
+#ifdef DISKOS_SERVER_PREVIEW
+/* UI-owner-thread lifecycle, includes pending SD restoration. */
+int modes_server_active(void);
+void modes_server_stop(void);
+int ui_server_preview_can_start(void);
+#endif
+
 /* main.c: NULL when an output switch may run now, else a short reason for the toast */
 const char *ui_output_blocked(void);
 

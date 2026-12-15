@@ -44,6 +44,13 @@ int main(int argc,char **argv){
     until(&p,SP_RUNNING,"127.0.0.1");request_check(&p,"GET","/api/capabilities","\r\n\r\nread-only\n");sp_stop(&p,tick());until(&p,SP_IDLE,"127.0.0.1");assert(!p.changed);
     assert(!sp_start(&p,"/not/a/server",argv[2],"127.0.0.1",tick()));
     until(&p,SP_FAILED,"127.0.0.1");assert(!p.pid);
+    /* A syntactically invalid readiness report must not become a clean
+     * stop when the child handles TERM and exits successfully. */
+    char fake[]="/tmp/diskos-server-fake-XXXXXX";int fd=mkstemp(fake);assert(fd>=0);
+    const char script[]="#!/bin/sh\ntrap 'exit 0' TERM\nprintf 'URL wrong\\nCODE invalid\\n'\nwhile :; do :; done\n";
+    assert(write(fd,script,sizeof script-1)==(ssize_t)(sizeof script-1));assert(!fchmod(fd,0700));assert(!close(fd));
+    assert(!sp_start(&p,fake,argv[2],"127.0.0.1",tick()));
+    until(&p,SP_FAILED,"127.0.0.1");assert(!p.pid&&p.start_failed);assert(!unlink(fake));
     puts("PASS: process startup/readback, single instance, graceful stop, address loss, exec failure");
     return 0;
 }

@@ -15,3 +15,5 @@ No OTA, NAND operation, release, production credentials or permanent server inst
 ## Optional direct WLAN capability evidence
 
 On the test Disc, run `sh wifi-capability-probe.sh` and save its output. This only inspects available tools, driver and AP-mode capability; it does not change networking. Report the result before implementing station/AP transitions. AP advertisement is not proof that WPA2 and DHCP function or that normal Wi-Fi can be restored. The iPhone's Personal Hotspot can also be tried as an existing Wi-Fi network (subject to carrier/device support and actual reachability); do not assume client routing works until tested.
+
+8. During RAM and SD tests, try an explicit shutdown and theme change, and cancel immediately during the SD lock/drain stage. Verify no orphan helper, no open port and no theme re-exec while active. Idle poweroff must not interrupt an active server; explicit shutdown must stop it. If Local ownership is ambiguous, the boot-scoped hold must remain and the tester must reboot instead of forcing a release.

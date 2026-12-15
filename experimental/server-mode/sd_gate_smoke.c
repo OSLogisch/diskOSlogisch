@@ -25,6 +25,18 @@ int main(void){
     assert(!svg_scan_allowed(&s,1,1,1,1,1,0));
     assert(!svg_scan_allowed(&s,1,1,1,1,0,1));
     s.phase=SVG_FAILED;assert(!svg_scan_allowed(&s,1,1,1,1,0,0));
+    s=(sv_gate){.phase=SVG_DRAIN,.gen=7,.seq=12,.change=4,.media=3,.since=100};
+    e=(sv_evidence){.gen=7,.seq=12,.change=4,.media=3,.valid=1,.mode=8,.local=1,.quiet=1,.drained=0};
+    assert(svg_cancel_drain(&s,&e,200)==0);
+    assert(svg_cancel_drain(&s,&e,8100)==-1);
+    e.drained=1;assert(svg_cancel_drain(&s,&e,300)==1);
+    e.change++;assert(svg_cancel_drain(&s,&e,300)==-1);e.change--;
+    s.phase=SVG_LOCK;assert(svg_cancel_lock(&s,&e,300)==0);
+    e.mode=2;e.change++;e.seq++;
+    assert(svg_cancel_lock(&s,&e,400)==0);
+    assert(svg_cancel_lock(&s,&e,699)==0);
+    assert(svg_cancel_lock(&s,&e,700)==1);
+    e.change++;assert(svg_cancel_lock(&s,&e,701)==-1);
     puts("PASS: generation, mount, fresh source evidence, quiet window and ownership loss");
     return 0;
 }

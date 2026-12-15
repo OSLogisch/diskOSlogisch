@@ -20,6 +20,22 @@ static inline int svg_hold(sv_gate *s,int quiet,uint32_t now){
     if(!s->quiet_seen){s->quiet_seen=1;s->quiet=now;return 0;}
     return (uint32_t)(now-s->quiet)>=300;
 }
+/* 1 = safe to release, 0 = still draining, -1 = evidence lost.
+ * No lock command has been sent in DRAIN. A changed mode is never treated
+ * as equivalent even when the stock player returned to mode 8. */
+static inline int svg_cancel_drain(const sv_gate *s,const sv_evidence *e,uint32_t now){
+    if(!svg_same(s,e)||!e->valid||e->mode!=8||e->change!=s->change)return -1;
+    if(e->drained)return 1;
+    return svg_expired(s,now)?-1:0;
+}
+/* Lock request was sent: wait for one fresh mode-2 transition and quiet
+ * drain, bounded by the original request deadline. */
+static inline int svg_cancel_lock(sv_gate *s,const sv_evidence *e,uint32_t now){
+    if(!svg_same(s,e)||svg_expired(s,now)||!e->valid||e->change>s->change+UINT64_C(1)||
+       (e->mode!=8&&e->mode!=2))return -1;
+    if(!svg_transition(s,e,2)||!e->drained){s->quiet_seen=0;return 0;}
+    return svg_hold(s,e->quiet,now)?1:0;
+}
 /* Only a confirmed return from an explicitly requested, clean SD test
  * may exercise the real scanner. RAM tests and failed handoffs never scan. */
 static inline int svg_scan_allowed(const sv_gate *s,int requested,int local,int allowed,int idle,int scan_active,int shutting_down){

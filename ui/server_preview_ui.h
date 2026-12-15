@@ -3,6 +3,7 @@
  * is on bounded tmpfs by default. Opt-in SD proof is read-only. */
 #include "server_preview_process.h"
 #include "ui_dialog.h"
+#include "power.h"
 #include <sys/socket.h>
 #include <sys/ioctl.h>
 #include <sys/vfs.h>
@@ -71,6 +72,7 @@ static void sp_exit_cb(lv_event_t *e){
 }
 static void sp_update(lv_timer_t *t){
     (void)t;uint32_t now=lv_tick_get();
+    if(power_shutdown_phase()!=PW_OFF)sp_exiting=1;
     if((uint32_t)(now-sp_last_probe)>=1000){
         sp_last_probe=now;char ip[INET_ADDRSTRLEN];
         if(!sp_wifi_ip(ip)||strcmp(ip,sp_ip)||ui_get_source_mode()!=0||ui_detect_source_mode()!=0||
@@ -108,13 +110,14 @@ static void sp_update(lv_timer_t *t){
         if(before!=SP_RUNNING&&sp.state==SP_RUNNING)mark_selected_mode(mode_row(0x302));
     }
     if(sp.pid<=0&&!sp_sd){
-        lv_timer_del(sp_timer);sp_timer=NULL;mark_selected();
+        lv_timer_del(sp_timer);sp_timer=NULL;power_set_hold(POWER_HOLD_SERVER,0);mark_selected();
         if(sp_close_requested&&!sp_sd_error&&sp.state!=SP_FAILED&&sp_dialog)lv_obj_delete(sp_dialog);
     }
 }
 static void sp_mode_open(void){
     if(!sp_ready){sp_init(&sp);sp_ready=1;}
     if(sp.pid>0||sp_dialog||sp_timer){ui_toast("Close the server preview first");return;}
+    if(!ui_server_preview_can_start()){ui_toast("UI or shutdown transition pending");return;}
     if(ui_get_source_mode()!=0||ui_detect_source_mode()!=0||ui_source_switch_pending()||ui_source_switch_failed()||
        ui_is_playing()||modes_output_busy()||modes_output_route()!=OUT_INTERNAL){ui_toast("Pause and return to Local first");return;}
     int opt=sp_marker(SP_SD_OPT);
@@ -130,6 +133,7 @@ static void sp_mode_open(void){
         if(ui_server_sd_begin()<0){lv_timer_del(sp_timer);sp_timer=NULL;ui_toast("SD proof unavailable; reselect Local and pause");return;}
         sp_sd=1;
     }else if(sp_start(&sp,SP_BINARY,SP_ROOT,sp_ip,now)<0){lv_timer_del(sp_timer);sp_timer=NULL;ui_toast("Server start failed");return;}
+    power_set_hold(POWER_HOLD_SERVER,1);
     const ui_dialog_cfg_t cfg={.width=248,.margin=6,.scrim=1,.actions=1,.fit_width=0};
     ui_dialog_t d=ui_dialog_create(lv_layer_top(),&cfg);sp_dialog=d.scrim;
     lv_obj_add_event_cb(sp_dialog,sp_dialog_deleted,LV_EVENT_DELETE,NULL);
