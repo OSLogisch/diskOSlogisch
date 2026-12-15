@@ -57,8 +57,8 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         await page.getByRole('button',{name:'Move down track 1',exact:true}).click();
         page.once('dialog',d=>d.accept());await page.locator('#playlistUpdate').click();
         await page.locator('#playlistStatus').filter({hasText:'Playlist updated'}).waitFor({state:'visible'});
-        const lines=original.trimEnd().split('\n');assert.equal(lines.length,4);
-        assert.equal(fs.readFileSync(path.join(root,'Test Cover.m3u8'),'utf8'),[lines[0],lines[1],lines[3],lines[2],''].join('\n'));
+        const orderedLines=original.trimEnd().split('\n');assert.equal(orderedLines.length,4);
+        assert.equal(fs.readFileSync(path.join(root,'Test Cover.m3u8'),'utf8'),[orderedLines[0],orderedLines[1],orderedLines[3],orderedLines[2],''].join('\n'));
         assert.deepEqual(fs.readFileSync(path.join(root,'Test Cover.m3u8.png')),coverBefore);
         const updated=fs.readFileSync(path.join(root,'Test Cover.m3u8'),'utf8');
         await page.locator('#playlistCoverRemove').click();

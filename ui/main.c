@@ -2160,6 +2160,36 @@ static int server_sd_fault(void){
     atomic_store(&g_server_owns_sd,0);
     return -1;
 }
+/* RAM-only native roundtrip: capture the current Local ownership evidence
+ * before exposing a single playlist draft; never commit on forced exit. */
+static sv_evidence g_server_native_evidence;
+static uint64_t g_server_native_epoch;
+static int g_server_native_active;
+int ui_server_native_begin(long pid){
+    if(g_server_native_active||g_server_playlist_pending||fw_os_ver()!=257||
+       ui_output_blocked()||ui_is_playing()||scanner_active()||ui_receiver_in_use()||ui_cast_phase()||
+       atomic_load(&g_sd_quiesce)||power_shutdown_phase()!=PW_OFF)return 0;
+    sv_evidence e=server_evidence();
+    if(!e.local||!e.valid||e.mode!=8||!e.mount||!sd_io_allowed())return 0;
+    uint64_t epoch=ipc_library_epoch();
+    if(!mdb_server_native_begin(pid))return 0;
+    g_server_native_evidence=e;g_server_native_epoch=epoch;g_server_native_active=1;return 1;
+}
+int ui_server_native_valid(void){
+    if(!g_server_native_active||ui_output_blocked()||ui_is_playing()||scanner_active()||
+       ui_receiver_in_use()||ui_cast_phase()||atomic_load(&g_sd_quiesce)||power_shutdown_phase()!=PW_OFF||
+       ipc_library_epoch()!=g_server_native_epoch)return 0;
+    sv_evidence e=server_evidence(),a=g_server_native_evidence;
+    return e.local&&e.valid&&e.mode==8&&e.gen==a.gen&&e.change==a.change&&e.mount==a.mount&&e.media==a.media&&sd_io_allowed();
+}
+void ui_server_native_end(int commit){
+    int valid=commit&&ui_server_native_valid();
+    g_server_native_active=0;
+    if(!valid){mdb_server_native_discard();return;}
+    int r=mdb_server_native_finish();
+    if(r==1){ui_library_check();library_refresh_views();ui_toast("Native playlist updated");}
+    else ui_toast(r==2?"Native playlist unchanged":r==0?"Playlist changed - sync refused":"Native sync failed");
+}
 static int server_sd_resume(int request_scan){
     if(!storage_media_local()||!sd_io_healthy()||sd_io_active()!=0||atomic_load(&g_sd_writers)!=0)return server_sd_fault();
     int returned=g_svg.phase==SVG_RETURN;

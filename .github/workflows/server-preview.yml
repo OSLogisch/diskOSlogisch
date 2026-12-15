@@ -12,6 +12,7 @@ on:
       - 'ui/main.c'
       - 'ui/server_sd_gate.h'
       - 'ui/server_playlist_import.h'
+      - 'ui/server_playlist_sync.h'
       - 'ui/server_playlist_cover.h'
       - 'ui/server_png.h'
       - 'ui/musicdb.c'
@@ -54,6 +55,9 @@ jobs:
           /tmp/sd-gate-smoke
           cc -std=c11 -Os -Wall -Wextra -Werror playlist_import_smoke.c -lsqlite3 -o /tmp/playlist-import-smoke
           /tmp/playlist-import-smoke
+          cc -std=c11 -Os -Wall -Wextra -Werror playlist_sync_smoke.c -lsqlite3 -o /tmp/playlist-sync-smoke
+          /tmp/playlist-sync-smoke
+          python3 native_sync_smoke.py ./server-preview
           cc -std=c11 -Os -Wall -Wextra -Werror playlist_cover_smoke.c -o /tmp/playlist-cover-smoke
           /tmp/playlist-cover-smoke
           sh -n stage-preview.sh

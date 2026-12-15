@@ -31,7 +31,7 @@ static volatile sig_atomic_t stop;
 static char token[33], authority[64];
 static int rootfd;
 static dev_t rootdev;
-static int write_test,session_dirty;
+static int write_test,session_dirty,native_test;
 static unsigned temp_sequence;
 static void stopped(int s) { (void)s; stop=1; }
 static long long now_ms(void) {
@@ -1315,6 +1315,7 @@ static int parse_length(const char *v,unsigned long long *out){
 #include "mp3_tags.h"
 #include "lrc_editor.h"
 #include "playlist_editor.h"
+#include "native_playlist_page.h"
 static void handle(int fd,long long end) {
     char buf[LIMIT+1];size_t n=0;char *endhdr=NULL;
     long long until=now_ms()+5000;if(until>end)until=end;
@@ -1349,6 +1350,11 @@ static void handle(int fd,long long end) {
         p=next+2;
     }
     if(hosts!=1||!hostok||auths>1||cookies>1||lengths>1||previews>1){plain(fd,400,"Bad Request","Invalid host or headers\n",until);return;}
+    /* Dedicated native proof serves one RAM draft, never generic files. */
+    if(native_test&&strcmp(path,"/")&&strcmp(path,"/api/session")&&strcmp(path,"/api/logout")&&
+       strcmp(path,"/api/playlist?path=Native.m3u8")&&strcmp(path,"/api/native-name")){
+        plain(fd,404,"Not Found","Native playlist test only\n",until);return;
+    }
     int is_upload=!strcmp(method,"PUT")&&!strncmp(path,"/api/upload?path=",17);
     int is_mkdir=!strcmp(method,"POST")&&!strncmp(path,"/api/mkdir?path=",16);
     int is_move=!strcmp(method,"POST")&&!strncmp(path,"/api/move?path=",15);
@@ -1397,8 +1403,16 @@ static void handle(int fd,long long end) {
     }
     if(!strcmp(method,"POST")&&!strcmp(path,"/api/logout")&&preview){session_reply(fd,0,until);return;}
     if(strcmp(method,"GET")){plain(fd,405,"Method Not Allowed","Read-only\n",until);return;}
-    if(!strcmp(path,"/")){reply(fd,200,"OK","text/html; charset=utf-8",page,sizeof page-1,until);return;}
+    if(!strcmp(path,"/")){reply(fd,200,"OK","text/html; charset=utf-8",native_test?native_page:page,native_test?sizeof native_page-1:sizeof page-1,until);return;}
     if(!(auths?authok:session)){plain(fd,401,"Unauthorized","Access code required\n",until);return;}
+    if(native_test&&!strcmp(path,"/api/native-name")){
+        char name[]="NativeName.txt",data[101];int f=open_path(name,0);struct stat st;
+        if(f<0||fstat(f,&st)<0||st.st_size<=0||st.st_size>100||ft_read(f,data,(size_t)st.st_size,0)<0||!ft_utf8((unsigned char*)data,(size_t)st.st_size)){
+            if(f>=0)close(f);
+            plain(fd,422,"Unprocessable Content","Native playlist unavailable\n",until);return;
+        }
+        close(f);reply(fd,200,"OK","text/plain; charset=utf-8",data,(size_t)st.st_size,until);return;
+    }
     if(!strcmp(path,"/api/capabilities")){plain(fd,200,"OK",write_test?"write-test\n":"read-only\n",until);return;}
     if(!strcmp(path,"/api/storage")){
         struct statvfs v;char msg[128];
@@ -1448,8 +1462,8 @@ static int random_token(void) {
     close(fd);for(size_t i=0;i<sizeof bytes;i++)snprintf(token+i*2,3,"%02x",(unsigned)bytes[i]);return 0;
 }
 int main(int argc,char **argv) {
-    if(argc!=4&&(argc!=5||strcmp(argv[4],"--write-test"))){fprintf(stderr,"usage: %s PRIVATE_IPV4 PORT TEST_MUSIC_DIRECTORY [--write-test]\n",argv[0]);return 2;}
-    write_test=argc==5;
+    if(argc!=4&&(argc!=5||(strcmp(argv[4],"--write-test")&&strcmp(argv[4],"--native-playlist-test")))){fprintf(stderr,"usage: %s PRIVATE_IPV4 PORT TEST_MUSIC_DIRECTORY [--write-test]\n",argv[0]);return 2;}
+    write_test=argc==5;native_test=argc==5&&!strcmp(argv[4],"--native-playlist-test");
     struct sockaddr_in addr={0};addr.sin_family=AF_INET;
     char *tail;errno=0;long port=strtol(argv[2],&tail,10);
     if(errno||*tail||port<1024||port>65535||inet_pton(AF_INET,argv[1],&addr.sin_addr)!=1)return 2;

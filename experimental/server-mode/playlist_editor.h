@@ -80,7 +80,7 @@ static void pl_save(int client,char *path,unsigned long long len,const char *ini
     /* Reject updates containing absent or unsafe song paths. */
     const char *q=(const char*)next,*end=q+next_n;
     q=memchr(q,'\n',end-q);q++;q=memchr(q,'\n',end-q);q++;
-    while(q<end){
+    while(!native_test&&q<end){
         const char *line=memchr(q,'\n',end-q);const char *start=q;
         if(line-q>=2&&!memcmp(q,"./",2))start+=2;
         char song[PATH_LIMIT+1];size_t size=(size_t)(line-start);memcpy(song,start,size);song[size]=0;

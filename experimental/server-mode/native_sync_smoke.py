@@ -1,0 +1,27 @@
+#!/usr/bin/env python3
+import http.client,pathlib,socket,subprocess,sys,tempfile
+with tempfile.TemporaryDirectory() as tmp:
+    root=pathlib.Path(tmp);a=b"#EXTM3U\n#PLAYLIST:Native\none.mp3\ntwo.flac\n";b=b"#EXTM3U\n#PLAYLIST:Native\ntwo.flac\n"
+    (root/"Native.m3u8").write_bytes(a);(root/"NativeName.txt").write_text("Example");(root/"private.txt").write_text("not exposed")
+    with socket.socket() as s:s.bind(("127.0.0.1",0));port=s.getsockname()[1]
+    p=subprocess.Popen([sys.argv[1],"127.0.0.1",str(port),str(root),"--native-playlist-test"],stdout=subprocess.PIPE,text=True)
+    try:
+        assert p.stdout.readline().startswith("URL ");token=p.stdout.readline().split()[1]
+        auth={"Authorization":"Bearer "+token,"X-Server-Preview":"1"}
+        def req(path,body=None,headers=auth):
+            c=http.client.HTTPConnection("127.0.0.1",port,timeout=10)
+            try:
+                c.request("GET" if body is None else "PUT",path,body=body,headers=headers)
+                r=c.getresponse();return r.status,r.read()
+            finally:c.close()
+        assert req("/api/native-name")== (200,b"Example")
+        assert req("/api/native-name",headers={})[0]==401
+        assert req("/api/files")[0]==404
+        assert req("/api/download?path=private.txt")[0]==404
+        assert req("/api/upload?path=other",b"x")[0]==404
+        assert req("/api/playlist?path=Native.m3u8")== (200,a)
+        assert req("/api/playlist?path=Native.m3u8",str(len(a)).encode()+b"\n"+a+b)[0]==200
+        assert (root/"Native.m3u8").read_bytes()==b
+        print("PASS: dedicated native RAM mode, authentication, route isolation and draft update without SD files")
+    finally:p.terminate();p.wait(timeout=6)
+    assert p.returncode==10
