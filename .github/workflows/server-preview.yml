@@ -34,6 +34,7 @@ jobs:
           node album_browser_test.js
           cc -std=c11 -Os -Wall -Wextra -Werror sd_gate_smoke.c -o /tmp/sd-gate-smoke
           /tmp/sd-gate-smoke
+          sh -n stage-preview.sh
           cc -std=c11 -Os -Wall -Wextra -Werror process_smoke.c -o /tmp/server-process-smoke
           mkdir -p /tmp/server-process-music
           /tmp/server-process-smoke "$PWD/server-preview" /tmp/server-process-music

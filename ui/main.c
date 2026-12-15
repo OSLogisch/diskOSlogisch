@@ -2136,15 +2136,22 @@ static int server_sd_fault(void){
     atomic_store(&g_server_owns_sd,0);
     return -1;
 }
-static int server_sd_resume(void){
+static int server_sd_resume(int request_scan){
     if(!storage_media_local()||!sd_io_healthy()||sd_io_active()!=0||atomic_load(&g_sd_writers)!=0)return server_sd_fault();
-    if(unlink(SD_EXPORT_MARKER)!=0)return server_sd_fault();
+    int returned=g_svg.phase==SVG_RETURN;
     if(!atomic_load(&g_sd_quiesce)){
         if(!sd_io_resume())return server_sd_fault();
         atomic_store(&g_sd_writable,1);
     }
-    g_svg.phase=SVG_IDLE;atomic_store(&g_server_owns_sd,0);
-    if(!atomic_load(&g_sd_quiesce)){ui_library_check();albumwall_prewarm_seed();}
+    if(unlink(SD_EXPORT_MARKER)!=0)return server_sd_fault();
+    atomic_store(&g_server_owns_sd,0);
+    int scan=returned&&svg_scan_allowed(&g_svg,request_scan,ui_local_playback_allowed(),sd_io_allowed(),!ui_is_playing(),scanner_active(),atomic_load(&g_sd_quiesce)||power_shutdown_phase()!=PW_OFF);
+    g_svg.phase=SVG_IDLE;
+    if(!atomic_load(&g_sd_quiesce)){
+        ui_library_check();
+        if(scan){if(scanner_start()==0)ui_toast("Scanning library after server test...");else ui_toast("Scan unavailable - rescan manually");}
+        else albumwall_prewarm_seed();
+    }
     return 0;
 }
 int ui_server_sd_begin(void){
@@ -2190,13 +2197,13 @@ int ui_server_sd_poll(void){
 }
 /* Called ONLY once no helper process remains. Returns 0 while restoring,
  * 1 on release, -1 with the boot-scoped gate held on uncertain ownership. */
-int ui_server_sd_end(void){
+int ui_server_sd_end(int request_scan){
     if(!atomic_load(&g_server_owns_sd))return g_svg.phase==SVG_FAILED?-1:1;
     sv_evidence e=server_evidence();uint32_t now=lv_tick_get();
     if(!svg_same(&g_svg,&e))return server_sd_fault();
     if(g_svg.phase==SVG_DRAIN){
         if(!e.valid||e.mode!=8||!e.drained)return server_sd_fault();
-        return server_sd_resume()==0?1:-1;
+        return server_sd_resume(0)==0?1:-1;
     }
     if(g_svg.phase==SVG_LOCK||g_svg.phase==SVG_READY){
         if(g_svg.phase==SVG_READY?!svg_locked(&g_svg,&e):!svg_transition(&g_svg,&e,2)||!e.drained||!e.quiet)return server_sd_fault();
@@ -2206,7 +2213,7 @@ int ui_server_sd_end(void){
     }
     if(g_svg.phase!=SVG_RETURN||svg_expired(&g_svg,now))return server_sd_fault();
     if(e.change>g_svg.change+UINT64_C(1))return server_sd_fault();
-    if(svg_transition(&g_svg,&e,8))return server_sd_resume()==0?1:-1;
+    if(svg_transition(&g_svg,&e,8))return server_sd_resume(request_scan)==0?1:-1;
     return 0;
 }
 #endif

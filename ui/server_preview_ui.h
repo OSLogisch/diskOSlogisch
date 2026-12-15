@@ -14,16 +14,17 @@
 #define SP_ROOT SP_BASE "/music"
 #define SP_SD_ROOT "/tmp/sdcard/diskos-server-test"
 #define SP_SD_OPT SP_BASE "/use-sd-test"
+#define SP_SCAN_OPT SP_BASE "/rescan-on-return"
 int ui_server_sd_begin(void);
 int ui_server_sd_poll(void);
-int ui_server_sd_end(void);
+int ui_server_sd_end(int request_scan);
 #define SP_TMPFS_MAGIC 0x01021994
 static sp_process sp;
 static lv_timer_t *sp_timer;
 static lv_obj_t *sp_dialog,*sp_status;
 static char sp_ip[INET_ADDRSTRLEN];
 static uint32_t sp_last_probe;
-static int sp_ready=0,sp_sd=0,sp_exiting=0,sp_sd_error=0,sp_close_requested=0;
+static int sp_ready=0,sp_sd=0,sp_exiting=0,sp_sd_error=0,sp_close_requested=0,sp_scan_test=0;
 static int sp_secure_path(const char *path,int dir){
     struct stat s;return lstat(path,&s)==0&&s.st_uid==geteuid()&&!(s.st_mode&022)&&
         (dir?S_ISDIR(s.st_mode):S_ISREG(s.st_mode)&&(s.st_mode&0100));
@@ -35,9 +36,9 @@ static int sp_scratch_ready(void){
         statfs(SP_BASE,&a)==0&&statfs(SP_ROOT,&b)==0&&a.f_type==SP_TMPFS_MAGIC&&b.f_type==SP_TMPFS_MAGIC&&
         b.f_bsize>0&&(uint64_t)b.f_blocks<= (32u*1024u*1024u)/(uint64_t)b.f_bsize;
 }
-static int sp_sd_opted(void){
+static int sp_marker(const char *path){
     struct stat s;
-    if(lstat(SP_SD_OPT,&s)<0)return errno==ENOENT?0:-1;
+    if(lstat(path,&s)<0)return errno==ENOENT?0:-1;
     return S_ISREG(s.st_mode)&&s.st_uid==geteuid()&&!(s.st_mode&022)?1:-1;
 }
 static int sp_binary_ready(void){
@@ -87,7 +88,7 @@ static void sp_update(lv_timer_t *t){
     if(before!=SP_IDLE&&sp.pid<=0)sp_exiting=1;
     int restoring=0;
     if(sp_sd&&sp_exiting&&sp.pid<=0){
-        int done=ui_server_sd_end();
+        int done=ui_server_sd_end(sp_scan_test&&sp_close_requested&&!sp_sd_error&&sp.state==SP_IDLE);
         if(done==0)restoring=1;
         else{sp_sd=0;if(done<0)sp_sd_error=1;}
     }
@@ -113,13 +114,15 @@ static void sp_mode_open(void){
     if(sp.pid>0||sp_dialog||sp_timer){ui_toast("Close the server preview first");return;}
     if(ui_get_source_mode()!=0||ui_detect_source_mode()!=0||ui_source_switch_pending()||ui_source_switch_failed()||
        ui_is_playing()||modes_output_busy()||modes_output_route()!=OUT_INTERNAL){ui_toast("Pause and return to Local first");return;}
-    int opt=sp_sd_opted();
+    int opt=sp_marker(SP_SD_OPT);
+    int scan=sp_marker(SP_SCAN_OPT);
+    if(scan<0){ui_toast("Invalid scan test marker");return;}
     if(opt<0||!sp_binary_ready()||(!opt&&!sp_scratch_ready())){ui_toast("Server test files not installed");return;}
     if(!sp_wifi_ip(sp_ip)){ui_toast("Connect to a private Wi-Fi first");return;}
     uint32_t now=lv_tick_get();
     sp_last_probe=now;sp_timer=lv_timer_create(sp_update,100,NULL);
     if(!sp_timer){ui_toast("Server timer unavailable");return;}
-    sp_exiting=sp_sd_error=sp_close_requested=0;sp_init(&sp);
+    sp_exiting=sp_sd_error=sp_close_requested=0;sp_scan_test=opt>0&&scan>0;sp_init(&sp);
     if(opt){
         if(ui_server_sd_begin()<0){lv_timer_del(sp_timer);sp_timer=NULL;ui_toast("SD proof unavailable; reselect Local and pause");return;}
         sp_sd=1;

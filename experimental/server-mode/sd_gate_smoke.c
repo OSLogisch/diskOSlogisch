@@ -16,6 +16,15 @@ int main(void){
     assert(!svg_expired(&s,8099));assert(svg_expired(&s,8100));
     e.mode=8;s.seq=e.seq;assert(!svg_fresh(&s,&e,8));e.seq++;assert(svg_fresh(&s,&e,8));
     assert(!svg_transition(&s,&e,8));e.change++;assert(svg_transition(&s,&e,8));
+    s.phase=SVG_RETURN;
+    assert(svg_scan_allowed(&s,1,1,1,1,0,0));
+    assert(!svg_scan_allowed(&s,0,1,1,1,0,0));
+    assert(!svg_scan_allowed(&s,1,0,1,1,0,0));
+    assert(!svg_scan_allowed(&s,1,1,0,1,0,0));
+    assert(!svg_scan_allowed(&s,1,1,1,0,0,0));
+    assert(!svg_scan_allowed(&s,1,1,1,1,1,0));
+    assert(!svg_scan_allowed(&s,1,1,1,1,0,1));
+    s.phase=SVG_FAILED;assert(!svg_scan_allowed(&s,1,1,1,1,0,0));
     puts("PASS: generation, mount, fresh source evidence, quiet window and ownership loss");
     return 0;
 }

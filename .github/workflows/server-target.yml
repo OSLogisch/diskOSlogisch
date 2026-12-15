@@ -44,7 +44,9 @@ jobs:
               cd /output
               sha256sum mq_ui.server-preview server-preview > SHA256SUMS
             '
-          cp experimental/server-mode/README.md "$RUNNER_TEMP/server-target/"
+          cp experimental/server-mode/README.md experimental/server-mode/stage-preview.sh experimental/server-mode/DEVICE-TEST.md tools/diskos-deploy.sh "$RUNNER_TEMP/server-target/"
+          sh -n "$RUNNER_TEMP/server-target/stage-preview.sh"
+          bash -n "$RUNNER_TEMP/server-target/diskos-deploy.sh"
           printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/server-target/SOURCE_COMMIT"
       - uses: actions/upload-artifact@v4
         with:

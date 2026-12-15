@@ -1,0 +1,45 @@
+#!/bin/sh
+# Volatile, manual on-device staging only. Does not launch or replace mq_ui.
+# Usage: sh stage-preview.sh /path/to/verified/server-preview [ram|sd-read|sd-scan]
+set -eu
+umask 077
+base=/tmp/diskos-server-preview
+[ "$#" -ge 1 ] && [ "$#" -le 2 ] || { echo "usage: $0 SERVER_BINARY [ram|sd-read|sd-scan]" >&2; exit 2; }
+bin=$1
+mode=${2:-ram}
+case "$mode" in ram|sd-read|sd-scan) ;; *) exit 2;; esac
+[ "$(id -u)" = 0 ] || { echo "Run only on the test Disc as root" >&2; exit 1; }
+[ -f "$bin" ] && [ ! -L "$bin" ] || exit 1
+# Must be a volatile /tmp, not a normal host disk.
+awk '$2=="/tmp" && $3=="tmpfs"{ok=1} END{exit !ok}' /proc/mounts || { echo "/tmp is not a distinct tmpfs" >&2; exit 1; }
+# Refuse existing sessions/directories instead of replacing or clearing them.
+mkdir "$base" || { echo "Preview staging already exists; reboot before restaging" >&2; exit 1; }
+mounted=0
+success=0
+cleanup(){
+    if [ "$success" = 0 ]; then
+        if [ "$mounted" = 1 ]; then umount "$base/music" || return; fi
+        rm -f "$base/server-preview" "$base/use-sd-test" "$base/rescan-on-return"
+        rmdir "$base/music" 2>/dev/null || :
+        rmdir "$base" 2>/dev/null || :
+    fi
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+cp "$bin" "$base/server-preview"
+chmod 700 "$base/server-preview"
+cmp "$bin" "$base/server-preview"
+if [ "$mode" = ram ]; then
+    mkdir "$base/music"
+    mount -t tmpfs -o size=16m,nosuid,nodev,noexec,mode=0700 tmpfs "$base/music"
+    mounted=1
+else
+    # No writes, mkdir or cleanup on the SD. The operator creates a disposable
+    # test folder with copies separately while the device is safely offline.
+    [ -d /tmp/sdcard/diskos-server-test ] && [ ! -L /tmp/sdcard/diskos-server-test ] || { echo "Missing disposable SD test folder" >&2; exit 1; }
+    awk '$2=="/tmp/sdcard"{ok=1} END{exit !ok}' /proc/mounts || { echo "SD mount unavailable" >&2; exit 1; }
+    : > "$base/use-sd-test"
+    if [ "$mode" = sd-scan ]; then : > "$base/rescan-on-return"; fi
+fi
+success=1
+printf 'Staged %s; no UI restarted and no SD file changed. Reboot clears staging.\n' "$mode"

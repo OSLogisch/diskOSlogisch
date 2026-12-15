@@ -20,6 +20,11 @@ static inline int svg_hold(sv_gate *s,int quiet,uint32_t now){
     if(!s->quiet_seen){s->quiet_seen=1;s->quiet=now;return 0;}
     return (uint32_t)(now-s->quiet)>=300;
 }
+/* Only a confirmed return from an explicitly requested, clean SD test
+ * may exercise the real scanner. RAM tests and failed handoffs never scan. */
+static inline int svg_scan_allowed(const sv_gate *s,int requested,int local,int allowed,int idle,int scan_active,int shutting_down){
+    return s->phase==SVG_RETURN&&requested&&local&&allowed&&idle&&!scan_active&&!shutting_down;
+}
 static inline int svg_locked(const sv_gate *s,const sv_evidence *e){
     return svg_same(s,e)&&e->valid&&e->mode==2&&e->change==s->change&&e->quiet&&e->drained;
 }
