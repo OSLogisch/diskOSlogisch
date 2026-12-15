@@ -102,6 +102,14 @@ with tempfile.TemporaryDirectory() as tmp:
         assert cover_req("real.flac","PUT",png)[0]==200
         subprocess.run(["flac","-s","-t",str(real)],check=True)
         assert split(real.read_bytes())[1]==real_audio
+        # Album patch uses per-file transactions; each track's own metadata survives.
+        (root/"Album"/"Disc 2").mkdir(parents=True)
+        for rel,title,num,disc in (("Album/01.flac","One","1","1"),("Album/Disc 2/02.flac","Two","2","2")):
+            tags=[("TITLE="+title).encode(),("TRACKNUMBER="+num).encode(),("DISCNUMBER="+disc).encode(),b"LYRICS=own text",b"ALBUM=Old"]
+            (root/rel).write_bytes(b"fLaC"+block(0,stream)+block(4,comments(tags),True)+audio)
+            assert save(rel,"ALBUM\tNew%20album\nALBUMARTIST\tShared")==200
+            bb,aa=split((root/rel).read_bytes());_,tags_after=values(bb[1][1])
+            assert aa==audio and tags_after[:4]==tags[:4] and b"ALBUM=New album" in tags_after and b"ALBUMARTIST=Shared" in tags_after
         assert not list(root.rglob(".diskos-tag-*"))
         print("PASS: FLAC reads, repeated artists, patch/clear, unknown tags/vendor/picture/audio preservation, insertion, malformed rejection and real FLAC decode equality")
     finally:p.terminate();p.wait(timeout=6)

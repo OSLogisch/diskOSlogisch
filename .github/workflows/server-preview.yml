@@ -26,6 +26,7 @@ jobs:
           python3 smoke.py ./server-preview
           python3 write_smoke.py ./server-preview
           python3 tag_smoke.py ./server-preview
+          node album_browser_test.js
       - name: Cross-compile standalone MIPS ABI experiment (not firmware)
         run: |
           sudo apt-get update
