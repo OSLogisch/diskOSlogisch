@@ -1,0 +1,86 @@
+/* Native LVGL framebuffer capture of the actual experimental layout.
+ * The shell/header fixture and source evidence are simulated, not a Disc. */
+#include "../screens.h"
+#include "../theme.h"
+#include "../theme_kit.h"
+#include "../ui_dialog.h"
+#include "../modes.h"
+#include "../server_preview_process.h"
+#include <assert.h>
+#include <stdio.h>
+#include <sys/stat.h>
+#include "fixture_default_palettes.h"
+static uint32_t fb[360*360];
+static lv_display_t *display;
+static int sp_sd=0,sp_exiting=0,sp_sd_error=0;
+static sp_process sp;
+static lv_obj_t *sp_dialog,*sp_status;
+static void sp_dialog_deleted(lv_event_t *e){(void)e;sp_dialog=sp_status=NULL;}
+static void sp_exit_cb(lv_event_t *e){(void)e;}
+static void row_cb(lv_event_t *e){(void)e;}
+int cfg_get_int(const char *key,int def){(void)key;return def;}
+int cfg_set_int(const char *key,int v){(void)key;(void)v;return 0;}
+int receiver_available(void){return 1;}
+const char *tr(const char *s){return s;}
+int theme_preset(void){return 0;}
+lv_color_t theme_color(theme_color_role_t role){return lv_color_hex(DEFAULT_DARK[role]);}
+lv_color_t ui_current_accent(void){return TC(ACCENT_PRIMARY);}
+const lv_font_t *theme_font(theme_font_role_t r){
+    switch(r){
+    case THEME_FONT_UI_12:return &lv_font_montserrat_12;
+    case THEME_FONT_UI_14:return &lv_font_montserrat_14;
+    case THEME_FONT_UI_18:case THEME_FONT_HEADER:return &lv_font_montserrat_18;
+    case THEME_FONT_UI_20:return &lv_font_montserrat_20;
+    default:return &lv_font_montserrat_16;
+    }
+}
+void kit_pass(lv_obj_t *o){(void)o;}
+void ui_on(lv_obj_t *o,lv_event_cb_t cb,lv_event_code_t code,void *ud,const char *a,ui_tier_t t){
+    (void)a;(void)t;lv_obj_add_event_cb(o,cb,code,ud);
+}
+/* Same host header approach as the existing feature screenshot fixture. */
+lv_obj_t *ui_header(lv_obj_t *root,const char *title){
+    lv_obj_t *back=lv_label_create(root);lv_label_set_text(back,LV_SYMBOL_LEFT);
+    lv_obj_set_style_text_font(back,TF(UI_20),0);lv_obj_set_style_text_color(back,TC(TEXT_SECONDARY),0);
+    lv_obj_set_pos(back,58,54);
+    lv_obj_t *l=lv_label_create(root);lv_label_set_text(l,title);
+    lv_obj_set_pos(l,65,54);lv_obj_set_width(l,230);
+    lv_obj_set_style_text_font(l,TF(HEADER),0);lv_obj_set_style_text_color(l,TC(TEXT_PRIMARY),0);
+    lv_obj_set_style_text_align(l,LV_TEXT_ALIGN_CENTER,0);return l;
+}
+#include "fixture_server_ui.h"
+static void flush(lv_display_t *d,const lv_area_t *a,uint8_t *p){(void)a;(void)p;lv_display_flush_ready(d);}
+static void capture(const char *name){
+    ui_dialog_pass();lv_obj_update_layout(lv_screen_active());lv_obj_update_layout(lv_layer_top());
+    lv_obj_invalidate(lv_screen_active());lv_obj_invalidate(lv_layer_top());lv_refr_now(display);
+    char path[200];snprintf(path,sizeof path,"screenshots/%s.ppm",name);
+    FILE *f=fopen(path,"wb");assert(f);fprintf(f,"P6\n360 360\n255\n");
+    for(int y=0;y<360;y++)for(int x=0;x<360;x++){
+        uint32_t c=fb[y*360+x];unsigned char rgb[]={c>>16,c>>8,c};fwrite(rgb,1,3,f);
+    }
+    fclose(f);
+}
+int main(void){
+    mkdir("screenshots",0755);lv_init();display=lv_display_create(360,360);
+    lv_display_set_color_format(display,LV_COLOR_FORMAT_XRGB8888);
+    lv_display_set_buffers(display,fb,NULL,sizeof fb,LV_DISPLAY_RENDER_MODE_FULL);lv_display_set_flush_cb(display,flush);
+    lv_obj_t *root=lv_screen_active();lv_obj_remove_style_all(root);
+    lv_obj_set_style_bg_color(root,TC(CANVAS),0);lv_obj_set_style_bg_opa(root,LV_OPA_COVER,0);
+    lv_obj_set_style_text_color(root,TC(TEXT_PRIMARY),0);
+    lv_obj_set_style_text_color(lv_layer_top(),TC(TEXT_PRIMARY),0);
+    lv_obj_clear_flag(root,LV_OBJ_FLAG_SCROLLABLE);modes_create(root);
+    capture("server-source-top");
+    int i=mode_row(0x302);assert(i>=0&&g_row[i]);
+    lv_obj_scroll_to_view(g_row[i],LV_ANIM_OFF);lv_obj_update_layout(root);
+    lv_area_t row,view;lv_obj_get_coords(g_row[i],&row);lv_obj_get_coords(lv_obj_get_parent(g_row[i]),&view);
+    assert(row.y1>=view.y1&&row.y2<=view.y2);
+    capture("server-source");
+    fixture_dialog_open();mark_pending(i);
+    sp.state=SP_RUNNING;sp.pid=123;
+    snprintf(sp.url,sizeof sp.url,"http://192.168.1.24:8080/");
+    snprintf(sp.code,sizeof sp.code,"a81f26b9e174c0829b375fd28061ac42");
+    fixture_dialog_update();assert(sp_status&&strstr(lv_label_get_text(sp_status),"Server running"));
+    capture("server-running");
+    lv_obj_delete(sp_dialog);lv_display_delete(display);lv_deinit();
+    puts("PASS: native LVGL source list and server dialog rendered");return 0;
+}

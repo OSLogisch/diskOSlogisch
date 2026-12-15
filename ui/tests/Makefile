@@ -147,3 +147,14 @@ $(TOUCH_DIR)/feature_screenshots: feature_screenshots.c ../feature_contrast.h ..
 feature-screenshots: $(TOUCH_DIR)/feature_screenshots
 	./$(TOUCH_DIR)/feature_screenshots
 	python3 ppm_png.py
+
+# Server preview screenshot fixture: same LVGL renderer and real source layout.
+$(TOUCH_DIR)/fixture_server_ui.h: ../modes.c ../server_preview_ui.h fixture_server_ui.py
+	@mkdir -p $(dir $@)
+	python3 fixture_server_ui.py
+$(TOUCH_DIR)/server_screenshots: server_screenshots.c ../ui_dialog.c $(TOUCH_DIR)/fixture_server_ui.h $(TOUCH_DIR)/fixture_default_palettes.h $(TOUCH_OBJS)
+	$(CC) $(TOUCH_FLAGS) -DDISKOS_SERVER_PREVIEW -I$(TOUCH_DIR) $< ../ui_dialog.c $(TOUCH_OBJS) -Wl,--gc-sections -lm -pthread -o $@
+.PHONY: server-screenshots
+server-screenshots: $(TOUCH_DIR)/server_screenshots
+	./$(TOUCH_DIR)/server_screenshots
+	python3 ppm_png.py

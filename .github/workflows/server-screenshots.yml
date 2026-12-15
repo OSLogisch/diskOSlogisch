@@ -1,0 +1,30 @@
+name: Server Preview native screenshots
+on:
+  push:
+    branches: [experimental/server-mode]
+    paths:
+      - 'ui/tests/server_screenshots.c'
+      - 'ui/tests/fixture_server_ui.py'
+      - 'ui/tests/Makefile'
+      - 'ui/modes.c'
+      - 'ui/server_preview_ui.h'
+      - '.github/workflows/server-screenshots.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  screenshots:
+    if: github.ref == 'refs/heads/experimental/server-mode'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Render production LVGL widgets with host fixture
+        run: make -C ui/tests -j4 server-screenshots
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-preview-native-screenshots
+          path: ui/tests/screenshots/server-*.png
+          if-no-files-found: error
