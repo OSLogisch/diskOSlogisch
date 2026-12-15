@@ -17,6 +17,14 @@ static FILE *fixture(const char *a,const char *b,int corrupt){
     le(f,corrupt?bl+1:bl);fwrite(b,1,bl,f);
     rewind(f);return f;
 }
+static void sync4(unsigned char *b,unsigned n){for(unsigned i=0;i<4;i++)b[i]=(unsigned char)((n>>(21-7*i))&127);}
+static FILE *id3fixture(unsigned ver,const unsigned char *body,unsigned n,int broken){
+    FILE *f=tmpfile();assert(f);
+    unsigned char tag[10]={'I','D','3',(unsigned char)ver,0,0,0,0,0,0};sync4(tag+6,10+n+(broken?20:0));
+    unsigned char frame[10]={'T','X','X','X',0,0,0,0,0,0};
+    if(ver==4)sync4(frame+4,n);else for(unsigned i=0;i<4;i++)frame[4+i]=(unsigned char)(n>>(24-8*i));
+    assert(fwrite(tag,1,10,f)==10&&fwrite(frame,1,10,f)==10&&fwrite(body,1,n,f)==n);rewind(f);return f;
+}
 int main(void){
     assert(tag("RELEASETYPE=Album;Compilation")==RELEASE_ALBUM);
     assert(tag("musicbrainz_albumtype=EP")==RELEASE_EP);
@@ -58,6 +66,15 @@ int main(void){
         for(int i=0;i<34;i++)fputc(0,f);
         rewind(f);assert(!release_flac_read(f,&k) && k==RELEASE_UNKNOWN);fclose(f);
     }
-    puts("release types: explicit tags, secondary types, conflicting and malformed FLAC metadata passed");
+    static const unsigned char id4[]="\x03" "RELEASETYPE\0ep";
+    f=id3fixture(4,id4,sizeof id4-1,0);assert(release_mp3_read(f,&k)&&k==RELEASE_EP);fclose(f);
+    static const unsigned char alias[]="\x03" "MUSICBRAINZ_ALBUMTYPE\0single\0album";
+    f=id3fixture(4,alias,sizeof alias-1,0);assert(release_mp3_read(f,&k)&&k==RELEASE_CONFLICT);fclose(f);
+    static const unsigned char id3[]={1,255,254,'R',0,'E',0,'L',0,'E',0,'A',0,'S',0,'E',0,'T',0,'Y',0,'P',0,'E',0,0,0,255,254,'a',0,'l',0,'b',0,'u',0,'m',0};
+    f=id3fixture(3,id3,sizeof id3,0);assert(release_mp3_read(f,&k)&&k==RELEASE_ALBUM);fclose(f);
+    f=id3fixture(4,id4,sizeof id4-1,1);assert(!release_mp3_read(f,&k)&&k==RELEASE_UNKNOWN);fclose(f);
+    static const unsigned char other[]="\x03" "OTHER\0ep";
+    f=id3fixture(4,other,sizeof other-1,0);assert(release_mp3_read(f,&k)&&k==RELEASE_UNKNOWN);fclose(f);
+    puts("release types: explicit tags, secondary types, conflicting and malformed FLAC/ID3 metadata passed");
     return 0;
 }

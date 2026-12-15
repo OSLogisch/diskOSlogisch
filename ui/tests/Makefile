@@ -158,3 +158,9 @@ $(TOUCH_DIR)/server_screenshots: server_screenshots.c ../ui_dialog.c $(TOUCH_DIR
 server-screenshots: $(TOUCH_DIR)/server_screenshots
 	./$(TOUCH_DIR)/server_screenshots
 	python3 ppm_png.py
+
+.PHONY: server-release-check
+server-release-check: release_type_test
+	./release_type_test
+	$(CC) $(CFLAGS) -Werror -D_GNU_SOURCE -DRC_TEST -DDISKOS_SERVER_PREVIEW -DRC_CACHE_PATH='"/tmp/diskos-release-catalog-preview-cache-test.db"' -DRC_DB_PATH='"/tmp/diskos-release-catalog-preview-test.db"' ../release_catalog.c ../release_type.c release_catalog_test.c -pthread -lsqlite3 -o /tmp/server-release-catalog-test
+	/tmp/server-release-catalog-test

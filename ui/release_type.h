@@ -13,4 +13,6 @@ enum release_kind release_merge(enum release_kind a,enum release_kind b);
 /* 1 = complete metadata read (including untagged); 0 = malformed/read error. */
 int release_flac_read(FILE *fp,enum release_kind *out);
 enum release_kind release_flac(FILE *fp);
+/* Bounded ID3v2.3/v2.4 TXXX release type reader, no audio decode. */
+int release_mp3_read(FILE *fp,enum release_kind *out);
 #endif

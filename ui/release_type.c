@@ -110,3 +110,84 @@ enum release_kind release_flac(FILE *fp){
     enum release_kind kind=RELEASE_UNKNOWN;
     return release_flac_read(fp,&kind)?kind:RELEASE_UNKNOWN;
 }
+
+/* Bounded ID3 release classification. Only TXXX text is loaded; skip large
+ * artwork/lyrics without allocating them. Unqualified tag transformations
+ * (unsync, footer, extended headers, compressed/encrypted TXXX) fail closed. */
+#define REL_ID3_MAX (2u*1024u*1024u)
+static uint32_t rel_be(const unsigned char *p){
+    return (uint32_t)p[0]<<24|(uint32_t)p[1]<<16|(uint32_t)p[2]<<8|p[3];
+}
+static int rel_sync(const unsigned char *p,uint32_t *n){
+    if((p[0]|p[1]|p[2]|p[3])&128)return 0;
+    *n=(uint32_t)p[0]<<21|(uint32_t)p[1]<<14|(uint32_t)p[2]<<7|p[3];return 1;
+}
+static int rel_id(const unsigned char *p){
+    for(int i=0;i<4;i++)if(!((p[i]>='A'&&p[i]<='Z')||(p[i]>='0'&&p[i]<='9')))return 0;
+    return 1;
+}
+static int rel_ascii(const unsigned char *p,size_t n,unsigned enc,int *order,int descriptor,
+                     char *out,size_t cap,size_t *consumed){
+    size_t i=0,w=0,step=enc==1||enc==2?2:1;
+    if(enc==2)*order=0;
+    if(enc==1&&n>=2){
+        if(p[0]==255&&p[1]==254){*order=1;i=2;}
+        else if(p[0]==254&&p[1]==255){*order=0;i=2;}
+    }
+    if(enc==1&&*order<0)return 0;
+    if(step==2&&(n-i)%2)return 0;
+    for(;i+step<=n;i+=step){
+        unsigned ch=step==1?p[i]:*order?(unsigned)p[i]|(unsigned)p[i+1]<<8:(unsigned)p[i]<<8|p[i+1];
+        if(!ch&&descriptor){out[w]=0;*consumed=i+step;return 1;}
+        if(w+1>=cap)return 0;
+        out[w++]=!ch?';':ch<128?(char)ch:'?';
+    }
+    if(descriptor)return 0;
+    out[w]=0;*consumed=i;return 1;
+}
+static int rel_txxx(const unsigned char *b,size_t n,unsigned ver,enum release_kind *kind){
+    if(n<2||b[0]>3||(ver==3&&b[0]>1))return 0;
+    char desc[4096],val[4096];size_t off,ignored;int order=-1;
+    if(!rel_ascii(b+1,n-1,b[0],&order,1,desc,sizeof desc,&off))return 0;
+    size_t dn=strlen(desc);
+    if(!eq(desc,dn,"RELEASETYPE")&&!eq(desc,dn,"MUSICBRAINZ_ALBUMTYPE"))return 1;
+    if(!rel_ascii(b+1+off,n-1-off,b[0],&order,0,val,sizeof val,&ignored))return 0;
+    char tag[4110];int z=snprintf(tag,sizeof tag,"RELEASETYPE=%s",val);
+    if(z<0||(size_t)z>=sizeof tag)return 0;
+    *kind=release_merge(*kind,release_tag(tag,(size_t)z));return 1;
+}
+int release_mp3_read(FILE *fp,enum release_kind *out){
+    if(!out)return 0;
+    *out=RELEASE_UNKNOWN;
+    unsigned char h[10];if(!fp)return 0;
+    size_t got=fread(h,1,10,fp);
+    if(got<3)return 0;
+    if(memcmp(h,"ID3",3))return !ferror(fp);
+    uint32_t left;
+    if(got!=10||(h[3]!=3&&h[3]!=4)||h[4]||h[5]||!rel_sync(h+6,&left)||left>REL_ID3_MAX)return 0;
+    unsigned ver=h[3];long end=10L+(long)left;
+    /* A seek alone may succeed past EOF. Verify the last metadata byte. */
+    if(left&&(fseek(fp,end-1,SEEK_SET)||fgetc(fp)==EOF||fseek(fp,10,SEEK_SET)))return 0;
+    enum release_kind kind=RELEASE_UNKNOWN;
+    for(unsigned count=0;left;count++){
+        if(count>4096)return 0;
+        unsigned char frame[10];if(left<10){
+            while(left--){if(fgetc(fp)!=0)return 0;}
+            break;
+        }
+        if(!read_bytes(fp,&left,frame,10))return 0;
+        if(!frame[0]){
+            for(unsigned i=0;i<10;i++)if(frame[i])return 0;
+            unsigned char pad[512];
+            while(left){uint32_t n=left>sizeof pad?sizeof pad:left;if(!read_bytes(fp,&left,pad,n))return 0;for(uint32_t i=0;i<n;i++)if(pad[i])return 0;}
+            break;
+        }
+        uint32_t size=0;
+        if(!rel_id(frame)||(ver==4?!rel_sync(frame+4,&size):(size=rel_be(frame+4),0))||!size||size>left)return 0;
+        if(!memcmp(frame,"TXXX",4)){
+            unsigned char body[4096];
+            if(frame[8]||frame[9]||size>sizeof body||!read_bytes(fp,&left,body,size)||!rel_txxx(body,size,ver,&kind))return 0;
+        }else if(!skip(fp,&left,size))return 0;
+    }
+    *out=kind;return 1;
+}

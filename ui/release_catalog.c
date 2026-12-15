@@ -22,7 +22,11 @@
 #define RC_DB_PATH "/usr/data/fiio/db/song.db"
 #endif
 #ifndef RC_CACHE_PATH
+#ifdef DISKOS_SERVER_PREVIEW
+#define RC_CACHE_PATH "/tmp/diskos_server_preview_release_tags.db"
+#else
 #define RC_CACHE_PATH "/usr/data/diskos_release_tags_v1.db"
+#endif
 #endif
 #define RC_PATH_BYTES (12u*1024u*1024u)
 #define RC_MAX_TRACKS 100000u
@@ -118,7 +122,13 @@ extern void rc_test_parsed(void);
 static int read_type(rc_store *store,const char *path,enum release_kind *kind){
     *kind=RELEASE_UNKNOWN;
     size_t n=strlen(path);
-    if(n<5 || strcasecmp(path+n-5,".flac"))return 1;
+    int flac=n>=5&&!strcasecmp(path+n-5,".flac");
+#ifdef DISKOS_SERVER_PREVIEW
+    int mp3=n>=4&&!strcasecmp(path+n-4,".mp3");
+#else
+    int mp3=0;
+#endif
+    if(!flac&&!mp3)return 1;
     if(!sd_io_begin())return 0;
     if(!current()){sd_io_end();return 0;}
     struct stat before,opened,after;int save=0;
@@ -133,7 +143,7 @@ static int read_type(rc_store *store,const char *path,enum release_kind *kind){
 #ifdef RC_TEST
                     rc_test_parsed();
 #endif
-                    int parsed=release_flac_read(f,kind);
+                    int parsed=mp3?release_mp3_read(f,kind):release_flac_read(f,kind);
                     int stable=parsed && fstat(fd,&after)==0 && same_file(&opened,&after);
                     fclose(f);
                     if(stable && current())save=1;

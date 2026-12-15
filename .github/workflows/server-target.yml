@@ -3,7 +3,7 @@ on:
   push:
     branches: [experimental/server-mode]
     paths:
-      - '.github/workflows/server-target.yml'
+      - '.github/workflows/server-target.yml' # preview 14: cross-link MP3 release catalogue
   workflow_dispatch:
 permissions:
   contents: read

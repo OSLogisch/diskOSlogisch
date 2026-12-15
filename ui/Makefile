@@ -182,7 +182,8 @@ endif
 SV_OUT := $(APP)/out/server-preview
 SV_MODE := $(SV_OUT)/modes.o
 SV_MAIN := $(SV_OUT)/main.o
-SV_SHARED := $(filter-out $(APP)/modes.o $(APP)/main.o,$(OBJS))
+SV_RELEASE := $(SV_OUT)/release_catalog.o
+SV_SHARED := $(filter-out $(APP)/modes.o $(APP)/main.o $(APP)/release_catalog.o,$(OBJS))
 .PHONY: server-preview-ui check-server-preview-syntax
 server-preview-ui: check-theme $(SV_OUT)/mq_ui.server-preview $(SV_OUT)/server-preview
 $(SV_MODE): $(APP)/modes.c $(APP)/server_preview_ui.h $(APP)/server_preview_process.h
@@ -191,8 +192,11 @@ $(SV_MODE): $(APP)/modes.c $(APP)/server_preview_ui.h $(APP)/server_preview_proc
 $(SV_MAIN): $(APP)/main.c $(APP)/server_sd_gate.h
 	mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -DDISKOS_SERVER_PREVIEW -c $< -o $@
-$(SV_OUT)/mq_ui.server-preview: $(SENDER_LIBS) $(SV_SHARED) $(SV_MODE) $(SV_MAIN) $(AUDIODEC_OBJ) $(ARTDEC_OBJ) $(HB_LIB) $(DEP_OUT)/mipsel/libfreetype.a $(TLS_LIBS) $(SB_LIB)
-	$(CC) $(LDFLAGS) -o $@ $(SV_SHARED) $(SV_MODE) $(SV_MAIN) $(AUDIODEC_OBJ) $(ARTDEC_OBJ) $(LDLIBS)
+$(SV_RELEASE): $(APP)/release_catalog.c $(APP)/release_type.h
+	mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -DDISKOS_SERVER_PREVIEW -c $< -o $@
+$(SV_OUT)/mq_ui.server-preview: $(SENDER_LIBS) $(SV_SHARED) $(SV_MODE) $(SV_MAIN) $(SV_RELEASE) $(AUDIODEC_OBJ) $(ARTDEC_OBJ) $(HB_LIB) $(DEP_OUT)/mipsel/libfreetype.a $(TLS_LIBS) $(SB_LIB)
+	$(CC) $(LDFLAGS) -o $@ $(SV_SHARED) $(SV_MODE) $(SV_MAIN) $(SV_RELEASE) $(AUDIODEC_OBJ) $(ARTDEC_OBJ) $(LDLIBS)
 	$(CROSS)strip $@
 	python3 -I -B $(AUDIODEC_TOOL) verify $@ diskos-audiodec $(AUDIODEC_RAW)
 	python3 -I -B $(AUDIODEC_TOOL) verify --kind artdec $@ diskos-artdec $(ARTDEC_RAW)
@@ -200,7 +204,7 @@ $(SV_OUT)/server-preview: $(APP)/../experimental/server-mode/server.c $(APP)/../
 	mkdir -p $(dir $@)
 	$(CC) -std=c11 -Os -Wall -Wextra -Werror -static $< -o $@
 check-server-preview-syntax:
-	cc $(filter-out -MMD -MP -static,$(CFLAGS)) -DDISKOS_SERVER_PREVIEW -fsyntax-only $(APP)/modes.c $(APP)/main.c
+	cc $(filter-out -MMD -MP -static,$(CFLAGS)) -DDISKOS_SERVER_PREVIEW -fsyntax-only $(APP)/modes.c $(APP)/main.c $(APP)/release_catalog.c $(APP)/release_type.c
 
 mq_ui: $(SENDER_LIBS) $(OBJS) $(AUDIODEC_OBJ) $(ARTDEC_OBJ) $(HB_LIB) $(DEP_OUT)/mipsel/libfreetype.a $(TLS_LIBS) $(SB_LIB)
 	@$(MAKE) --no-print-directory check-theme

@@ -10,6 +10,10 @@ on:
       - 'ui/main.c'
       - 'ui/server_sd_gate.h'
       - 'ui/Makefile'
+      - 'ui/release_type.*'
+      - 'ui/release_catalog.c'
+      - 'ui/tests/release_*test.c'
+      - 'ui/tests/Makefile'
   workflow_dispatch:
 permissions:
   contents: read
@@ -23,7 +27,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install FLAC and MP3 reference codecs
-        run: sudo apt-get update && sudo apt-get install -y flac ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y flac ffmpeg libsqlite3-dev
       - name: Native compile and smoke test
         working-directory: experimental/server-mode
         run: |
@@ -40,7 +44,9 @@ jobs:
           mkdir -p /tmp/server-process-music
           /tmp/server-process-smoke "$PWD/server-preview" /tmp/server-process-music
       - name: Check experimental UI integration and themes
-        run: make -C ui check-server-preview-syntax check-theme
+        run: |
+          make -C ui check-server-preview-syntax check-theme
+          make -C ui/tests server-release-check
       - name: Cross-compile standalone MIPS ABI experiment (not firmware)
         run: |
           sudo apt-get update
