@@ -72,7 +72,37 @@ with tempfile.TemporaryDirectory() as tmp:
             assert b"400" in s.recv(4096)
         assert not (root/"ambiguous.flac").exists()
         assert req("GET","/api/download?path="+folder+"/"+quote(song.name,safe=""),auth)[1]==data
-        print("PASS: opt-in writes, folder creation, streaming binary upload, no replace, empty files, write guard, traversal, interrupted upload cleanup, framing")
+        # Move and rename files/folders, copy exact bytes, refuse replacement.
+        def op(action,source,dest=None,headers=guard):
+            return req("POST","/api/"+action+"?path="+source+("&to="+dest if dest is not None else ""),headers)[0]
+        assert op("move","empty.mp3","renamed.mp3",auth)==403
+        assert op("move","empty.mp3","renamed.mp3")==200
+        assert not (root/"empty.mp3").exists() and (root/"renamed.mp3").is_file()
+        assert op("move","renamed.mp3","existing.flac")==409
+        assert (root/"existing.flac").read_bytes()==b"original"
+        assert op("copy",folder+"/"+quote(song.name,safe=""),"copy.flac")==201
+        assert (root/"copy.flac").read_bytes()==data
+        assert op("copy","copy.flac","existing.flac")==409
+        assert op("copy",folder,"foldercopy")==404
+        assert op("move","copy.flac",folder+"/copy.flac")==200
+        assert not (root/"copy.flac").exists()
+        assert op("move",folder,"Moved")==200
+        assert (root/"Moved"/"copy.flac").read_bytes()==data
+        assert op("move","Moved","Moved/inside")==409
+        assert op("move","Moved/copy.flac","escape/out")==404
+        assert op("copy","escape/out","bad")==404
+        assert op("delete","escape")==404
+        assert op("delete","Moved")==409
+        assert op("delete","Moved/copy.flac")==200
+        assert op("delete","Moved/"+quote(song.name,safe=""))==200
+        assert op("delete","Moved")==200
+        assert op("delete","renamed.mp3",headers=auth)==403
+        assert op("delete","renamed.mp3")==200
+        assert op("delete","renamed.mp3")==404
+        assert op("delete","%2e%2e")==400
+        assert not list(root.rglob(".diskos-upload-*"))
+        assert (root/"existing.flac").read_bytes()==b"original"
+        print("PASS: opt-in writes, folder creation, streaming binary upload, no replace, empty files, write guard, traversal, interrupted upload cleanup, framing, move/rename, copy, guarded deletion")
     finally:
         p.terminate()
         p.wait(timeout=6)

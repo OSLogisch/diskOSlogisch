@@ -75,25 +75,25 @@ static const char page[] =
 "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>diskOSlogisch Server Preview</title><style>\n"
 ":root{color-scheme:light dark;font:16px system-ui}body{max-width:42rem;margin:auto;padding:20px}h1{font-size:25px}small{opacity:.7}\n"
 "input,button,a.download{font:inherit;padding:12px;border-radius:10px;margin:4px 0;max-width:100%;box-sizing:border-box}input{width:100%}button,a.download{cursor:pointer}\n"
-"#files{list-style:none;padding:0}li{border-bottom:1px solid #8884;padding:9px 0;display:flex;align-items:center;gap:10px}li button{width:100%;text-align:left}li span{flex:1;min-width:0;overflow-wrap:anywhere}a.download{color:inherit;text-decoration:none;border:1px solid #8887}\n"
+"#files{list-style:none;padding:0}li{border-bottom:1px solid #8884;padding:9px 0;display:flex;align-items:center;gap:10px}li button{width:auto;text-align:left}li>button:first-child{flex:1;overflow-wrap:anywhere}li{flex-wrap:wrap}li select{font:inherit;max-width:100%;padding:10px;border-radius:8px}li span{flex:1;min-width:0;overflow-wrap:anywhere}a.download{color:inherit;text-decoration:none;border:1px solid #8887}\n"
 "#path{overflow-wrap:anywhere}#status{min-height:1.5em}button:disabled{opacity:.5}\n"
 "</style><h1>diskOSlogisch</h1><small>SERVER PREVIEW</small><p>Use a trusted private test network only.</p>\n"
 "<section id=\"login\"><input id=\"code\" type=\"password\" autocomplete=\"off\" autocapitalize=\"none\" spellcheck=\"false\" aria-label=\"Access code\"><button id=\"open\">Open library</button></section>\n"
-"<section id=\"browser\" hidden><button id=\"up\">Up</button> <button id=\"reload\">Refresh</button> <button id=\"lock\">Lock</button><p id=\"path\"></p><section id=\"writes\" hidden><button id=\"mkdir\">New folder</button><label for=\"pick\">Select music files</label><input id=\"pick\" type=\"file\" multiple><button id=\"upload\">Upload selected files</button><progress id=\"progress\" value=\"0\" max=\"100\" hidden></progress><p id=\"transfer\" aria-live=\"polite\"></p></section><ul id=\"files\"></ul></section><p id=\"status\" aria-live=\"polite\">Locked</p>\n"
+"<section id=\"browser\" hidden><button id=\"up\">Up</button> <button id=\"reload\">Refresh</button> <button id=\"lock\">Lock</button><p id=\"path\"></p><section id=\"writes\" hidden><button id=\"mkdir\">New folder</button> <button id=\"paste\" hidden>Paste here</button> <button id=\"cancelPaste\" hidden>Cancel selection</button><p id=\"clipboard\" aria-live=\"polite\"></p><label for=\"pick\">Select music files</label><input id=\"pick\" type=\"file\" multiple><button id=\"upload\">Upload selected files</button><progress id=\"progress\" value=\"0\" max=\"100\" hidden></progress><p id=\"transfer\" aria-live=\"polite\"></p></section><ul id=\"files\"></ul></section><p id=\"status\" aria-live=\"polite\">Locked</p>\n"
 "<script>\n"
 "const el=id=>document.getElementById(id), code=el('code'), status=el('status'), files=el('files');\n"
-"let parts=[],generation=0,busy=false,mutating=false,writeEnabled=false,listed=false;\n"
+"let parts=[],generation=0,busy=false,mutating=false,writeEnabled=false,listed=false,clipboard=null;\n"
 "function enc(s){return encodeURIComponent(s).replace(/[!'()*]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase())}\n"
-"function controls(){for(const id of ['up','reload','lock','mkdir','upload','pick'])el(id).disabled=mutating||((id==='mkdir'||id==='upload'||id==='pick')&&!listed)||(id==='up'&&!parts.length);el('writes').hidden=!writeEnabled;}\n"
+"function controls(){for(const id of ['up','reload','lock','mkdir','upload','pick'])el(id).disabled=mutating||((id==='mkdir'||id==='upload'||id==='pick')&&!listed)||(id==='up'&&!parts.length);el('writes').hidden=!writeEnabled;el('paste').hidden=!clipboard;el('cancelPaste').hidden=!clipboard;el('paste').disabled=mutating||!listed;el('cancelPaste').disabled=mutating;el('clipboard').textContent=clipboard?(clipboard.op==='move'?'Move: ':'Copy: ')+clipboard.parts.map(nameOf).join('/'):'';for(const x of files.querySelectorAll('button,select'))x.disabled=mutating;for(const x of files.querySelectorAll('a')){x.style.pointerEvents=mutating?'none':'';x.tabIndex=mutating?-1:0}}\n"
 "function nameOf(s){try{return decodeURIComponent(s)}catch{return s}}\n"
-"function reset(message){generation++;parts=[];listed=false;writeEnabled=false;controls();files.replaceChildren();el('browser').hidden=true;el('login').hidden=false;code.value='';status.textContent=message;}\n"
+"function reset(message){generation++;parts=[];clipboard=null;listed=false;writeEnabled=false;controls();files.replaceChildren();el('browser').hidden=true;el('login').hidden=false;code.value='';status.textContent=message;}\n"
 "async function browse(next){if(mutating)return;listed=false;controls();const g=++generation;status.textContent='Loading...';files.replaceChildren();\n"
 "try{const r=await fetch('/api/files?path='+next.join('/'),{cache:'no-store',redirect:'error'});if(g!==generation)return;\n"
 "if(r.status===401){reset('Session expired');return}if(!r.ok){status.textContent='Folder unavailable ('+r.status+')';return}\n"
 "const body=await r.text();if(g!==generation)return;parts=next;el('path').textContent='/'+parts.map(nameOf).join('/');listed=true;controls();let count=0,limited=false;\n"
 "for(const line of body.split('\\n')){if(line==='!'){limited=true;continue}if(!/^[DF]\\t/.test(line))continue;const type=line[0],encoded=line.slice(2),label=nameOf(encoded),li=document.createElement('li');\n"
 "if(type==='D'){const b=document.createElement('button');b.textContent='Folder: '+label;b.onclick=()=>browse([...parts,encoded]);li.append(b)}\n"
-"else{const s=document.createElement('span');s.textContent=label;const a=document.createElement('a');a.textContent='Download';a.className='download';a.href='/api/download?path='+[...parts,encoded].join('/');a.download='';li.append(s,a)}files.append(li);count++}\n"
+"else{const s=document.createElement('span');s.textContent=label;const a=document.createElement('a');a.textContent='Download';a.className='download';a.href='/api/download?path='+[...parts,encoded].join('/');a.download='';li.append(s,a)}if(writeEnabled){const menu=document.createElement('select');menu.setAttribute('aria-label','Actions for '+label);for(const [v,t] of [['','Actions'],['rename','Rename'],['move','Move'],...(type==='F'?[['copy','Copy']]:[]),['delete','Delete permanently']]){const o=document.createElement('option');o.value=v;o.textContent=t;menu.append(o)}menu.onchange=()=>{const action=menu.value;menu.value='';entryAction(action,[...parts,encoded],type)};li.append(menu)}files.append(li);count++}\n"
 "status.textContent=count+' items'+(limited?' (listing limited)':'');}\n"
 "catch{if(g===generation)status.textContent='Connection failed';}}\n"
 "el('open').onclick=async()=>{if(busy)return;busy=true;const g=++generation;status.textContent='Connecting...';\n"
@@ -115,7 +115,40 @@ static const char page[] =
 "let result;try{result=await sendFile(file,[...destination,enc(file.name)].join('/'))}catch{result=0}\n"
 "if(result===201)ok++;else{failed.push(file.name+' ('+(result||'unknown result')+')');if(result===0||result===401||result===503)break}}\n"
 "}finally{el('progress').hidden=true;el('pick').value='';endWrite();el('transfer').textContent=ok+' / '+chosen.length+' uploaded'+(failed.length?'; stopped or skipped: '+failed.join(', '):'')+'. Refresh before retrying uncertain results.';await browse(destination)}};\n"
+"\n"
+"async function mutation(op,source,destination){\n"
+"    if(!beginWrite())return false;\n"
+"    let message,ok=false;const at=parts.slice();\n"
+"    try{\n"
+"        const r=await fetch('/api/'+op+'?path='+source.join('/')+(destination?'&to='+destination.join('/'):''),\n"
+"            {method:'POST',headers:{'X-Server-Preview':'1'},redirect:'error'});\n"
+"        ok=r.ok;const detail=await r.text();message=ok?detail.trim():'Operation failed ('+r.status+'): '+detail.trim();\n"
+"    }catch{message='Result unknown; refresh before retrying'}\n"
+"    finally{endWrite();el('transfer').textContent=message;await browse(at)}\n"
+"    return ok;\n"
+"}\n"
+"async function entryAction(action,source,type){\n"
+"    if(mutating||!listed||!writeEnabled)return;\n"
+"    const label=nameOf(source[source.length-1]);\n"
+"    if(action==='rename'){\n"
+"        const name=prompt('Rename '+label,label);\n"
+"        if(!name||name===label)return;\n"
+"        await mutation('move',source,[...source.slice(0,-1),enc(name)]);\n"
+"    }else if(action==='move'||action==='copy'){\n"
+"        clipboard={op:action,parts:source};controls();\n"
+"    }else if(action==='delete'){\n"
+"        if(!confirm('Permanently delete '+label+'? '+(type==='D'?'Only empty folders can be deleted.':'This cannot be undone.')))return;\n"
+"        await mutation('delete',source);\n"
+"    }\n"
+"}\n"
+"el('paste').onclick=async()=>{\n"
+"    if(!clipboard||mutating||!listed)return;\n"
+"    const clip=clipboard, dest=[...parts,clip.parts[clip.parts.length-1]];\n"
+"    if(await mutation(clip.op,clip.parts,dest)){clipboard=null;controls()}\n"
+"};\n"
+"el('cancelPaste').onclick=()=>{if(!mutating){clipboard=null;controls()}};\n"
 "</script></html>\n"
+"\n"
 "\n";
 static int equal_token(const char *v) {
     if(strlen(v)!=39 || strncmp(v,"Bearer ",7)) return 0;
@@ -266,11 +299,11 @@ static void session_reply(int fd,int login,long long until){
 }
 /* Only for a disposable, exclusively owned test directory. Never replace a destination.
  * Linux renameat2 is required; unsupported filesystems fail closed. */
-static int rename_noreplace(int dir,const char *temp,const char *name){
+static int rename_between(int from,const char *temp,int to,const char *name){
 #ifdef SYS_renameat2
-    return (int)syscall(SYS_renameat2,dir,temp,dir,name,1u);
+    return (int)syscall(SYS_renameat2,from,temp,to,name,1u);
 #else
-    (void)dir;(void)temp;(void)name;errno=ENOSYS;return -1;
+    (void)from;(void)temp;(void)to;(void)name;errno=ENOSYS;return -1;
 #endif
 }
 static int parent_for(char *path,const char **name){
@@ -339,7 +372,7 @@ static void upload_test(int client,char *path,unsigned long long len,
         if(unlinkat(dir,temp,0)<0)perror("remove incomplete upload");
         close(dir);plain(client,503,"Unavailable","Upload not committed\n",until);return;
     }
-    if(rename_noreplace(dir,temp,name)<0){
+    if(rename_between(dir,temp,dir,name)<0){
         int err=errno;
         if(unlinkat(dir,temp,0)<0)perror("remove uncommitted upload");
         close(dir);
@@ -350,6 +383,87 @@ static void upload_test(int client,char *path,unsigned long long len,
         return;
     }
     created(client,dir,until);close(dir);
+}
+/* The proof assumes exclusive ownership of a disposable tree. Directory
+ * descriptors constrain operations to the selected tree; no recursive deletes. */
+static int safe_entry(int dir,const char *name,struct stat *st){
+    return fstatat(dir,name,st,AT_SYMLINK_NOFOLLOW)==0&&st->st_dev==rootdev&&
+        (S_ISDIR(st->st_mode)||(S_ISREG(st->st_mode)&&st->st_nlink==1));
+}
+static void mutation_error(int client,int e,long long until){
+    if(e==EEXIST||e==ENOTEMPTY)plain(client,409,"Conflict","Destination exists or directory not empty\n",until);
+    else if(e==ENOENT||e==ENOTDIR||e==ELOOP)plain(client,404,"Not Found","Entry unavailable\n",until);
+    else if(e==ENOSYS||e==EOPNOTSUPP)plain(client,501,"Not Implemented","Safe operation unavailable\n",until);
+    else if(e==EINVAL||e==EXDEV)plain(client,409,"Conflict","Invalid destination or unsupported filesystem operation\n",until);
+    else plain(client,503,"Unavailable","File operation failed\n",until);
+}
+static void synced_result(int client,int a,int b,long long until){
+    int ok=fsync(a)==0;
+    if(b>=0&&fsync(b)<0)ok=0;
+    if(!ok)fprintf(stderr,"warning: directory sync failed after mutation\n");
+    plain(client,200,"OK",ok?"Done\n":"Done; directory sync not confirmed\n",until);
+}
+static void move_test(int client,char *src,char *dst,long long until){
+    const char *from,*to;int a=parent_for(src,&from),b=parent_for(dst,&to);struct stat st;
+    if(a<0||b<0||!safe_entry(a,from,&st)){
+        plain(client,404,"Not Found","Source or destination parent unavailable\n",until);goto done;
+    }
+    if(stop||now_ms()>=until)goto done;
+    if(!strcmp(src,dst)){plain(client,409,"Conflict","Same path\n",until);goto done;}
+    if(rename_between(a,from,b,to)<0)mutation_error(client,errno,until);
+    else synced_result(client,a,b,until);
+done:
+    if(a>=0)close(a);
+    if(b>=0)close(b);
+}
+static void delete_test(int client,char *path,long long until){
+    const char *name;int dir=parent_for(path,&name);struct stat st;
+    if(dir<0||!safe_entry(dir,name,&st)){
+        if(dir>=0)close(dir);
+        plain(client,404,"Not Found","Entry unavailable\n",until);return;
+    }
+    if(!stop&&now_ms()<until){
+        if(unlinkat(dir,name,S_ISDIR(st.st_mode)?AT_REMOVEDIR:0)<0)mutation_error(client,errno,until);
+        else synced_result(client,dir,-1,until);
+    }
+    close(dir);
+}
+static void copy_test(int client,char *src,char *dst,long long until){
+    int f=open_path(src,0);const char *name;int dir=parent_for(dst,&name);struct stat st;
+    int out=-1,committed=0,owns_temp=0;char temp[96];
+    if(f<0||dir<0||fstat(f,&st)<0||st.st_size<0||(unsigned long long)st.st_size>UPLOAD_MAX){
+        plain(client,404,"Not Found","Source unavailable or exceeds copy limit\n",until);goto done;
+    }
+    struct stat existing;
+    if(fstatat(dir,name,&existing,AT_SYMLINK_NOFOLLOW)==0){plain(client,409,"Conflict","Already exists\n",until);goto done;}
+    if(errno!=ENOENT){mutation_error(client,errno,until);goto done;}
+    for(unsigned i=0;i<32;i++){
+        snprintf(temp,sizeof temp,".diskos-upload-%ld-%u",(long)getpid(),++temp_sequence);
+        out=openat(dir,temp,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
+        if(out>=0||errno!=EEXIST)break;
+    }
+    if(out<0){mutation_error(client,errno,until);goto done;}
+    owns_temp=1;
+    char block[16384];long long left=(long long)st.st_size;int ok=1;
+    while(left>0){
+        if(stop||now_ms()>=until){ok=0;break;}
+        size_t want=left<(long long)sizeof block?(size_t)left:sizeof block;
+        ssize_t k=read(f,block,want);
+        if(k<0&&errno==EINTR)continue;
+        if(k<=0||write_all_file(out,block,(size_t)k)<0){ok=0;break;}
+        left-=k;
+    }
+    if(ok&&fsync(out)<0)ok=0;
+    if(close(out)<0)ok=0;
+    out=-1;
+    if(!ok||stop||now_ms()>=until){plain(client,503,"Unavailable","Copy not committed\n",until);goto done;}
+    if(rename_between(dir,temp,dir,name)<0){mutation_error(client,errno,until);goto done;}
+    committed=1;created(client,dir,until);
+done:
+    if(out>=0)close(out);
+    if(owns_temp&&!committed&&unlinkat(dir,temp,0)<0)perror("remove incomplete copy");
+    if(f>=0)close(f);
+    if(dir>=0)close(dir);
 }
 static int parse_length(const char *v,unsigned long long *out){
     if(!*v)return -1;
@@ -398,18 +512,32 @@ static void handle(int fd,long long end) {
     if(hosts!=1||!hostok||auths>1||cookies>1||lengths>1||previews>1){plain(fd,400,"Bad Request","Invalid host or headers\n",until);return;}
     int is_upload=!strcmp(method,"PUT")&&!strncmp(path,"/api/upload?path=",17);
     int is_mkdir=!strcmp(method,"POST")&&!strncmp(path,"/api/mkdir?path=",16);
+    int is_move=!strcmp(method,"POST")&&!strncmp(path,"/api/move?path=",15);
+    int is_copy=!strcmp(method,"POST")&&!strncmp(path,"/api/copy?path=",15);
+    int is_delete=!strcmp(method,"POST")&&!strncmp(path,"/api/delete?path=",17);
     if(have>length||(!is_upload&&length!=0)||(is_upload&&lengths!=1)){
         plain(fd,400,"Bad Request","Unexpected body\n",until);return;
     }
-    if(is_upload||is_mkdir){
+    if(is_upload||is_mkdir||is_move||is_copy||is_delete){
         if(!write_test){plain(fd,403,"Forbidden","Write test disabled\n",until);return;}
         if(!(auths?authok:session)){plain(fd,401,"Unauthorized","Access code required\n",until);return;}
         if(!preview){plain(fd,403,"Forbidden","Write guard required\n",until);return;}
-        char decoded[PATH_LIMIT+1];
-        if(decode_path(path+(is_upload?17:16),decoded)<0||!*decoded){
+        char decoded[PATH_LIMIT+1],dest[PATH_LIMIT+1];
+        char *arg=path+(is_upload||is_delete?17:is_mkdir?16:15);
+        if(is_move||is_copy){
+            char *sep=strstr(arg,"&to=");
+            if(!sep||decode_path(sep+4,dest)<0||!*dest){
+                plain(fd,400,"Bad Request","Invalid destination\n",until);return;
+            }
+            *sep=0;
+        }
+        if(decode_path(arg,decoded)<0||!*decoded){
             plain(fd,400,"Bad Request","Invalid path\n",until);return;
         }
         if(is_upload){until=now_ms()+UPLOAD_LIMIT_MS;if(until>end)until=end;upload_test(fd,decoded,length,initial,have,until);}
+        else if(is_move)move_test(fd,decoded,dest,until);
+        else if(is_copy){until=now_ms()+UPLOAD_LIMIT_MS;if(until>end)until=end;copy_test(fd,decoded,dest,until);}
+        else if(is_delete)delete_test(fd,decoded,until);
         else mkdir_test(fd,decoded,until);
         return;
     }
