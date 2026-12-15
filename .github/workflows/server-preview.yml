@@ -17,12 +17,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Install FLAC reference codec
+        run: sudo apt-get update && sudo apt-get install -y flac
       - name: Native compile and smoke test
         working-directory: experimental/server-mode
         run: |
           cc -std=c11 -Os -Wall -Wextra -Werror server.c -o server-preview
           python3 smoke.py ./server-preview
           python3 write_smoke.py ./server-preview
+          python3 tag_smoke.py ./server-preview
       - name: Cross-compile standalone MIPS ABI experiment (not firmware)
         run: |
           sudo apt-get update

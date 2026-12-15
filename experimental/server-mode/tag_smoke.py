@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+import http.client, pathlib, socket, subprocess, sys, tempfile, struct, wave, hashlib
+from urllib.parse import quote
+
+def le(n): return struct.pack("<I",n)
+def comments(values):
+    vendor=b"test-vendor"
+    return le(len(vendor))+vendor+le(len(values))+b"".join(le(len(v))+v for v in values)
+def block(kind,data,last=False):
+    return bytes([kind|(128 if last else 0)])+len(data).to_bytes(3,"big")+data
+def split(raw):
+    assert raw[:4]==b"fLaC"
+    blocks=[];at=4
+    while True:
+        kind=raw[at];n=int.from_bytes(raw[at+1:at+4],"big")
+        blocks.append((kind&127,raw[at+4:at+4+n]));at+=4+n
+        if kind&128:return blocks,raw[at:]
+def values(raw):
+    n=struct.unpack_from("<I",raw)[0];vendor=raw[4:4+n];at=4+n
+    count=struct.unpack_from("<I",raw,at)[0];at+=4;result=[]
+    for _ in range(count):
+        n=struct.unpack_from("<I",raw,at)[0];at+=4;result.append(raw[at:at+n]);at+=n
+    assert at==len(raw);return vendor,result
+
+with tempfile.TemporaryDirectory() as tmp:
+    root=pathlib.Path(tmp)
+    stream=bytes(34);audio=b"\xff\xf8"+bytes(range(256))*300
+    orig=[b"TITLE=Old",b"artist=First",b"ARTIST=Second",b"ALBUM=Keep",b"X-UNKNOWN=\x00\xff",b"GENRE=Rock"]
+    picture=b"picture payload preserved byte for byte"
+    (root/"test.flac").write_bytes(b"fLaC"+block(0,stream)+block(4,comments(orig))+block(6,picture)+block(1,b"\x00"*100,True)+audio)
+    (root/"no.flac").write_bytes(b"fLaC"+block(0,stream,True)+audio)
+    (root/"bad.flac").write_bytes(b"fLaC"+block(0,stream)+block(4,b"\x00"*3,True)+audio)
+    (root/"duplicate.flac").write_bytes(b"fLaC"+block(0,stream)+block(4,comments(orig))+block(4,comments(orig),True)+audio)
+    (root/"other.mp3").write_bytes(b"untouched")
+    # Actual FLAC encoder/decoder fixture, not just container bytes.
+    wav=root/"source.wav"
+    with wave.open(str(wav),"wb") as w:
+        w.setparams((1,2,44100,0,"NONE","not compressed"))
+        w.writeframes(b"".join(struct.pack("<h",(i*37)%65536-32768) for i in range(44100)))
+    real=root/"real.flac"
+    subprocess.run(["flac","-s","-f","-o",str(real),str(wav)],check=True)
+    real_audio=split(real.read_bytes())[1]
+    with socket.socket() as s:s.bind(("127.0.0.1",0));port=s.getsockname()[1]
+    p=subprocess.Popen([sys.argv[1],"127.0.0.1",str(port),str(root),"--write-test"],stdout=subprocess.PIPE,text=True)
+    try:
+        assert p.stdout.readline().startswith("URL ")
+        code=p.stdout.readline().split()[1]
+        auth={"Authorization":"Bearer "+code}
+        guard={**auth,"X-Server-Preview":"1"}
+        def req(name,method="GET",body=None,headers=guard):
+            conn=http.client.HTTPConnection("127.0.0.1",port,timeout=10)
+            try:
+                conn.request(method,"/api/tags?path="+quote(name,safe="/"),body=body,headers=headers)
+                r=conn.getresponse();return r.status,r.read()
+            finally:conn.close()
+        def save(name,patch,headers=guard):return req(name,"PUT",patch.encode(),headers)[0]
+        assert req("test.flac",headers={})[0]==401
+        assert save("test.flac","TITLE\tNew",auth)==403
+        assert req("test.flac")[0]==200 and b"ARTIST\tFirst\nARTIST\tSecond\n" in req("test.flac")[1]
+        assert save("test.flac","TITLE\tNew%20%C3%BC\nARTIST\tOne\nARTIST\tTwo\nGENRE")==200
+        b,a=split((root/"test.flac").read_bytes())
+        assert a==audio and b[0]==(0,stream) and b[2]==(6,picture) and b[3]==(1,b"\0"*100)
+        vendor,tags=values(b[1][1])
+        assert vendor==b"test-vendor" and tags==[b"ALBUM=Keep",b"X-UNKNOWN=\x00\xff",b"TITLE=New \xc3\xbc",b"ARTIST=One",b"ARTIST=Two"]
+        assert save("no.flac","ALBUM\tInserted")==200
+        b,a=split((root/"no.flac").read_bytes());assert b[0]==(0,stream) and b[1][0]==4 and a==audio
+        for bad in ("TITLE\t%00","TITLE\t%C0%AF","TITLE\t%ZZ","TITLE\nTITLE\tX","OTHER\tX","TITLE\t"):
+            before=(root/"test.flac").read_bytes()
+            assert save("test.flac",bad)==400 and (root/"test.flac").read_bytes()==before
+        for name in ("bad.flac","duplicate.flac"):
+            before=(root/name).read_bytes();assert req(name)[0]==422 and save(name,"TITLE\tX")==422 and (root/name).read_bytes()==before
+        assert save("other.mp3","TITLE\tX")==415
+        assert save("../escape.flac","TITLE\tX")==400
+        assert save("real.flac","TITLE\tReal%20song\nARTIST\tA\nARTIST\tB")==200
+        assert split(real.read_bytes())[1]==real_audio
+        subprocess.run(["flac","-s","-t",str(real)],check=True)
+        decoded=subprocess.check_output(["flac","-s","-d","-c","--force-raw-format","--endian=little","--sign=signed",str(real)])
+        with wave.open(str(wav),"rb") as w:assert hashlib.sha256(decoded).digest()==hashlib.sha256(w.readframes(w.getnframes())).digest()
+        assert not list(root.rglob(".diskos-tag-*"))
+        print("PASS: FLAC reads, repeated artists, patch/clear, unknown tags/vendor/picture/audio preservation, insertion, malformed rejection and real FLAC decode equality")
+    finally:p.terminate();p.wait(timeout=6)

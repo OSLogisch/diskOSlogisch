@@ -77,23 +77,23 @@ static const char page[] =
 "input,button,a.download{font:inherit;padding:12px;border-radius:10px;margin:4px 0;max-width:100%;box-sizing:border-box}input{width:100%}button,a.download{cursor:pointer}\n"
 "#files{list-style:none;padding:0}li{border-bottom:1px solid #8884;padding:9px 0;display:flex;align-items:center;gap:10px}li button{width:auto;text-align:left}li>button:first-child{flex:1;overflow-wrap:anywhere}li{flex-wrap:wrap}li select{font:inherit;max-width:100%;padding:10px;border-radius:8px}li span{flex:1;min-width:0;overflow-wrap:anywhere}a.download{color:inherit;text-decoration:none;border:1px solid #8887}\n"
 "#path{overflow-wrap:anywhere}#status{min-height:1.5em}button:disabled{opacity:.5}\n"
-"</style><h1>diskOSlogisch</h1><small>SERVER PREVIEW</small><p>Use a trusted private test network only.</p>\n"
+"dialog{width:min(90vw,36rem);max-height:85vh;overflow:auto;border-radius:12px;padding:16px;border:1px solid #8888}dialog textarea{width:100%;box-sizing:border-box;font:inherit;min-height:42px}dialog label{display:block;margin-top:10px}input[type=checkbox]{width:auto}dialog small{display:block}dialog::backdrop{background:#0008}</style><h1>diskOSlogisch</h1><small>SERVER PREVIEW</small><p>Use a trusted private test network only.</p>\n"
 "<section id=\"login\"><input id=\"code\" type=\"password\" autocomplete=\"off\" autocapitalize=\"none\" spellcheck=\"false\" aria-label=\"Access code\"><button id=\"open\">Open library</button></section>\n"
-"<section id=\"browser\" hidden><button id=\"up\">Up</button> <button id=\"reload\">Refresh</button> <button id=\"lock\">Lock</button><p id=\"path\"></p><section id=\"writes\" hidden><button id=\"mkdir\">New folder</button> <button id=\"paste\" hidden>Paste here</button> <button id=\"cancelPaste\" hidden>Cancel selection</button><p id=\"clipboard\" aria-live=\"polite\"></p><label for=\"pick\">Select music files</label><input id=\"pick\" type=\"file\" multiple><button id=\"upload\">Upload selected files</button><progress id=\"progress\" value=\"0\" max=\"100\" hidden></progress><p id=\"transfer\" aria-live=\"polite\"></p></section><ul id=\"files\"></ul></section><p id=\"status\" aria-live=\"polite\">Locked</p>\n"
-"<script>\n"
+"<section id=\"browser\" hidden><button id=\"up\">Up</button> <button id=\"reload\">Refresh</button> <button id=\"lock\">Lock</button><p id=\"path\"></p><section id=\"writes\" hidden><button id=\"mkdir\">New folder</button> <button id=\"batch\" disabled>Edit selected FLAC tags</button> <button id=\"paste\" hidden>Paste here</button> <button id=\"cancelPaste\" hidden>Cancel selection</button><p id=\"clipboard\" aria-live=\"polite\"></p><label for=\"pick\">Select music files</label><input id=\"pick\" type=\"file\" multiple><button id=\"upload\">Upload selected files</button><progress id=\"progress\" value=\"0\" max=\"100\" hidden></progress><p id=\"transfer\" aria-live=\"polite\"></p></section><ul id=\"files\"></ul></section><p id=\"status\" aria-live=\"polite\">Locked</p>\n"
+"<dialog id=\"tagDialog\"><h2 id=\"tagTitle\">FLAC tags</h2><small>One value per line. Check only fields you want to replace; checked empty fields are cleared.</small><div id=\"tagFields\"></div><p id=\"tagStatus\" aria-live=\"polite\"></p><button id=\"tagSave\">Save changes</button> <button id=\"tagClose\">Close</button></dialog><script>\n"
 "const el=id=>document.getElementById(id), code=el('code'), status=el('status'), files=el('files');\n"
-"let parts=[],generation=0,busy=false,mutating=false,writeEnabled=false,listed=false,clipboard=null;\n"
+"let parts=[],generation=0,busy=false,mutating=false,writeEnabled=false,listed=false,clipboard=null,selection=new Map(),tagTargets=[],tagBusy=false;\n"
 "function enc(s){return encodeURIComponent(s).replace(/[!'()*]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase())}\n"
-"function controls(){for(const id of ['up','reload','lock','mkdir','upload','pick'])el(id).disabled=mutating||((id==='mkdir'||id==='upload'||id==='pick')&&!listed)||(id==='up'&&!parts.length);el('writes').hidden=!writeEnabled;el('paste').hidden=!clipboard;el('cancelPaste').hidden=!clipboard;el('paste').disabled=mutating||!listed;el('cancelPaste').disabled=mutating;el('clipboard').textContent=clipboard?(clipboard.op==='move'?'Move: ':'Copy: ')+clipboard.parts.map(nameOf).join('/'):'';for(const x of files.querySelectorAll('button,select'))x.disabled=mutating;for(const x of files.querySelectorAll('a')){x.style.pointerEvents=mutating?'none':'';x.tabIndex=mutating?-1:0}}\n"
+"function controls(){for(const id of ['up','reload','lock','mkdir','upload','pick'])el(id).disabled=mutating||((id==='mkdir'||id==='upload'||id==='pick')&&!listed)||(id==='up'&&!parts.length);el('writes').hidden=!writeEnabled;el('batch').disabled=mutating||!listed||!selection.size;for(const x of files.querySelectorAll('input'))x.disabled=mutating;el('paste').hidden=!clipboard;el('cancelPaste').hidden=!clipboard;el('paste').disabled=mutating||!listed;el('cancelPaste').disabled=mutating;el('clipboard').textContent=clipboard?(clipboard.op==='move'?'Move: ':'Copy: ')+clipboard.parts.map(nameOf).join('/'):'';for(const x of files.querySelectorAll('button,select'))x.disabled=mutating;for(const x of files.querySelectorAll('a')){x.style.pointerEvents=mutating?'none':'';x.tabIndex=mutating?-1:0}}\n"
 "function nameOf(s){try{return decodeURIComponent(s)}catch{return s}}\n"
 "function reset(message){generation++;parts=[];clipboard=null;listed=false;writeEnabled=false;controls();files.replaceChildren();el('browser').hidden=true;el('login').hidden=false;code.value='';status.textContent=message;}\n"
-"async function browse(next){if(mutating)return;listed=false;controls();const g=++generation;status.textContent='Loading...';files.replaceChildren();\n"
+"async function browse(next){if(mutating)return;listed=false;selection.clear();controls();const g=++generation;status.textContent='Loading...';files.replaceChildren();\n"
 "try{const r=await fetch('/api/files?path='+next.join('/'),{cache:'no-store',redirect:'error'});if(g!==generation)return;\n"
 "if(r.status===401){reset('Session expired');return}if(!r.ok){status.textContent='Folder unavailable ('+r.status+')';return}\n"
 "const body=await r.text();if(g!==generation)return;parts=next;el('path').textContent='/'+parts.map(nameOf).join('/');listed=true;controls();let count=0,limited=false;\n"
 "for(const line of body.split('\\n')){if(line==='!'){limited=true;continue}if(!/^[DF]\\t/.test(line))continue;const type=line[0],encoded=line.slice(2),label=nameOf(encoded),li=document.createElement('li');\n"
 "if(type==='D'){const b=document.createElement('button');b.textContent='Folder: '+label;b.onclick=()=>browse([...parts,encoded]);li.append(b)}\n"
-"else{const s=document.createElement('span');s.textContent=label;const a=document.createElement('a');a.textContent='Download';a.className='download';a.href='/api/download?path='+[...parts,encoded].join('/');a.download='';li.append(s,a)}if(writeEnabled){const menu=document.createElement('select');menu.setAttribute('aria-label','Actions for '+label);for(const [v,t] of [['','Actions'],['rename','Rename'],['move','Move'],...(type==='F'?[['copy','Copy']]:[]),['delete','Delete permanently']]){const o=document.createElement('option');o.value=v;o.textContent=t;menu.append(o)}menu.onchange=()=>{const action=menu.value;menu.value='';entryAction(action,[...parts,encoded],type)};li.append(menu)}files.append(li);count++}\n"
+"else{const s=document.createElement('span');s.textContent=label;const a=document.createElement('a');a.textContent='Download';a.className='download';a.href='/api/download?path='+[...parts,encoded].join('/');a.download='';li.append(s,a)}if(writeEnabled){const flac=type==='F'&&/\\.flac$/i.test(label);if(flac){const cb=document.createElement('input');cb.type='checkbox';cb.setAttribute('aria-label','Select '+label);cb.onchange=()=>{if(cb.checked)selection.set(encoded,[...parts,encoded]);else selection.delete(encoded);controls()};li.append(cb)}const menu=document.createElement('select');menu.setAttribute('aria-label','Actions for '+label);for(const [v,t] of [['','Actions'],['rename','Rename'],['move','Move'],...(type==='F'?[['copy','Copy']]:[]),...(flac?[['tags','Edit FLAC tags']]:[]),['delete','Delete permanently']]){const o=document.createElement('option');o.value=v;o.textContent=t;menu.append(o)}menu.onchange=()=>{const action=menu.value;menu.value='';entryAction(action,[...parts,encoded],type)};li.append(menu)}files.append(li);count++}\n"
 "status.textContent=count+' items'+(limited?' (listing limited)':'');}\n"
 "catch{if(g===generation)status.textContent='Connection failed';}}\n"
 "el('open').onclick=async()=>{if(busy)return;busy=true;const g=++generation;status.textContent='Connecting...';\n"
@@ -130,7 +130,7 @@ static const char page[] =
 "async function entryAction(action,source,type){\n"
 "    if(mutating||!listed||!writeEnabled)return;\n"
 "    const label=nameOf(source[source.length-1]);\n"
-"    if(action==='rename'){\n"
+"    if(action==='tags'){await openTags([source]);return}if(action==='rename'){\n"
 "        const name=prompt('Rename '+label,label);\n"
 "        if(!name||name===label)return;\n"
 "        await mutation('move',source,[...source.slice(0,-1),enc(name)]);\n"
@@ -147,7 +147,48 @@ static const char page[] =
 "    if(await mutation(clip.op,clip.parts,dest)){clipboard=null;controls()}\n"
 "};\n"
 "el('cancelPaste').onclick=()=>{if(!mutating){clipboard=null;controls()}};\n"
+"\n"
+"const tagKeys=[['TITLE','Title'],['ARTIST','Artist'],['ALBUMARTIST','Album artist'],['ALBUM','Album'],['DATE','Date / year'],['GENRE','Genre'],['TRACKNUMBER','Track number'],['TRACKTOTAL','Track total'],['TOTALTRACKS','Total tracks (alternate)'],['DISCNUMBER','Disc number'],['DISCTOTAL','Disc total'],['TOTALDISCS','Total discs (alternate)'],['RELEASETYPE','Release type'],['COMMENT','Comment'],['COMPOSER','Composer']];\n"
+"const dialog=el('tagDialog');let tagFields=[];\n"
+"function closeTags(){if(tagBusy)return;dialog.close();tagTargets=[];endWrite()}\n"
+"dialog.addEventListener('cancel',e=>{e.preventDefault();closeTags()});el('tagClose').onclick=closeTags;\n"
+"el('batch').onclick=()=>openTags(Array.from(selection.values()));\n"
+"async function openTags(targets){\n"
+"    if(!targets.length||!beginWrite())return;\n"
+"    tagTargets=targets.map(t=>t.slice());tagFields=[];el('tagFields').replaceChildren();el('tagStatus').textContent='Loading...';el('tagSave').disabled=true;el('tagClose').disabled=true;\n"
+"    el('tagTitle').textContent=targets.length===1?nameOf(targets[0][targets[0].length-1]):targets.length+' FLAC files';tagBusy=true;dialog.showModal();\n"
+"    try{\n"
+"        const values=new Map();\n"
+"        if(targets.length===1){const r=await fetch('/api/tags?path='+targets[0].join('/'),{cache:'no-store',redirect:'error'});if(!r.ok)throw Error('Cannot read tags ('+r.status+')');\n"
+"        for(const line of (await r.text()).split('\\n')){if(!line)continue;const at=line.indexOf('\\t');if(at<0)throw Error('Invalid tag response');const key=line.slice(0,at),value=decodeURIComponent(line.slice(at+1));if(!values.has(key))values.set(key,[]);values.get(key).push(value)}}\n"
+"        for(const [key,label] of tagKeys){\n"
+"            const row=document.createElement('label'),cb=document.createElement('input'),field=document.createElement('textarea');cb.type='checkbox';row.append(cb,document.createTextNode(' '+label));\n"
+"            const list=values.get(key)||[];field.value=list.join('\\n');field.setAttribute('aria-label',label);\n"
+"            if(list.some(v=>/[\\r\\n]/.test(v))){cb.disabled=true;field.disabled=true;row.append(document.createTextNode(' (multiline value preserved)'));}\n"
+"            else field.oninput=()=>{cb.checked=true};\n"
+"            row.append(field);el('tagFields').append(row);tagFields.push({key,cb,field});\n"
+"        }\n"
+"        el('tagStatus').textContent=targets.length>1?'Unchecked fields are preserved on every track.':'Only checked fields are changed.';el('tagSave').disabled=false;\n"
+"    }catch(e){el('tagStatus').textContent=String(e.message||e)}\n"
+"    finally{tagBusy=false;el('tagClose').disabled=false}\n"
+"}\n"
+"el('tagSave').onclick=async()=>{\n"
+"    if(tagBusy)return;\n"
+"    const lines=[];\n"
+"    for(const {key,cb,field} of tagFields){if(!cb.checked||cb.disabled)continue;const vals=field.value.split('\\n').filter(v=>v.length);if(!vals.length)lines.push(key);else for(const v of vals)lines.push(key+'\\t'+enc(v))}\n"
+"    if(!lines.length){el('tagStatus').textContent='Select at least one field';return}\n"
+"    if(tagTargets.length>1&&!confirm('Apply checked fields to '+tagTargets.length+' files? Each file is saved separately.'))return;\n"
+"    const body=lines.join('\\n');if(body.length>65536){el('tagStatus').textContent='Tag patch too large';return}\n"
+"    tagBusy=true;el('tagSave').disabled=true;el('tagClose').disabled=true;for(const f of tagFields){f.field.readOnly=true;f.cb.disabled=true}\n"
+"    let ok=0,failed=[];const total=tagTargets.length;\n"
+"    for(const target of tagTargets){el('tagStatus').textContent='Saving '+(ok+failed.length+1)+' / '+total;\n"
+"        try{const r=await fetch('/api/tags?path='+target.join('/'),{method:'PUT',headers:{'X-Server-Preview':'1'},body,redirect:'error'});const detail=(await r.text()).trim();if(r.ok){ok++;if(detail.includes('not confirmed'))failed.push(nameOf(target[target.length-1])+': durability warning')}else{failed.push(nameOf(target[target.length-1])+': '+r.status+' '+detail);if(r.status===401||r.status===503)break}}\n"
+"        catch{failed.push(nameOf(target[target.length-1])+': result unknown');break}\n"
+"    }\n"
+"    el('tagStatus').textContent=ok+' / '+total+' saved'+(failed.length?' — '+failed.join('; '):'')+'. Close and reopen to verify.';tagBusy=false;el('tagClose').disabled=false;\n"
+"};\n"
 "</script></html>\n"
+"\n"
 "\n"
 "\n";
 static int equal_token(const char *v) {
@@ -476,6 +517,7 @@ static int parse_length(const char *v,unsigned long long *out){
     }
     *out=n;return 0;
 }
+#include "flac_tags.h"
 static void handle(int fd,long long end) {
     char buf[LIMIT+1];size_t n=0;char *endhdr=NULL;
     long long until=now_ms()+5000;if(until>end)until=end;
@@ -515,10 +557,11 @@ static void handle(int fd,long long end) {
     int is_move=!strcmp(method,"POST")&&!strncmp(path,"/api/move?path=",15);
     int is_copy=!strcmp(method,"POST")&&!strncmp(path,"/api/copy?path=",15);
     int is_delete=!strcmp(method,"POST")&&!strncmp(path,"/api/delete?path=",17);
-    if(have>length||(!is_upload&&length!=0)||(is_upload&&lengths!=1)){
+    int is_tags=!strcmp(method,"PUT")&&!strncmp(path,"/api/tags?path=",15);
+    if(have>length||(!(is_upload||is_tags)&&length!=0)||((is_upload||is_tags)&&lengths!=1)){
         plain(fd,400,"Bad Request","Unexpected body\n",until);return;
     }
-    if(is_upload||is_mkdir||is_move||is_copy||is_delete){
+    if(is_upload||is_mkdir||is_move||is_copy||is_delete||is_tags){
         if(!write_test){plain(fd,403,"Forbidden","Write test disabled\n",until);return;}
         if(!(auths?authok:session)){plain(fd,401,"Unauthorized","Access code required\n",until);return;}
         if(!preview){plain(fd,403,"Forbidden","Write guard required\n",until);return;}
@@ -535,6 +578,7 @@ static void handle(int fd,long long end) {
             plain(fd,400,"Bad Request","Invalid path\n",until);return;
         }
         if(is_upload){until=now_ms()+UPLOAD_LIMIT_MS;if(until>end)until=end;upload_test(fd,decoded,length,initial,have,until);}
+        else if(is_tags){until=now_ms()+UPLOAD_LIMIT_MS;if(until>end)until=end;ft_receive(fd,decoded,length,initial,have,until);}
         else if(is_move)move_test(fd,decoded,dest,until);
         else if(is_copy){until=now_ms()+UPLOAD_LIMIT_MS;if(until>end)until=end;copy_test(fd,decoded,dest,until);}
         else if(is_delete)delete_test(fd,decoded,until);
@@ -551,13 +595,15 @@ static void handle(int fd,long long end) {
     if(!strcmp(path,"/")){reply(fd,200,"OK","text/html; charset=utf-8",page,sizeof page-1,until);return;}
     if(!(auths?authok:session)){plain(fd,401,"Unauthorized","Access code required\n",until);return;}
     if(!strcmp(path,"/api/capabilities")){plain(fd,200,"OK",write_test?"write-test\n":"read-only\n",until);return;}
-    char decoded[PATH_LIMIT+1];const char *arg=NULL;int download=0;
+    char decoded[PATH_LIMIT+1];const char *arg=NULL;int download=0,tags=0;
     if(!strcmp(path,"/api/files"))arg="";
     else if(!strncmp(path,"/api/files?path=",16))arg=path+16;
     else if(!strncmp(path,"/api/download?path=",19)){arg=path+19;download=1;}
+    else if(!strncmp(path,"/api/tags?path=",15)){arg=path+15;tags=1;}
     if(!arg){plain(fd,404,"Not Found","Not found\n",until);return;}
-    if(decode_path(arg,decoded)<0||(download&&!*decoded)){plain(fd,400,"Bad Request","Invalid path\n",until);return;}
+    if(decode_path(arg,decoded)<0||((download||tags)&&!*decoded)){plain(fd,400,"Bad Request","Invalid path\n",until);return;}
     if(download){until=now_ms()+TRANSFER_LIMIT_MS;if(until>end)until=end;download_file(fd,decoded,until);}
+    else if(tags)ft_get(fd,decoded,until);
     else list_dir(fd,decoded,until);
 }
 static int random_token(void) {
