@@ -4332,3 +4332,26 @@ int artcache_maintenance(void){
     if(d){ sqlite3_exec(d,"ROLLBACK",NULL,NULL,NULL); sqlite3_close(d); }
     sd_io_end(); return worked>0;
 }
+
+#ifdef DISKOS_SERVER_PREVIEW
+#include "server_playlist_import.h"
+int mdb_server_playlist_test_import(void){
+    /* The explicit test marker only permits this fixed file in the disposable
+     * SD folder. No arbitrary path, no symlinks, no recursive import. */
+    if(!sd_io_begin())return -1;
+    int card=open("/tmp/sdcard",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    int folder=-1,fd=-1,result=-1;FILE *f=NULL;spl_draft *draft=NULL;struct stat a,b;
+    if(card<0||fstat(card,&a)<0)goto done;
+    folder=openat(card,"diskos-server-test",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    if(folder<0||fstat(folder,&b)<0||b.st_dev!=a.st_dev)goto done;
+    fd=openat(folder,"server-test.m3u8",O_RDONLY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC);
+    if(fd<0||fstat(fd,&b)<0||!S_ISREG(b.st_mode)||b.st_dev!=a.st_dev||b.st_nlink!=1||b.st_size<=0||b.st_size>65536)goto done;
+    f=fdopen(fd,"r");if(!f)goto done;fd=-1;
+    draft=malloc(sizeof *draft);if(!draft)goto done;
+    if(!spl_parse(f,"/tmp/sdcard/diskos-server-test",draft)){result=0;goto done;}
+    result=spl_apply(db(),draft,mdb_playlist_sync_registry,mdb_playlist_create,mdb_playlist_add_song_ex);
+done:
+    free(draft);if(f)fclose(f);if(fd>=0)close(fd);if(folder>=0)close(folder);if(card>=0)close(card);
+    sd_io_end();return result;
+}
+#endif

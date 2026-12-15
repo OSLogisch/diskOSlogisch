@@ -270,6 +270,9 @@ long long mdb_playlist_cover_uid(long pid,int create); /* 0 absent/error; create
 int  mdb_import_m3u_dir(const char *dir);
 /* import from every folder under the SD root (bounded depth/count, no hidden dirs or links); returns # imported */
 int  mdb_import_m3u_sd(const char *root);
+#ifdef DISKOS_SERVER_PREVIEW
+int mdb_server_playlist_test_import(void);
+#endif
 
 /* Split a raw ARTIST string into individual names (comma / ; / "feat."). */
 int  mdb_split_artists(const char *raw, char toks[][MDB_STR], int cap);

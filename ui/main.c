@@ -159,6 +159,11 @@ static void draw_set_dark(int dark){
     }
 }
 static int g_library_check = 0, g_library_reload = 0, g_library_refreshing = 0;
+#ifdef DISKOS_SERVER_PREVIEW
+static int g_server_playlist_pending;
+static uint64_t g_server_playlist_media;
+static unsigned long g_server_playlist_mount;
+#endif
 void ui_library_check(void){ if(!g_library_refreshing) g_library_check = 1; }
 static void wake_backlight(int v){ ui_library_check(); ui_backlight(v); }   /* a wake's light: held by ui_backlight while dark */
 void albumwall_poll_sync(int lit);
@@ -2090,6 +2095,20 @@ static void scanner_poll(lv_timer_t *t){
         else if(unsup>0)     snprintf(b, sizeof b, "No music found (%d unsupported file%s)", unsup, unsup==1?"":"s");
         else                 snprintf(b, sizeof b, "No music found");
         ui_toast(b);
+#ifdef DISKOS_SERVER_PREVIEW
+        if(g_server_playlist_pending&&!scanner_active()){
+            g_server_playlist_pending=0;
+            uint64_t media=0;unsigned long mount=sd_io_mount_snapshot(&media);
+            if(oc==SCAN_OUT_COMMITTED&&!mdb_load_failed()&&!skipped&&
+               mount&&mount==g_server_playlist_mount&&media==g_server_playlist_media&&
+               ui_local_playback_allowed()&&sd_io_allowed()&&!ui_is_playing()&&
+               !ui_output_blocked()&&!atomic_load(&g_sd_quiesce)&&power_shutdown_phase()==PW_OFF){
+                int imported=mdb_server_playlist_test_import();
+                if(imported>0){ui_library_check();ui_toast("Server test playlist imported");}
+                else ui_toast(imported==0?"Playlist refused: name or track mismatch":"Playlist import failed");
+            }else ui_toast("Server test playlist skipped - scan or ownership changed");
+        }
+#endif
     } else library_poll_changes();
 }
 static unsigned g_play_last_gen = 0xFFFFFFFFu; static uint32_t g_play_last_tick = 0;   /* generation + tick of the last play command we sent */
@@ -2154,13 +2173,19 @@ static int server_sd_resume(int request_scan){
     fprintf(stderr,"server-sd: local ownership restored; scan_requested=%d\n",scan);
     if(!atomic_load(&g_sd_quiesce)){
         ui_library_check();
-        if(scan){if(scanner_start()==0)ui_toast("Scanning library after server test...");else ui_toast("Scan unavailable - rescan manually");}
+        if(scan){
+            if(scanner_start()==0){
+                g_server_playlist_pending=request_scan==2;
+                g_server_playlist_media=g_svg.media;g_server_playlist_mount=g_svg.mount;
+                ui_toast("Scanning library after server test...");
+            }else ui_toast("Scan unavailable - rescan manually");
+        }
         else albumwall_prewarm_seed();
     }
     return 0;
 }
 int ui_server_sd_begin(void){
-    if(atomic_load(&g_server_owns_sd)||g_svg.phase==SVG_FAILED||fw_os_ver()!=257||!fw_beam_interlock()||
+    if(atomic_load(&g_server_owns_sd)||g_server_playlist_pending||g_svg.phase==SVG_FAILED||fw_os_ver()!=257||!fw_beam_interlock()||
        ui_output_blocked()||ui_is_playing()||ui_receiver_in_use()||ui_cast_phase()||
        modes_output_busy()||modes_output_route()!=OUT_INTERNAL||ui_source_switch_pending()||
        scanner_active()||atomic_load(&g_sd_quiesce)||power_shutdown_phase()!=PW_OFF||

@@ -16,6 +16,7 @@
 #define SP_SD_ROOT "/tmp/sdcard/diskos-server-test"
 #define SP_SD_OPT SP_BASE "/use-sd-test"
 #define SP_SCAN_OPT SP_BASE "/rescan-on-return"
+#define SP_PLAYLIST_OPT SP_BASE "/import-on-return"
 int ui_server_sd_begin(void);
 int ui_server_sd_poll(void);
 int ui_server_sd_end(int request_scan);
@@ -93,7 +94,7 @@ static void sp_update(lv_timer_t *t){
     }
     int restoring=0;
     if(sp_sd&&sp_exiting&&sp.pid<=0){
-        int done=ui_server_sd_end(sp_scan_test&&sp_close_requested&&!sp_sd_error&&sp.state==SP_IDLE&&sp.requested_stop);
+        int done=ui_server_sd_end(sp_close_requested&&!sp_sd_error&&sp.state==SP_IDLE&&sp.requested_stop?sp_scan_test:0);
         if(done==0)restoring=1;
         else{sp_sd=0;if(done<0)sp_sd_error=1;}
     }
@@ -122,13 +123,14 @@ static void sp_mode_open(void){
        ui_is_playing()||modes_output_busy()||modes_output_route()!=OUT_INTERNAL){ui_toast("Pause and return to Local first");return;}
     int opt=sp_marker(SP_SD_OPT);
     int scan=sp_marker(SP_SCAN_OPT);
-    if(scan<0){ui_toast("Invalid scan test marker");return;}
+    int playlist=sp_marker(SP_PLAYLIST_OPT);
+    if(scan<0||playlist<0||(playlist&&(!opt||!scan))){ui_toast("Invalid scan test marker");return;}
     if(opt<0||!sp_binary_ready()||(!opt&&!sp_scratch_ready())){ui_toast("Server test files not installed");return;}
     if(!sp_wifi_ip(sp_ip)){ui_toast("Connect to a private Wi-Fi first");return;}
     uint32_t now=lv_tick_get();
     sp_last_probe=now;sp_timer=lv_timer_create(sp_update,100,NULL);
     if(!sp_timer){ui_toast("Server timer unavailable");return;}
-    sp_exiting=sp_sd_error=sp_close_requested=0;sp_scan_test=opt>0&&scan>0;sp_init(&sp);
+    sp_exiting=sp_sd_error=sp_close_requested=0;sp_scan_test=opt>0&&scan>0?(playlist>0?2:1):0;sp_init(&sp);
     if(opt){
         if(ui_server_sd_begin()<0){lv_timer_del(sp_timer);sp_timer=NULL;ui_toast("SD proof unavailable; reselect Local and pause");return;}
         sp_sd=1;

@@ -11,6 +11,9 @@ on:
       - 'ui/power.h'
       - 'ui/main.c'
       - 'ui/server_sd_gate.h'
+      - 'ui/server_playlist_import.h'
+      - 'ui/musicdb.c'
+      - 'ui/musicdb.h'
       - 'ui/sdio.c'
       - 'ui/sdio.h'
       - 'ui/Makefile'
@@ -46,6 +49,8 @@ jobs:
           sh -n wifi-capability-probe.sh
           cc -std=c11 -Os -Wall -Wextra -Werror sd_gate_smoke.c -o /tmp/sd-gate-smoke
           /tmp/sd-gate-smoke
+          cc -std=c11 -Os -Wall -Wextra -Werror playlist_import_smoke.c -lsqlite3 -o /tmp/playlist-import-smoke
+          /tmp/playlist-import-smoke
           sh -n stage-preview.sh
           cc -std=c11 -Os -Wall -Wextra -Werror process_smoke.c -o /tmp/server-process-smoke
           mkdir -p /tmp/server-process-music
