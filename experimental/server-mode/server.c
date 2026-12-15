@@ -98,7 +98,7 @@ static const char page[] =
 "catch{if(g===generation)status.textContent='Connection failed';}}\n"
 "el('open').onclick=async()=>{if(busy)return;busy=true;const g=++generation;status.textContent='Connecting...';\n"
 "try{const r=await fetch('/api/session',{method:'POST',headers:{Authorization:'Bearer '+code.value.trim()},redirect:'error'});if(g!==generation)return;\n"
-"if(!r.ok){status.textContent='Access failed ('+r.status+')';return}code.value='';el('login').hidden=true;el('browser').hidden=false;const cap=await fetch('/api/capabilities',{cache:'no-store',redirect:'error'});if(g!==generation)return;writeEnabled=cap.ok&&(await cap.text()).trim()==='write-test';controls();await browse([])}\n"
+"if(!r.ok){status.textContent='Access failed ('+r.status+')';return}const cap=await fetch('/api/capabilities',{cache:'no-store',redirect:'error'});if(g!==generation)return;if(!cap.ok){reset('Cannot verify session ('+cap.status+')');return}const capability=(await cap.text()).trim();if(g!==generation)return;if(!['read-only','write-test'].includes(capability)){reset('Unknown server capability');return}writeEnabled=capability==='write-test';code.value='';el('login').hidden=true;el('browser').hidden=false;controls();await browse([])}\n"
 "catch{if(g===generation)status.textContent='Connection failed'}finally{busy=false}};\n"
 "el('up').onclick=()=>browse(parts.slice(0,-1));el('reload').onclick=()=>browse(parts);\n"
 "el('lock').onclick=async()=>{if(mutating)return;reset('Locking...');const g=generation;try{const r=await fetch('/api/logout',{method:'POST',headers:{'X-Server-Preview':'1'},redirect:'error'});if(g===generation)status.textContent=r.ok?'Locked':'Lock failed; stop server'}catch{if(g===generation)status.textContent='Lock failed; stop server'}};\n"
@@ -210,6 +210,13 @@ static const char page[] =
 "    }\n"
 "    return common;\n"
 "}\n"
+"function tagValidation(fields,album,hasMp3){\n"
+"    const active=fields.filter(f=>f.cb.checked&&!f.cb.disabled&&(!album||albumKeys.has(f.key)));\n"
+"    if(hasMp3&&active.some(f=>!f.key.endsWith('LYRICS')&&/[\\r\\n]/.test(f.field.value)))return 'MP3 text fields accept one value';\n"
+"    if(hasMp3&&album&&active.some(f=>f.key==='DATE'&&f.field.value&&!/^\\d{4}$/.test(f.field.value)))return 'Albums containing MP3 require a four-digit year';\n"
+"    if(active.some(f=>{try{encodeURIComponent(f.field.value);return false}catch{return true}}))return 'Invalid Unicode text';\n"
+"    return '';\n"
+"}\n"
 "function tagPatch(fields,album,encode){\n"
 "    const lines=[];\n"
 "    for(const {key,cb,field} of fields){\n"
@@ -278,7 +285,7 @@ static const char page[] =
 "            if(mixed.has(key)){field.placeholder='Mixed values — unchanged unless selected';row.append(document.createTextNode(' (Mixed)'))}\n"
 "            if((lyrics&&list.length>1)||(!lyrics&&list.some(v=>/[\\r\\n]/.test(v)))){cb.disabled=true;field.disabled=true;row.append(document.createTextNode(' (multiline value preserved)'));}\n"
 "            else field.oninput=()=>{cb.checked=true};\n"
-"            row.append(field);el('tagFields').append(row);tagFields.push({key,cb,field});\n"
+"            row.append(field);el('tagFields').append(row);tagFields.push({key,cb,field,mixed:mixed.has(key)});\n"
 "        }\n"
 "        el('tagStatus').textContent=album?'Album scope verified. Song titles, track/disc numbers and lyrics are protected.':'Only checked fields are changed.';\n"
 "        el('tagSave').disabled=false;\n"
@@ -291,7 +298,9 @@ static const char page[] =
 "}\n"
 "el('tagSave').onclick=async()=>{\n"
 "    if(tagBusy)return;\n"
-"    if(tagMp3&&tagFields.some(f=>f.cb.checked&&!f.cb.disabled&&!f.key.endsWith('LYRICS')&&f.field.value.includes('\\n'))){el('tagStatus').textContent='MP3 text fields accept one value (lyrics may have multiple lines)';return;}\n"
+"    const validation=tagValidation(tagFields,tagAlbum,tagMp3);if(validation){el('tagStatus').textContent=validation;return;}\n"
+"    const clearing=tagFields.filter(f=>f.cb.checked&&!f.cb.disabled&&!f.field.value&&f.mixed);\n"
+"    if(clearing.length&&!confirm('Clear these mixed fields on every track: '+clearing.map(f=>f.key).join(', ')+'?'))return;\n"
 "    const body=tagPatch(tagFields,tagAlbum,enc);\n"
 "    if(!body){el('tagStatus').textContent='Select at least one field';return}\n"
 "    if(tagAlbum&&!confirm('Apply checked shared fields to '+tagTargets.length+' music files? Each file is saved separately.'))return;\n"
@@ -452,6 +461,7 @@ static const char page[] =
 "\n"
 "\n"
 "\n"
+"\n"
 "\n";
 static int equal_token(const char *v) {
     if(strlen(v)!=39 || strncmp(v,"Bearer ",7)) return 0;
@@ -544,11 +554,14 @@ static void list_dir(int fd,char *path,long long until) {
     char *out=malloc(LIST_LIMIT);
     if(!out){closedir(dir);plain(fd,503,"Unavailable","Memory unavailable\n",until);return;}
     size_t used=0;unsigned count=0;struct dirent *e;int truncated=0;
-    while((e=readdir(dir))){
+    for(;;){
+        errno=0;e=readdir(dir);
+        if(!e){if(errno)truncated=1;break;}
         if(stop||now_ms()>=until||++count>4096){truncated=1;break;}
         if(!visible(e->d_name))continue;
         struct stat st;
-        if(fstatat(d,e->d_name,&st,AT_SYMLINK_NOFOLLOW)<0||st.st_dev!=rootdev)continue;
+        if(fstatat(d,e->d_name,&st,AT_SYMLINK_NOFOLLOW)<0){truncated=1;continue;}
+        if(st.st_dev!=rootdev)continue;
         if(!S_ISDIR(st.st_mode)&&(!S_ISREG(st.st_mode)||st.st_nlink!=1))continue;
         char encoded[766];size_t n=encode_name(encoded,e->d_name);
         if(used+n+6>=LIST_LIMIT){truncated=1;break;}

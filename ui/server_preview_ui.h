@@ -87,7 +87,7 @@ static void sp_update(lv_timer_t *t){
     enum sp_state before=sp.state;sp_tick(&sp,now,sp_ip);
     if(before!=SP_IDLE&&sp.pid<=0){
         sp_exiting=1;
-        if(sp_sd&&sp.changed)sp_sd_error=1; /* SD helper is read-only; impossible result fails closed for scan. */
+        if(sp_sd&&(sp.changed||sp.state==SP_FAILED))sp_sd_error=1; /* SD helper is read-only; impossible result fails closed for scan. */
     }
     int restoring=0;
     if(sp_sd&&sp_exiting&&sp.pid<=0){
@@ -109,7 +109,7 @@ static void sp_update(lv_timer_t *t){
     }
     if(sp.pid<=0&&!sp_sd){
         lv_timer_del(sp_timer);sp_timer=NULL;mark_selected();
-        if(sp_close_requested&&!sp_sd_error&&sp_dialog)lv_obj_delete(sp_dialog);
+        if(sp_close_requested&&!sp_sd_error&&sp.state!=SP_FAILED&&sp_dialog)lv_obj_delete(sp_dialog);
     }
 }
 static void sp_mode_open(void){

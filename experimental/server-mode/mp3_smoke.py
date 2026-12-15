@@ -87,6 +87,18 @@ with tempfile.TemporaryDirectory() as tmp:
         assert edit("alias.mp3","RELEASETYPE\talbum")==200
         assert b"MUSICBRAINZ_ALBUMTYPE" not in (root/"alias.mp3").read_bytes()
         assert req("alias.mp3")== (200,b"RELEASETYPE\talbum\n")
+        # Normalized SYLT must fit the read limit; reject instead of producing
+        # a file that the editor cannot reopen. Empty short timestamps are legal.
+        before=(root/"four.mp3").read_bytes()
+        long_sync="[0:00.00]\n"*1600
+        assert edit("four.mp3","SYNCEDLYRICS\t"+quote(long_sync,safe=""))==400
+        assert (root/"four.mp3").read_bytes()==before
+        assert edit("four.mp3","SYNCEDLYRICS\t"+quote("[0:00.00]",safe=""))==200
+        assert b"SYNCEDLYRICS\t%5B00%3A00.000%5D%0A" in req("four.mp3")[1]
+        (root/"many.mp3").write_bytes(tag(unknown*4096)+audio)
+        before=(root/"many.mp3").read_bytes()
+        assert edit("many.mp3","TITLE\tX")==422 and (root/"many.mp3").read_bytes()==before
+        assert req("many.mp3",png,"cover")[0]==422 and (root/"many.mp3").read_bytes()==before
         assert not list(root.rglob(".diskos-tag-*"))
         print("PASS: ID3v2.3/v2.4 text, Unicode, untagged audio, unknown frames and audio preservation, unsafe tag refusal")
     finally:p.terminate();p.wait(timeout=6)

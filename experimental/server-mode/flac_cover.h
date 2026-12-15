@@ -106,7 +106,7 @@ static void fc_save(int client,char *path,const unsigned char *png,size_t len,lo
     if(ft_scan(in,st.st_size,&f)<0||fc_count(in,&f,&count,&last)<0){
         plain(client,422,"Unprocessable Content","Invalid FLAC metadata\n",until);goto done;}
     if(!len&&!count){plain(client,200,"OK","No front cover to remove\n",until);goto done;}
-    if(len&&f.audio+(off_t)len+45>FT_META_MAX){plain(client,422,"Unprocessable Content","Metadata exceeds safe limit\n",until);goto done;}
+    if(len&&(f.audio+(off_t)len+45>FT_META_MAX||f.blocks-count>=1024)){plain(client,422,"Unprocessable Content","Metadata exceeds safe limit\n",until);goto done;}
     for(unsigned i=0;i<32;i++){
         snprintf(temp,sizeof temp,".diskos-tag-%ld-%u",(long)getpid(),++temp_sequence);
         out=openat(dir,temp,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);

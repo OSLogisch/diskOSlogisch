@@ -9,7 +9,7 @@
 
 static const char *const ft_keys[]={"TITLE","ARTIST","ALBUMARTIST","ALBUM","DATE","GENRE","TRACKNUMBER","TRACKTOTAL","DISCNUMBER","DISCTOTAL","RELEASETYPE","TOTALTRACKS","TOTALDISCS","COMMENT","COMPOSER","LYRICS","UNSYNCEDLYRICS","SYNCEDLYRICS"};
 #define FT_KEYS (sizeof ft_keys/sizeof ft_keys[0])
-typedef struct { off_t audio,last,comment; unsigned comment_len; unsigned char lastflag; unsigned char *data; } ft_info;
+typedef struct { off_t audio,last,comment; unsigned comment_len,blocks; unsigned char lastflag; unsigned char *data; } ft_info;
 typedef struct { const unsigned char *vendor; uint32_t vendor_n,count; size_t entries; } ft_view;
 typedef struct { unsigned key; char *value; size_t n; } ft_edit;
 static uint32_t ft_le(const unsigned char *p){return (uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);}
@@ -37,6 +37,7 @@ static int ft_scan(int fd,off_t size,ft_info *f){
         unsigned type=h[0]&127u,z=((unsigned)h[1]<<16)|((unsigned)h[2]<<8)|h[3];
         if(type==127||(!i&&(type!=0||z!=34))||(i&&type==0)||z>(unsigned long long)(size-at-4)||at+4+z>FT_META_MAX)return -1;
         if(type==4){if(f->comment>=0||z>FT_COMMENT_MAX)return -1;f->comment=at;f->comment_len=z;f->lastflag=h[0]&128u;}
+        f->blocks=i+1;
         if(h[0]&128){f->last=at;f->audio=at+4+z;break;}
         at+=4+z;
     }
@@ -172,7 +173,7 @@ static void ft_save(int client,char *path,char *patch,long long until){
         plain(client,404,"Not Found","File unavailable\n",until);goto done;}
     if(ft_scan(in,st.st_size,&f)<0){plain(client,422,"Unprocessable Content","Invalid or unsupported FLAC metadata\n",until);goto done;}
     data=ft_build(&f,edits,count,mask,&len);
-    if(!data){plain(client,422,"Unprocessable Content","Metadata exceeds safe limits\n",until);goto done;}
+    if(!data||f.audio+(off_t)len-(f.comment>=0?(off_t)f.comment_len:-4)>FT_META_MAX||(f.comment<0&&f.blocks>=1024)){plain(client,422,"Unprocessable Content","Metadata exceeds safe limits\n",until);goto done;}
     /* Preserve old metadata blocks and audio byte for byte; only comment
      * header/body and the previous last-block flag (when inserting) change. */
     unsigned char h[4]={(unsigned char)(4|(f.comment>=0?f.lastflag:128)),(unsigned char)(len>>16),(unsigned char)(len>>8),(unsigned char)len};

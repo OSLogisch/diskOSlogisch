@@ -8,8 +8,8 @@ const script=html.split('<script>')[1].split('</script>')[0];
 new vm.Script(script); // validate the complete embedded browser JavaScript
 const helper=script.split('/* ALBUM_HELPERS_BEGIN */')[1].split('/* ALBUM_HELPERS_END */')[0];
 const context=vm.createContext({});
-vm.runInContext(helper+';globalThis.api={folderEntries,collectAlbum,parseTagValues,mergeAlbumValues,tagPatch,albumKeys};',context);
-const {folderEntries,collectAlbum,parseTagValues,mergeAlbumValues,tagPatch}=context.api;
+vm.runInContext(helper+';globalThis.api={folderEntries,collectAlbum,parseTagValues,mergeAlbumValues,tagPatch,tagValidation,albumKeys};',context);
+const {folderEntries,collectAlbum,parseTagValues,mergeAlbumValues,tagPatch,tagValidation}=context.api;
 (async()=>{
     const root=['Album%20%C3%BC'];
     const top=folderEntries('F\t01.flac\nF\tcover.png\nF\tbonus.mp3\nD\tDisc%202\n');
@@ -32,6 +32,12 @@ const {folderEntries,collectAlbum,parseTagValues,mergeAlbumValues,tagPatch}=cont
     assert.equal(tagPatch(fields,true,encodeURIComponent),'ALBUM\tNew%20album\nALBUMARTIST\tA\nALBUMARTIST\tB');
     assert.match(tagPatch(fields,false,encodeURIComponent),/TITLE\tchanged/);
     fields[4].field.value='';assert.match(tagPatch(fields,true,encodeURIComponent),/^ALBUM\n/);
+    const year=[{key:'DATE',cb:{checked:true,disabled:false},field:{value:'2026-12'}}];
+    assert.match(tagValidation(year,true,true),/four-digit/);
+    assert.equal(tagValidation(year,true,false),'');
+    year[0].field.value='2026';assert.equal(tagValidation(year,true,true),'');
+    const invalid=[{key:'TITLE',cb:{checked:true,disabled:false},field:{value:'\ud800'}}];
+    assert.match(tagValidation(invalid,false,false),/Unicode/);
     assert(html.includes('Edit this album')&&html.includes('Edit song')&&!html.includes('Edit selected FLAC tags'));
     const lib=script.split('/* LIBRARY_HELPERS_BEGIN */')[1].split('/* LIBRARY_HELPERS_END */')[0];
     vm.runInContext(lib+';globalThis.lib={indexMusic,libraryResults};',context);

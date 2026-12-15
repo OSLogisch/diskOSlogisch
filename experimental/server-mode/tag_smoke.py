@@ -126,6 +126,13 @@ with tempfile.TemporaryDirectory() as tmp:
         assert req("no.flac","PUT",b"bad",endpoint="lrc")[0]==422
         assert req("no.flac",endpoint="lrc")[0]==422
         assert split(real.read_bytes())[1]==real_audio
+        # A file at the metadata block count limit cannot accept a new
+        # comment or picture block unless an existing one is replaced.
+        many=root/"many.flac"
+        many.write_bytes(b"fLaC"+block(0,stream)+block(1,b"")*1022+block(1,b"",True)+audio)
+        before=many.read_bytes()
+        assert save("many.flac","TITLE\tX")==422 and many.read_bytes()==before
+        assert cover_req("many.flac","PUT",png)[0]==422 and many.read_bytes()==before
         assert not list(root.rglob(".diskos-tag-*"))
         print("PASS: FLAC reads, repeated artists, patch/clear, unknown tags/vendor/picture/audio preservation, insertion, malformed rejection and real FLAC decode equality")
     finally:p.terminate();p.wait(timeout=6)

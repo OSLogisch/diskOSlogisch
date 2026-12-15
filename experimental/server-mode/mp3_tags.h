@@ -160,7 +160,7 @@ done:free(scratch);return result;
  * monotonic milliseconds. Other SYLT layouts stay untouched unless an
  * explicitly supported representation can be read. */
 static int mp_lrc_stamp(const char *p,size_t n,size_t *text,uint32_t *ms){
-    if(n<10||p[0]!='[')return -1;
+    if(n<9||p[0]!='[')return -1;
     size_t i=1;unsigned min=0,sec=0,frac=0,digits=0;
     while(i<n&&p[i]>='0'&&p[i]<='9'&&digits<4){min=min*10+(unsigned)(p[i++]-'0');digits++;}
     if(!digits||i+4>=n||p[i++]!=':')return -1;
@@ -188,14 +188,18 @@ static int mp_encode_special(const ft_edit *e,int ver,unsigned char *out,size_t 
         out[n++]=0;if(ver==3)out[n++]=0;
         if(k==15){size_t z=0;mp_encode(e->value,e->n,ver,tmp,&z);memcpy(out+n,tmp+1,z-1);n+=z-1;}
         else{
-            size_t at=0;unsigned count=0;uint32_t previous=0;
+            size_t at=0,readback=0;unsigned count=0;uint32_t previous=0;
             while(at<e->n){
                 const char *p=e->value+at,*nl=memchr(p,'\n',e->n-at);
                 size_t z=nl?(size_t)(nl-p):e->n-at,advance=z+(nl?1:0);
                 if(z&&p[z-1]=='\r')z--;
                 size_t text;uint32_t ms;
                 if(++count>4096||mp_lrc_stamp(p,z,&text,&ms)<0||(count>1&&ms<previous))goto done;
-                previous=ms;size_t encoded=0;mp_encode(p+text,z-text,ver,tmp,&encoded);
+                previous=ms;
+                char head[24];int hn=snprintf(head,sizeof head,"[%02u:%02u.%03u]",ms/60000u,(ms/1000u)%60u,ms%1000u);
+                if(hn<0||(size_t)hn+z-text+1>16384-readback)goto done;
+                readback+=(size_t)hn+z-text+1;
+                size_t encoded=0;mp_encode(p+text,z-text,ver,tmp,&encoded);
                 size_t term=ver==3?2:1;
                 if(encoded-1+term+4>131072-n)goto done;
                 memcpy(out+n,tmp+1,encoded-1);n+=encoded-1;out[n++]=0;if(ver==3)out[n++]=0;
@@ -231,6 +235,8 @@ static void mp_get(int client,char *path,long long until){
 done:free(out);free(value);free(m.data);
 }
 static int mp_publish(int client,int dir,const char *name,int in,const struct stat *st,const mp_info *m,const unsigned char *data,size_t used,long long until){
+    size_t at=0;unsigned count=0;
+    while(at<used){uint32_t z=0;if(used-at<10||++count>4096||mp_size(data+at+4,m->version,&z)<0||!z||z>used-at-10){plain(client,422,"Unprocessable Content","Edited ID3 exceeds reader frame limits\n",until);return -1;}at+=10+z;}
     unsigned char h[10]={'I','D','3',(unsigned char)m->version,0,0,0,0,0,0};mp_putsync(h+6,(uint32_t)used);
     int out=-1;char temp[96];struct stat check;
     for(unsigned i=0;i<32;i++){
