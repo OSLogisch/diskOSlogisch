@@ -3,7 +3,7 @@ on:
   push:
     branches: [experimental/server-mode]
     paths:
-      - '.github/workflows/server-target.yml' # preview 14: cross-link MP3 release catalogue
+      - '.github/workflows/server-target.yml' # preview 18: full lifecycle-qualified candidate
   workflow_dispatch:
 permissions:
   contents: read
@@ -49,6 +49,9 @@ jobs:
           sh -n "$RUNNER_TEMP/server-target/wifi-capability-probe.sh"
           bash -n "$RUNNER_TEMP/server-target/diskos-deploy.sh"
           printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/server-target/SOURCE_COMMIT"
+          cd "$RUNNER_TEMP/server-target"
+          sha256sum mq_ui.server-preview server-preview README.md stage-preview.sh DEVICE-TEST.md wifi-capability-probe.sh diskos-deploy.sh SOURCE_COMMIT > SHA256SUMS
+          sha256sum -c SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: server-preview-v257-unqualified-${{ github.sha }}

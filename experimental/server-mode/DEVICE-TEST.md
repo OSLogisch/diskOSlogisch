@@ -2,7 +2,7 @@
 
 Only use a disposable backed-up microSD with copies. Use a private isolated WLAN. HTTP is not encrypted. This is not production firmware.
 
-1. Verify the artifact SOURCE_COMMIT and SHA256SUMS locally. Verify the device is V2.57 running the guarded diskOS boot image. Do not run on stock or a different version. Keep a way to reboot back into the current flashed build.
+1. Verify the artifact SOURCE_COMMIT against the intended commit, then run `sha256sum -c SHA256SUMS` from the extracted bundle (checks both binaries, scripts and instructions). Verify the device is V2.57 running the guarded diskOS boot image. Do not run on stock or a different version. Keep a way to reboot back into the current flashed build.
 2. Transfer the two musl binaries and stage-preview.sh through existing Debug Mode SSH. Run stage-preview.sh with the verified server binary and ram first. This creates only a private 16 MiB tmpfs and volatile executable; it never replaces a running UI or flashes. If /tmp is not a separate tmpfs or a prior stage exists, stop.
 3. Use the repository's existing manual diskos-deploy.sh procedure for mq_ui.server-preview only after checking the prerequisites in that script. It hot-reloads the UI and can fall back to stock; it does not flash. Do not use while playback, a scan, USB export or a server session is active. Verify reboot restores the flashed UI.
 4. Open Source > Server Mode. Check URL/code, upload and download a small copy on RAM, edit a FLAC copy, exit, verify port 8080 closes and Local is usable. Verify no process remains. Repeat with WLAN loss and browser disconnect.
