@@ -1,0 +1,36 @@
+name: Server Mode experimental proof
+on:
+  push:
+    branches: [experimental/server-mode]
+    paths:
+      - 'experimental/server-mode/**'
+      - '.github/workflows/server-preview.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    if: github.ref == 'refs/heads/experimental/server-mode'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Native compile and smoke test
+        working-directory: experimental/server-mode
+        run: |
+          cc -std=c11 -Os -Wall -Wextra -Werror server.c -o server-preview
+          python3 smoke.py ./server-preview
+      - name: Cross-compile standalone MIPS ABI experiment (not firmware)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-mipsel-linux-gnu libc6-dev-mipsel-cross
+          mkdir -p /tmp/server-preview-artifact
+          mipsel-linux-gnu-gcc -std=c11 -Os -Wall -Wextra -Werror -static experimental/server-mode/server.c -o /tmp/server-preview-artifact/server-preview-mipsel
+          file /tmp/server-preview-artifact/server-preview-mipsel
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-preview-standalone-unqualified
+          path: /tmp/server-preview-artifact/server-preview-mipsel
+          if-no-files-found: error
