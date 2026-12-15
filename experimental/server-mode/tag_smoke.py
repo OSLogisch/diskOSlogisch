@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import http.client, pathlib, socket, subprocess, sys, tempfile, struct, wave, hashlib
+import http.client, pathlib, socket, subprocess, sys, tempfile, struct, wave, hashlib, zlib
 from urllib.parse import quote
 
 def le(n): return struct.pack("<I",n)
@@ -32,6 +32,11 @@ with tempfile.TemporaryDirectory() as tmp:
     (root/"bad.flac").write_bytes(b"fLaC"+block(0,stream)+block(4,b"\x00"*3,True)+audio)
     (root/"duplicate.flac").write_bytes(b"fLaC"+block(0,stream)+block(4,comments(orig))+block(4,comments(orig),True)+audio)
     (root/"other.mp3").write_bytes(b"untouched")
+    def chunk(kind,data):return struct.pack(">I",len(data))+kind+data+struct.pack(">I",zlib.crc32(kind+data))
+    png=b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",1,1,8,2,0,0,0))+chunk(b"IDAT",zlib.compress(b"\0\xff\0\0"))+chunk(b"IEND",b"")
+    back=struct.pack(">I",4)+b"back cover opaque bytes"
+    front=struct.pack(">I",3)+b"old front opaque bytes"
+    (root/"cover.flac").write_bytes(b"fLaC"+block(0,stream)+block(6,front)+block(4,comments(orig))+block(6,back,True)+audio)
     # Actual FLAC encoder/decoder fixture, not just container bytes.
     wav=root/"source.wav"
     with wave.open(str(wav),"wb") as w:
@@ -47,10 +52,10 @@ with tempfile.TemporaryDirectory() as tmp:
         code=p.stdout.readline().split()[1]
         auth={"Authorization":"Bearer "+code}
         guard={**auth,"X-Server-Preview":"1"}
-        def req(name,method="GET",body=None,headers=guard):
+        def req(name,method="GET",body=None,headers=guard,endpoint="tags"):
             conn=http.client.HTTPConnection("127.0.0.1",port,timeout=10)
             try:
-                conn.request(method,"/api/tags?path="+quote(name,safe="/"),body=body,headers=headers)
+                conn.request(method,"/api/"+endpoint+"?path="+quote(name,safe="/"),body=body,headers=headers)
                 r=conn.getresponse();return r.status,r.read()
             finally:conn.close()
         def save(name,patch,headers=guard):return req(name,"PUT",patch.encode(),headers)[0]
@@ -76,6 +81,27 @@ with tempfile.TemporaryDirectory() as tmp:
         subprocess.run(["flac","-s","-t",str(real)],check=True)
         decoded=subprocess.check_output(["flac","-s","-d","-c","--force-raw-format","--endian=little","--sign=signed",str(real)])
         with wave.open(str(wav),"rb") as w:assert hashlib.sha256(decoded).digest()==hashlib.sha256(w.readframes(w.getnframes())).digest()
+        lyric="[00:01.00]first\n[00:02.00]second ü"
+        assert save("real.flac","SYNCEDLYRICS\t"+quote(lyric,safe=""))==200
+        assert ("SYNCEDLYRICS\t"+quote(lyric,safe="")).encode() in req("real.flac")[1]
+        assert split(real.read_bytes())[1]==real_audio
+        def cover_req(name,method="GET",body=None,headers=guard):return req(name,method,body,headers,endpoint="cover")
+        assert cover_req("cover.flac")== (200,b"1\n")
+        before=(root/"cover.flac").read_bytes()
+        assert cover_req("cover.flac","PUT",png,auth)[0]==403
+        assert cover_req("cover.flac","PUT",b"not png")[0]==400
+        assert cover_req("cover.flac","PUT",png[:-1]+b"\0")[0]==400
+        assert (root/"cover.flac").read_bytes()==before
+        assert cover_req("cover.flac","PUT",png)[0]==200
+        b,a=split((root/"cover.flac").read_bytes())
+        assert a==audio and b[:3]==[(0,stream),(4,comments(orig)),(6,back)]
+        assert b[3][0]==6 and b[3][1][:4]==struct.pack(">I",3) and b[3][1][41:]==png
+        assert cover_req("cover.flac","PUT",b"")[0]==200
+        assert cover_req("cover.flac")== (200,b"0\n")
+        assert split((root/"cover.flac").read_bytes())== ([(0,stream),(4,comments(orig)),(6,back)],audio)
+        assert cover_req("real.flac","PUT",png)[0]==200
+        subprocess.run(["flac","-s","-t",str(real)],check=True)
+        assert split(real.read_bytes())[1]==real_audio
         assert not list(root.rglob(".diskos-tag-*"))
         print("PASS: FLAC reads, repeated artists, patch/clear, unknown tags/vendor/picture/audio preservation, insertion, malformed rejection and real FLAC decode equality")
     finally:p.terminate();p.wait(timeout=6)

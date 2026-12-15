@@ -7,7 +7,7 @@
 #define FT_COUNT_MAX 4096u
 #define FT_PATCH_COUNT 128u
 
-static const char *const ft_keys[]={"TITLE","ARTIST","ALBUMARTIST","ALBUM","DATE","GENRE","TRACKNUMBER","TRACKTOTAL","DISCNUMBER","DISCTOTAL","RELEASETYPE","TOTALTRACKS","TOTALDISCS","COMMENT","COMPOSER"};
+static const char *const ft_keys[]={"TITLE","ARTIST","ALBUMARTIST","ALBUM","DATE","GENRE","TRACKNUMBER","TRACKTOTAL","DISCNUMBER","DISCTOTAL","RELEASETYPE","TOTALTRACKS","TOTALDISCS","COMMENT","COMPOSER","LYRICS","UNSYNCEDLYRICS","SYNCEDLYRICS"};
 #define FT_KEYS (sizeof ft_keys/sizeof ft_keys[0])
 typedef struct { off_t audio,last,comment; unsigned comment_len; unsigned char lastflag; unsigned char *data; } ft_info;
 typedef struct { const unsigned char *vendor; uint32_t vendor_n,count; size_t entries; } ft_view;

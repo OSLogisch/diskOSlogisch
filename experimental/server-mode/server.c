@@ -63,7 +63,7 @@ static void reply(int fd,int status,const char *reason,const char *type,
     int n=snprintf(h,sizeof h,"HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\n"
       "Connection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
       "X-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\n"
-      "Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n\r\n",
+      "Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n\r\n",
       status,reason,type,len);
     if(n>0 && (size_t)n<sizeof h && send_all(fd,h,(size_t)n,until)==0)
         (void)send_all(fd,body,len,until);
@@ -80,7 +80,7 @@ static const char page[] =
 "dialog{width:min(90vw,36rem);max-height:85vh;overflow:auto;border-radius:12px;padding:16px;border:1px solid #8888}dialog textarea{width:100%;box-sizing:border-box;font:inherit;min-height:42px}dialog label{display:block;margin-top:10px}input[type=checkbox]{width:auto}dialog small{display:block}dialog::backdrop{background:#0008}</style><h1>diskOSlogisch</h1><small>SERVER PREVIEW</small><p>Use a trusted private test network only.</p>\n"
 "<section id=\"login\"><input id=\"code\" type=\"password\" autocomplete=\"off\" autocapitalize=\"none\" spellcheck=\"false\" aria-label=\"Access code\"><button id=\"open\">Open library</button></section>\n"
 "<section id=\"browser\" hidden><button id=\"up\">Up</button> <button id=\"reload\">Refresh</button> <button id=\"lock\">Lock</button><p id=\"path\"></p><section id=\"writes\" hidden><button id=\"mkdir\">New folder</button> <button id=\"batch\" disabled>Edit selected FLAC tags</button> <button id=\"paste\" hidden>Paste here</button> <button id=\"cancelPaste\" hidden>Cancel selection</button><p id=\"clipboard\" aria-live=\"polite\"></p><label for=\"pick\">Select music files</label><input id=\"pick\" type=\"file\" multiple><button id=\"upload\">Upload selected files</button><progress id=\"progress\" value=\"0\" max=\"100\" hidden></progress><p id=\"transfer\" aria-live=\"polite\"></p></section><ul id=\"files\"></ul></section><p id=\"status\" aria-live=\"polite\">Locked</p>\n"
-"<dialog id=\"tagDialog\"><h2 id=\"tagTitle\">FLAC tags</h2><small>One value per line. Check only fields you want to replace; checked empty fields are cleared.</small><div id=\"tagFields\"></div><p id=\"tagStatus\" aria-live=\"polite\"></p><button id=\"tagSave\">Save changes</button> <button id=\"tagClose\">Close</button></dialog><script>\n"
+"<dialog id=\"tagDialog\"><h2 id=\"tagTitle\">FLAC tags</h2><small>One value per line except lyrics (full text). Check only fields you want to replace; checked empty fields are cleared.</small><div id=\"tagFields\"></div><section id=\"coverSection\"><h3>Front cover</h3><p id=\"coverInfo\"></p><label for=\"coverPick\">Select JPEG or PNG (converted on phone)</label><input id=\"coverPick\" type=\"file\" accept=\"image/jpeg,image/png\"><button id=\"coverSave\">Replace front cover</button> <button id=\"coverRemove\">Remove front cover</button></section><p id=\"tagStatus\" aria-live=\"polite\"></p><button id=\"tagSave\">Save changes</button> <button id=\"tagClose\">Close</button></dialog><script>\n"
 "const el=id=>document.getElementById(id), code=el('code'), status=el('status'), files=el('files');\n"
 "let parts=[],generation=0,busy=false,mutating=false,writeEnabled=false,listed=false,clipboard=null,selection=new Map(),tagTargets=[],tagBusy=false;\n"
 "function enc(s){return encodeURIComponent(s).replace(/[!'()*]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase())}\n"
@@ -148,7 +148,7 @@ static const char page[] =
 "};\n"
 "el('cancelPaste').onclick=()=>{if(!mutating){clipboard=null;controls()}};\n"
 "\n"
-"const tagKeys=[['TITLE','Title'],['ARTIST','Artist'],['ALBUMARTIST','Album artist'],['ALBUM','Album'],['DATE','Date / year'],['GENRE','Genre'],['TRACKNUMBER','Track number'],['TRACKTOTAL','Track total'],['TOTALTRACKS','Total tracks (alternate)'],['DISCNUMBER','Disc number'],['DISCTOTAL','Disc total'],['TOTALDISCS','Total discs (alternate)'],['RELEASETYPE','Release type'],['COMMENT','Comment'],['COMPOSER','Composer']];\n"
+"const tagKeys=[['TITLE','Title'],['ARTIST','Artist'],['ALBUMARTIST','Album artist'],['ALBUM','Album'],['DATE','Date / year'],['GENRE','Genre'],['TRACKNUMBER','Track number'],['TRACKTOTAL','Track total'],['TOTALTRACKS','Total tracks (alternate)'],['DISCNUMBER','Disc number'],['DISCTOTAL','Disc total'],['TOTALDISCS','Total discs (alternate)'],['RELEASETYPE','Release type'],['COMMENT','Comment'],['COMPOSER','Composer'],['LYRICS','Lyrics'],['UNSYNCEDLYRICS','Unsynced lyrics'],['SYNCEDLYRICS','Synced lyrics (LRC text)']];\n"
 "const dialog=el('tagDialog');let tagFields=[];\n"
 "function closeTags(){if(tagBusy)return;dialog.close();tagTargets=[];endWrite()}\n"
 "dialog.addEventListener('cancel',e=>{e.preventDefault();closeTags()});el('tagClose').onclick=closeTags;\n"
@@ -156,38 +156,76 @@ static const char page[] =
 "async function openTags(targets){\n"
 "    if(!targets.length||!beginWrite())return;\n"
 "    tagTargets=targets.map(t=>t.slice());tagFields=[];el('tagFields').replaceChildren();el('tagStatus').textContent='Loading...';el('tagSave').disabled=true;el('tagClose').disabled=true;\n"
-"    el('tagTitle').textContent=targets.length===1?nameOf(targets[0][targets[0].length-1]):targets.length+' FLAC files';tagBusy=true;dialog.showModal();\n"
+"    el('coverPick').value='';el('coverSection').hidden=true;el('coverInfo').textContent='';el('tagTitle').textContent=targets.length===1?nameOf(targets[0][targets[0].length-1]):targets.length+' FLAC files';tagBusy=true;dialog.showModal();\n"
 "    try{\n"
 "        const values=new Map();\n"
 "        if(targets.length===1){const r=await fetch('/api/tags?path='+targets[0].join('/'),{cache:'no-store',redirect:'error'});if(!r.ok)throw Error('Cannot read tags ('+r.status+')');\n"
 "        for(const line of (await r.text()).split('\\n')){if(!line)continue;const at=line.indexOf('\\t');if(at<0)throw Error('Invalid tag response');const key=line.slice(0,at),value=decodeURIComponent(line.slice(at+1));if(!values.has(key))values.set(key,[]);values.get(key).push(value)}}\n"
 "        for(const [key,label] of tagKeys){\n"
 "            const row=document.createElement('label'),cb=document.createElement('input'),field=document.createElement('textarea');cb.type='checkbox';row.append(cb,document.createTextNode(' '+label));\n"
-"            const list=values.get(key)||[];field.value=list.join('\\n');field.setAttribute('aria-label',label);\n"
-"            if(list.some(v=>/[\\r\\n]/.test(v))){cb.disabled=true;field.disabled=true;row.append(document.createTextNode(' (multiline value preserved)'));}\n"
+"            const list=values.get(key)||[],lyrics=key.endsWith('LYRICS');field.value=list.join('\\n');if(lyrics)field.rows=6;field.setAttribute('aria-label',label);\n"
+"            if((lyrics&&list.length>1)||(!lyrics&&list.some(v=>/[\\r\\n]/.test(v)))){cb.disabled=true;field.disabled=true;row.append(document.createTextNode(' (multiline value preserved)'));}\n"
 "            else field.oninput=()=>{cb.checked=true};\n"
 "            row.append(field);el('tagFields').append(row);tagFields.push({key,cb,field});\n"
 "        }\n"
 "        el('tagStatus').textContent=targets.length>1?'Unchecked fields are preserved on every track.':'Only checked fields are changed.';el('tagSave').disabled=false;\n"
+"        if(targets.length===1){try{const r=await fetch('/api/cover?path='+targets[0].join('/'),{cache:'no-store',redirect:'error'});el('coverInfo').textContent=r.ok?(await r.text()).trim()+' embedded front cover(s)':'Cover unavailable';el('coverSection').hidden=!r.ok}catch{el('coverSection').hidden=true}}else{el('coverInfo').textContent='Replace or remove front covers on all selected files.';el('coverSection').hidden=false}\n"
 "    }catch(e){el('tagStatus').textContent=String(e.message||e)}\n"
 "    finally{tagBusy=false;el('tagClose').disabled=false}\n"
 "}\n"
 "el('tagSave').onclick=async()=>{\n"
 "    if(tagBusy)return;\n"
 "    const lines=[];\n"
-"    for(const {key,cb,field} of tagFields){if(!cb.checked||cb.disabled)continue;const vals=field.value.split('\\n').filter(v=>v.length);if(!vals.length)lines.push(key);else for(const v of vals)lines.push(key+'\\t'+enc(v))}\n"
+"    for(const {key,cb,field} of tagFields){if(!cb.checked||cb.disabled)continue;const vals=(key.endsWith('LYRICS')?[field.value]:field.value.split('\\n')).filter(v=>v.length);if(!vals.length)lines.push(key);else for(const v of vals)lines.push(key+'\\t'+enc(v))}\n"
 "    if(!lines.length){el('tagStatus').textContent='Select at least one field';return}\n"
 "    if(tagTargets.length>1&&!confirm('Apply checked fields to '+tagTargets.length+' files? Each file is saved separately.'))return;\n"
 "    const body=lines.join('\\n');if(body.length>65536){el('tagStatus').textContent='Tag patch too large';return}\n"
 "    tagBusy=true;el('tagSave').disabled=true;el('tagClose').disabled=true;for(const f of tagFields){f.field.readOnly=true;f.cb.disabled=true}\n"
-"    let ok=0,failed=[];const total=tagTargets.length;\n"
+"    el('coverSection').hidden=true;let ok=0,failed=[];const total=tagTargets.length;\n"
 "    for(const target of tagTargets){el('tagStatus').textContent='Saving '+(ok+failed.length+1)+' / '+total;\n"
 "        try{const r=await fetch('/api/tags?path='+target.join('/'),{method:'PUT',headers:{'X-Server-Preview':'1'},body,redirect:'error'});const detail=(await r.text()).trim();if(r.ok){ok++;if(detail.includes('not confirmed'))failed.push(nameOf(target[target.length-1])+': durability warning')}else{failed.push(nameOf(target[target.length-1])+': '+r.status+' '+detail);if(r.status===401||r.status===503)break}}\n"
 "        catch{failed.push(nameOf(target[target.length-1])+': result unknown');break}\n"
 "    }\n"
 "    el('tagStatus').textContent=ok+' / '+total+' saved'+(failed.length?' — '+failed.join('; '):'')+'. Close and reopen to verify.';tagBusy=false;el('tagClose').disabled=false;\n"
 "};\n"
+"\n"
+"async function coverBlob(file){\n"
+"    if(!file||!['image/jpeg','image/png'].includes(file.type)||file.size>20*1024*1024)throw Error('Choose a JPEG/PNG up to 20 MiB');\n"
+"    const url=URL.createObjectURL(file);\n"
+"    try{\n"
+"        const im=new Image();im.src=url;await im.decode();\n"
+"        if(!im.naturalWidth||!im.naturalHeight)throw Error('Invalid image');\n"
+"        for(const side of [1000,800,600]){\n"
+"            const scale=Math.min(1,side/Math.max(im.naturalWidth,im.naturalHeight));\n"
+"            const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(im.naturalWidth*scale));canvas.height=Math.max(1,Math.round(im.naturalHeight*scale));\n"
+"            const ctx=canvas.getContext('2d',{alpha:false});if(!ctx)throw Error('Canvas unavailable');ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(im,0,0,canvas.width,canvas.height);\n"
+"            const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));\n"
+"            if(blob&&blob.size<=2*1024*1024)return blob;\n"
+"        }\n"
+"        throw Error('Cannot fit cover in 2 MiB');\n"
+"    }finally{URL.revokeObjectURL(url)}\n"
+"}\n"
+"async function applyCover(remove){\n"
+"    if(tagBusy||!tagTargets.length)return;\n"
+"    const file=el('coverPick').files[0];if(!remove&&!file){el('tagStatus').textContent='Select a cover first';return}\n"
+"    if(!confirm((remove?'Remove':'Replace')+' embedded front cover(s) in '+tagTargets.length+' file(s)? Other picture types are preserved. Save text tags separately.'))return;\n"
+"    tagBusy=true;el('tagSave').disabled=true;el('tagClose').disabled=true;el('coverSave').disabled=true;el('coverRemove').disabled=true;el('coverPick').disabled=true;\n"
+"    let ok=0,issues=[],attempt=0;\n"
+"    try{\n"
+"        const body=remove?new Blob([]):await coverBlob(file);\n"
+"        for(const target of tagTargets){attempt++;el('tagStatus').textContent='Saving cover '+attempt+' / '+tagTargets.length;\n"
+"            try{const r=await fetch('/api/cover?path='+target.join('/'),{method:'PUT',headers:{'X-Server-Preview':'1'},body,redirect:'error'});const detail=(await r.text()).trim();\n"
+"                if(r.ok){ok++;if(detail.includes('not confirmed'))issues.push('Durability warning: '+nameOf(target[target.length-1]))}\n"
+"                else{issues.push(nameOf(target[target.length-1])+': '+r.status+' '+detail);if(r.status===401||r.status===503)break}}\n"
+"            catch{issues.push(nameOf(target[target.length-1])+': result unknown');break}\n"
+"        }\n"
+"        el('tagStatus').textContent=ok+' / '+tagTargets.length+' covers saved'+(issues.length?' — '+issues.join('; '):'')+'. Reopen to verify.';\n"
+"    }catch(e){el('tagStatus').textContent=String(e.message||e)}\n"
+"    finally{tagBusy=false;el('tagSave').disabled=false;el('tagClose').disabled=false;el('coverSave').disabled=false;el('coverRemove').disabled=false;el('coverPick').disabled=false;el('coverPick').value=''}\n"
+"}\n"
+"el('coverSave').onclick=()=>applyCover(false);el('coverRemove').onclick=()=>applyCover(true);\n"
 "</script></html>\n"
+"\n"
 "\n"
 "\n"
 "\n";
@@ -518,6 +556,7 @@ static int parse_length(const char *v,unsigned long long *out){
     *out=n;return 0;
 }
 #include "flac_tags.h"
+#include "flac_cover.h"
 static void handle(int fd,long long end) {
     char buf[LIMIT+1];size_t n=0;char *endhdr=NULL;
     long long until=now_ms()+5000;if(until>end)until=end;
@@ -558,15 +597,16 @@ static void handle(int fd,long long end) {
     int is_copy=!strcmp(method,"POST")&&!strncmp(path,"/api/copy?path=",15);
     int is_delete=!strcmp(method,"POST")&&!strncmp(path,"/api/delete?path=",17);
     int is_tags=!strcmp(method,"PUT")&&!strncmp(path,"/api/tags?path=",15);
-    if(have>length||(!(is_upload||is_tags)&&length!=0)||((is_upload||is_tags)&&lengths!=1)){
+    int is_cover=!strcmp(method,"PUT")&&!strncmp(path,"/api/cover?path=",16);
+    if(have>length||(!(is_upload||is_tags||is_cover)&&length!=0)||((is_upload||is_tags||is_cover)&&lengths!=1)){
         plain(fd,400,"Bad Request","Unexpected body\n",until);return;
     }
-    if(is_upload||is_mkdir||is_move||is_copy||is_delete||is_tags){
+    if(is_upload||is_mkdir||is_move||is_copy||is_delete||is_tags||is_cover){
         if(!write_test){plain(fd,403,"Forbidden","Write test disabled\n",until);return;}
         if(!(auths?authok:session)){plain(fd,401,"Unauthorized","Access code required\n",until);return;}
         if(!preview){plain(fd,403,"Forbidden","Write guard required\n",until);return;}
         char decoded[PATH_LIMIT+1],dest[PATH_LIMIT+1];
-        char *arg=path+(is_upload||is_delete?17:is_mkdir?16:15);
+        char *arg=path+(is_upload||is_delete?17:is_mkdir||is_cover?16:15);
         if(is_move||is_copy){
             char *sep=strstr(arg,"&to=");
             if(!sep||decode_path(sep+4,dest)<0||!*dest){
@@ -579,6 +619,7 @@ static void handle(int fd,long long end) {
         }
         if(is_upload){until=now_ms()+UPLOAD_LIMIT_MS;if(until>end)until=end;upload_test(fd,decoded,length,initial,have,until);}
         else if(is_tags){until=now_ms()+UPLOAD_LIMIT_MS;if(until>end)until=end;ft_receive(fd,decoded,length,initial,have,until);}
+        else if(is_cover){until=now_ms()+UPLOAD_LIMIT_MS;if(until>end)until=end;fc_receive(fd,decoded,length,initial,have,until);}
         else if(is_move)move_test(fd,decoded,dest,until);
         else if(is_copy){until=now_ms()+UPLOAD_LIMIT_MS;if(until>end)until=end;copy_test(fd,decoded,dest,until);}
         else if(is_delete)delete_test(fd,decoded,until);
@@ -595,15 +636,17 @@ static void handle(int fd,long long end) {
     if(!strcmp(path,"/")){reply(fd,200,"OK","text/html; charset=utf-8",page,sizeof page-1,until);return;}
     if(!(auths?authok:session)){plain(fd,401,"Unauthorized","Access code required\n",until);return;}
     if(!strcmp(path,"/api/capabilities")){plain(fd,200,"OK",write_test?"write-test\n":"read-only\n",until);return;}
-    char decoded[PATH_LIMIT+1];const char *arg=NULL;int download=0,tags=0;
+    char decoded[PATH_LIMIT+1];const char *arg=NULL;int download=0,tags=0,cover=0;
     if(!strcmp(path,"/api/files"))arg="";
     else if(!strncmp(path,"/api/files?path=",16))arg=path+16;
     else if(!strncmp(path,"/api/download?path=",19)){arg=path+19;download=1;}
     else if(!strncmp(path,"/api/tags?path=",15)){arg=path+15;tags=1;}
+    else if(!strncmp(path,"/api/cover?path=",16)){arg=path+16;cover=1;}
     if(!arg){plain(fd,404,"Not Found","Not found\n",until);return;}
-    if(decode_path(arg,decoded)<0||((download||tags)&&!*decoded)){plain(fd,400,"Bad Request","Invalid path\n",until);return;}
+    if(decode_path(arg,decoded)<0||((download||tags||cover)&&!*decoded)){plain(fd,400,"Bad Request","Invalid path\n",until);return;}
     if(download){until=now_ms()+TRANSFER_LIMIT_MS;if(until>end)until=end;download_file(fd,decoded,until);}
     else if(tags)ft_get(fd,decoded,until);
+    else if(cover)fc_get(fd,decoded,until);
     else list_dir(fd,decoded,until);
 }
 static int random_token(void) {
