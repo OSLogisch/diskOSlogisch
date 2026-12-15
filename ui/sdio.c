@@ -166,3 +166,14 @@ void sd_io_check_media(void){
     pthread_mutex_unlock(&g_mu);
     if(changed) ui_notify(UI_WAKE_FILES);
 }
+
+unsigned long sd_io_mount_snapshot(uint64_t *generation){
+    pthread_mutex_lock(&g_mu);
+    uint64_t before=g_media_generation;
+    check_media_locked();
+    unsigned long id=g_mount_id;uint64_t after=g_media_generation;
+    if(generation)*generation=after;
+    pthread_mutex_unlock(&g_mu);
+    if(before!=after)ui_notify(UI_WAKE_FILES);
+    return id;
+}

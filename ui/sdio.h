@@ -18,6 +18,9 @@ uint64_t sd_io_generation(void);
 uint64_t sd_io_media_generation(void);
 void sd_io_invalidate(void);
 void sd_io_check_media(void);
+/* Observe the current mount and copy identity plus generation under one lock.
+ * A zero mount ID is never a valid ownership proof. */
+unsigned long sd_io_mount_snapshot(uint64_t *generation);
 /* An unaccounted decoder keeps ownership uncertain across UI restarts. */
 void sd_io_fault(void);
 /* Boot-scoped sender ownership, recorded before any child can open media.

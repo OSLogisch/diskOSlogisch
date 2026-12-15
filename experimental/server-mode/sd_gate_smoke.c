@@ -3,14 +3,15 @@
 #include <assert.h>
 #include <stdio.h>
 int main(void){
-    sv_gate s={.phase=SVG_LOCK,.gen=7,.seq=12,.media=3,.since=100};
-    sv_evidence e={.gen=7,.seq=12,.change=5,.media=3,.valid=1,.mode=2,.local=1,.quiet=1,.drained=1};
+    sv_gate s={.phase=SVG_LOCK,.gen=7,.seq=12,.media=3,.mount=42,.since=100};
+    sv_evidence e={.gen=7,.seq=12,.change=5,.media=3,.mount=42,.valid=1,.mode=2,.local=1,.quiet=1,.drained=1};
     assert(!svg_fresh(&s,&e,2));e.seq++;assert(svg_fresh(&s,&e,2));
     assert(!svg_transition(&s,&e,2));s.change=4;assert(svg_transition(&s,&e,2));
     e.change++;assert(!svg_transition(&s,&e,2));e.change--;
     assert(!svg_hold(&s,1,200));assert(!svg_hold(&s,1,499));assert(svg_hold(&s,1,500));
     assert(!svg_hold(&s,0,501));assert(!svg_hold(&s,1,502));
     s.change=e.change;assert(svg_locked(&s,&e));e.change++;assert(!svg_locked(&s,&e));e.change--;
+    e.mount=0;assert(!svg_locked(&s,&e));e.mount=43;assert(!svg_locked(&s,&e));e.mount=42;assert(svg_locked(&s,&e));
     e.media++;assert(!svg_locked(&s,&e));e.media--;e.gen++;assert(!svg_same(&s,&e));e.gen--;
     e.drained=0;assert(!svg_locked(&s,&e));e.drained=1;e.local=0;assert(!svg_fresh(&s,&e,2));e.local=1;
     assert(!svg_expired(&s,8099));assert(svg_expired(&s,8100));
@@ -25,8 +26,8 @@ int main(void){
     assert(!svg_scan_allowed(&s,1,1,1,1,1,0));
     assert(!svg_scan_allowed(&s,1,1,1,1,0,1));
     s.phase=SVG_FAILED;assert(!svg_scan_allowed(&s,1,1,1,1,0,0));
-    s=(sv_gate){.phase=SVG_DRAIN,.gen=7,.seq=12,.change=4,.media=3,.since=100};
-    e=(sv_evidence){.gen=7,.seq=12,.change=4,.media=3,.valid=1,.mode=8,.local=1,.quiet=1,.drained=0};
+    s=(sv_gate){.phase=SVG_DRAIN,.gen=7,.seq=12,.change=4,.media=3,.mount=42,.since=100};
+    e=(sv_evidence){.gen=7,.seq=12,.change=4,.media=3,.mount=42,.valid=1,.mode=8,.local=1,.quiet=1,.drained=0};
     assert(svg_cancel_drain(&s,&e,200)==0);
     assert(svg_cancel_drain(&s,&e,8100)==-1);
     e.drained=1;assert(svg_cancel_drain(&s,&e,300)==1);

@@ -2123,10 +2123,10 @@ const char *ui_output_blocked(void){
 static sv_gate g_svg;
 static sv_evidence server_evidence(void){
     ipc_source_evidence e;ipc_source_snapshot(&e);
-    sd_io_check_media();
+    uint64_t media=0;unsigned long mount=sd_io_mount_snapshot(&media);
     unsigned gen=0;int confirmed=ipc_confirmed_snapshot(&gen);
     sv_evidence v={.gen=gen,.seq=e.sequence,.change=e.mode_change_sequence,
-        .media=sd_io_media_generation(),.valid=confirmed&&e.valid&&e.generation==gen,
+        .media=media,.mount=mount,.valid=confirmed&&e.valid&&e.generation==gen,
         .mode=e.mode,.local=confirmed&&storage_media_local()&&g_sd_phase==SD_LOCAL&&sd_io_healthy()&&ui_detect_source_mode()==0,
         .quiet=!ui_is_playing()&&modes_pcm_quiet(),
         .drained=!aps_sender_active(&g_sender)&&!g_sender_pending&&sd_io_active()==0&&atomic_load(&g_sd_writers)==0&&!scanner_active()};
@@ -2134,6 +2134,7 @@ static sv_evidence server_evidence(void){
 }
 static int server_sd_fault(void){
     /* Caller must stop/reap the helper before calling this on lost ownership. */
+    fprintf(stderr,"server-sd: ownership proof failed phase=%d\n",(int)g_svg.phase);
     g_svg.phase=SVG_FAILED;g_sd_hold=1;
     storage_unknown("server handoff not confirmed");sd_io_fault();
     atomic_store(&g_server_owns_sd,0);
@@ -2150,6 +2151,7 @@ static int server_sd_resume(int request_scan){
     atomic_store(&g_server_owns_sd,0);
     int scan=returned&&svg_scan_allowed(&g_svg,request_scan,ui_local_playback_allowed(),sd_io_allowed(),!ui_is_playing(),scanner_active(),atomic_load(&g_sd_quiesce)||power_shutdown_phase()!=PW_OFF);
     g_svg.phase=SVG_IDLE;
+    fprintf(stderr,"server-sd: local ownership restored; scan_requested=%d\n",scan);
     if(!atomic_load(&g_sd_quiesce)){
         ui_library_check();
         if(scan){if(scanner_start()==0)ui_toast("Scanning library after server test...");else ui_toast("Scan unavailable - rescan manually");}
@@ -2166,11 +2168,12 @@ int ui_server_sd_begin(void){
     sv_evidence e=server_evidence();
     /* No initial a607 is guaranteed at boot. Refuse until an actual Local
      * mode report exists, rather than interpreting missing evidence as Local. */
-    if(!e.local||!e.valid||e.mode!=8)return -1;
+    if(!e.local||!e.valid||e.mode!=8||!e.mount)return -1;
     if(!storage_mark('S',0))return -1;
     atomic_store(&g_server_owns_sd,1);sd_io_hold();atomic_store(&g_sd_writable,0);
     art_cancel();route_loss_invalidate_seek();
-    g_svg=(sv_gate){.phase=SVG_DRAIN,.gen=e.gen,.seq=e.seq,.change=e.change,.media=e.media,.since=lv_tick_get()};
+    g_svg=(sv_gate){.phase=SVG_DRAIN,.gen=e.gen,.seq=e.seq,.change=e.change,.media=e.media, .mount=e.mount,.since=lv_tick_get()};
+    fprintf(stderr,"server-sd: drain started generation=%u mount=%lu\n",e.gen,e.mount);
     return 0;
 }
 /* 0 = waiting, 1 = locked, -1 = lost/refused; loss does NOT reopen the gate. */
@@ -2194,7 +2197,8 @@ int ui_server_sd_poll(void){
         if(e.change>g_svg.change+UINT64_C(1))return -1;
         if(!svg_transition(&g_svg,&e,2)||!e.drained){g_svg.quiet_seen=0;return 0;}
         if(!svg_hold(&g_svg,e.quiet,now))return 0;
-        g_svg.change=e.change;g_svg.phase=SVG_READY;return 1;
+        g_svg.change=e.change;g_svg.phase=SVG_READY;
+        fprintf(stderr,"server-sd: locked; read-only test admitted\n");return 1;
     }
     return -1;
 }

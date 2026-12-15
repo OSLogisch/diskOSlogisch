@@ -189,7 +189,7 @@ server-preview-ui: check-theme $(SV_OUT)/mq_ui.server-preview $(SV_OUT)/server-p
 $(SV_MODE): $(APP)/modes.c $(APP)/server_preview_ui.h $(APP)/server_preview_process.h
 	mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -DDISKOS_SERVER_PREVIEW -c $< -o $@
-$(SV_MAIN): $(APP)/main.c $(APP)/server_sd_gate.h
+$(SV_MAIN): $(APP)/main.c $(APP)/server_sd_gate.h $(APP)/sdio.h
 	mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -DDISKOS_SERVER_PREVIEW -c $< -o $@
 $(SV_RELEASE): $(APP)/release_catalog.c $(APP)/release_type.h
@@ -204,7 +204,7 @@ $(SV_OUT)/server-preview: $(APP)/../experimental/server-mode/server.c $(APP)/../
 	mkdir -p $(dir $@)
 	$(CC) -std=c11 -Os -Wall -Wextra -Werror -static $< -o $@
 check-server-preview-syntax:
-	cc $(filter-out -MMD -MP -static,$(CFLAGS)) -DDISKOS_SERVER_PREVIEW -fsyntax-only $(APP)/modes.c $(APP)/main.c $(APP)/release_catalog.c $(APP)/release_type.c
+	cc $(filter-out -MMD -MP -static,$(CFLAGS)) -DDISKOS_SERVER_PREVIEW -fsyntax-only $(APP)/modes.c $(APP)/main.c $(APP)/release_catalog.c $(APP)/release_type.c $(APP)/sdio.c
 
 mq_ui: $(SENDER_LIBS) $(OBJS) $(AUDIODEC_OBJ) $(ARTDEC_OBJ) $(HB_LIB) $(DEP_OUT)/mipsel/libfreetype.a $(TLS_LIBS) $(SB_LIB)
 	@$(MAKE) --no-print-directory check-theme

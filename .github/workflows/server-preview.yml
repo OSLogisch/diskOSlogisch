@@ -11,6 +11,8 @@ on:
       - 'ui/power.h'
       - 'ui/main.c'
       - 'ui/server_sd_gate.h'
+      - 'ui/sdio.c'
+      - 'ui/sdio.h'
       - 'ui/Makefile'
       - 'ui/release_type.*'
       - 'ui/release_catalog.c'

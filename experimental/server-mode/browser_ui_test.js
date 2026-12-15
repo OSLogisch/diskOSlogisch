@@ -27,6 +27,11 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         assert.match(await page.locator('#storageValue').innerText(),/\d/);
         assert.equal(await page.locator('#libraryRows .musicRow').count(),4);
         const boxes=await Promise.all(['library','upload','tags','settings'].map(k=>page.locator('#tab-'+k).boundingBox()));assert(boxes.every(b=>b&&Math.abs(b.width-boxes[0].width)<2&&Math.abs(b.y-boxes[0].y)<2));
+        await page.getByRole('button',{name:'Refresh library',exact:true}).click();
+        await page.locator('#libraryRows .musicRow').nth(3).waitFor({state:'visible'});
+        await page.locator('#libraryPause').waitFor({state:'hidden'});
+        assert.equal(await page.locator('#trackCount').innerText(),'8');
+        assert.equal(await page.locator('#libraryRefresh svg').count(),1);
         await page.screenshot({path:path.join(out,'library-dark.png')});
         await page.locator('#librarySearch').fill('Meteora');assert.equal(await page.locator('#libraryRows .musicRow').count(),1);
         await page.locator('#librarySearch').fill('');
