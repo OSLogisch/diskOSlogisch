@@ -37,7 +37,7 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         await page.locator('#librarySearch').fill('');
         await page.locator('#libraryRows .musicRow').filter({hasText:'Meteora'}).click();assert.equal(await page.locator('#libraryRows .musicRow').count(),2);
         await page.locator('#libraryRows .rowMenu').first().click();await page.getByRole('button',{name:'Add to playlist',exact:true}).click();
-        await page.locator('#tab-tags').click();await page.locator('#playlistOpen').click();assert.match(await page.locator('#playlistNotice').innerText(),/1 tracks/);const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRk0AAAAASUVORK5CYII=','base64');
+        await page.locator('#tab-tags').click();await page.locator('#playlistOpen').click();assert.match(await page.locator('#playlistNotice').innerText(),/1 tracks/);const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMoXzUTAANWAbt0PVBdAAAAAElFTkSuQmCC','base64');
         await page.locator('#playlistCoverPick').setInputFiles({name:'cover.png',mimeType:'image/png',buffer:png});
         await page.locator('#playlistCoverImage').waitFor({state:'visible'});
         await page.locator('#playlistCoverRemove').click();await page.locator('#playlistCoverImage').waitFor({state:'hidden'});

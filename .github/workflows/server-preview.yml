@@ -53,6 +53,8 @@ jobs:
           /tmp/sd-gate-smoke
           cc -std=c11 -Os -Wall -Wextra -Werror playlist_import_smoke.c -lsqlite3 -o /tmp/playlist-import-smoke
           /tmp/playlist-import-smoke
+          cc -std=c11 -Os -Wall -Wextra -Werror playlist_cover_smoke.c -o /tmp/playlist-cover-smoke
+          /tmp/playlist-cover-smoke
           sh -n stage-preview.sh
           cc -std=c11 -Os -Wall -Wextra -Werror process_smoke.c -o /tmp/server-process-smoke
           mkdir -p /tmp/server-process-music
