@@ -1,0 +1,40 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+'use strict';
+const {chromium}=require('playwright');
+const {spawn,execFileSync}=require('node:child_process'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),assert=require('node:assert/strict'),readline=require('node:readline'),net=require('node:net');
+const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Linkin Park'],['Kleinstadt','RIN']];
+(async()=>{
+    const root=fs.mkdtempSync(path.join(os.tmpdir(),'disc-ui-')),out=process.env.SCREENSHOT_DIR||'screenshots';fs.mkdirSync(out,{recursive:true});
+    let server,browser;
+    try{
+        for(const [album,artist] of albums){
+            const folder=path.join(root,artist,album);fs.mkdirSync(folder,{recursive:true});
+            for(let n=1;n<=2;n++)execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','sine=frequency=440:duration=0.2','-c:a','libmp3lame','-metadata','album='+album,'-metadata','artist='+artist,'-metadata','album_artist='+artist,'-metadata','title=Track '+n,'-metadata','track='+n,path.join(folder,'0'+n+'.mp3')]);
+        }
+        const port=await new Promise((resolve,reject)=>{const s=net.createServer();s.on('error',reject);s.listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(()=>resolve(p))})});
+        server=spawn('./server-preview',['127.0.0.1',String(port),root,'--write-test'],{stdio:['ignore','pipe','inherit']});
+        const lines=readline.createInterface({input:server.stdout});let code;
+        for await(const line of lines){if(line.startsWith('CODE ')){code=line.slice(5);break}}
+        assert.match(code,/^[0-9a-f]{32}$/);
+        browser=await chromium.launch({headless:true});
+        const page=await browser.newPage({viewport:{width:393,height:852},deviceScaleFactor:2,isMobile:true,hasTouch:true,colorScheme:'dark'});
+        const errors=[];page.on('pageerror',e=>errors.push(String(e)));
+        await page.goto('http://127.0.0.1:'+port+'/');
+        await page.locator('#code').fill(code);await page.locator('#open').click();
+        await page.waitForFunction(()=>document.getElementById('trackCount').textContent==='8'&&document.getElementById('albumCountStat').textContent==='4'&&document.getElementById('libraryPause').hidden);
+        assert.match(await page.locator('#storageValue').innerText(),/\d/);
+        assert.equal(await page.locator('#libraryRows .musicRow').count(),4);
+        await page.screenshot({path:path.join(out,'library-dark.png')});
+        await page.locator('#librarySearch').fill('Meteora');assert.equal(await page.locator('#libraryRows .musicRow').count(),1);
+        await page.locator('#librarySearch').fill('');
+        await page.locator('#libraryRows .musicRow').filter({hasText:'Meteora'}).click();assert.equal(await page.locator('#libraryRows .musicRow').count(),2);
+        await page.locator('#libraryRows .rowMenu').first().click();await page.getByRole('button',{name:'Add to playlist',exact:true}).click();
+        await page.locator('#tab-tags').click();await page.locator('#playlistOpen').click();assert.match(await page.locator('#playlistNotice').innerText(),/1 tracks/);await page.locator('#playlistClose').click();
+        await page.locator('#tab-upload').click();assert(await page.locator('#zipImport').isVisible());await page.screenshot({path:path.join(out,'upload-dark.png')});
+        await page.locator('#tab-settings').click();await page.locator('#themeChoice').selectOption('light');await page.locator('#tab-library').click();assert.equal(await page.locator('#trackCount').innerText(),'8');
+        await page.screenshot({path:path.join(out,'library-light.png')});
+        await page.locator('#tab-settings').click();await page.locator('#lock').click();await page.waitForFunction(()=>!document.getElementById('login').hidden&&document.getElementById('browser').hidden);
+        assert.deepEqual(errors,[]);
+        console.log('PASS: real server dashboard, stats, search, album detail, playlist draft, upload, appearance, lock');
+    }finally{if(browser)await browser.close();if(server){server.kill('SIGTERM');await new Promise(r=>server.once('exit',r));}fs.rmSync(root,{recursive:true,force:true});}
+})().catch(e=>{console.error(e);process.exitCode=1});
