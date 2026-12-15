@@ -149,7 +149,7 @@ done:
     if(dir>=0)close(dir);
     free(f.data);
 }
-static void fc_receive(int client,char *path,unsigned long long length,const char *initial,size_t have,long long until){
+static void fc_receive(int client,char *path,unsigned long long length,const char *initial,size_t have,long long until,void (*save)(int,char*,const unsigned char*,size_t,long long)){
     if(length>FC_MAX){plain(client,400,"Bad Request","Cover exceeds 2 MiB\n",until);return;}
     unsigned char *body=malloc(length?(size_t)length:1);
     if(!body){plain(client,503,"Unavailable","Memory unavailable\n",until);return;}
@@ -160,5 +160,5 @@ static void fc_receive(int client,char *path,unsigned long long length,const cha
         if(k<0&&(errno==EAGAIN||errno==EINTR))continue;
         if(k<=0){free(body);return;}n+=(size_t)k;
     }
-    fc_save(client,path,body,n,until);free(body);
+    save(client,path,body,n,until);free(body);
 }

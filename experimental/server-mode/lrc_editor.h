@@ -1,10 +1,11 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #define LR_MAX (128u*1024u)
 static int lr_path(char *song,char out[PATH_LIMIT+1]){
-    if(!ft_extension(song))return -1;
+    size_t ext=ft_extension(song)?5:mp_ext(song)?4:0;if(!ext)return -1;
     int fd=open_path(song,0);
     if(fd<0)return -1;
-    close(fd);size_t n=strlen(song);memcpy(out,song,n-5);memcpy(out+n-5,".lrc",5);return 0;
+    close(fd);size_t n=strlen(song);if(n-ext+4>PATH_LIMIT)return -1;
+    memcpy(out,song,n-ext);memcpy(out+n-ext,".lrc",5);return 0;
 }
 static void lr_get(int client,char *song,long long until){
     char path[PATH_LIMIT+1];if(lr_path(song,path)<0){plain(client,404,"Not Found","Song unavailable\n",until);return;}

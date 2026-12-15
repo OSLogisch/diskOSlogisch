@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import http.client, pathlib, socket, subprocess, sys, tempfile
+import http.client, pathlib, socket, subprocess, sys, tempfile, struct, zlib
 from urllib.parse import quote
 
 def sync(n):return bytes((n>>s)&127 for s in (21,14,7,0))
@@ -14,7 +14,10 @@ with tempfile.TemporaryDirectory() as tmp:
     audio=b"\xff\xfb\x90\x64"+bytes(range(256))*100
     apic=frame(b"APIC",b"\0image/jpeg\0\x03\0opaque image")
     unknown=frame(b"TXXX",b"\x03Other\0Keep")
-    (root/"four.mp3").write_bytes(tag(frame(b"TIT2",b"\x03Old")+apic+unknown)+audio)
+    back=frame(b"APIC",b"\0image/jpeg\0\x04\0back image")
+    (root/"four.mp3").write_bytes(tag(frame(b"TIT2",b"\x03Old")+apic+back+unknown)+audio)
+    def chunk(kind,data):return struct.pack(">I",len(data))+kind+data+struct.pack(">I",zlib.crc32(kind+data))
+    png=b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",1,1,8,2,0,0,0))+chunk(b"IDAT",zlib.compress(b"\0\xff\0\0"))+chunk(b"IEND",b"")
     old3=frame(b"TIT2",b"\x01\xff\xfe"+ "Alt ü".encode("utf-16le"),3)
     (root/"three.mp3").write_bytes(tag(old3,3)+audio)
     (root/"bare.mp3").write_bytes(audio)
@@ -31,10 +34,10 @@ with tempfile.TemporaryDirectory() as tmp:
     try:
         assert p.stdout.readline().startswith("URL ")
         code=p.stdout.readline().split()[1];auth={"Authorization":"Bearer "+code,"X-Server-Preview":"1"}
-        def req(name,body=None):
+        def req(name,body=None,endpoint='tags'):
             conn=http.client.HTTPConnection("127.0.0.1",port,timeout=10)
             try:
-                conn.request("GET" if body is None else "PUT","/api/tags?path="+name,body=body,headers=auth)
+                conn.request("GET" if body is None else "PUT","/api/"+endpoint+"?path="+name,body=body,headers=auth)
                 r=conn.getresponse();return r.status,r.read()
             finally:conn.close()
         def edit(name,patch):return req(name,patch.encode())[0]
@@ -51,12 +54,39 @@ with tempfile.TemporaryDirectory() as tmp:
         assert edit("bare.mp3","ALBUM\tNew")==200 and split((root/"bare.mp3").read_bytes())[1]==audio
         for name in ("bad.mp3","flag.mp3","legacy.mp3"):
             before=(root/name).read_bytes();assert edit(name,"TITLE\tX")==422 and (root/name).read_bytes()==before
-        for patch in ("LYRICS\tX","ARTIST\tA\nARTIST\tB"):
+        for patch in ("UNSYNCEDLYRICS\tX","ARTIST\tA\nARTIST\tB","SYNCEDLYRICS\tbad"):
             before=(root/"four.mp3").read_bytes();assert edit("four.mp3",patch)==400 and (root/"four.mp3").read_bytes()==before
         assert edit("real.mp3","TITLE\t"+quote("New ü 😀",safe="")+"\nARTIST\tTest")==200
         assert split(real.read_bytes())[1]==real_audio
         assert pcm()==pcm_before
         assert b"TITLE\tNew%20%C3%BC%20%F0%9F%98%80" in req("real.mp3")[1]
+        lyric="first ü\nsecond 😀"
+        synced="[00:01.23]first ü\n[01:02.345]second 😀"
+        for name in ("four.mp3","three.mp3","real.mp3"):
+            assert edit(name,"RELEASETYPE\tEP\nLYRICS\t"+quote(lyric,safe="")+"\nSYNCEDLYRICS\t"+quote(synced,safe=""))==200
+            status,body=req(name);assert status==200
+            assert b"RELEASETYPE\tEP\n" in body and ("LYRICS\t"+quote(lyric,safe="")).encode() in body
+            assert ("SYNCEDLYRICS\t"+quote("[00:01.230]first ü\n[01:02.345]second 😀\n",safe="")).encode() in body
+            before=(root/name).read_bytes()
+            assert edit(name,"SYNCEDLYRICS\t"+quote("[00:03.00]a\n[00:02.00]b",safe=""))==400
+            assert (root/name).read_bytes()==before
+            assert req(name,png,"cover")[0]==200
+            assert req(name,endpoint="art")== (200,png)
+            assert req(name,endpoint="cover")== (200,b"1\n")
+            assert req(name,lyric.encode(),"lrc")[0]==201
+            assert req(name,endpoint="lrc")== (200,lyric.encode())
+            assert req(name,b"","cover")[0]==200 and req(name,endpoint="cover")== (200,b"0\n")
+            assert req(name,endpoint="art")[0]==404
+            assert edit(name,"LYRICS\nSYNCEDLYRICS\nRELEASETYPE")==200
+            assert b"LYRICS\t" not in req(name)[1] and b"RELEASETYPE\t" not in req(name)[1]
+        b,a=split((root/"four.mp3").read_bytes());assert a==audio and back in b and unknown in b and apic not in b
+        assert split(real.read_bytes())[1]==real_audio and pcm()==pcm_before
+        # Picard's alternate release type description is read and replaced.
+        (root/"alias.mp3").write_bytes(tag(frame(b"TXXX",b"\x03MUSICBRAINZ_ALBUMTYPE\0single"))+audio)
+        assert req("alias.mp3")== (200,b"RELEASETYPE\tsingle\n")
+        assert edit("alias.mp3","RELEASETYPE\talbum")==200
+        assert b"MUSICBRAINZ_ALBUMTYPE" not in (root/"alias.mp3").read_bytes()
+        assert req("alias.mp3")== (200,b"RELEASETYPE\talbum\n")
         assert not list(root.rglob(".diskos-tag-*"))
         print("PASS: ID3v2.3/v2.4 text, Unicode, untagged audio, unknown frames and audio preservation, unsafe tag refusal")
     finally:p.terminate();p.wait(timeout=6)
