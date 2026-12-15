@@ -60,6 +60,17 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         const lines=original.trimEnd().split('\n');assert.equal(lines.length,4);
         assert.equal(fs.readFileSync(path.join(root,'Test Cover.m3u8'),'utf8'),[lines[0],lines[1],lines[3],lines[2],''].join('\n'));
         assert.deepEqual(fs.readFileSync(path.join(root,'Test Cover.m3u8.png')),coverBefore);
+        const updated=fs.readFileSync(path.join(root,'Test Cover.m3u8'),'utf8');
+        await page.locator('#playlistCoverRemove').click();
+        page.once('dialog',d=>d.accept());await page.locator('#playlistArtUpdate').click();
+        await page.locator('#playlistStatus').filter({hasText:'Cover removed'}).waitFor({state:'visible'});
+        assert(!fs.existsSync(path.join(root,'Test Cover.m3u8.png')));
+        await page.locator('#playlistCoverPick').setInputFiles({name:'cover.png',mimeType:'image/png',buffer:png});
+        await page.locator('#playlistCoverImage').waitFor({state:'visible'});
+        page.once('dialog',d=>d.accept());await page.locator('#playlistArtUpdate').click();
+        await page.locator('#playlistStatus').filter({hasText:'Cover saved'}).waitFor({state:'visible'});
+        assert(fs.existsSync(path.join(root,'Test Cover.m3u8.png')));
+        assert.equal(fs.readFileSync(path.join(root,'Test Cover.m3u8'),'utf8'),updated);
         await page.locator('#playlistClose').click();
         await page.locator('#tab-upload').click();await page.locator('#writes details summary').click();assert(await page.locator('#zipImport').isVisible());await page.screenshot({path:path.join(out,'upload-dark.png')});
         await page.locator('#tab-settings').click();await page.locator('#themeChoice').selectOption('light');await page.locator('#tab-library').click();await page.locator('#libraryRows .musicRow').nth(3).waitFor({state:'visible'});await page.locator('#libraryPause').waitFor({state:'hidden'});assert.equal(await page.locator('#trackCount').innerText(),'8');await page.screenshot({path:path.join(out,'library-light.png')});

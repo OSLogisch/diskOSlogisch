@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import http.client,pathlib,socket,subprocess,sys,tempfile
+import http.client,pathlib,socket,subprocess,sys,tempfile,base64
 with tempfile.TemporaryDirectory() as tmp:
     root=pathlib.Path(tmp)
     a=b"#EXTM3U\n#PLAYLIST:Test\none.mp3\ntwo.flac\n"
@@ -31,6 +31,22 @@ with tempfile.TemporaryDirectory() as tmp:
         assert update(b,a.replace(b"one.mp3",b"../bad.mp3"))[0]==400
         assert update(b,a.replace(b"one.mp3",b"two.flac"))[0]==400
         assert (root/"Test.m3u8").read_bytes()==b
-        print("PASS: canonical playlist read/update, exact snapshot conflicts, order, missing paths and traversal refusal")
+        png=base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMoXzUTAANWAbt0PVBdAAAAAElFTkSuQmCC")
+        def art(old,new,playlist=b):
+            return req(body=f"{len(playlist)}\n{len(old)}\n".encode()+playlist+old+new,endpoint="playlist-art")
+        assert art(b"",png)[0]==200
+        assert req(endpoint="playlist-art")== (200,png)
+        assert art(b"",png)[0]==409
+        assert art(png,b"",a)[0]==409
+        assert art(png,b"bad")[0]==400
+        assert art(png,png)[0]==200
+        assert art(png,b"")[0]==200
+        assert req(endpoint="playlist-art")[0]==404
+        (root/"Test.m3u8.png").symlink_to(root/"one.mp3")
+        assert req(endpoint="playlist-art")[0]==422
+        assert art(b"",png)[0]==409
+        assert (root/"one.mp3").read_bytes()==b"one"
+        assert (root/"Test.m3u8").read_bytes()==b
+        print("PASS: playlist read/update, cover create/replace/remove, snapshot conflicts, symlink refusal")
     finally:p.terminate();p.wait(timeout=6)
     assert p.returncode==10

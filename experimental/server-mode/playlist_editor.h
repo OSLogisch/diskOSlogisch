@@ -38,9 +38,13 @@ static int pl_valid(const char *path,const unsigned char *data,size_t n){
 }
 static void pl_get(int client,char *path,long long until,int art){
     if(!pl_name(path)){plain(client,400,"Bad Request","Root M3U8 only\n",until);return;}
-    char target[PATH_LIMIT+1];snprintf(target,sizeof target,"%s%s",path,art?".png":"");
+    char target[110];size_t pn=strlen(path);memcpy(target,path,pn);
+    memcpy(target+pn,art?".png":"",art?5:1);
     int fd=open_path(target,0);struct stat st;unsigned char *data=NULL;
-    if(fd<0){plain(client,404,"Not Found","Playlist or cover unavailable\n",until);return;}
+    if(fd<0){
+        struct stat s;int absent=fstatat(rootfd,target,&s,AT_SYMLINK_NOFOLLOW)<0&&errno==ENOENT;
+        plain(client,absent?404:422,absent?"Not Found":"Unprocessable Content",absent?"Playlist or cover absent\n":"Unsafe or unavailable file\n",until);return;
+    }
     if(fstat(fd,&st)<0||st.st_size<=0||st.st_size>(art?FC_MAX:PL_FILE_MAX))goto invalid;
     size_t n=(size_t)st.st_size;data=malloc(n);
     if(!data){plain(client,503,"Unavailable","Memory unavailable\n",until);goto done;}
@@ -102,4 +106,85 @@ done:
     if(in>=0)close(in);
     if(dir>=0)close(dir);
     free(prior);free(body);
+}
+
+/* Cover update: playlist length LF, old PNG length LF, playlist bytes,
+ * old PNG bytes, new PNG bytes. Zero old length means absent; zero new
+ * length means removal. The exclusive test-root contract still applies. */
+static int pl_length(const unsigned char *body,size_t n,size_t *at,size_t *out){
+    size_t start=*at,z=0;
+    while(*at<n&&*at-start<8&&body[*at]>='0'&&body[*at]<='9')z=z*10+body[(*at)++]-'0';
+    if(*at==start||*at>=n||body[(*at)++]!='\n')return 0;
+    *out=z;return 1;
+}
+static int pl_same_bytes(int fd,const unsigned char *expected,size_t n,struct stat *st){
+    if(fstat(fd,st)<0||st->st_size!=(off_t)n)return 0;
+    unsigned char buf[4096];size_t at=0;
+    while(at<n){
+        size_t k=n-at<sizeof buf?n-at:sizeof buf;
+        if(ft_read(fd,buf,k,at)<0||memcmp(buf,expected+at,k))return 0;
+        at+=k;
+    }
+    return 1;
+}
+static int pl_still(int dir,const char *name,int fd,const struct stat *old){
+    struct stat a,b;
+    return fstat(fd,&a)==0&&ft_same(old,&a)&&fstatat(dir,name,&b,AT_SYMLINK_NOFOLLOW)==0&&ft_same(old,&b);
+}
+static void pl_art_save(int client,char *path,unsigned long long len,const char *initial,size_t have,long long until){
+    if(!pl_name(path)||!len||len>PL_FILE_MAX+2u*FC_MAX+32){plain(client,400,"Bad Request","Invalid artwork update\n",until);return;}
+    unsigned char *body=malloc((size_t)len);
+    int dir=-1,playlist=-1,in=-1,out=-1,owns=0;
+    char target[110],temp[96];struct stat plst,old,check;
+    if(!body){plain(client,503,"Unavailable","Memory unavailable\n",until);return;}
+    memcpy(body,initial,have);size_t n=have;
+    while(n<(size_t)len){
+        if(!wait_fd(client,POLLIN,until))goto done;
+        ssize_t k=recv(client,body+n,(size_t)len-n,MSG_DONTWAIT);
+        if(k<0&&(errno==EAGAIN||errno==EINTR))continue;
+        if(k<=0)goto done;
+        n+=(size_t)k;
+    }
+    size_t at=0,pn=0,oldn=0;
+    if(!pl_length(body,n,&at,&pn)||!pl_length(body,n,&at,&oldn)||!pn||pn>PL_FILE_MAX||oldn>FC_MAX||pn>n-at||oldn>n-at-pn)goto invalid;
+    const unsigned char *p=body+at,*previous=p+pn,*next=previous+oldn;
+    size_t nextn=n-at-pn-oldn;uint32_t w,h,d;
+    if(nextn>FC_MAX||!pl_valid(path,p,pn)||(oldn&&fc_png(previous,oldn,&w,&h,&d)<0)||(nextn&&fc_png(next,nextn,&w,&h,&d)<0))goto invalid;
+    size_t name_n=strlen(path);memcpy(target,path,name_n);memcpy(target+name_n,".png",5);
+    dir=open_path("",1);playlist=open_path(path,0);
+    if(dir<0||playlist<0||!pl_same_bytes(playlist,p,pn,&plst))goto conflict;
+    if(oldn){
+        in=open_path(target,0);if(in<0||!pl_same_bytes(in,previous,oldn,&old))goto conflict;
+    }else if(fstatat(dir,target,&check,AT_SYMLINK_NOFOLLOW)==0||errno!=ENOENT)goto conflict;
+    if(stop||now_ms()>=until)goto done;
+    if(!nextn){
+        if(!pl_still(dir,path,playlist,&plst))goto conflict;
+        if(!oldn){plain(client,200,"OK","No cover to remove\n",until);goto done;}
+        if(!pl_still(dir,target,in,&old))goto conflict;
+        if(unlinkat(dir,target,0)<0){mutation_error(client,errno,until);goto done;}
+        synced_result(client,dir,-1,until);goto done;
+    }
+    for(unsigned k=0;k<32;k++){
+        snprintf(temp,sizeof temp,".diskos-playlist-art-%ld-%u",(long)getpid(),++temp_sequence);
+        out=openat(dir,temp,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
+        if(out>=0||errno!=EEXIST)break;
+    }
+    if(out<0){mutation_error(client,errno,until);goto done;}owns=1;
+    int ok=write_all_file(out,(const char*)next,nextn)==0&&(!oldn||fchmod(out,old.st_mode&0777)==0)&&fsync(out)==0;
+    if(close(out)<0)ok=0;
+    out=-1;
+    if(!ok||stop||now_ms()>=until){plain(client,503,"Unavailable","Cover not committed\n",until);goto done;}
+    if(!pl_still(dir,path,playlist,&plst))goto conflict;
+    if(oldn&&!pl_still(dir,target,in,&old))goto conflict;
+    if((oldn?renameat(dir,temp,dir,target):rename_between(dir,temp,dir,target))<0){mutation_error(client,errno,until);goto done;}
+    owns=0;synced_result(client,dir,-1,until);goto done;
+invalid:plain(client,400,"Bad Request","Invalid playlist or PNG snapshot\n",until);goto done;
+conflict:plain(client,409,"Conflict","Playlist or cover changed; reopen\n",until);
+done:
+    if(out>=0)close(out);
+    if(owns)(void)unlinkat(dir,temp,0);
+    if(in>=0)close(in);
+    if(playlist>=0)close(playlist);
+    if(dir>=0)close(dir);
+    free(body);
 }
