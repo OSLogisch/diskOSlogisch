@@ -212,7 +212,7 @@ done:
     if(dir>=0)close(dir);
     free(data);free(f.data);
 }
-static void ft_receive(int client,char *path,unsigned long long length,const char *initial,size_t have,long long until){
+static void ft_receive(int client,char *path,unsigned long long length,const char *initial,size_t have,long long until,void (*save)(int,char*,char*,long long)){
     if(!length||length>FT_PATCH_MAX){plain(client,400,"Bad Request","Invalid tag patch size\n",until);return;}
     char *body=malloc((size_t)length+1);if(!body){plain(client,503,"Unavailable","Memory unavailable\n",until);return;}
     memcpy(body,initial,have);size_t n=have;
@@ -224,5 +224,5 @@ static void ft_receive(int client,char *path,unsigned long long length,const cha
         n+=(size_t)k;
     }
     if(memchr(body,0,n)){free(body);plain(client,400,"Bad Request","Invalid patch\n",until);return;}
-    body[n]=0;ft_save(client,path,body,until);free(body);
+    body[n]=0;save(client,path,body,until);free(body);
 }

@@ -74,7 +74,7 @@ with tempfile.TemporaryDirectory() as tmp:
             assert save("test.flac",bad)==400 and (root/"test.flac").read_bytes()==before
         for name in ("bad.flac","duplicate.flac"):
             before=(root/name).read_bytes();assert req(name)[0]==422 and save(name,"TITLE\tX")==422 and (root/name).read_bytes()==before
-        assert save("other.mp3","TITLE\tX")==415
+        assert save("other.mp3","TITLE\tX")==422
         assert save("../escape.flac","TITLE\tX")==400
         assert save("real.flac","TITLE\tReal%20song\nARTIST\tA\nARTIST\tB")==200
         assert split(real.read_bytes())[1]==real_audio

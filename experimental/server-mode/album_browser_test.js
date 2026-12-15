@@ -33,5 +33,15 @@ const {folderEntries,collectAlbum,parseTagValues,mergeAlbumValues,tagPatch}=cont
     assert.match(tagPatch(fields,false,encodeURIComponent),/TITLE\tchanged/);
     fields[4].field.value='';assert.match(tagPatch(fields,true,encodeURIComponent),/^ALBUM\n/);
     assert(html.includes('Edit this album')&&html.includes('Edit song')&&!html.includes('Edit selected FLAC tags'));
+    const lib=script.split('/* LIBRARY_HELPERS_BEGIN */')[1].split('/* LIBRARY_HELPERS_END */')[0];
+    vm.runInContext(lib+';globalThis.lib={indexMusic,libraryResults};',context);
+    const result=await context.lib.indexMusic(root,async p=>p.length===1?top:folderEntries('F\t02.FLAC\n'),async p=>parseTagValues('TITLE\tSong\nARTIST\tArtist\nALBUM\tAlbum\n'),()=>true,()=>{});
+    assert.equal(result.tracks.length,3);assert.equal(result.partial,false);
+    assert.equal(context.lib.libraryResults(result.tracks,'artist','tracks').length,3);
+    assert.equal(context.lib.libraryResults(result.tracks,'absent','tracks').length,0);
+    assert.equal(context.lib.libraryResults(result.tracks,'','artists').length,1);
+    assert.equal(context.lib.libraryResults(result.tracks,'','albums').length,2);
+    const capped=await context.lib.indexMusic(root,async()=>Array.from({length:513},(_,i)=>({type:'F',encoded:i+'.flac',label:i+'.flac'})),async()=>new Map(),()=>true,()=>{});
+    assert.equal(capped.tracks.length,512);assert(capped.partial);
     console.log('PASS: embedded browser syntax, album scope/recursion, incomplete/oversized refusal, mixed tags, album field protection');
 })().catch(e=>{console.error(e);process.exitCode=1});
