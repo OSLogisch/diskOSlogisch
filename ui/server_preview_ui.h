@@ -15,7 +15,7 @@
 #define SP_TMPFS_MAGIC 0x01021994
 static sp_process sp;
 static lv_timer_t *sp_timer;
-static lv_obj_t *sp_dialog,*sp_status,*sp_button;
+static lv_obj_t *sp_dialog,*sp_status;
 static char sp_ip[INET_ADDRSTRLEN];
 static uint32_t sp_last_probe;
 static int sp_ready=0;
@@ -38,7 +38,7 @@ static int sp_wifi_ip(char out[INET_ADDRSTRLEN]){
     return inet_ntop(AF_INET,&a->sin_addr,out,INET_ADDRSTRLEN)!=NULL&&sp_private_ip(out)&&strncmp(out,"127.",4)!=0;
 }
 static void sp_dialog_deleted(lv_event_t *e){
-    (void)e;sp_dialog=sp_status=sp_button=NULL;sp_stop(&sp,lv_tick_get());
+    (void)e;sp_dialog=sp_status=NULL;sp_stop(&sp,lv_tick_get());
 }
 static void sp_exit_cb(lv_event_t *e){
     (void)e;
@@ -60,6 +60,7 @@ static void sp_update(lv_timer_t *t){
         else if(sp.state==SP_STOPPING)snprintf(msg,sizeof msg,"Stopping server...");
         else snprintf(msg,sizeof msg,"%s",sp.state==SP_FAILED?"Server failed / unavailable":"Server stopped");
         if(strcmp(lv_label_get_text(sp_status),msg))lv_label_set_text(sp_status,msg);
+        if(sp.state==SP_RUNNING)mark_selected_mode(mode_row(0x302));
     }
     if(sp.pid<=0){lv_timer_del(sp_timer);sp_timer=NULL;mark_selected();}
 }
@@ -71,7 +72,9 @@ static void sp_mode_open(void){
     if(!sp_scratch_ready()){ui_toast("Server test files not installed");return;}
     if(!sp_wifi_ip(sp_ip)){ui_toast("Connect to a private Wi-Fi first");return;}
     uint32_t now=lv_tick_get();
-    if(sp_start(&sp,SP_BINARY,SP_ROOT,sp_ip,now)<0){ui_toast("Server start failed");return;}
+    sp_last_probe=now;sp_timer=lv_timer_create(sp_update,100,NULL);
+    if(!sp_timer){ui_toast("Server timer unavailable");return;}
+    if(sp_start(&sp,SP_BINARY,SP_ROOT,sp_ip,now)<0){lv_timer_del(sp_timer);sp_timer=NULL;ui_toast("Server start failed");return;}
     const ui_dialog_cfg_t cfg={.width=248,.margin=6,.scrim=1,.actions=1,.fit_width=0};
     ui_dialog_t d=ui_dialog_create(lv_layer_top(),&cfg);sp_dialog=d.scrim;
     lv_obj_add_event_cb(sp_dialog,sp_dialog_deleted,LV_EVENT_DELETE,NULL);
@@ -79,8 +82,7 @@ static void sp_mode_open(void){
     lv_obj_set_style_text_font(heading,TF(UI_16),0);
     sp_status=ui_dialog_label(&d,"Starting server...");
     lv_obj_set_style_text_font(sp_status,TF(UI_14),0);
-    sp_button=ui_dialog_button(&d,"Exit",THEME_CLR_TEXT_PRIMARY,sp_exit_cb,"server.preview.exit");
+    (void)ui_dialog_button(&d,"Exit",THEME_CLR_TEXT_PRIMARY,sp_exit_cb,"server.preview.exit");
     ui_dialog_finalize(&d);
-    sp_last_probe=now;sp_timer=lv_timer_create(sp_update,100,NULL);
-    if(!sp_timer){sp_stop(&sp,now);sp_exit_cb(NULL);ui_toast("Restart to clear server");}
+    mark_pending(mode_row(0x302));
 }

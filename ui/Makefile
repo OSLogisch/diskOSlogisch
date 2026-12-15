@@ -174,6 +174,11 @@ ARTDEC_OBJ := $(APP)/artdec_image.o
 
 # Experimental UI: only modes.c has a different object. Ordinary objects
 # stay production-compatible; output is not consumed by packaging.
+ifneq ($(filter server-preview-ui,$(MAKECMDGOALS)),)
+ifneq ($(strip $(OBJECT_OUT)),)
+$(error server-preview-ui requires the standard object layout)
+endif
+endif
 SV_OUT := $(APP)/out/server-preview
 SV_MODE := $(SV_OUT)/modes.o
 SV_SHARED := $(filter-out $(APP)/modes.o,$(OBJS))

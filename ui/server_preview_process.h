@@ -43,7 +43,7 @@ static int sp_start(sp_process *p,const char *binary,const char *root,const char
     pid_t parent=getpid(),child=fork();
     if(child<0){close(pipefd[0]);close(pipefd[1]);goto fail;}
     if(!child){
-        if(prctl(PR_SET_PDEATHSIG,SIGTERM)<0||getppid()!=parent)_exit(126);
+        if(prctl(PR_SET_PDEATHSIG,SIGKILL)<0||getppid()!=parent)_exit(126);
         close(pipefd[0]);
         if(dup2(pipefd[1],STDOUT_FILENO)<0)_exit(126);
         if(pipefd[1]!=STDOUT_FILENO)close(pipefd[1]);
