@@ -32,7 +32,7 @@ static void sp_stop(sp_process *p,uint32_t now){
     if(p->pid<=0)return;
     if(p->state!=SP_STOPPING){(void)kill(p->pid,SIGTERM);p->state=SP_STOPPING;p->since=now;sp_clear_secrets(p);}
 }
-static int sp_start(sp_process *p,const char *binary,const char *root,const char *ip,uint32_t now){
+static int sp_start_mode(sp_process *p,const char *binary,const char *root,const char *ip,uint32_t now,int writable){
     if(p->pid>0||!sp_private_ip(ip))return -1;
     sp_init(p);
     int pipefd[2];
@@ -53,12 +53,13 @@ static int sp_start(sp_process *p,const char *binary,const char *root,const char
         closed=syscall(SYS_close_range,3u,~0u,0u)==0;
 #endif
         if(!closed)for(int fd=3;fd<maxfd;fd++)close(fd);
-        char *const argv[]={(char*)binary,(char*)ip,(char*)"8080",(char*)root,(char*)"--write-test",NULL};
+        char *const argv[]={(char*)binary,(char*)ip,(char*)"8080",(char*)root,writable?(char*)"--write-test":NULL,NULL};
         execv(binary,argv);_exit(127);
     }
     close(pipefd[1]);p->pid=child;p->fd=pipefd[0];p->since=now;p->state=SP_STARTING;return 0;
 fail:p->state=SP_FAILED;return -1;
 }
+static inline int sp_start(sp_process *p,const char *binary,const char *root,const char *ip,uint32_t now){return sp_start_mode(p,binary,root,ip,now,1);}
 static void sp_tick(sp_process *p,uint32_t now,const char *expected_ip){
     if(p->pid<=0)return;
     int status=0;pid_t r=waitpid(p->pid,&status,WNOHANG);

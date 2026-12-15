@@ -1042,7 +1042,13 @@ static int g_sd_reissue;
 static void storage_tick(lv_timer_t *t);
 static int storage_media_local(void);
 static int storage_host_confirmed(void);
+#ifdef DISKOS_SERVER_PREVIEW
+static _Atomic int g_server_owns_sd;
+#endif
 static int source_sd_allowed(void){
+#ifdef DISKOS_SERVER_PREVIEW
+    if(atomic_load(&g_server_owns_sd)) return 0;
+#endif
     return atomic_load(&g_launch_verdict) == 1 && g_sd_phase == SD_LOCAL && !g_sd_hold && sd_io_healthy();
 }
 
@@ -1210,9 +1216,16 @@ void ui_sd_quiesce_begin(void){
     atomic_store(&g_sd_writable, 0);
     custom_picker_dark();
 }
-int ui_sd_quiesce_drained(void){ return !aps_sender_active(&g_sender) && !g_sender_pending && sd_io_active() == 0 && atomic_load(&g_sd_writers) == 0; }
+int ui_sd_quiesce_drained(void){
+#ifdef DISKOS_SERVER_PREVIEW
+    if(atomic_load(&g_server_owns_sd)) return 0;
+#endif
+    return !aps_sender_active(&g_sender) && !g_sender_pending && sd_io_active() == 0 && atomic_load(&g_sd_writers) == 0; }
 void ui_sd_quiesce_end(void){
     atomic_store(&g_sd_quiesce, 0);
+#ifdef DISKOS_SERVER_PREVIEW
+    if(atomic_load(&g_server_owns_sd)) return;
+#endif
     if(g_sd_phase == SD_LOCAL && !g_sd_hold){ atomic_store(&g_sd_writable, 1); sd_io_resume(); ui_library_check(); }
 }
 int sd_write_begin(void){
@@ -1298,6 +1311,9 @@ static void storage_unknown(const char *why){
     ui_toast("Storage state uncertain - reboot device");
 }
 int ui_set_source_mode(int mode){
+#ifdef DISKOS_SERVER_PREVIEW
+    if(atomic_load(&g_server_owns_sd)){ ui_toast("Exit Server Mode first"); return -1; }
+#endif
     route_loss_invalidate_seek();
     if(modes_output_busy()){ ui_toast("Switching output - try again"); return -1; }
     if(mode == SOURCE_AIRPLAY) return receiver_switch(RECEIVER_SOURCE_AIRPLAY);
@@ -1356,6 +1372,9 @@ static void storage_resume_local(void){
 }
 static void storage_tick(lv_timer_t *t){
     (void)t;
+    #ifdef DISKOS_SERVER_PREVIEW
+    if(atomic_load(&g_server_owns_sd)) return;
+    #endif
     if(g_sd_hold || atomic_load(&g_sd_quiesce)) return;   /* a Restart is draining the card: never reopen it here */
     if(!sd_io_healthy()){
         if(g_sd_phase != SD_UNKNOWN) storage_unknown("artwork decoder did not exit");
@@ -2091,6 +2110,104 @@ const char *ui_output_blocked(void){
     if(book_session_active()) return "Stop the audiobook first";
     return NULL;
 }
+
+
+#ifdef DISKOS_SERVER_PREVIEW
+#include "server_sd_gate.h"
+/* Device-test-only owner. The existing boot-scoped export marker is deliberately
+ * left in an unrecognized phase after an interrupted handoff: storage_init
+ * then refuses admission until a reboot instead of assuming Local ownership. */
+static sv_gate g_svg;
+static sv_evidence server_evidence(void){
+    ipc_source_evidence e;ipc_source_snapshot(&e);
+    sd_io_check_media();
+    unsigned gen=0;int confirmed=ipc_confirmed_snapshot(&gen);
+    sv_evidence v={.gen=gen,.seq=e.sequence,.change=e.mode_change_sequence,
+        .media=sd_io_media_generation(),.valid=confirmed&&e.valid&&e.generation==gen,
+        .mode=e.mode,.local=confirmed&&storage_media_local()&&g_sd_phase==SD_LOCAL&&sd_io_healthy()&&ui_detect_source_mode()==0,
+        .quiet=!ui_is_playing()&&modes_pcm_quiet(),
+        .drained=!aps_sender_active(&g_sender)&&!g_sender_pending&&sd_io_active()==0&&atomic_load(&g_sd_writers)==0&&!scanner_active()};
+    return v;
+}
+static int server_sd_fault(void){
+    /* Caller must stop/reap the helper before calling this on lost ownership. */
+    g_svg.phase=SVG_FAILED;g_sd_hold=1;
+    storage_unknown("server handoff not confirmed");sd_io_fault();
+    atomic_store(&g_server_owns_sd,0);
+    return -1;
+}
+static int server_sd_resume(void){
+    if(!storage_media_local()||!sd_io_healthy()||sd_io_active()!=0||atomic_load(&g_sd_writers)!=0)return server_sd_fault();
+    if(unlink(SD_EXPORT_MARKER)!=0)return server_sd_fault();
+    if(!atomic_load(&g_sd_quiesce)){
+        if(!sd_io_resume())return server_sd_fault();
+        atomic_store(&g_sd_writable,1);
+    }
+    g_svg.phase=SVG_IDLE;atomic_store(&g_server_owns_sd,0);
+    if(!atomic_load(&g_sd_quiesce)){ui_library_check();albumwall_prewarm_seed();}
+    return 0;
+}
+int ui_server_sd_begin(void){
+    if(atomic_load(&g_server_owns_sd)||g_svg.phase==SVG_FAILED||fw_os_ver()!=257||!fw_beam_interlock()||
+       ui_output_blocked()||ui_is_playing()||ui_receiver_in_use()||ui_cast_phase()||
+       modes_output_busy()||modes_output_route()!=OUT_INTERNAL||ui_source_switch_pending()||
+       scanner_active()||atomic_load(&g_sd_quiesce)||power_shutdown_phase()!=PW_OFF||
+       !storage_player_guarded()||!sd_io_allowed())return -1;
+    sv_evidence e=server_evidence();
+    /* No initial a607 is guaranteed at boot. Refuse until an actual Local
+     * mode report exists, rather than interpreting missing evidence as Local. */
+    if(!e.local||!e.valid||e.mode!=8)return -1;
+    if(!storage_mark('S',0))return -1;
+    atomic_store(&g_server_owns_sd,1);sd_io_hold();atomic_store(&g_sd_writable,0);
+    art_cancel();route_loss_invalidate_seek();
+    g_svg=(sv_gate){.phase=SVG_DRAIN,.gen=e.gen,.seq=e.seq,.media=e.media,.since=lv_tick_get()};
+    return 0;
+}
+/* 0 = waiting, 1 = locked, -1 = lost/refused; loss does NOT reopen the gate. */
+int ui_server_sd_poll(void){
+    if(!atomic_load(&g_server_owns_sd))return -1;
+    sv_evidence e=server_evidence();uint32_t now=lv_tick_get();
+    if(!svg_same(&g_svg,&e)||atomic_load(&g_sd_quiesce)||power_shutdown_phase()!=PW_OFF)return -1;
+    if(g_svg.phase==SVG_READY)return svg_locked(&g_svg,&e)?1:-1;
+    if(svg_expired(&g_svg,now))return -1;
+    if(g_svg.phase==SVG_DRAIN){
+        if(!e.valid||e.mode!=8)return -1;
+        if(!e.drained||ui_is_playing())return 0;
+        /* The qualified 2.57 NO_WORK_MODE command closes paused PCM handles.
+         * It must actually produce a fresh mode-2 report before we serve. */
+        g_svg.seq=e.seq;g_svg.since=now;g_svg.phase=SVG_LOCK;
+        if(modes_beam_lock(g_svg.gen)!=0)return -1;
+        return 0;
+    }
+    if(g_svg.phase==SVG_LOCK){
+        if(e.valid&&e.mode!=8&&e.mode!=2)return -1;
+        if(!svg_fresh(&g_svg,&e,2)||!e.drained)return 0;
+        if(!svg_hold(&g_svg,e.quiet,now))return 0;
+        g_svg.change=e.change;g_svg.phase=SVG_READY;return 1;
+    }
+    return -1;
+}
+/* Called ONLY once no helper process remains. Returns 0 while restoring,
+ * 1 on release, -1 with the boot-scoped gate held on uncertain ownership. */
+int ui_server_sd_end(void){
+    if(!atomic_load(&g_server_owns_sd))return g_svg.phase==SVG_FAILED?-1:1;
+    sv_evidence e=server_evidence();uint32_t now=lv_tick_get();
+    if(!svg_same(&g_svg,&e))return server_sd_fault();
+    if(g_svg.phase==SVG_DRAIN){
+        if(!e.valid||e.mode!=8||!e.drained)return server_sd_fault();
+        return server_sd_resume()==0?1:-1;
+    }
+    if(g_svg.phase==SVG_LOCK||g_svg.phase==SVG_READY){
+        if(!e.valid||e.mode!=2||!e.drained||!e.quiet)return server_sd_fault();
+        g_svg.seq=e.seq;g_svg.phase=SVG_RETURN;g_svg.since=now;
+        if(modes_beam_unlock()!=0)return server_sd_fault();
+        return 0;
+    }
+    if(g_svg.phase!=SVG_RETURN||svg_expired(&g_svg,now))return server_sd_fault();
+    if(svg_fresh(&g_svg,&e,8))return server_sd_resume()==0?1:-1;
+    return 0;
+}
+#endif
 
 /* Queue-only mode read. A cached fallback is safe only in the no-send
  * shadow observer. Explicit qualification and guarded dispatch read anew. */
@@ -4167,6 +4284,9 @@ static int theme_reload_defer(const char *screen){
     return 0;
 }
 int ui_theme_reload(const char *screen){
+#ifdef DISKOS_SERVER_PREVIEW
+    if(atomic_load(&g_server_owns_sd)){ ui_toast("Exit Server Mode first"); return -1; }
+#endif
     if(power_shutdown_phase() != PW_OFF || shutdown_anim_active()){
         ui_toast(power_shutdown_phase() == PW_PROTECTED ?
                  "Shutdown didn't complete - restart the Disc to use the card" : "Shutting down");
