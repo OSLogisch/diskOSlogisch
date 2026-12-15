@@ -38,6 +38,7 @@ jobs:
           python3 mp3_smoke.py ./server-preview
           node album_browser_test.js
           node import_browser_test.js
+          node playlist_browser_test.js
           sh -n wifi-capability-probe.sh
           cc -std=c11 -Os -Wall -Wextra -Werror sd_gate_smoke.c -o /tmp/sd-gate-smoke
           /tmp/sd-gate-smoke
