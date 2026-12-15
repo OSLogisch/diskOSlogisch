@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+import http.client
+import os
+import pathlib
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from urllib.parse import quote
+
+with tempfile.TemporaryDirectory() as tmp:
+    root=pathlib.Path(tmp)/"music"
+    root.mkdir()
+    (root/"existing.flac").write_bytes(b"original")
+    (root/"escape").symlink_to(tmp,target_is_directory=True)
+    with socket.socket() as s:
+        s.bind(("127.0.0.1",0))
+        port=s.getsockname()[1]
+    p=subprocess.Popen([sys.argv[1],"127.0.0.1",str(port),str(root),"--write-test"],stdout=subprocess.PIPE,text=True)
+    try:
+        assert p.stdout.readline().startswith("URL ")
+        code=p.stdout.readline().strip().split()[1]
+        auth={"Authorization":"Bearer "+code}
+        guard={**auth,"X-Server-Preview":"1"}
+        def req(method,path,headers=None,body=None):
+            conn=http.client.HTTPConnection("127.0.0.1",port,timeout=10)
+            try:
+                conn.request(method,path,body=body,headers=headers or {})
+                r=conn.getresponse()
+                return r.status,r.read()
+            finally:
+                conn.close()
+        assert req("GET","/api/capabilities",auth)==(200,b"write-test\n")
+        folder=quote("Album ü",safe="")
+        mk="/api/mkdir?path="+folder
+        assert req("POST",mk,auth)[0]==403
+        assert req("POST",mk,{"X-Server-Preview":"1"})[0]==401
+        assert req("POST",mk,guard)[0]==201
+        assert req("POST",mk,guard)[0]==409
+        path="/api/upload?path="+folder+"/"+quote("01 # song.flac",safe="")
+        data=bytes(range(256))*16385
+        assert req("PUT",path,guard,data)[0]==201
+        song=root/"Album ü"/"01 # song.flac"
+        assert song.read_bytes()==data
+        assert req("PUT",path,guard,b"new")[0]==409
+        assert song.read_bytes()==data
+        assert req("PUT","/api/upload?path=existing.flac",guard,b"new")[0]==409
+        assert (root/"existing.flac").read_bytes()==b"original"
+        assert req("PUT","/api/upload?path=empty.mp3",guard,b"")[0]==201
+        assert (root/"empty.mp3").stat().st_size==0
+        assert req("PUT","/api/upload?path=blocked",auth,b"abc")[0]==403
+        for invalid in ("../bad","%2e%2e/bad","%00",".hidden","/absolute"):
+            assert req("PUT","/api/upload?path="+invalid,guard,b"x")[0]==400
+        assert req("PUT","/api/upload?path=escape/outside",guard,b"x")[0]==404
+        assert not (pathlib.Path(tmp)/"outside").exists()
+        # Truncated body must not publish a destination or leave a temp file.
+        with socket.create_connection(("127.0.0.1",port),timeout=5) as s:
+            s.sendall(("PUT /api/upload?path=partial.flac HTTP/1.1\r\n"
+                       f"Host: 127.0.0.1:{port}\r\nAuthorization: Bearer {code}\r\n"
+                       "X-Server-Preview: 1\r\nContent-Length: 50000\r\n\r\n").encode()+b"\x00partial")
+            s.shutdown(socket.SHUT_WR)
+            while s.recv(4096): pass
+        assert req("GET","/api/files",auth)[0]==200
+        assert not (root/"partial.flac").exists()
+        assert not list(root.rglob(".diskos-upload-*"))
+        # Ambiguous framing is rejected before touching the filesystem.
+        with socket.create_connection(("127.0.0.1",port),timeout=5) as s:
+            s.sendall(("PUT /api/upload?path=ambiguous.flac HTTP/1.1\r\n"
+                       f"Host: 127.0.0.1:{port}\r\nAuthorization: Bearer {code}\r\n"
+                       "X-Server-Preview: 1\r\nContent-Length: 0\r\nContent-Length: 1\r\n\r\n").encode())
+            assert b"400" in s.recv(4096)
+        assert not (root/"ambiguous.flac").exists()
+        assert req("GET","/api/download?path="+folder+"/"+quote(song.name,safe=""),auth)[1]==data
+        print("PASS: opt-in writes, folder creation, streaming binary upload, no replace, empty files, write guard, traversal, interrupted upload cleanup, framing")
+    finally:
+        p.terminate()
+        p.wait(timeout=6)

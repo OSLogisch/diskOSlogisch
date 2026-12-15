@@ -22,6 +22,7 @@ jobs:
         run: |
           cc -std=c11 -Os -Wall -Wextra -Werror server.c -o server-preview
           python3 smoke.py ./server-preview
+          python3 write_smoke.py ./server-preview
       - name: Cross-compile standalone MIPS ABI experiment (not firmware)
         run: |
           sudo apt-get update

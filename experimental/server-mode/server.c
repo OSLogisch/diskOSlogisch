@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Standalone, read-only Server Mode proof. Not part of the firmware. */
+/* Standalone Server Mode proof. Writes require explicit --write-test. Not part of firmware. */
+#define _GNU_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #define _FILE_OFFSET_BITS 64
 #include <arpa/inet.h>
@@ -14,6 +15,7 @@
 #include <strings.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -21,10 +23,14 @@
 #define LIST_LIMIT 65536
 #define PATH_LIMIT 1024
 #define TRANSFER_LIMIT_MS 120000
+#define UPLOAD_LIMIT_MS 600000
+#define UPLOAD_MAX (1024ULL*1024*1024)
 static volatile sig_atomic_t stop;
 static char token[33], authority[64];
 static int rootfd;
 static dev_t rootdev;
+static int write_test;
+static unsigned temp_sequence;
 static void stopped(int s) { (void)s; stop=1; }
 static long long now_ms(void) {
     struct timespec ts;
@@ -71,18 +77,20 @@ static const char page[] =
 "input,button,a.download{font:inherit;padding:12px;border-radius:10px;margin:4px 0;max-width:100%;box-sizing:border-box}input{width:100%}button,a.download{cursor:pointer}\n"
 "#files{list-style:none;padding:0}li{border-bottom:1px solid #8884;padding:9px 0;display:flex;align-items:center;gap:10px}li button{width:100%;text-align:left}li span{flex:1;min-width:0;overflow-wrap:anywhere}a.download{color:inherit;text-decoration:none;border:1px solid #8887}\n"
 "#path{overflow-wrap:anywhere}#status{min-height:1.5em}button:disabled{opacity:.5}\n"
-"</style><h1>diskOSlogisch</h1><small>SERVER PREVIEW / READ-ONLY</small><p>Use a trusted private test network only.</p>\n"
+"</style><h1>diskOSlogisch</h1><small>SERVER PREVIEW</small><p>Use a trusted private test network only.</p>\n"
 "<section id=\"login\"><input id=\"code\" type=\"password\" autocomplete=\"off\" autocapitalize=\"none\" spellcheck=\"false\" aria-label=\"Access code\"><button id=\"open\">Open library</button></section>\n"
-"<section id=\"browser\" hidden><button id=\"up\">Up</button> <button id=\"reload\">Refresh</button> <button id=\"lock\">Lock</button><p id=\"path\"></p><ul id=\"files\"></ul></section><p id=\"status\" aria-live=\"polite\">Locked</p>\n"
+"<section id=\"browser\" hidden><button id=\"up\">Up</button> <button id=\"reload\">Refresh</button> <button id=\"lock\">Lock</button><p id=\"path\"></p><section id=\"writes\" hidden><button id=\"mkdir\">New folder</button><label for=\"pick\">Select music files</label><input id=\"pick\" type=\"file\" multiple><button id=\"upload\">Upload selected files</button><progress id=\"progress\" value=\"0\" max=\"100\" hidden></progress><p id=\"transfer\" aria-live=\"polite\"></p></section><ul id=\"files\"></ul></section><p id=\"status\" aria-live=\"polite\">Locked</p>\n"
 "<script>\n"
 "const el=id=>document.getElementById(id), code=el('code'), status=el('status'), files=el('files');\n"
-"let parts=[],generation=0,busy=false;\n"
+"let parts=[],generation=0,busy=false,mutating=false,writeEnabled=false,listed=false;\n"
+"function enc(s){return encodeURIComponent(s).replace(/[!'()*]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase())}\n"
+"function controls(){for(const id of ['up','reload','lock','mkdir','upload','pick'])el(id).disabled=mutating||((id==='mkdir'||id==='upload'||id==='pick')&&!listed)||(id==='up'&&!parts.length);el('writes').hidden=!writeEnabled;}\n"
 "function nameOf(s){try{return decodeURIComponent(s)}catch{return s}}\n"
-"function reset(message){generation++;parts=[];files.replaceChildren();el('browser').hidden=true;el('login').hidden=false;code.value='';status.textContent=message;}\n"
-"async function browse(next){const g=++generation;status.textContent='Loading...';files.replaceChildren();\n"
+"function reset(message){generation++;parts=[];listed=false;writeEnabled=false;controls();files.replaceChildren();el('browser').hidden=true;el('login').hidden=false;code.value='';status.textContent=message;}\n"
+"async function browse(next){if(mutating)return;listed=false;controls();const g=++generation;status.textContent='Loading...';files.replaceChildren();\n"
 "try{const r=await fetch('/api/files?path='+next.join('/'),{cache:'no-store',redirect:'error'});if(g!==generation)return;\n"
 "if(r.status===401){reset('Session expired');return}if(!r.ok){status.textContent='Folder unavailable ('+r.status+')';return}\n"
-"const body=await r.text();if(g!==generation)return;parts=next;el('path').textContent='/'+parts.map(nameOf).join('/');el('up').disabled=!parts.length;let count=0,limited=false;\n"
+"const body=await r.text();if(g!==generation)return;parts=next;el('path').textContent='/'+parts.map(nameOf).join('/');listed=true;controls();let count=0,limited=false;\n"
 "for(const line of body.split('\\n')){if(line==='!'){limited=true;continue}if(!/^[DF]\\t/.test(line))continue;const type=line[0],encoded=line.slice(2),label=nameOf(encoded),li=document.createElement('li');\n"
 "if(type==='D'){const b=document.createElement('button');b.textContent='Folder: '+label;b.onclick=()=>browse([...parts,encoded]);li.append(b)}\n"
 "else{const s=document.createElement('span');s.textContent=label;const a=document.createElement('a');a.textContent='Download';a.className='download';a.href='/api/download?path='+[...parts,encoded].join('/');a.download='';li.append(s,a)}files.append(li);count++}\n"
@@ -90,11 +98,25 @@ static const char page[] =
 "catch{if(g===generation)status.textContent='Connection failed';}}\n"
 "el('open').onclick=async()=>{if(busy)return;busy=true;const g=++generation;status.textContent='Connecting...';\n"
 "try{const r=await fetch('/api/session',{method:'POST',headers:{Authorization:'Bearer '+code.value.trim()},redirect:'error'});if(g!==generation)return;\n"
-"if(!r.ok){status.textContent='Access failed ('+r.status+')';return}code.value='';el('login').hidden=true;el('browser').hidden=false;await browse([])}\n"
+"if(!r.ok){status.textContent='Access failed ('+r.status+')';return}code.value='';el('login').hidden=true;el('browser').hidden=false;const cap=await fetch('/api/capabilities',{cache:'no-store',redirect:'error'});if(g!==generation)return;writeEnabled=cap.ok&&(await cap.text()).trim()==='write-test';controls();await browse([])}\n"
 "catch{if(g===generation)status.textContent='Connection failed'}finally{busy=false}};\n"
 "el('up').onclick=()=>browse(parts.slice(0,-1));el('reload').onclick=()=>browse(parts);\n"
-"el('lock').onclick=async()=>{reset('Locking...');const g=generation;try{const r=await fetch('/api/logout',{method:'POST',headers:{'X-Server-Preview':'1'},redirect:'error'});if(g===generation)status.textContent=r.ok?'Locked':'Lock failed; stop server'}catch{if(g===generation)status.textContent='Lock failed; stop server'}};\n"
-"</script></html>\n";
+"el('lock').onclick=async()=>{if(mutating)return;reset('Locking...');const g=generation;try{const r=await fetch('/api/logout',{method:'POST',headers:{'X-Server-Preview':'1'},redirect:'error'});if(g===generation)status.textContent=r.ok?'Locked':'Lock failed; stop server'}catch{if(g===generation)status.textContent='Lock failed; stop server'}};\n"
+"\n"
+"function beginWrite(){if(mutating||!writeEnabled||!listed)return false;mutating=true;controls();return true}\n"
+"function endWrite(){mutating=false;controls()}\n"
+"el('mkdir').onclick=async()=>{const name=prompt('New folder name');if(!name||!beginWrite())return;let message;\n"
+"try{const r=await fetch('/api/mkdir?path='+[...parts,enc(name)].join('/'),{method:'POST',headers:{'X-Server-Preview':'1'},redirect:'error'});message=r.ok?'Folder created: '+name:'Folder failed ('+r.status+')';}\n"
+"catch{message='Folder result unknown; refresh before retrying'}finally{endWrite();el('transfer').textContent=message;await browse(parts)}};\n"
+"function sendFile(file,target){return new Promise(resolve=>{const x=new XMLHttpRequest();x.open('PUT','/api/upload?path='+target);x.setRequestHeader('X-Server-Preview','1');x.timeout=610000;x.upload.onprogress=e=>{if(e.lengthComputable)el('progress').value=e.total?100*e.loaded/e.total:0};x.onload=()=>resolve(x.status);x.onerror=x.ontimeout=x.onabort=()=>resolve(0);x.send(file)})}\n"
+"el('upload').onclick=async()=>{const chosen=Array.from(el('pick').files);if(!chosen.length||!beginWrite())return;\n"
+"const destination=parts.slice();let ok=0,failed=[];el('progress').hidden=false;\n"
+"try{for(const file of chosen){el('progress').value=0;el('transfer').textContent='Uploading '+(ok+failed.length+1)+' / '+chosen.length+': '+file.name;\n"
+"let result;try{result=await sendFile(file,[...destination,enc(file.name)].join('/'))}catch{result=0}\n"
+"if(result===201)ok++;else{failed.push(file.name+' ('+(result||'unknown result')+')');if(result===0||result===401||result===503)break}}\n"
+"}finally{el('progress').hidden=true;el('pick').value='';endWrite();el('transfer').textContent=ok+' / '+chosen.length+' uploaded'+(failed.length?'; stopped or skipped: '+failed.join(', '):'')+'. Refresh before retrying uncertain results.';await browse(destination)}};\n"
+"</script></html>\n"
+"\n";
 static int equal_token(const char *v) {
     if(strlen(v)!=39 || strncmp(v,"Bearer ",7)) return 0;
     unsigned diff=0;
@@ -242,6 +264,104 @@ static void session_reply(int fd,int login,long long until){
         login?token:"",login?900:0);
     if(n>0&&(size_t)n<sizeof h)(void)send_all(fd,h,(size_t)n,until);
 }
+/* Only for a disposable, exclusively owned test directory. Never replace a destination.
+ * Linux renameat2 is required; unsupported filesystems fail closed. */
+static int rename_noreplace(int dir,const char *temp,const char *name){
+#ifdef SYS_renameat2
+    return (int)syscall(SYS_renameat2,dir,temp,dir,name,1u);
+#else
+    (void)dir;(void)temp;(void)name;errno=ENOSYS;return -1;
+#endif
+}
+static int parent_for(char *path,const char **name){
+    char *slash=strrchr(path,'/');
+    if(!slash){*name=path;return open_path("",1);}
+    *slash=0;
+    int dir=open_path(path,1);
+    *slash='/';*name=slash+1;
+    return dir;
+}
+static int write_all_file(int fd,const char *data,size_t len){
+    while(len&&!stop){
+        ssize_t n=write(fd,data,len);
+        if(n<0&&errno==EINTR)continue;
+        if(n<=0)return -1;
+        data+=n;len-=(size_t)n;
+    }
+    return len?-1:0;
+}
+static void created(int client,int dir,long long until){
+    /* The name is already committed. A directory sync failure cannot be
+     * reported as a clean rollback; report created, log the durability warning. */
+    if(fsync(dir)<0){
+        fprintf(stderr,"warning: directory fsync failed after commit: %s\n",strerror(errno));
+        plain(client,201,"Created","Created; directory sync not confirmed\n",until);
+    }else plain(client,201,"Created","Created\n",until);
+}
+static void mkdir_test(int client,char *path,long long until){
+    const char *name;int dir=parent_for(path,&name);
+    if(dir<0){plain(client,404,"Not Found","Parent unavailable\n",until);return;}
+    if(stop||now_ms()>=until){close(dir);return;}
+    if(mkdirat(dir,name,0700)<0){
+        if(errno==EEXIST)plain(client,409,"Conflict","Already exists\n",until);
+        else plain(client,503,"Unavailable","Cannot create folder\n",until);
+    }else created(client,dir,until);
+    close(dir);
+}
+static void upload_test(int client,char *path,unsigned long long len,
+                        const char *initial,size_t have,long long until){
+    const char *name;int dir=parent_for(path,&name);struct stat st;
+    if(dir<0){plain(client,404,"Not Found","Parent unavailable\n",until);return;}
+    if(fstatat(dir,name,&st,AT_SYMLINK_NOFOLLOW)==0){close(dir);plain(client,409,"Conflict","Already exists\n",until);return;}
+    if(errno!=ENOENT){close(dir);plain(client,503,"Unavailable","Cannot check destination\n",until);return;}
+    char temp[96];int f=-1;
+    for(unsigned i=0;i<32;i++){
+        snprintf(temp,sizeof temp,".diskos-upload-%ld-%u",(long)getpid(),++temp_sequence);
+        f=openat(dir,temp,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
+        if(f>=0||errno!=EEXIST)break;
+    }
+    if(f<0){close(dir);plain(client,503,"Unavailable","Cannot create temporary file\n",until);return;}
+    int ok=write_all_file(f,initial,have)==0;
+    unsigned long long left=len-have;
+    char block[16384];
+    while(ok&&left){
+        if(!wait_fd(client,POLLIN,until)){ok=0;break;}
+        size_t want=left<sizeof block?(size_t)left:sizeof block;
+        ssize_t k=recv(client,block,want,MSG_DONTWAIT);
+        if(k<0&&(errno==EAGAIN||errno==EINTR))continue;
+        if(k<=0||write_all_file(f,block,(size_t)k)<0){ok=0;break;}
+        left-=(unsigned long long)k;
+    }
+    if(ok&&fsync(f)<0)ok=0;
+    if(close(f)<0)ok=0;
+    if(stop||now_ms()>=until)ok=0;
+    if(!ok){
+        if(unlinkat(dir,temp,0)<0)perror("remove incomplete upload");
+        close(dir);plain(client,503,"Unavailable","Upload not committed\n",until);return;
+    }
+    if(rename_noreplace(dir,temp,name)<0){
+        int err=errno;
+        if(unlinkat(dir,temp,0)<0)perror("remove uncommitted upload");
+        close(dir);
+        if(err==EEXIST)plain(client,409,"Conflict","Already exists\n",until);
+        else if(err==ENOSYS||err==EINVAL||err==EOPNOTSUPP)
+            plain(client,501,"Not Implemented","Safe no-replace rename unavailable\n",until);
+        else plain(client,503,"Unavailable","Cannot commit upload\n",until);
+        return;
+    }
+    created(client,dir,until);close(dir);
+}
+static int parse_length(const char *v,unsigned long long *out){
+    if(!*v)return -1;
+    unsigned long long n=0;
+    for(;*v;v++){
+        if(*v<'0'||*v>'9')return -1;
+        unsigned digit=(unsigned)(*v-'0');
+        if(n>(UPLOAD_MAX-digit)/10)return -1;
+        n=n*10+digit;
+    }
+    *out=n;return 0;
+}
 static void handle(int fd,long long end) {
     char buf[LIMIT+1];size_t n=0;char *endhdr=NULL;
     long long until=now_ms()+5000;if(until>end)until=end;
@@ -249,19 +369,20 @@ static void handle(int fd,long long end) {
         ssize_t k=recv(fd,buf+n,LIMIT-n,MSG_DONTWAIT);
         if(k<0&&(errno==EAGAIN||errno==EINTR))continue;
         if(k<=0)return;
-        if(memchr(buf+n,0,(size_t)k))return;
         n+=(size_t)k;buf[n]=0;
-        if((endhdr=strstr(buf,"\r\n\r\n")))break;
+        if((endhdr=memmem(buf,n,"\r\n\r\n",4)))break;
     }
     if(!endhdr){plain(fd,400,"Bad Request","Invalid request\n",until);return;}
-    if(endhdr+4!=buf+n){plain(fd,400,"Bad Request","Unexpected body\n",until);return;}
+    if(memchr(buf,0,(size_t)(endhdr+4-buf))){plain(fd,400,"Bad Request","Invalid header\n",until);return;}
+    const char *initial=endhdr+4;size_t have=(size_t)(buf+n-initial);
     char *line=strstr(buf,"\r\n");
     if(!line)return;
     *line=0;
     char method[12],path[4096],version[16],extra;
     if(sscanf(buf,"%11s %4095s %15s %c",method,path,version,&extra)!=3 || strcmp(version,"HTTP/1.1")){
         plain(fd,400,"Bad Request","Invalid request\n",until);return;}
-    int hosts=0,auths=0,hostok=0,authok=0,cookies=0,session=0,preview=0;
+    int hosts=0,auths=0,hostok=0,authok=0,cookies=0,session=0,preview=0,previews=0,lengths=0;
+    unsigned long long length=0;
     for(char *p=line+2;p<endhdr;){
         char *next=strstr(p,"\r\n");if(!next)return;*next=0;
         char *colon=strchr(p,':');if(!colon){plain(fd,400,"Bad Request","Invalid header\n",until);return;}
@@ -269,12 +390,29 @@ static void handle(int fd,long long end) {
         if(!strcasecmp(p,"Host")){hosts++;hostok=!strcmp(v,authority);}
         if(!strcasecmp(p,"Authorization")){auths++;authok=equal_token(v);}
         if(!strcasecmp(p,"Cookie")){cookies++;session=cookie_ok(v);}
-        if(!strcasecmp(p,"X-Server-Preview"))preview=!strcmp(v,"1");
-        if(!strcasecmp(p,"Transfer-Encoding")||(!strcasecmp(p,"Content-Length")&&strcmp(v,"0"))){
-            plain(fd,400,"Bad Request","Bodies unsupported\n",until);return;}
+        if(!strcasecmp(p,"X-Server-Preview")){previews++;preview=!strcmp(v,"1");}
+        if(!strcasecmp(p,"Content-Length")){lengths++;if(parse_length(v,&length)<0){plain(fd,400,"Bad Request","Invalid or oversized length\n",until);return;}}
+        if(!strcasecmp(p,"Transfer-Encoding")||!strcasecmp(p,"Expect")){plain(fd,400,"Bad Request","Unsupported framing\n",until);return;}
         p=next+2;
     }
-    if(hosts!=1||!hostok||auths>1||cookies>1){plain(fd,400,"Bad Request","Invalid host or headers\n",until);return;}
+    if(hosts!=1||!hostok||auths>1||cookies>1||lengths>1||previews>1){plain(fd,400,"Bad Request","Invalid host or headers\n",until);return;}
+    int is_upload=!strcmp(method,"PUT")&&!strncmp(path,"/api/upload?path=",17);
+    int is_mkdir=!strcmp(method,"POST")&&!strncmp(path,"/api/mkdir?path=",16);
+    if(have>length||(!is_upload&&length!=0)||(is_upload&&lengths!=1)){
+        plain(fd,400,"Bad Request","Unexpected body\n",until);return;
+    }
+    if(is_upload||is_mkdir){
+        if(!write_test){plain(fd,403,"Forbidden","Write test disabled\n",until);return;}
+        if(!(auths?authok:session)){plain(fd,401,"Unauthorized","Access code required\n",until);return;}
+        if(!preview){plain(fd,403,"Forbidden","Write guard required\n",until);return;}
+        char decoded[PATH_LIMIT+1];
+        if(decode_path(path+(is_upload?17:16),decoded)<0||!*decoded){
+            plain(fd,400,"Bad Request","Invalid path\n",until);return;
+        }
+        if(is_upload){until=now_ms()+UPLOAD_LIMIT_MS;if(until>end)until=end;upload_test(fd,decoded,length,initial,have,until);}
+        else mkdir_test(fd,decoded,until);
+        return;
+    }
     if(!strcmp(method,"POST")&&!strcmp(path,"/api/session")){
         if(auths==1&&authok)session_reply(fd,1,until);
         else plain(fd,401,"Unauthorized","Access code required\n",until);
@@ -284,6 +422,7 @@ static void handle(int fd,long long end) {
     if(strcmp(method,"GET")){plain(fd,405,"Method Not Allowed","Read-only\n",until);return;}
     if(!strcmp(path,"/")){reply(fd,200,"OK","text/html; charset=utf-8",page,sizeof page-1,until);return;}
     if(!(auths?authok:session)){plain(fd,401,"Unauthorized","Access code required\n",until);return;}
+    if(!strcmp(path,"/api/capabilities")){plain(fd,200,"OK",write_test?"write-test\n":"read-only\n",until);return;}
     char decoded[PATH_LIMIT+1];const char *arg=NULL;int download=0;
     if(!strcmp(path,"/api/files"))arg="";
     else if(!strncmp(path,"/api/files?path=",16))arg=path+16;
@@ -300,7 +439,8 @@ static int random_token(void) {
     close(fd);for(size_t i=0;i<sizeof bytes;i++)snprintf(token+i*2,3,"%02x",(unsigned)bytes[i]);return 0;
 }
 int main(int argc,char **argv) {
-    if(argc!=4){fprintf(stderr,"usage: %s PRIVATE_IPV4 PORT TEST_MUSIC_DIRECTORY\n",argv[0]);return 2;}
+    if(argc!=4&&(argc!=5||strcmp(argv[4],"--write-test"))){fprintf(stderr,"usage: %s PRIVATE_IPV4 PORT TEST_MUSIC_DIRECTORY [--write-test]\n",argv[0]);return 2;}
+    write_test=argc==5;
     struct sockaddr_in addr={0};addr.sin_family=AF_INET;
     char *tail;errno=0;long port=strtol(argv[2],&tail,10);
     if(errno||*tail||port<1024||port>65535||inet_pton(AF_INET,argv[1],&addr.sin_addr)!=1)return 2;
@@ -312,6 +452,7 @@ int main(int argc,char **argv) {
     struct stat rootst;
     if(rootfd<0||fstat(rootfd,&rootst)<0||random_token()<0){perror("initialization");if(rootfd>=0)close(rootfd);return 1;}
     rootdev=rootst.st_dev;
+    if(write_test)fprintf(stderr,"WRITE TEST ENABLED: disposable directory only; no concurrent writers\n");
     int server=socket(AF_INET,SOCK_STREAM,0);
     if(server<0){perror("socket");close(rootfd);return 1;}
     int yes=1;(void)setsockopt(server,SOL_SOCKET,SO_REUSEADDR,&yes,sizeof yes);
