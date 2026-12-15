@@ -69,6 +69,7 @@ int main(void){
     lv_obj_set_style_text_color(root,TC(TEXT_PRIMARY),0);
     lv_obj_set_style_text_color(lv_layer_top(),TC(TEXT_PRIMARY),0);
     lv_obj_clear_flag(root,LV_OBJ_FLAG_SCROLLABLE);modes_create(root);
+    lv_obj_update_layout(root);
     for(int j=0;j<N_MODES;j++)if(g_row[j]&&MODES[j].action!=0&&MODES[j].action!=2){
         lv_area_t a,b,row;lv_obj_get_coords(lv_obj_get_child(g_row[j],0),&a);lv_obj_get_coords(lv_obj_get_child(g_row[j],1),&b);lv_obj_get_coords(g_row[j],&row);
         assert(b.y1-a.y2>=4&&b.y2<row.y2);
