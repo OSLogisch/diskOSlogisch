@@ -1,0 +1,54 @@
+name: Server Preview full MIPS build
+on:
+  push:
+    branches: [experimental/server-mode]
+    paths:
+      - '.github/workflows/server-target.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: server-target-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    if: github.ref == 'refs/heads/experimental/server-mode'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare pinned V2.57 build inputs
+        run: |
+          sudo apt-get update && sudo apt-get install -y squashfs-tools openssl
+          python3 -m pip install -r requirements.txt
+          python3 ui/tools/prepare-target-inputs.py "$RUNNER_TEMP/target-inputs" --headers
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: ui
+          tags: diskos-ui-builder
+          load: true
+          cache-from: type=gha,scope=diskos-mips-toolchains
+      - name: Cross-link separate preview UI and server
+        run: |
+          mkdir -p "$RUNNER_TEMP/server-target"
+          docker run --rm -u "$(id -u):$(id -g)" \
+            -v "$PWD:/repo" -w /repo/ui -v "$RUNNER_TEMP/target-inputs:/inputs:ro" \
+            -v "$RUNNER_TEMP/server-target:/output" diskos-ui-builder sh -euxc '
+              make -j2 CROSS="$CROSS" HB_CROSS="$HB_CROSS" STOCK_AV_HEADERS=/inputs/ffmpeg-4.2.2.tar.xz STOCK_SYSROOT=/inputs/stock-v257 DEP_OUT=/repo/ui/.build-deps server-preview-ui
+              cp out/server-preview/mq_ui.server-preview out/server-preview/server-preview /output/
+              "${CROSS}readelf" -h -A /output/mq_ui.server-preview
+              "${CROSS}readelf" -h -A /output/server-preview
+              cd /output
+              sha256sum mq_ui.server-preview server-preview > SHA256SUMS
+            '
+          cp experimental/server-mode/README.md "$RUNNER_TEMP/server-target/"
+          printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/server-target/SOURCE_COMMIT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-preview-v257-unqualified-${{ github.sha }}
+          path: ${{ runner.temp }}/server-target/
+          if-no-files-found: error
+          retention-days: 7

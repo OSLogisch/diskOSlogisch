@@ -23,7 +23,7 @@ static lv_timer_t *sp_timer;
 static lv_obj_t *sp_dialog,*sp_status;
 static char sp_ip[INET_ADDRSTRLEN];
 static uint32_t sp_last_probe;
-static int sp_ready=0,sp_sd=0,sp_exiting=0,sp_sd_error=0;
+static int sp_ready=0,sp_sd=0,sp_exiting=0,sp_sd_error=0,sp_close_requested=0;
 static int sp_secure_path(const char *path,int dir){
     struct stat s;return lstat(path,&s)==0&&s.st_uid==geteuid()&&!(s.st_mode&022)&&
         (dir?S_ISDIR(s.st_mode):S_ISREG(s.st_mode)&&(s.st_mode&0100));
@@ -64,8 +64,9 @@ static void sp_dialog_deleted(lv_event_t *e){
 }
 static void sp_exit_cb(lv_event_t *e){
     (void)e;
-    sp_exiting=1;sp_stop(&sp,lv_tick_get());
-    if(sp_dialog)lv_obj_delete(sp_dialog);
+    sp_close_requested=1;sp_exiting=1;sp_stop(&sp,lv_tick_get());
+    /* Keep the dialog visible during asynchronous player restoration. */
+    if(!sp_timer&&sp_dialog)lv_obj_delete(sp_dialog);
 }
 static void sp_update(lv_timer_t *t){
     (void)t;uint32_t now=lv_tick_get();
@@ -95,14 +96,17 @@ static void sp_update(lv_timer_t *t){
         if(restoring)snprintf(msg,sizeof msg,"Restoring Local Playback...");
         else if(sp_sd_error)snprintf(msg,sizeof msg,"SD proof stopped / failed\nIf held, reboot the Disc");
         else if(sp_sd&&sp.pid<=0&&!sp_exiting)snprintf(msg,sizeof msg,"Waiting for player lock...");
-        else if(sp.state==SP_RUNNING)snprintf(msg,sizeof msg,"Server running\n%s\nCode:\n%.16s\n%.16s\n%s",sp.url,sp.code,sp.code+16,sp_sd?"SD test folder / read-only":"RAM test folder");
+        else if(sp.state==SP_RUNNING)snprintf(msg,sizeof msg,"Server running\n%s\nAccess code\n%.16s\n%.16s\n%s",sp.url,sp.code,sp.code+16,sp_sd?"SD test / read-only":"RAM test folder");
         else if(sp.state==SP_STARTING)snprintf(msg,sizeof msg,"Starting server...");
         else if(sp.state==SP_STOPPING)snprintf(msg,sizeof msg,"Stopping server...");
         else snprintf(msg,sizeof msg,"%s",sp.state==SP_FAILED?"Server failed / unavailable":"Server stopped");
         if(strcmp(lv_label_get_text(sp_status),msg))lv_label_set_text(sp_status,msg);
         if(before!=SP_RUNNING&&sp.state==SP_RUNNING)mark_selected_mode(mode_row(0x302));
     }
-    if(sp.pid<=0&&!sp_sd){lv_timer_del(sp_timer);sp_timer=NULL;mark_selected();}
+    if(sp.pid<=0&&!sp_sd){
+        lv_timer_del(sp_timer);sp_timer=NULL;mark_selected();
+        if(sp_close_requested&&!sp_sd_error&&sp_dialog)lv_obj_delete(sp_dialog);
+    }
 }
 static void sp_mode_open(void){
     if(!sp_ready){sp_init(&sp);sp_ready=1;}
@@ -115,7 +119,7 @@ static void sp_mode_open(void){
     uint32_t now=lv_tick_get();
     sp_last_probe=now;sp_timer=lv_timer_create(sp_update,100,NULL);
     if(!sp_timer){ui_toast("Server timer unavailable");return;}
-    sp_exiting=sp_sd_error=0;sp_init(&sp);
+    sp_exiting=sp_sd_error=sp_close_requested=0;sp_init(&sp);
     if(opt){
         if(ui_server_sd_begin()<0){lv_timer_del(sp_timer);sp_timer=NULL;ui_toast("SD proof unavailable; reselect Local and pause");return;}
         sp_sd=1;
@@ -123,10 +127,14 @@ static void sp_mode_open(void){
     const ui_dialog_cfg_t cfg={.width=248,.margin=6,.scrim=1,.actions=1,.fit_width=0};
     ui_dialog_t d=ui_dialog_create(lv_layer_top(),&cfg);sp_dialog=d.scrim;
     lv_obj_add_event_cb(sp_dialog,sp_dialog_deleted,LV_EVENT_DELETE,NULL);
-    lv_obj_t *heading=ui_dialog_label(&d,"Server Mode (test)");
-    lv_obj_set_style_text_font(heading,TF(UI_16),0);
+    lv_obj_set_style_pad_row(d.content,12,0);
+    lv_obj_t *heading=ui_dialog_label(&d,"Server Mode");
+    lv_obj_set_style_text_font(heading,TF(UI_18),0);
+    lv_obj_set_style_text_color(heading,TC(TEXT_PRIMARY),0);
     sp_status=ui_dialog_label(&d,"Starting server...");
     lv_obj_set_style_text_font(sp_status,TF(UI_14),0);
+    lv_obj_set_style_text_color(sp_status,TC(TEXT_PRIMARY),0);
+    lv_obj_set_style_text_line_space(sp_status,3,0);
     (void)ui_dialog_button(&d,"Exit",THEME_CLR_TEXT_PRIMARY,sp_exit_cb,"server.preview.exit");
     ui_dialog_finalize(&d);
     mark_pending(mode_row(0x302));

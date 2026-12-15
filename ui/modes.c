@@ -400,7 +400,15 @@ void modes_create(lv_obj_t *root){
         g_row[i] = row;
         lv_obj_remove_style_all(row);
         int subtitle = MODES[i].action != 0 && MODES[i].action != 2;
+#ifdef DISKOS_SERVER_PREVIEW
+        /* Fit both lines to the active font metrics, including a breathing gap. */
+        int title_h=lv_font_get_line_height(TF(UI_16));
+        int sub_h=lv_font_get_line_height(TF(UI_12));
+        int row_h=subtitle ? LV_MAX(64, 9+title_h+4+2*sub_h+8) : LV_MAX(52,title_h+24);
+        lv_obj_set_size(row,260,row_h);
+#else
         lv_obj_set_size(row, 260, subtitle ? 60 : 52);
+#endif
         lv_obj_set_style_radius(row, 12, 0);
         lv_obj_set_style_bg_color(row, TC(SURFACE), 0);
         lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
@@ -409,7 +417,12 @@ void modes_create(lv_obj_t *root){
 
         lv_obj_t *nm = lv_label_create(row);
         lv_label_set_text(nm, tr(MODES[i].name));
+#ifdef DISKOS_SERVER_PREVIEW
+        lv_obj_set_pos(nm,16,subtitle?9:(row_h-title_h)/2);
+        lv_obj_set_height(nm,title_h);
+#else
         lv_obj_set_pos(nm, 16, subtitle ? 7 : 16);
+#endif
         /* Both text lines end before the shared 40 px selection column. */
         const int text_width = 260 - 16 - 40;
         lv_obj_set_width(nm, text_width);
@@ -420,7 +433,11 @@ void modes_create(lv_obj_t *root){
         lv_obj_t *sb = lv_label_create(row);
         lv_label_set_text(sb, tr(MODES[i].sub));
         if(!subtitle) lv_obj_add_flag(sb, LV_OBJ_FLAG_HIDDEN);
+#ifdef DISKOS_SERVER_PREVIEW
+        lv_obj_set_pos(sb,16,9+title_h+4);
+#else
         lv_obj_set_pos(sb, 16, 25);
+#endif
         lv_obj_set_style_text_line_space(sb, 0, 0);
         lv_obj_set_height(sb, 2 * lv_font_get_line_height(TF(UI_12)));   /* two lines keep the full receiver hint in the row */
         lv_obj_set_width(sb, text_width);
