@@ -46,6 +46,9 @@ with tempfile.TemporaryDirectory() as tmp:
         assert code.encode() not in body
         assert request("/api/files")[0]==401
         assert request("/api/capabilities",auth)[1]==b"read-only\n"
+        assert request("/api/storage")[0]==401
+        st,body,_=request("/api/storage",auth)
+        used,total=map(int,body.split());assert st==200 and 0<=used<=total and total>0
         assert request("/api/mkdir?path=blocked",{**auth,"X-Server-Preview":"1"},"POST")[0]==403
         assert not (root/"blocked").exists()
         assert request("/api/files",{"Authorization":"Bearer "+"0"*32})[0]==401
