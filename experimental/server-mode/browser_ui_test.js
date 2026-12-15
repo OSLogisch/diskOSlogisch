@@ -24,15 +24,16 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         await page.waitForFunction(()=>document.getElementById('trackCount').textContent==='8'&&document.getElementById('albumCountStat').textContent==='4'&&document.getElementById('libraryPause').hidden);
         assert.match(await page.locator('#storageValue').innerText(),/\d/);
         assert.equal(await page.locator('#libraryRows .musicRow').count(),4);
+        assert.equal(await page.locator('#bottomNav').evaluate(el=>getComputedStyle(el).display),'grid');
         await page.screenshot({path:path.join(out,'library-dark.png')});
         await page.locator('#librarySearch').fill('Meteora');assert.equal(await page.locator('#libraryRows .musicRow').count(),1);
         await page.locator('#librarySearch').fill('');
         await page.locator('#libraryRows .musicRow').filter({hasText:'Meteora'}).click();assert.equal(await page.locator('#libraryRows .musicRow').count(),2);
         await page.locator('#libraryRows .rowMenu').first().click();await page.getByRole('button',{name:'Add to playlist',exact:true}).click();
         await page.locator('#tab-tags').click();await page.locator('#playlistOpen').click();assert.match(await page.locator('#playlistNotice').innerText(),/1 tracks/);await page.locator('#playlistClose').click();
-        await page.locator('#tab-upload').click();assert(await page.locator('#zipImport').isVisible());await page.screenshot({path:path.join(out,'upload-dark.png')});
+        await page.locator('#tab-upload').click();await page.locator('#writes details summary').click();assert(await page.locator('#zipImport').isVisible());await page.screenshot({path:path.join(out,'upload-dark.png')});
         await page.locator('#tab-settings').click();await page.locator('#themeChoice').selectOption('light');await page.locator('#tab-library').click();assert.equal(await page.locator('#trackCount').innerText(),'8');
-        await page.screenshot({path:path.join(out,'library-light.png')});
+        await page.locator('#libraryRows .backGroup').click();await page.screenshot({path:path.join(out,'library-light.png')});
         await page.locator('#tab-settings').click();await page.locator('#lock').click();await page.waitForFunction(()=>!document.getElementById('login').hidden&&document.getElementById('browser').hidden);
         assert.deepEqual(errors,[]);
         console.log('PASS: real server dashboard, stats, search, album detail, playlist draft, upload, appearance, lock');
