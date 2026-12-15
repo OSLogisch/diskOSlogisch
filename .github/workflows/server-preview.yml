@@ -5,6 +5,9 @@ on:
     paths:
       - 'experimental/server-mode/**'
       - '.github/workflows/server-preview.yml'
+      - 'ui/server_preview_*.h'
+      - 'ui/modes.c'
+      - 'ui/Makefile'
   workflow_dispatch:
 permissions:
   contents: read

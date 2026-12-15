@@ -26,8 +26,9 @@ static int sp_secure_path(const char *path,int dir){
 static int sp_scratch_ready(void){
     struct statfs a,b;struct stat root,base;
     return sp_secure_path(SP_BASE,1)&&sp_secure_path(SP_BINARY,0)&&sp_secure_path(SP_ROOT,1)&&
-        stat(SP_BASE,&base)==0&&stat(SP_ROOT,&root)==0&&base.st_dev==root.st_dev&&
-        statfs(SP_BASE,&a)==0&&statfs(SP_ROOT,&b)==0&&a.f_type==SP_TMPFS_MAGIC&&b.f_type==SP_TMPFS_MAGIC;
+        stat(SP_BASE,&base)==0&&stat(SP_ROOT,&root)==0&&base.st_dev!=root.st_dev&&
+        statfs(SP_BASE,&a)==0&&statfs(SP_ROOT,&b)==0&&a.f_type==SP_TMPFS_MAGIC&&b.f_type==SP_TMPFS_MAGIC&&
+        b.f_bsize>0&&(uint64_t)b.f_blocks<= (32u*1024u*1024u)/(uint64_t)b.f_bsize;
 }
 static int sp_wifi_ip(char out[INET_ADDRSTRLEN]){
     int fd=socket(AF_INET,SOCK_DGRAM|SOCK_CLOEXEC,0);if(fd<0)return 0;
@@ -52,6 +53,7 @@ static void sp_update(lv_timer_t *t){
         if(!sp_wifi_ip(ip)||strcmp(ip,sp_ip)||ui_get_source_mode()!=0||ui_detect_source_mode()!=0||
            ui_source_switch_pending()||ui_is_playing()||screen_current()!=SCR_WORKMODE)sp_stop(&sp,now);
     }
+    enum sp_state before=sp.state;
     sp_tick(&sp,now,sp_ip);
     if(sp_status){
         char msg[180];
@@ -60,7 +62,7 @@ static void sp_update(lv_timer_t *t){
         else if(sp.state==SP_STOPPING)snprintf(msg,sizeof msg,"Stopping server...");
         else snprintf(msg,sizeof msg,"%s",sp.state==SP_FAILED?"Server failed / unavailable":"Server stopped");
         if(strcmp(lv_label_get_text(sp_status),msg))lv_label_set_text(sp_status,msg);
-        if(sp.state==SP_RUNNING)mark_selected_mode(mode_row(0x302));
+        if(before!=SP_RUNNING&&sp.state==SP_RUNNING)mark_selected_mode(mode_row(0x302));
     }
     if(sp.pid<=0){lv_timer_del(sp_timer);sp_timer=NULL;mark_selected();}
 }
