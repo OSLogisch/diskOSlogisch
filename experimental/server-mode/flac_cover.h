@@ -56,6 +56,43 @@ static void fc_get(int client,char *path,long long until){
     if(!ok){plain(client,422,"Unprocessable Content","Invalid FLAC metadata\n",until);return;}
     char msg[32];snprintf(msg,sizeof msg,"%u\n",count);plain(client,200,"OK",msg,until);
 }
+static int fc_u32(int fd,off_t *at,off_t end,uint32_t *v){
+    unsigned char b[4];if(end-*at<4||ft_read(fd,b,4,*at)<0)return -1;
+    *at+=4;*v=fc_be(b);return 0;
+}
+static void fc_preview(int client,char *path,long long until){
+    if(!ft_extension(path)){plain(client,415,"Unsupported Media Type","FLAC only\n",until);return;}
+    int fd=open_path(path,0);struct stat st;ft_info f={0};
+    if(fd<0||fstat(fd,&st)<0){if(fd>=0)close(fd);plain(client,404,"Not Found","File unavailable\n",until);return;}
+    if(ft_scan(fd,st.st_size,&f)<0){close(fd);plain(client,422,"Unprocessable Content","Invalid FLAC metadata\n",until);return;}
+    int found=0;
+    for(off_t at=4;at<f.audio&&!stop&&now_ms()<until;){
+        unsigned char b[4];if(ft_read(fd,b,4,at)<0)break;
+        unsigned type=b[0]&127u,z=((unsigned)b[1]<<16)|((unsigned)b[2]<<8)|b[3];
+        off_t p=at+4,end=p+z;at=end;
+        if(type!=6)continue;
+        uint32_t kind,mime_n,desc,w,h,depth,colors,n;char mime[11]={0};
+        if(fc_u32(fd,&p,end,&kind)<0||kind!=3)continue;
+        found=1;
+        if(fc_u32(fd,&p,end,&mime_n)<0||mime_n>10||mime_n>(uint64_t)(end-p)||ft_read(fd,mime,mime_n,p)<0)continue;
+        p+=mime_n;
+        int png=mime_n==9&&!memcmp(mime,"image/png",9),jpeg=mime_n==10&&!memcmp(mime,"image/jpeg",10);
+        if(!png&&!jpeg)continue;
+        if(fc_u32(fd,&p,end,&desc)<0||desc>(uint64_t)(end-p))continue;
+        p+=desc;
+        if(fc_u32(fd,&p,end,&w)<0||fc_u32(fd,&p,end,&h)<0||fc_u32(fd,&p,end,&depth)<0||fc_u32(fd,&p,end,&colors)<0||fc_u32(fd,&p,end,&n)<0)continue;
+        if(!w||!h||w>4096||h>4096||n<8||n>FC_MAX||n!=(uint64_t)(end-p))continue;
+        unsigned char *data=malloc(n);
+        if(!data){plain(client,503,"Unavailable","Memory unavailable\n",until);goto done;}
+        static const unsigned char sig[]={137,80,78,71,13,10,26,10};
+        int ok=ft_read(fd,data,n,p)==0&&(png?!memcmp(data,sig,8):(data[0]==255&&data[1]==216&&data[n-2]==255&&data[n-1]==217));
+        if(ok){reply(client,200,"OK",png?"image/png":"image/jpeg",(const char*)data,n,until);free(data);goto done;}
+        free(data);
+    }
+    plain(client,found?422:404,found?"Unprocessable Content":"Not Found",found?"No supported bounded front cover\n":"No front cover\n",until);
+done:
+    free(f.data);close(fd);
+}
 static void fc_save(int client,char *path,const unsigned char *png,size_t len,long long until){
     uint32_t w=0,h=0,depth=0;
     if(!ft_extension(path)){plain(client,415,"Unsupported Media Type","FLAC only\n",until);return;}

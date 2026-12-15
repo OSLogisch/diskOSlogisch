@@ -96,7 +96,10 @@ with tempfile.TemporaryDirectory() as tmp:
         b,a=split((root/"cover.flac").read_bytes())
         assert a==audio and b[:3]==[(0,stream),(4,comments(orig)),(6,back)]
         assert b[3][0]==6 and b[3][1][:4]==struct.pack(">I",3) and b[3][1][41:]==png
+        assert req("cover.flac",endpoint="art")== (200,png)
+        assert req("cover.flac",headers={},endpoint="art")[0]==401
         assert cover_req("cover.flac","PUT",b"")[0]==200
+        assert req("cover.flac",endpoint="art")[0]==404
         assert cover_req("cover.flac")== (200,b"0\n")
         assert split((root/"cover.flac").read_bytes())== ([(0,stream),(4,comments(orig)),(6,back)],audio)
         assert cover_req("real.flac","PUT",png)[0]==200
@@ -110,6 +113,20 @@ with tempfile.TemporaryDirectory() as tmp:
             assert save(rel,"ALBUM\tNew%20album\nALBUMARTIST\tShared")==200
             bb,aa=split((root/rel).read_bytes());_,tags_after=values(bb[1][1])
             assert aa==audio and tags_after[:4]==tags[:4] and b"ALBUM=New album" in tags_after and b"ALBUMARTIST=Shared" in tags_after
+        assert req("real.flac",endpoint="lrc")[0]==404
+        lyric_bytes=lyric.encode()
+        assert req("real.flac","PUT",lyric_bytes,auth,endpoint="lrc")[0]==403
+        assert req("real.flac","PUT",lyric_bytes,endpoint="lrc")[0]==201
+        assert req("real.flac",endpoint="lrc")== (200,lyric_bytes)
+        assert req("real.flac","PUT",b"\xff",endpoint="lrc")[0]==400
+        assert (root/"real.lrc").read_bytes()==lyric_bytes
+        assert req("real.flac","PUT",b"[00:00.00]updated\n",endpoint="lrc")[0]==200
+        assert (root/"real.lrc").read_bytes()==b"[00:00.00]updated\n"
+        (root/"no.lrc").symlink_to(root/"real.lrc")
+        assert req("no.flac","PUT",b"bad",endpoint="lrc")[0]==422
+        assert req("no.flac",endpoint="lrc")[0]==422
+        assert split(real.read_bytes())[1]==real_audio
         assert not list(root.rglob(".diskos-tag-*"))
         print("PASS: FLAC reads, repeated artists, patch/clear, unknown tags/vendor/picture/audio preservation, insertion, malformed rejection and real FLAC decode equality")
     finally:p.terminate();p.wait(timeout=6)
+    assert p.returncode==10

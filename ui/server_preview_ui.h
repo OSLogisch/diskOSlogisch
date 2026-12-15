@@ -85,10 +85,13 @@ static void sp_update(lv_timer_t *t){
     }
     if(sp_exiting)sp_stop(&sp,now);
     enum sp_state before=sp.state;sp_tick(&sp,now,sp_ip);
-    if(before!=SP_IDLE&&sp.pid<=0)sp_exiting=1;
+    if(before!=SP_IDLE&&sp.pid<=0){
+        sp_exiting=1;
+        if(sp_sd&&sp.changed)sp_sd_error=1; /* SD helper is read-only; impossible result fails closed for scan. */
+    }
     int restoring=0;
     if(sp_sd&&sp_exiting&&sp.pid<=0){
-        int done=ui_server_sd_end(sp_scan_test&&sp_close_requested&&!sp_sd_error&&sp.state==SP_IDLE);
+        int done=ui_server_sd_end(sp_scan_test&&sp_close_requested&&!sp_sd_error&&sp.state==SP_IDLE&&sp.requested_stop);
         if(done==0)restoring=1;
         else{sp_sd=0;if(done<0)sp_sd_error=1;}
     }

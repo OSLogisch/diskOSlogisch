@@ -18,6 +18,7 @@
 enum sp_state { SP_IDLE, SP_STARTING, SP_RUNNING, SP_STOPPING, SP_FAILED };
 typedef struct {
     pid_t pid;int fd;enum sp_state state;uint32_t since;
+    int changed,requested_stop;
     size_t used;char output[160],url[64],code[33];
 } sp_process;
 static int sp_private_ip(const char *ip){
@@ -30,7 +31,7 @@ static void sp_close_pipe(sp_process *p){if(p->fd>=0){close(p->fd);p->fd=-1;}}
 static void sp_clear_secrets(sp_process *p){memset(p->output,0,sizeof p->output);memset(p->code,0,sizeof p->code);memset(p->url,0,sizeof p->url);p->used=0;}
 static void sp_stop(sp_process *p,uint32_t now){
     if(p->pid<=0)return;
-    if(p->state!=SP_STOPPING){(void)kill(p->pid,SIGTERM);p->state=SP_STOPPING;p->since=now;sp_clear_secrets(p);}
+    if(p->state!=SP_STOPPING){p->requested_stop=1;(void)kill(p->pid,SIGTERM);p->state=SP_STOPPING;p->since=now;sp_clear_secrets(p);}
 }
 static int sp_start_mode(sp_process *p,const char *binary,const char *root,const char *ip,uint32_t now,int writable){
     if(p->pid>0||!sp_private_ip(ip))return -1;
@@ -64,7 +65,9 @@ static void sp_tick(sp_process *p,uint32_t now,const char *expected_ip){
     if(p->pid<=0)return;
     int status=0;pid_t r=waitpid(p->pid,&status,WNOHANG);
     if(r==p->pid||(r<0&&errno==ECHILD)){
-        int clean=r>0&&WIFEXITED(status)&&WEXITSTATUS(status)==0&&p->state!=SP_STARTING;
+        int code=r>0&&WIFEXITED(status)?WEXITSTATUS(status):-1;
+        int clean=(code==0||code==10)&&p->state!=SP_STARTING;
+        p->changed=clean&&code==10;
         p->pid=0;sp_close_pipe(p);sp_clear_secrets(p);p->state=clean?SP_IDLE:SP_FAILED;return;
     }
     if(p->state==SP_STOPPING){
