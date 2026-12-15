@@ -21,10 +21,12 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         const errors=[];page.on('pageerror',e=>errors.push(String(e)));
         await page.goto('http://127.0.0.1:'+port+'/');
         await page.locator('#code').fill(code);await page.locator('#open').click();
-        await page.waitForFunction(()=>document.getElementById('trackCount').textContent==='8'&&document.getElementById('albumCountStat').textContent==='4'&&document.getElementById('libraryPause').hidden);
+        await page.locator('#libraryRows .musicRow').nth(3).waitFor({state:'visible'});
+        await page.locator('#libraryPause').waitFor({state:'hidden'});
+        assert.equal(await page.locator('#trackCount').innerText(),'8');assert.equal(await page.locator('#albumCountStat').innerText(),'4');
         assert.match(await page.locator('#storageValue').innerText(),/\d/);
         assert.equal(await page.locator('#libraryRows .musicRow').count(),4);
-        assert.equal(await page.locator('#bottomNav').evaluate(el=>getComputedStyle(el).display),'grid');
+        const boxes=await Promise.all(['library','upload','tags','settings'].map(k=>page.locator('#tab-'+k).boundingBox()));assert(boxes.every(b=>b&&Math.abs(b.width-boxes[0].width)<2&&Math.abs(b.y-boxes[0].y)<2));
         await page.screenshot({path:path.join(out,'library-dark.png')});
         await page.locator('#librarySearch').fill('Meteora');assert.equal(await page.locator('#libraryRows .musicRow').count(),1);
         await page.locator('#librarySearch').fill('');
@@ -34,7 +36,7 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         await page.locator('#tab-upload').click();await page.locator('#writes details summary').click();assert(await page.locator('#zipImport').isVisible());await page.screenshot({path:path.join(out,'upload-dark.png')});
         await page.locator('#tab-settings').click();await page.locator('#themeChoice').selectOption('light');await page.locator('#tab-library').click();assert.equal(await page.locator('#trackCount').innerText(),'8');
         await page.locator('#libraryRows .backGroup').click();await page.screenshot({path:path.join(out,'library-light.png')});
-        await page.locator('#tab-settings').click();await page.locator('#lock').click();await page.waitForFunction(()=>!document.getElementById('login').hidden&&document.getElementById('browser').hidden);
+        await page.locator('#tab-settings').click();await page.locator('#lock').click();await page.locator('#login').waitFor({state:'visible'});await page.locator('#browser').waitFor({state:'hidden'});
         assert.deepEqual(errors,[]);
         console.log('PASS: real server dashboard, stats, search, album detail, playlist draft, upload, appearance, lock');
     }finally{if(browser)await browser.close();if(server){server.kill('SIGTERM');await new Promise(r=>server.once('exit',r));}fs.rmSync(root,{recursive:true,force:true});}
