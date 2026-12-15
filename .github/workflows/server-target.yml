@@ -3,7 +3,7 @@ on:
   push:
     branches: [experimental/server-mode]
     paths:
-      - '.github/workflows/server-target.yml' # preview 18: full lifecycle-qualified candidate
+      - '.github/workflows/server-target.yml' # preview 26: multi-playlist native candidate
   workflow_dispatch:
 permissions:
   contents: read

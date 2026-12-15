@@ -4439,6 +4439,33 @@ done:
     if(!ok)mdb_server_native_discard();
     sd_io_end();return ok;
 }
+static int sps_live_paths(const spl_draft *next){
+    int card=open("/tmp/sdcard",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    struct stat base,st;int root=-1,ok=0;
+    if(card<0||fstat(card,&base)<0)goto done;
+    root=openat(card,"diskos-server-test",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    if(root<0||fstat(root,&st)<0||st.st_dev!=base.st_dev)goto done;
+    for(unsigned i=0;i<next->count;i++){
+        if(!sps_path(SPS_ROOT,next->path[i]))goto done;
+        char rel[SPL_PATH];strcpy(rel,next->path[i]+sizeof(SPS_ROOT));
+        int parent=dup(root);if(parent<0)goto done;
+        for(char *p=rel;;){
+            char *slash=strchr(p,'/');if(slash)*slash=0;
+            int fd=openat(parent,p,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC|(slash?O_DIRECTORY:0));
+            close(parent);
+            if(fd<0)goto done;
+            int valid=fstat(fd,&st)==0&&st.st_dev==base.st_dev&&(slash?S_ISDIR(st.st_mode):S_ISREG(st.st_mode)&&st.st_nlink==1);
+            if(!valid){close(fd);goto done;}
+            if(!slash){close(fd);break;}
+            parent=fd;p=slash+1;
+        }
+    }
+    ok=1;
+done:
+    if(root>=0)close(root);
+    if(card>=0)close(card);
+    return ok;
+}
 int mdb_server_native_finish(void){
     if(!sps_count_active||!sd_io_begin()){mdb_server_native_discard();return -1;}
     int result=-1,dir=sps_ram_dir(),fd=-1,txn=0;FILE *f=NULL;
@@ -4453,7 +4480,7 @@ int mdb_server_native_finish(void){
         if(fd<0||fstat(fd,&st)<0||!S_ISREG(st.st_mode)||st.st_nlink!=1||st.st_size<=0||st.st_size>65536)goto done;
         f=fdopen(fd,"r");if(!f)goto done;fd=-1;
         int parsed=spl_parse(f,SPS_ROOT,next);fclose(f);f=NULL;
-        if(!parsed){result=0;goto done;}
+        if(!parsed||!sps_live_paths(next)){result=0;goto done;}
         int r=sps_apply(d,SPS_ROOT,sps_original[i],next,sps_tracks,mdb_playlist_add_song_ex,mdb_playlist_rename);
         if(r<=0){result=r;goto done;}
         if(r==1)changed=1;

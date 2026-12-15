@@ -69,6 +69,15 @@ static inline int sps_equal(const sps_snapshot *a,const sps_snapshot *b){
     for(unsigned i=0;i<a->count;i++)if(a->row[i]!=b->row[i]||strcmp(a->path[i],b->path[i]))return 0;
     return 1;
 }
+static inline int sps_name_conflict(sqlite3 *d,long pid,const char *name,int *out){
+    sqlite3_stmt *s=NULL;int ok=0;
+    if(sqlite3_prepare_v2(d,"SELECT COUNT(*) FROM PLAYLIST_INFO WHERE ID<>? AND NAME=? COLLATE NOCASE;",-1,&s,NULL)==SQLITE_OK&&
+       sqlite3_bind_int64(s,1,pid)==SQLITE_OK&&sqlite3_bind_text(s,2,name,-1,SQLITE_STATIC)==SQLITE_OK&&sqlite3_step(s)==SQLITE_ROW){
+        *out=sqlite3_column_int(s,0);ok=sqlite3_step(s)==SQLITE_DONE;
+    }
+    if(sqlite3_finalize(s)!=SQLITE_OK)ok=0;
+    return ok;
+}
 static inline int sps_allowed(const sps_snapshot *old,const sps_catalog *catalog,const spl_draft *next){
     if(!next->count||next->count>SPL_MAX||!sps_name(next->name))return 0;
     for(unsigned i=0;i<next->count;i++){
@@ -100,7 +109,7 @@ static inline int sps_apply(sqlite3 *d,const char *root,const sps_snapshot *old,
     }
     int renamed=strcmp(old->name,next->name)!=0;
     if(renamed){
-        int n=0;if(!spl_count(d,"SELECT COUNT(*) FROM PLAYLIST_INFO WHERE NAME=? COLLATE NOCASE;",next->name,&n))goto done;
+        int n=0;if(!sps_name_conflict(d,old->pid,next->name,&n))goto done;
         if(n){result=0;goto done;}
         if(!rename_pl||!rename_pl(old->pid,next->name))goto done;
     }
@@ -111,7 +120,7 @@ static inline int sps_apply(sqlite3 *d,const char *root,const sps_snapshot *old,
     for(unsigned i=0;i<next->count;i++){int hard=0;if(!add(old->pid,next->path[i],&hard)||hard||sqlite3_changes(d)!=1)goto done;}
     }
     if(!sps_read(d,old->pid,root,now)||now->uid!=old->uid||strcmp(now->token,old->token)||strcmp(now->name,next->name)||now->count!=next->count)goto done;
-    for(unsigned i=0;i<next->count;i++)if(strcmp(now->path[i],next->path[i]))goto done;
+    for(unsigned i=0;i<next->count;i++)if(strcmp(now->path[i],next->path[i])||(same&&now->row[i]!=old->row[i]))goto done;
     if(sqlite3_exec(d,"RELEASE sps_edit;",NULL,NULL,NULL)==SQLITE_OK){free(now);return 1;}
 done:
     sqlite3_finalize(s);free(now);

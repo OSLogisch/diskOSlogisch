@@ -35,6 +35,6 @@ int main(void){
     assert(sps_read(db,7,"/test",&old)&&sps_equal(&old,&now));
     int n;assert(spl_count(db,"SELECT COUNT(*) FROM CUSTOM_PLAYLIST WHERE PLAYLIST_ID=8 AND PATH=?;","/test/one.mp3",&n)&&n==1);
     assert(sqlite3_exec(db,"UPDATE DISKOS_PL_EXPORT SET TOKEN='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' WHERE PID=7;",0,0,0)==SQLITE_OK);
-    strcpy(next.path[1],"/test/one.mp3");assert(sps_apply(db,"/test",&now,&next,NULL,add,rename_pl)==0);
+    strcpy(next.path[1],"/test/three.mp3");strcpy(next.name,"Renamed");assert(sps_apply(db,"/test",&now,&next,&cat,add,rename_pl)==0);
     sqlite3_close(db);puts("PASS: native lifetime identity, exact order, subset, stale snapshot, rollback, other playlist preservation");
 }
