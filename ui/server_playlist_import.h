@@ -63,7 +63,8 @@ static inline int spl_count(sqlite3 *d,const char *sql,const char *value,int *ou
 /* Existing player adapters run on the same UI-owned connection. Result:
  * >0 committed tracks, 0 refused (missing/ambiguous track, duplicate name),
  * -1 DB error. All paths must resolve to one ordinary song row. */
-static inline int spl_apply(sqlite3 *d,const spl_draft *p,int (*sync_registry)(void),long (*create)(const char*),int (*add)(long,const char*,int*)){
+static inline int spl_apply(sqlite3 *d,const spl_draft *p,int (*sync_registry)(void),long (*create)(const char*),int (*add)(long,const char*,int*),long *created_pid){
+    if(created_pid)*created_pid=0;
     if(!d||!p->count||p->count>SPL_MAX||!sqlite3_get_autocommit(d))return -1;
     if(sqlite3_exec(d,"BEGIN IMMEDIATE;",NULL,NULL,NULL)!=SQLITE_OK)return -1;
     int result=-1,n=0;
@@ -92,7 +93,7 @@ static inline int spl_apply(sqlite3 *d,const spl_draft *p,int (*sync_registry)(v
     }
     if(ok)ok=sqlite3_step(s)==SQLITE_DONE;
     if(sqlite3_finalize(s)!=SQLITE_OK)ok=0;
-    if(ok&&sqlite3_exec(d,"COMMIT;",NULL,NULL,NULL)==SQLITE_OK)return (int)p->count;
+    if(ok&&sqlite3_exec(d,"COMMIT;",NULL,NULL,NULL)==SQLITE_OK){if(created_pid)*created_pid=pid;return (int)p->count;}
 done:
     if(sqlite3_exec(d,"ROLLBACK;",NULL,NULL,NULL)!=SQLITE_OK)return -1;
     return result;

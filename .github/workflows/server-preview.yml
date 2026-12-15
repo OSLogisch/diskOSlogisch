@@ -12,6 +12,8 @@ on:
       - 'ui/main.c'
       - 'ui/server_sd_gate.h'
       - 'ui/server_playlist_import.h'
+      - 'ui/server_playlist_cover.h'
+      - 'ui/server_png.h'
       - 'ui/musicdb.c'
       - 'ui/musicdb.h'
       - 'ui/sdio.c'

@@ -196,7 +196,7 @@ $(SV_MAIN): $(APP)/main.c $(APP)/server_sd_gate.h $(APP)/sdio.h
 $(SV_RELEASE): $(APP)/release_catalog.c $(APP)/release_type.h
 	mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -DDISKOS_SERVER_PREVIEW -c $< -o $@
-$(SV_DB): $(APP)/musicdb.c $(APP)/musicdb.h $(APP)/server_playlist_import.h
+$(SV_DB): $(APP)/musicdb.c $(APP)/musicdb.h $(APP)/server_playlist_import.h $(APP)/server_playlist_cover.h $(APP)/server_png.h
 	mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -DDISKOS_SERVER_PREVIEW -c $< -o $@
 $(SV_OUT)/mq_ui.server-preview: $(SENDER_LIBS) $(SV_SHARED) $(SV_MODE) $(SV_MAIN) $(SV_RELEASE) $(SV_DB) $(AUDIODEC_OBJ) $(ARTDEC_OBJ) $(HB_LIB) $(DEP_OUT)/mipsel/libfreetype.a $(TLS_LIBS) $(SB_LIB)
@@ -204,7 +204,7 @@ $(SV_OUT)/mq_ui.server-preview: $(SENDER_LIBS) $(SV_SHARED) $(SV_MODE) $(SV_MAIN
 	$(CROSS)strip $@
 	python3 -I -B $(AUDIODEC_TOOL) verify $@ diskos-audiodec $(AUDIODEC_RAW)
 	python3 -I -B $(AUDIODEC_TOOL) verify --kind artdec $@ diskos-artdec $(ARTDEC_RAW)
-$(SV_OUT)/server-preview: $(APP)/../experimental/server-mode/server.c $(APP)/../experimental/server-mode/flac_tags.h $(APP)/../experimental/server-mode/flac_cover.h $(APP)/../experimental/server-mode/lrc_editor.h $(APP)/../experimental/server-mode/mp3_tags.h
+$(SV_OUT)/server-preview: $(APP)/../experimental/server-mode/server.c $(APP)/../experimental/server-mode/flac_tags.h $(APP)/../experimental/server-mode/flac_cover.h $(APP)/../experimental/server-mode/lrc_editor.h $(APP)/../experimental/server-mode/mp3_tags.h $(APP)/server_png.h
 	mkdir -p $(dir $@)
 	$(CC) -std=c11 -Os -Wall -Wextra -Werror -static $< -o $@
 check-server-preview-syntax:

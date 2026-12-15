@@ -1,13 +1,13 @@
 #!/bin/sh
 # Volatile, manual on-device staging only. Does not launch or replace mq_ui.
-# Usage: sh stage-preview.sh /path/to/verified/server-preview [ram|sd-read|sd-scan|sd-playlist]
+# Usage: sh stage-preview.sh /path/to/verified/server-preview [ram|sd-read|sd-scan|sd-playlist|sd-playlist-cover]
 set -eu
 umask 077
 base=/tmp/diskos-server-preview
-[ "$#" -ge 1 ] && [ "$#" -le 2 ] || { echo "usage: $0 SERVER_BINARY [ram|sd-read|sd-scan|sd-playlist]" >&2; exit 2; }
+[ "$#" -ge 1 ] && [ "$#" -le 2 ] || { echo "usage: $0 SERVER_BINARY [ram|sd-read|sd-scan|sd-playlist|sd-playlist-cover]" >&2; exit 2; }
 bin=$1
 mode=${2:-ram}
-case "$mode" in ram|sd-read|sd-scan|sd-playlist) ;; *) exit 2;; esac
+case "$mode" in ram|sd-read|sd-scan|sd-playlist|sd-playlist-cover) ;; *) exit 2;; esac
 [ "$(id -u)" = 0 ] || { echo "Run only on the test Disc as root" >&2; exit 1; }
 [ -f "$bin" ] && [ ! -L "$bin" ] || exit 1
 # Must be a volatile /tmp, not a normal host disk.
@@ -19,7 +19,7 @@ success=0
 cleanup(){
     if [ "$success" = 0 ]; then
         if [ "$mounted" = 1 ]; then umount "$base/music" || return; fi
-        rm -f "$base/server-preview" "$base/use-sd-test" "$base/rescan-on-return" "$base/import-on-return"
+        rm -f "$base/server-preview" "$base/use-sd-test" "$base/rescan-on-return" "$base/import-on-return" "$base/cover-on-return"
         rmdir "$base/music" 2>/dev/null || :
         rmdir "$base" 2>/dev/null || :
     fi
@@ -39,8 +39,9 @@ else
     [ -d /tmp/sdcard/diskos-server-test ] && [ ! -L /tmp/sdcard/diskos-server-test ] || { echo "Missing disposable SD test folder" >&2; exit 1; }
     awk '$2=="/tmp/sdcard"{ok=1} END{exit !ok}' /proc/mounts || { echo "SD mount unavailable" >&2; exit 1; }
     : > "$base/use-sd-test"
-    if [ "$mode" = sd-scan ] || [ "$mode" = sd-playlist ]; then : > "$base/rescan-on-return"; fi
-    if [ "$mode" = sd-playlist ]; then : > "$base/import-on-return"; fi
+    if [ "$mode" = sd-scan ] || [ "$mode" = sd-playlist ] || [ "$mode" = sd-playlist-cover ]; then : > "$base/rescan-on-return"; fi
+    if [ "$mode" = sd-playlist ] || [ "$mode" = sd-playlist-cover ]; then : > "$base/import-on-return"; fi
+    if [ "$mode" = sd-playlist-cover ]; then : > "$base/cover-on-return"; fi
 fi
 success=1
 printf 'Staged %s; no UI restarted and no SD file changed. Reboot clears staging.\n' "$mode"

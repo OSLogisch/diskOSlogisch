@@ -4335,12 +4335,14 @@ int artcache_maintenance(void){
 
 #ifdef DISKOS_SERVER_PREVIEW
 #include "server_playlist_import.h"
-int mdb_server_playlist_test_import(void){
+#include "server_playlist_cover.h"
+int mdb_server_playlist_test_import(int with_cover,int *cover_status){
+    if(cover_status)*cover_status=0;
     /* The explicit test marker only permits this fixed file in the disposable
      * SD folder. No arbitrary path, no symlinks, no recursive import. */
     if(!sd_io_begin())return -1;
     int card=open("/tmp/sdcard",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
-    int folder=-1,fd=-1,result=-1;FILE *f=NULL;spl_draft *draft=NULL;struct stat a,b;
+    int folder=-1,fd=-1,result=-1;FILE *f=NULL;spl_draft *draft=NULL;unsigned char *image=NULL;size_t image_len=0;long pid=0;struct stat a,b;
     if(card<0||fstat(card,&a)<0)goto done;
     folder=openat(card,"diskos-server-test",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     if(folder<0||fstat(folder,&b)<0||b.st_dev!=a.st_dev)goto done;
@@ -4349,9 +4351,11 @@ int mdb_server_playlist_test_import(void){
     f=fdopen(fd,"r");if(!f)goto done;fd=-1;
     draft=malloc(sizeof *draft);if(!draft)goto done;
     if(!spl_parse(f,"/tmp/sdcard/diskos-server-test",draft)){result=0;goto done;}
-    result=spl_apply(db(),draft,mdb_playlist_sync_registry,mdb_playlist_create,mdb_playlist_add_song_ex);
+    if(with_cover&&spl_cover_read(folder,a.st_dev,&image,&image_len)<0){result=0;goto done;}
+    result=spl_apply(db(),draft,mdb_playlist_sync_registry,mdb_playlist_create,mdb_playlist_add_song_ex,&pid);
+    if(result>0&&with_cover){int art=spl_cover_publish(card,a.st_dev,mdb_playlist_cover_uid(pid,0),image,image_len);if(cover_status)*cover_status=art;}
 done:
-    free(draft);if(f)fclose(f);if(fd>=0)close(fd);if(folder>=0)close(folder);if(card>=0)close(card);
+    free(image);free(draft);if(f)fclose(f);if(fd>=0)close(fd);if(folder>=0)close(folder);if(card>=0)close(card);
     sd_io_end();return result;
 }
 #endif

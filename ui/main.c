@@ -2097,14 +2097,15 @@ static void scanner_poll(lv_timer_t *t){
         ui_toast(b);
 #ifdef DISKOS_SERVER_PREVIEW
         if(g_server_playlist_pending&&!scanner_active()){
+            int with_cover=g_server_playlist_pending==3;
             g_server_playlist_pending=0;
             uint64_t media=0;unsigned long mount=sd_io_mount_snapshot(&media);
             if(oc==SCAN_OUT_COMMITTED&&!mdb_load_failed()&&!skipped&&
                mount&&mount==g_server_playlist_mount&&media==g_server_playlist_media&&
                ui_local_playback_allowed()&&sd_io_allowed()&&!ui_is_playing()&&
                !ui_output_blocked()&&!atomic_load(&g_sd_quiesce)&&power_shutdown_phase()==PW_OFF){
-                int imported=mdb_server_playlist_test_import();
-                if(imported>0){ui_library_check();ui_toast("Server test playlist imported");}
+                int cover_status=0,imported=mdb_server_playlist_test_import(with_cover,&cover_status);
+                if(imported>0){ui_library_check();ui_toast(!with_cover?"Server test playlist imported":cover_status==1?"Playlist and cover imported":cover_status<0?"Playlist imported; cover sync uncertain":"Playlist imported; cover not saved");}
                 else ui_toast(imported==0?"Playlist refused: name or track mismatch":"Playlist import failed");
             }else ui_toast("Server test playlist skipped - scan or ownership changed");
         }
@@ -2175,7 +2176,7 @@ static int server_sd_resume(int request_scan){
         ui_library_check();
         if(scan){
             if(scanner_start()==0){
-                g_server_playlist_pending=request_scan==2;
+                g_server_playlist_pending=request_scan>=2?request_scan:0;
                 g_server_playlist_media=g_svg.media;g_server_playlist_mount=g_svg.mount;
                 ui_toast("Scanning library after server test...");
             }else ui_toast("Scan unavailable - rescan manually");

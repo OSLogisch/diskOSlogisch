@@ -271,7 +271,7 @@ int  mdb_import_m3u_dir(const char *dir);
 /* import from every folder under the SD root (bounded depth/count, no hidden dirs or links); returns # imported */
 int  mdb_import_m3u_sd(const char *root);
 #ifdef DISKOS_SERVER_PREVIEW
-int mdb_server_playlist_test_import(void);
+int mdb_server_playlist_test_import(int with_cover,int *cover_status);
 #endif
 
 /* Split a raw ARTIST string into individual names (comma / ; / "feat."). */

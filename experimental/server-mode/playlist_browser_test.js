@@ -12,6 +12,7 @@ let result=playlistAdd([], [a,b,a]);
 assert.equal(result.added,2);assert.equal(result.duplicates,1);
 const reordered=playlistMove(result.tracks,1,0);
 assert.equal(playlistFile('Test ü',reordered).body,'#EXTM3U\n#PLAYLIST:Test ü\nArtist/Album/02.mp3\nArtist/Album/01 Song.flac\n');
+assert.equal(playlistFile('Test ü',reordered).coverName,'Test ü.m3u8.png');
 assert.equal(playlistPath(['%23Intro.mp3']),'./#Intro.mp3');
 for(const p of [['..','x.mp3'],['x%2Fy.mp3'],['%00.mp3'],['x.wav']])assert.throws(()=>playlistPath(p));
 assert.throws(()=>playlistFile('bad\nname',[a]));
