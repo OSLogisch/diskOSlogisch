@@ -2160,7 +2160,7 @@ int ui_server_sd_begin(void){
     if(!storage_mark('S',0))return -1;
     atomic_store(&g_server_owns_sd,1);sd_io_hold();atomic_store(&g_sd_writable,0);
     art_cancel();route_loss_invalidate_seek();
-    g_svg=(sv_gate){.phase=SVG_DRAIN,.gen=e.gen,.seq=e.seq,.media=e.media,.since=lv_tick_get()};
+    g_svg=(sv_gate){.phase=SVG_DRAIN,.gen=e.gen,.seq=e.seq,.change=e.change,.media=e.media,.since=lv_tick_get()};
     return 0;
 }
 /* 0 = waiting, 1 = locked, -1 = lost/refused; loss does NOT reopen the gate. */
@@ -2175,13 +2175,14 @@ int ui_server_sd_poll(void){
         if(!e.drained||ui_is_playing())return 0;
         /* The qualified 2.57 NO_WORK_MODE command closes paused PCM handles.
          * It must actually produce a fresh mode-2 report before we serve. */
-        g_svg.seq=e.seq;g_svg.since=now;g_svg.phase=SVG_LOCK;
+        g_svg.seq=e.seq;g_svg.change=e.change;g_svg.since=now;g_svg.phase=SVG_LOCK;
         if(modes_beam_lock(g_svg.gen)!=0)return -1;
         return 0;
     }
     if(g_svg.phase==SVG_LOCK){
         if(e.valid&&e.mode!=8&&e.mode!=2)return -1;
-        if(!svg_fresh(&g_svg,&e,2)||!e.drained)return 0;
+        if(e.change>g_svg.change+UINT64_C(1))return -1;
+        if(!svg_transition(&g_svg,&e,2)||!e.drained){g_svg.quiet_seen=0;return 0;}
         if(!svg_hold(&g_svg,e.quiet,now))return 0;
         g_svg.change=e.change;g_svg.phase=SVG_READY;return 1;
     }
@@ -2198,13 +2199,14 @@ int ui_server_sd_end(void){
         return server_sd_resume()==0?1:-1;
     }
     if(g_svg.phase==SVG_LOCK||g_svg.phase==SVG_READY){
-        if(!e.valid||e.mode!=2||!e.drained||!e.quiet)return server_sd_fault();
-        g_svg.seq=e.seq;g_svg.phase=SVG_RETURN;g_svg.since=now;
+        if(g_svg.phase==SVG_READY?!svg_locked(&g_svg,&e):!svg_transition(&g_svg,&e,2)||!e.drained||!e.quiet)return server_sd_fault();
+        g_svg.seq=e.seq;g_svg.change=e.change;g_svg.phase=SVG_RETURN;g_svg.since=now;
         if(modes_beam_unlock()!=0)return server_sd_fault();
         return 0;
     }
     if(g_svg.phase!=SVG_RETURN||svg_expired(&g_svg,now))return server_sd_fault();
-    if(svg_fresh(&g_svg,&e,8))return server_sd_resume()==0?1:-1;
+    if(e.change>g_svg.change+UINT64_C(1))return server_sd_fault();
+    if(svg_transition(&g_svg,&e,8))return server_sd_resume()==0?1:-1;
     return 0;
 }
 #endif

@@ -12,6 +12,9 @@ static inline int svg_expired(const sv_gate *s,uint32_t now){return (uint32_t)(n
 static inline int svg_fresh(const sv_gate *s,const sv_evidence *e,int mode){
     return svg_same(s,e)&&e->valid&&e->seq>s->seq&&e->mode==mode;
 }
+static inline int svg_transition(const sv_gate *s,const sv_evidence *e,int mode){
+    return svg_fresh(s,e,mode)&&e->change==s->change+UINT64_C(1);
+}
 static inline int svg_hold(sv_gate *s,int quiet,uint32_t now){
     if(!quiet){s->quiet_seen=0;return 0;}
     if(!s->quiet_seen){s->quiet_seen=1;s->quiet=now;return 0;}
