@@ -93,7 +93,7 @@ int main(void){
     lv_area_t row,view;lv_obj_get_coords(g_row[i],&row);lv_obj_get_coords(lv_obj_get_parent(g_row[i]),&view);
     assert(row.y1>=view.y1&&row.y2<=view.y2);
     capture("server-source");
-    fixture_choice_open();assert(sp_choice&&menu_count==3);capture("server-suite");for(unsigned k=0;k<menu_count;k++){lv_area_t a,b,r;lv_obj_get_coords(lv_obj_get_child(menu_rows[k],0),&a);lv_obj_get_coords(lv_obj_get_child(menu_rows[k],1),&b);lv_obj_get_coords(menu_rows[k],&r);assert(a.y2<b.y1&&b.y2<=r.y2&&a.x1>=r.x1&&b.x2<=r.x2);}lv_obj_delete(sp_choice);assert(!sp_choice);
+    fixture_choice_open();assert(sp_choice&&menu_count==3);capture("server-suite");for(unsigned k=0;k<menu_count;k++){lv_area_t a,r,view;lv_obj_get_coords(lv_obj_get_child(menu_rows[k],0),&a);lv_obj_get_coords(menu_rows[k],&r);lv_obj_get_coords(lv_obj_get_parent(lv_obj_get_parent(menu_rows[k])),&view);assert(a.y1>=r.y1&&a.y2<=r.y2&&a.x1>=r.x1&&a.x2<=r.x2);assert(r.y1>=view.y1&&r.y2<=view.y2);}lv_obj_delete(sp_choice);assert(!sp_choice);
     fixture_dialog_open();mark_pending(i);
     sp.state=SP_RUNNING;sp.pid=123;
     snprintf(sp.url,sizeof sp.url,"http://192.168.1.24:8080/");
