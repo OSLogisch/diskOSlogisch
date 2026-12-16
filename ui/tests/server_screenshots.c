@@ -121,7 +121,7 @@ int main(void){
     lv_obj_t *qr=sp_hotspot_make_qr(d.content,pw);assert(qr);
     (void)ui_dialog_button(&d,"Exit",THEME_CLR_TEXT_PRIMARY,sp_exit_cb,"server.hotspot.exit");
     ui_dialog_finalize(&d);capture("server-hotspot-credentials");
-    lv_obj_scroll_to_view(qr,LV_ANIM_OFF);capture("server-hotspot-qr");
+    lv_obj_scroll_to_view_recursive(qr,LV_ANIM_OFF);capture("server-hotspot-qr");
     lv_area_t q,v;lv_obj_get_coords(qr,&q);lv_obj_get_coords(d.viewport,&v);
     assert(q.y1>=v.y1&&q.y2<=v.y2&&q.x1>=v.x1&&q.x2<=v.x2);
     lv_obj_delete(d.scrim);lv_display_delete(display);lv_deinit();
