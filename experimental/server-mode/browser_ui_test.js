@@ -81,8 +81,8 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         const nativeRoot=path.join(root,'native-ram');fs.mkdirSync(nativeRoot);
         fs.writeFileSync(path.join(nativeRoot,'Native.m3u8'),'#EXTM3U\n#PLAYLIST:Native example\none.mp3\ntwo.flac\nthree.mp3\n');
         fs.writeFileSync(path.join(nativeRoot,'Native2.m3u8'),'#EXTM3U\n#PLAYLIST:Other playlist\none.mp3\n');
-        fs.writeFileSync(path.join(nativeRoot,'NativeIndex.txt'),'Native.m3u8\nNative2.m3u8\n');
-        fs.writeFileSync(path.join(nativeRoot,'NativeCatalog.txt'),'#TRUNCATED\none.mp3\ntwo.flac\nthree.mp3\nfour.mp3\n');
+        fs.writeFileSync(path.join(nativeRoot,'Native16.m3u8'),'#EXTM3U\n#PLAYLIST:Empty playlist\n');fs.writeFileSync(path.join(nativeRoot,'NativeIndex.txt'),'Native.m3u8\nNative2.m3u8\nNative16.m3u8\n');
+        fs.writeFileSync(path.join(nativeRoot,'NativeCatalog.txt'),'#TRUNCATED\none.mp3\ntwo.flac\nthree.mp3\nfour.mp3\n'+Array.from({length:85},(_,i)=>'track-'+i+'.mp3\n').join(''));
         server=spawn('./server-preview',['127.0.0.1',String(port),nativeRoot,'--native-playlist-test'],{stdio:['ignore','pipe','inherit']});
         const nativeLines=readline.createInterface({input:server.stdout});let nativeCode;
         for await(const line of nativeLines){if(line.startsWith('CODE ')){nativeCode=line.slice(5);break}}
@@ -96,7 +96,7 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         await nativePage.getByRole('button',{name:'Move down track 1',exact:true}).click();
         await nativePage.getByRole('button',{name:'Remove track 3',exact:true}).click();
         await nativePage.locator('#name').fill('Renamed playlist');
-        await nativePage.locator('summary').click();assert.match(await nativePage.locator('#catalogCount').innerText(),/partial catalog/);await nativePage.locator('#search').fill('four');
+        await nativePage.locator('summary').click();assert.match(await nativePage.locator('#catalogCount').innerText(),/partial catalog/);await nativePage.locator('#catalogNext').click();assert.match(await nativePage.locator('#catalogCount').innerText(),/page 2 of/);await nativePage.locator('#catalogPrev').click();await nativePage.locator('#search').fill('four');
         await nativePage.getByRole('button',{name:'Add four.mp3',exact:true}).click();
         await nativePage.locator('#save').click();
         await nativePage.locator('#status').filter({hasText:'Saved to RAM'}).waitFor({state:'visible'});
@@ -105,6 +105,7 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         await nativePage.locator('#selection').selectOption('Native2.m3u8');assert.equal(await nativePage.locator('#name').inputValue(),'Other playlist');
         await nativePage.locator('#selection').selectOption('Native.m3u8');assert.equal(await nativePage.locator('#name').inputValue(),'Renamed playlist');
         assert.deepEqual(errors,[]);
+        await nativePage.locator('#selection').selectOption('Native16.m3u8');assert.equal(await nativePage.locator('#rows li').count(),0);assert.equal(await nativePage.locator('#name').inputValue(),'Empty playlist');
         console.log('PASS: dedicated native playlist browser, order/remove/save RAM draft');
     }finally{if(browser)await browser.close();if(server){server.kill('SIGTERM');await new Promise(r=>server.once('exit',r));}fs.rmSync(root,{recursive:true,force:true});}
 })().catch(e=>{console.error(e);process.exitCode=1});

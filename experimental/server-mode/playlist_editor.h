@@ -41,7 +41,7 @@ static int pl_valid(const char *path,const unsigned char *data,size_t n){
         for(unsigned i=0;i<count;i++)if(lengths[i]==z&&!memcmp(starts[i],q,z))return 0;
         starts[count]=q;lengths[count++]=z;p=line+1;
     }
-    return count>0;
+    return native_test||count>0;
 }
 static void pl_get(int client,char *path,long long until,int art){
     if(!pl_name(path)){plain(client,400,"Bad Request","Root M3U8 only\n",until);return;}

@@ -3,7 +3,7 @@
 #define DISKOS_SERVER_PLAYLIST_SYNC_H
 #include "server_playlist_import.h"
 #include <stdint.h>
-#define SPS_BATCH 4
+#define SPS_BATCH 16
 #define SPS_CATALOG_MAX 2048
 typedef struct {unsigned count,truncated;char path[SPS_CATALOG_MAX][SPL_PATH];} sps_catalog;
 typedef struct {
@@ -60,7 +60,7 @@ static inline int sps_read(sqlite3 *d,long pid,const char *root,sps_snapshot *v)
         for(unsigned j=0;j<i;j++)if(!strcmp(v->path[i],v->path[j]))goto done;
         v->count++;
     }
-    ok=rc==SQLITE_DONE&&v->count>0;
+    ok=rc==SQLITE_DONE;
 done:
     if(sqlite3_finalize(s)!=SQLITE_OK)ok=0;
     return ok;
@@ -80,7 +80,7 @@ static inline int sps_name_conflict(sqlite3 *d,long pid,const char *name,int *ou
     return ok;
 }
 static inline int sps_allowed(const sps_snapshot *old,const sps_catalog *catalog,const spl_draft *next){
-    if(!next->count||next->count>SPL_MAX||!sps_name(next->name))return 0;
+    if(next->count>SPL_MAX||!sps_name(next->name))return 0;
     for(unsigned i=0;i<next->count;i++){
         int found=0;
         for(unsigned j=0;j<old->count;j++)if(!strcmp(next->path[i],old->path[j]))found=1;

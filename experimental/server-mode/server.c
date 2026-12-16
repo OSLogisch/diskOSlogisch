@@ -1316,6 +1316,14 @@ static int parse_length(const char *v,unsigned long long *out){
 #include "lrc_editor.h"
 #include "playlist_editor.h"
 #include "native_playlist_page.h"
+/* Exact fixed slot names only; no percent-decoding or arbitrary RAM paths. */
+static int native_slot_route(const char *path){
+    const char *prefix="/api/playlist?path=Native";size_t n=strlen(prefix);
+    if(strncmp(path,prefix,n))return 0;
+    const char *suffix=path+n;if(!strcmp(suffix,".m3u8"))return 1;
+    for(unsigned i=2;i<=16;i++){char expected[16];snprintf(expected,sizeof expected,"%u.m3u8",i);if(!strcmp(suffix,expected))return 1;}
+    return 0;
+}
 static void handle(int fd,long long end) {
     char buf[LIMIT+1];size_t n=0;char *endhdr=NULL;
     long long until=now_ms()+5000;if(until>end)until=end;
@@ -1350,10 +1358,9 @@ static void handle(int fd,long long end) {
         p=next+2;
     }
     if(hosts!=1||!hostok||auths>1||cookies>1||lengths>1||previews>1){plain(fd,400,"Bad Request","Invalid host or headers\n",until);return;}
-    /* Dedicated native proof serves one RAM draft, never generic files. */
+    /* Dedicated native proof serves fixed RAM drafts, never generic files. */
     if(native_test&&strcmp(path,"/")&&strcmp(path,"/api/session")&&strcmp(path,"/api/logout")&&
-       strcmp(path,"/api/playlist?path=Native.m3u8")&&strcmp(path,"/api/playlist?path=Native2.m3u8")&&
-       strcmp(path,"/api/playlist?path=Native3.m3u8")&&strcmp(path,"/api/playlist?path=Native4.m3u8")&&
+       !native_slot_route(path)&&
        strcmp(path,"/api/native-index")&&strcmp(path,"/api/native-catalog")){
         plain(fd,404,"Not Found","Native playlist test only\n",until);return;
     }

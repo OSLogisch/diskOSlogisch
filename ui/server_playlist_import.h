@@ -35,7 +35,7 @@ static inline int spl_relative(const char *p){
     size_t n=strlen(p);
     return (n>5&&!strcasecmp(p+n-5,".flac"))||(n>4&&!strcasecmp(p+n-4,".mp3"));
 }
-static inline int spl_parse_limit(FILE *f,const char *root,spl_draft *d,unsigned limit){
+static inline int spl_parse_mode(FILE *f,const char *root,spl_draft *d,unsigned limit,int allow_empty){
     if(!limit||limit>SPL_MAX)return 0;
     char line[SPL_PATH];memset(d,0,sizeof *d);
     if(spl_line(f,line,sizeof line)!=1||strcmp(line,"#EXTM3U"))return 0;
@@ -52,8 +52,9 @@ static inline int spl_parse_limit(FILE *f,const char *root,spl_draft *d,unsigned
         for(unsigned i=0;i<d->count;i++)if(!strcmp(d->path[i],d->path[d->count]))return 0;
         d->count++;
     }
-    return r==0&&d->count>0;
+    return r==0&&(allow_empty||d->count>0);
 }
+static inline int spl_parse_limit(FILE *f,const char *root,spl_draft *d,unsigned limit){return spl_parse_mode(f,root,d,limit,0);}
 static inline int spl_parse(FILE *f,const char *root,spl_draft *d){return spl_parse_limit(f,root,d,SPL_IMPORT_MAX);}
 static inline int spl_count(sqlite3 *d,const char *sql,const char *value,int *out){
     sqlite3_stmt *s=NULL;int ok=0;

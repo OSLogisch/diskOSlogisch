@@ -45,5 +45,14 @@ int main(void){
     assert(!spl_parse_limit(f,"/test",&next,SPL_MAX));fclose(f);
     assert(sqlite3_exec(db,"WITH RECURSIVE seq(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM seq WHERE i<2048) INSERT INTO SONG SELECT printf('/test/track-%04d.mp3',i),0,0 FROM seq;",0,0,0)==SQLITE_OK);
     assert(sps_catalog_read(db,"/test",&cat)&&cat.count==SPS_CATALOG_MAX&&cat.truncated);
+    assert(sqlite3_exec(db,"INSERT INTO PLAYLIST_INFO VALUES(9,'Empty');INSERT INTO DISKOS_PL_EXPORT VALUES(9,44,'0123456789abcdef0123456789abcdef');",0,0,0)==SQLITE_OK);
+    assert(sps_read(db,9,"/test",&old)&&old.count==0);
+    memset(&next,0,sizeof next);strcpy(next.name,"Empty");next.count=1;strcpy(next.path[0],"/test/one.mp3");
+    assert(sps_apply(db,"/test",&old,&next,&cat,add,rename_pl)==1);
+    assert(sps_read(db,9,"/test",&now)&&now.count==1&&now.uid==44);
+    next.count=0;assert(sps_apply(db,"/test",&now,&next,&cat,add,rename_pl)==1);
+    assert(sps_read(db,9,"/test",&old)&&old.count==0&&old.uid==44);
+    FILE *empty=tmpfile();assert(empty);fputs("#EXTM3U\n#PLAYLIST:Empty\n",empty);rewind(empty);
+    assert(!spl_parse(empty,"/test",&next));rewind(empty);assert(spl_parse_mode(empty,"/test",&next,SPL_MAX,1)&&next.count==0);fclose(empty);
     sqlite3_close(db);puts("PASS: native lifetime identity, exact order, subset, stale snapshot, rollback, other playlist preservation");
 }

@@ -3,7 +3,7 @@ on:
   push:
     branches: [experimental/server-mode]
     paths:
-      - '.github/workflows/server-target.yml' # preview 27: larger bounded native drafts; retry transient musl download
+      - '.github/workflows/server-target.yml' # preview 28: expanded native sessions and pinned mirror fallback
   workflow_dispatch:
 permissions:
   contents: read

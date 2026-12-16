@@ -26,14 +26,20 @@ RUN git clone "$MCM_URL" /tmp/mcm \
     && cd /tmp/mcm && git checkout --detach "$MCM_COMMIT" \
     && test "$(git rev-parse HEAD)" = "$MCM_COMMIT" \
     && cp /tmp/mcm-config.mak config.mak \
+    && (make sources/musl-1.2.6.tar.gz DL_CMD="wget --timeout=15 --tries=2 -c -O" \
+        || (rm -rf sources/musl-1.2.6.tar.gz.tmp && make sources/musl-1.2.6.tar.gz MUSL_SITE=https://sources.buildroot.net/musl DL_CMD="wget --timeout=15 --tries=2 -c -O") \
+        || (rm -rf sources/musl-1.2.6.tar.gz.tmp && make sources/musl-1.2.6.tar.gz MUSL_SITE=https://mirror.nju.edu.cn/buildroot/musl DL_CMD="wget --timeout=15 --tries=2 -c -O")) \
+    && cp sources/musl-1.2.6.tar.gz /tmp/musl-1.2.6.tar.gz \
     && make -j"$(nproc)" && make install \
     && cd / && rm -rf /tmp/mcm
 RUN git clone "$MCM_URL" /tmp/mcm \
     && cd /tmp/mcm && git checkout --detach "$MCM_COMMIT" \
     && test "$(git rev-parse HEAD)" = "$MCM_COMMIT" \
     && cat /tmp/mcm-config.mak /tmp/mcm-cxx.mak > config.mak \
+    && mkdir -p sources && cp /tmp/musl-1.2.6.tar.gz sources/ \
+    && (cd sources && sha1sum -c ../hashes/musl-1.2.6.tar.gz.sha1) \
     && make -j"$(nproc)" && make install \
-    && cd / && rm -rf /tmp/mcm /tmp/mcm-config.mak /tmp/mcm-cxx.mak
+    && cd / && rm -rf /tmp/mcm /tmp/mcm-config.mak /tmp/mcm-cxx.mak /tmp/musl-1.2.6.tar.gz
 ENV CROSS=/opt/mipsel-n2008-musl-cross/bin/mipsel-linux-musl-
 ENV HB_CROSS=/opt/mipsel-n2008-cxx-musl-cross/bin/mipsel-linux-musl-
 
