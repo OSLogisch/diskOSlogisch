@@ -15,7 +15,7 @@
 #include <sys/stat.h>
 
 /* Snapshot paths quickly, release the SQLite read transaction, then read
- * FLAC metadata on a one-shot worker. Never hold a card lease between files.
+ * FLAC/MP3 metadata on a one-shot worker. Never hold a card lease between files.
  * Keep the result in RAM for the current media/library generation and
  * persist only stable per-file tag reads in a separate, disposable index. */
 #ifndef RC_DB_PATH
@@ -71,9 +71,9 @@ static void store_open(rc_store *s){
     if(sqlite3_prepare_v2(s->db,"PRAGMA user_version",-1,&version,NULL)==SQLITE_OK &&
        sqlite3_step(version)==SQLITE_ROW)v=sqlite3_column_int(version,0);
     sqlite3_finalize(version);
-    if(v<0 || v>2){store_close(s,0);return;}
-    if(v!=2 && sqlite3_exec(s->db,"BEGIN IMMEDIATE; DROP TABLE IF EXISTS TAGS; "
-        "PRAGMA user_version=2; COMMIT;",NULL,NULL,NULL)!=SQLITE_OK){
+    if(v<0 || v>3){store_close(s,0);return;}
+    if(v!=3 && sqlite3_exec(s->db,"BEGIN IMMEDIATE; DROP TABLE IF EXISTS TAGS; "
+        "PRAGMA user_version=3; COMMIT;",NULL,NULL,NULL)!=SQLITE_OK){
         sqlite3_exec(s->db,"ROLLBACK",NULL,NULL,NULL);store_close(s,0);return;
     }
     if(sqlite3_exec(s->db,"CREATE TABLE IF NOT EXISTS TAGS(PATH TEXT PRIMARY KEY,DEV INTEGER,INO INTEGER,SIZE INTEGER,"
@@ -123,11 +123,7 @@ static int read_type(rc_store *store,const char *path,enum release_kind *kind){
     *kind=RELEASE_UNKNOWN;
     size_t n=strlen(path);
     int flac=n>=5&&!strcasecmp(path+n-5,".flac");
-#ifdef DISKOS_SERVER_PREVIEW
     int mp3=n>=4&&!strcasecmp(path+n-4,".mp3");
-#else
-    int mp3=0;
-#endif
     if(!flac&&!mp3)return 1;
     if(!sd_io_begin())return 0;
     if(!current()){sd_io_end();return 0;}

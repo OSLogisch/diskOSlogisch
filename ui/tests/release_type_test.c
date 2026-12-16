@@ -31,6 +31,11 @@ int main(void){
     assert(tag("RELEASETYPE= Single / Live")==RELEASE_SINGLE);
     assert(tag("RELEASETYPE=compilation;remix")==RELEASE_UNKNOWN);
     assert(tag("TITLE=Single")==RELEASE_UNKNOWN);
+    assert(tag("RELEASETYPE=Album")==RELEASE_ALBUM);
+    assert(tag("MusicBrainz Album Type=Album")==RELEASE_ALBUM);
+    assert(tag("RELEASE_TYPE= Album ")==RELEASE_ALBUM);
+    assert(tag("RELEASE TYPE=Album")==RELEASE_ALBUM);
+    assert(tag("MUSICBRAINZ_ALBUM_TYPE=album")==RELEASE_ALBUM);
     assert(tag("RELEASETYPE=single;ep")==RELEASE_CONFLICT);
     assert(release_merge(RELEASE_ALBUM,RELEASE_UNKNOWN)==RELEASE_ALBUM);
     assert(release_merge(RELEASE_EP,RELEASE_SINGLE)==RELEASE_CONFLICT);
@@ -73,6 +78,8 @@ int main(void){
     static const unsigned char id3[]={1,255,254,'R',0,'E',0,'L',0,'E',0,'A',0,'S',0,'E',0,'T',0,'Y',0,'P',0,'E',0,0,0,255,254,'a',0,'l',0,'b',0,'u',0,'m',0};
     f=id3fixture(3,id3,sizeof id3,0);assert(release_mp3_read(f,&k)&&k==RELEASE_ALBUM);fclose(f);
     f=id3fixture(4,id4,sizeof id4-1,1);assert(!release_mp3_read(f,&k)&&k==RELEASE_UNKNOWN);fclose(f);
+    static const unsigned char picard[]="\x03" "MusicBrainz Album Type\0Album";
+    f=id3fixture(4,picard,sizeof picard-1,0);assert(release_mp3_read(f,&k)&&k==RELEASE_ALBUM);fclose(f);
     static const unsigned char other[]="\x03" "OTHER\0ep";
     f=id3fixture(4,other,sizeof other-1,0);assert(release_mp3_read(f,&k)&&k==RELEASE_UNKNOWN);fclose(f);
     puts("release types: explicit tags, secondary types, conflicting and malformed FLAC/ID3 metadata passed");

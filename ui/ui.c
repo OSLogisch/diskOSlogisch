@@ -1,3 +1,4 @@
+#include "albumwall_layout.h"
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "ui_wake.h"
 #include "immersive_scrub.h"
@@ -1103,6 +1104,7 @@ static int header_split(const char *text, char *out, size_t cap, const lv_font_t
 typedef struct {
     const lv_font_t *face;
     char *source, *shown;
+    int compact;
 } header_title_t;
 static void header_face_mark(lv_event_t *e){
     header_title_t *h = lv_event_get_user_data(e);
@@ -1170,6 +1172,28 @@ void ui_headers_fit(lv_obj_t *root){
         }
     }
     const char *text = heading && heading->source ? heading->source : lv_label_get_text(t);
+    if(heading && heading->compact){
+        /* Coverflow owns fixed body geometry: no generic body translation. */
+        font=theme_font_fixed(THEME_FONT_UI_18);
+        if(indic_line_height(text,font)>AW_TITLE_H)font=theme_font_fixed(THEME_FONT_UI_16);
+        if(lv_obj_get_style_align(t,0)!=LV_ALIGN_TOP_LEFT)lv_obj_set_style_align(t,LV_ALIGN_TOP_LEFT,0);
+        if(lv_obj_get_style_text_font(t,0)!=font)lv_obj_set_style_text_font(t,font,0);
+        if(lv_obj_get_style_text_align(t,0)!=LV_TEXT_ALIGN_CENTER)lv_obj_set_style_text_align(t,LV_TEXT_ALIGN_CENTER,0);
+        if(lv_obj_get_style_pad_top(t,0)||lv_obj_get_style_pad_bottom(t,0)||lv_obj_get_style_pad_left(t,0)||lv_obj_get_style_pad_right(t,0))lv_obj_set_style_pad_all(t,0,0);
+        if(lv_obj_get_style_max_width(t,0)!=LV_COORD_MAX)lv_obj_set_style_max_width(t,LV_COORD_MAX,0);
+        if(lv_obj_get_style_bg_opa(t,0)!=LV_OPA_TRANSP)lv_obj_set_style_bg_opa(t,LV_OPA_TRANSP,0);
+        if(lv_label_get_long_mode(t)!=LV_LABEL_LONG_DOT)lv_label_set_long_mode(t,LV_LABEL_LONG_DOT);
+        lv_obj_set_pos(t,(360-AW_TITLE_W)/2,AW_TITLE_Y);
+        lv_obj_set_size(t,AW_TITLE_W,AW_TITLE_H);
+        if(strcmp(lv_label_get_text(t),text))lv_label_set_text(t,text);
+        if(!heading->shown||strcmp(heading->shown,text)){
+            char *shown=strdup(text);
+            if(shown){free(heading->shown);heading->shown=shown;}
+        }
+        lv_obj_update_layout(root);
+        if(theme_kit()->title_placed)theme_kit()->title_placed(t);
+        return;
+    }
     char fitted[1024];
     const char *fitted_text = text;
     /* Style setters invalidate even unchanged values; fitting an idle header must settle. */
@@ -1271,6 +1295,17 @@ lv_obj_t *ui_header_cb(lv_obj_t *root, const char *title, lv_event_cb_t back_cb)
     lv_obj_set_user_data(t, (void *)&theme_title_tag);
     ui_headers_fit(root);
     return t;
+}
+lv_obj_t *ui_header_compact_cb(lv_obj_t *root,const char *title,lv_event_cb_t back_cb){
+    lv_obj_t *t=theme_kit()->header(root,tr(title),back_cb);
+    lv_obj_set_user_data(t,(void *)&theme_title_tag);
+    for(uint32_t i=0;i<lv_obj_get_event_count(t);i++){
+        lv_event_dsc_t *d=lv_obj_get_event_dsc(t,i);
+        if(lv_event_dsc_get_cb(d)==header_face_mark){
+            header_title_t *h=lv_event_dsc_get_user_data(d);h->compact=1;break;
+        }
+    }
+    ui_headers_fit(root);return t;
 }
 lv_obj_t *kit_default_header(lv_obj_t *root, const char *title, lv_event_cb_t back_cb)
 {

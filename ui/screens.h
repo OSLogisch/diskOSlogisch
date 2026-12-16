@@ -215,6 +215,7 @@ lv_obj_t *ui_title_label(lv_obj_t *root, const char *title, const lv_font_t *fac
 void ui_title_source_changed(lv_obj_t *title);
 void ui_headers_fit(lv_obj_t *root);  /* shared page-title geometry and body clearance, after theme styling */
 lv_obj_t *ui_header(lv_obj_t *root, const char *title);
+lv_obj_t *ui_header_compact_cb(lv_obj_t *root, const char *title, lv_event_cb_t back_cb); /* fixed coverflow header */
 lv_obj_t *ui_header_cb(lv_obj_t *root, const char *title, lv_event_cb_t back_cb);  /* header with custom back */
 void home_set_accent(lv_color_t accent);
 void saver_set_accent(lv_color_t accent);

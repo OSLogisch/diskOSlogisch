@@ -12,6 +12,12 @@ static int eq(const char *s,size_t n,const char *word){
     }
     return 1;
 }
+/* Explicit aliases used by Vorbis comments and ID3 TXXX writers (including Picard). */
+static int release_key(const char *s,size_t n){
+    return eq(s,n,"RELEASETYPE")||eq(s,n,"RELEASE TYPE")||eq(s,n,"RELEASE_TYPE")||
+           eq(s,n,"MUSICBRAINZ_ALBUMTYPE")||eq(s,n,"MUSICBRAINZ ALBUM TYPE")||
+           eq(s,n,"MUSICBRAINZ_ALBUM_TYPE");
+}
 enum release_kind release_merge(enum release_kind a,enum release_kind b){
     if(a==RELEASE_CONFLICT || b==RELEASE_CONFLICT)return RELEASE_CONFLICT;
     if(a==RELEASE_UNKNOWN)return b;
@@ -24,7 +30,7 @@ enum release_kind release_tag(const char *tag,size_t n){
     const char *sep=memchr(tag,'=',n);
     if(!sep)return RELEASE_UNKNOWN;
     size_t key=(size_t)(sep-tag);
-    if(!eq(tag,key,"RELEASETYPE") && !eq(tag,key,"MUSICBRAINZ_ALBUMTYPE"))return RELEASE_UNKNOWN;
+    if(!release_key(tag,key))return RELEASE_UNKNOWN;
     const char *p=sep+1,*end=tag+n;
     enum release_kind kind=RELEASE_UNKNOWN;
     while(p<end){
@@ -70,8 +76,7 @@ static int comments(FILE *f,uint32_t left,enum release_kind *out){
             char prefix[32];
             if(!read_bytes(f,&left,prefix,sizeof prefix))return 0;
             const char *sep=memchr(prefix,'=',sizeof prefix);
-            if(sep && (eq(prefix,(size_t)(sep-prefix),"RELEASETYPE") ||
-                       eq(prefix,(size_t)(sep-prefix),"MUSICBRAINZ_ALBUMTYPE")))return 0;
+            if(sep && release_key(prefix,(size_t)(sep-prefix)))return 0;
             if(!skip(f,&left,len-sizeof prefix))return 0;
         }
     }
@@ -150,7 +155,7 @@ static int rel_txxx(const unsigned char *b,size_t n,unsigned ver,enum release_ki
     char desc[4096],val[4096];size_t off,ignored;int order=-1;
     if(!rel_ascii(b+1,n-1,b[0],&order,1,desc,sizeof desc,&off))return 0;
     size_t dn=strlen(desc);
-    if(!eq(desc,dn,"RELEASETYPE")&&!eq(desc,dn,"MUSICBRAINZ_ALBUMTYPE"))return 1;
+    if(!release_key(desc,dn))return 1;
     if(!rel_ascii(b+1+off,n-1-off,b[0],&order,0,val,sizeof val,&ignored))return 0;
     char tag[4110];int z=snprintf(tag,sizeof tag,"RELEASETYPE=%s",val);
     if(z<0||(size_t)z>=sizeof tag)return 0;

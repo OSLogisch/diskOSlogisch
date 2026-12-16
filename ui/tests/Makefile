@@ -21,7 +21,7 @@ immersive_scrub_test: immersive_scrub_test.c ../immersive_scrub.h
 immersive_vinyl_test: immersive_vinyl_test.c ../immersive_vinyl.h
 	$(CC) $(CFLAGS) -Werror $< -lm -o $@
 
-albumwall_round_test: albumwall_round_test.c ../albumwall_round.h
+albumwall_round_test: albumwall_round_test.c ../albumwall_round.h ../albumwall_layout.h
 	$(CC) $(CFLAGS) -Werror $< -o $@
 
 playlist_cover_test: playlist_cover_test.c ../playlist_cover.h
@@ -160,7 +160,9 @@ server-screenshots: $(TOUCH_DIR)/server_screenshots
 	python3 ppm_png.py
 
 .PHONY: server-release-check
-server-release-check: release_type_test
+server-release-check: release_type_test release_catalog_test albumwall_round_test
 	./release_type_test
+	./release_catalog_test
+	./albumwall_round_test
 	$(CC) $(CFLAGS) -Werror -D_GNU_SOURCE -DRC_TEST -DDISKOS_SERVER_PREVIEW -DRC_CACHE_PATH='"/tmp/diskos-release-catalog-preview-cache-test.db"' -DRC_DB_PATH='"/tmp/diskos-release-catalog-preview-test.db"' ../release_catalog.c ../release_type.c release_catalog_test.c -pthread -lsqlite3 -o /tmp/server-release-catalog-test
 	/tmp/server-release-catalog-test

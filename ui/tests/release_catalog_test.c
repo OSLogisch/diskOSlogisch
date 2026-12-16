@@ -46,18 +46,14 @@ static const rc_release *find(const rc_release *r,int n,const char *owner,const 
 int main(void){
     char dir[]="/tmp/diskos-rc-files-XXXXXX";assert(mkdtemp(dir));
     char p[4][160];
-#ifdef DISKOS_SERVER_PREVIEW
     char mp[160];snprintf(mp,sizeof mp,"%s/extra.mp3",dir);
     FILE *mf=fopen(mp,"wb");assert(mf);
-    static const unsigned char body[]="\x03" "RELEASETYPE\0ep";
+    static const unsigned char body[]="\x03" "MusicBrainz Album Type\0album";
     unsigned char h[10]={'I','D','3',4,0,0,0,0,0,10+sizeof body-1};
     unsigned char fr[10]={'T','X','X','X',0,0,0,sizeof body-1,0,0};
     assert(fwrite(h,1,10,mf)==10&&fwrite(fr,1,10,mf)==10&&fwrite(body,1,sizeof body-1,mf)==sizeof body-1);
     assert(fclose(mf)==0);
     const int extra=1;
-#else
-    const int extra=0;
-#endif
     for(int i=0;i<4;i++)snprintf(p[i],sizeof p[i],"%s/%d.flac",dir,i);
     tags(p[0],"RELEASETYPE=album");tags(p[1],"MUSICBRAINZ_ALBUMTYPE=EP");
     tags(p[2],"RELEASETYPE=single");tags(p[3],"TITLE=No type");
@@ -68,11 +64,7 @@ int main(void){
     row(db,"Artist A","Single",p[2],1);
     row(db,"Artist A","Conflict",p[1],1);row(db,"Artist A","Conflict",p[2],1);
     row(db,NULL,"Unknown",p[3],1);row(db,"","Unknown",p[2],1);
-#ifdef DISKOS_SERVER_PREVIEW
     row(db,"Artist A","MP3",mp,1);
-#else
-    row(db,"Artist A","MP3","/not-opened.mp3",1);
-#endif
     row(db,"Artist A","Book","/book.m4b",1);
     row(db,"Artist A","",p[0],1);
     sqlite3_close(db);
@@ -86,7 +78,7 @@ int main(void){
     assert(rc_matches(find(r,n,"Artist A","Conflict"),RELEASE_UNKNOWN));
     assert(find(r,n,NULL,"Unknown")->kind==RELEASE_UNKNOWN);
     assert(find(r,n,"","Unknown")->kind==RELEASE_SINGLE);
-    assert(find(r,n,"Artist A","MP3")->kind==(extra?RELEASE_EP:RELEASE_UNKNOWN));
+    assert(find(r,n,"Artist A","MP3")->kind==RELEASE_ALBUM);
     assert(release_catalog_get(&r)==7); /* same generation, no extra scan */
     assert(atomic_load(&parsed)==4+extra); /* repeated paths share persistent entry */
     atomic_fetch_add(&library,1);assert(release_catalog_get(&r)==-2);assert(ready(&r)==7);
@@ -94,7 +86,7 @@ int main(void){
     /* Simulate a cache from the old parser, including a wrong but otherwise
      * valid cached classification. A new generation must rebuild it. */
     sqlite3 *old=NULL;assert(sqlite3_open(RC_CACHE_PATH,&old)==SQLITE_OK);
-    assert(sqlite3_exec(old,"PRAGMA user_version=0; UPDATE TAGS SET KIND=0;",NULL,NULL,NULL)==SQLITE_OK);
+    assert(sqlite3_exec(old,"PRAGMA user_version=2; UPDATE TAGS SET KIND=0;",NULL,NULL,NULL)==SQLITE_OK);
     sqlite3_close(old);
     atomic_fetch_add(&library,1);assert(release_catalog_get(&r)==-2);n=ready(&r);
     assert(n==7 && find(r,n,"Artist B","Shared")->kind==RELEASE_EP);
@@ -108,9 +100,7 @@ int main(void){
     atomic_store(&allowed,1);assert(release_catalog_get(&r)==-2);
     n=ready(&r);assert(n==7 && !atomic_load(&leases));
     for(int i=0;i<4;i++)unlink(p[i]);
-#ifdef DISKOS_SERVER_PREVIEW
     unlink(mp);
-#endif
     rmdir(dir);unlink(RC_DB_PATH);
     atomic_fetch_add(&media,1);
     assert(release_catalog_get(&r)==-2);assert(ready(&r)==-1 && !r);

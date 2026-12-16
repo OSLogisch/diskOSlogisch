@@ -1,5 +1,6 @@
 #include "indic.h"
 #include "albumwall_round.h"
+#include "albumwall_layout.h"
 #include "playlist_cover.h"
 #include <sys/stat.h>
 /* SPDX-License-Identifier: GPL-3.0-or-later */
@@ -33,7 +34,7 @@ extern int library_open_release(const mdb_album_key_t *key);
  * relaunch the UI; neither the worker nor the animation consults LVGL. */
 static int g_aw_radius;
 #define AW_SRC    148      /* cached cover native size (must match artcache's c.bmp) */
-#define AW_REFL   32       /* reflection height */
+#define AW_REFL   AW_REFLECTION       /* reflection height */
 #define AW_GAP    2        /* gap between a cover and its reflection */
 #define AW_SPR_H  (AW_SRC + AW_GAP + AW_REFL)   /* 182: baked sprite height (cover + gap + reflection) */
 #define AW_SIDE_W 64       /* turned (side) sprite width */
@@ -319,10 +320,10 @@ static void aw_render_card(int c){
     fo = fo*fade/255; so = so*fade/255;
 
     float x = aw_xmap(epos);
-    lv_obj_set_pos(fi, (int)(x - AW_SRC/2), 72);
+    lv_obj_set_pos(fi, (int)(x - AW_SRC/2), AW_COVER_Y);
     lv_obj_set_style_image_opa(fi, (lv_opa_t)fo, 0);
     if(fo>0) lv_obj_clear_flag(fi, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(fi, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_set_pos(si, (int)(x - AW_SIDE_W/2), 78);
+    lv_obj_set_pos(si, (int)(x - AW_SIDE_W/2), AW_SIDE_Y);
     lv_obj_set_style_image_opa(si, (lv_opa_t)so, 0);
     if(so>0) lv_obj_clear_flag(si, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(si, LV_OBJ_FLAG_HIDDEN);
 }
@@ -757,7 +758,7 @@ void albumwall_refresh(void){
     lv_obj_set_style_bg_color(g_root, TC(CANVAS), 0);
     lv_obj_set_style_bg_opa(g_root, LV_OPA_COVER, 0);
     static const char *types[]={"Unclassified","Albums","EPs","Singles"};
-    ui_header_cb(g_root,g_release_mode>=0?types[g_release_mode]:g_playlist_mode?"Playlists":"All Releases",aw_back_cb);
+    ui_header_compact_cb(g_root,g_release_mode>=0?types[g_release_mode]:g_playlist_mode?"Playlists":"All Releases",aw_back_cb);
 
     if(g_names){
         if(g_playlist_mode){
@@ -798,22 +799,24 @@ void albumwall_refresh(void){
     g_initial = indic_label_create(g_root);
     lv_obj_set_style_text_font(g_initial, TF(USER_20), 0);
     lv_obj_set_style_text_color(g_initial, TC(TEXT_MUTED), 0);
-    lv_obj_align(g_initial, LV_ALIGN_TOP_MID, 0, 72 + AW_SRC/2 - 12);
+    lv_obj_align(g_initial, LV_ALIGN_TOP_MID, 0, AW_COVER_Y + AW_SRC/2 - 12);
     lv_obj_add_flag(g_initial, LV_OBJ_FLAG_HIDDEN);
 
     g_name = indic_label_create(g_root);
-    lv_label_set_long_mode(g_name, LV_LABEL_LONG_DOT); lv_obj_set_size(g_name, 260, 24);
-    lv_obj_set_style_text_align(g_name, LV_TEXT_ALIGN_CENTER, 0); lv_obj_align(g_name, LV_ALIGN_TOP_MID, 0, 266);
-    lv_obj_set_style_text_font(g_name, TF(USER_18), 0); lv_obj_set_style_text_color(g_name, TC(TEXT_PRIMARY), 0);
+    lv_label_set_long_mode(g_name, LV_LABEL_LONG_DOT); lv_obj_set_size(g_name, AW_NAME_W, AW_NAME_H);
+    lv_obj_set_style_text_align(g_name, LV_TEXT_ALIGN_CENTER, 0); lv_obj_align(g_name, LV_ALIGN_TOP_MID, 0, AW_NAME_Y);
+    lv_obj_set_style_text_font(g_name, theme_font_fixed(THEME_FONT_USER_18), 0); lv_obj_set_style_text_color(g_name, TC(TEXT_PRIMARY), 0);
 
     g_artist = indic_label_create(g_root);
-    lv_label_set_long_mode(g_artist, LV_LABEL_LONG_DOT); lv_obj_set_size(g_artist, 220, 20);
-    lv_obj_set_style_text_align(g_artist, LV_TEXT_ALIGN_CENTER, 0); lv_obj_align(g_artist, LV_ALIGN_TOP_MID, 0, 292);
-    lv_obj_set_style_text_font(g_artist, TF(USER_16), 0); lv_obj_set_style_text_color(g_artist, TC(TEXT_MUTED), 0);
+    lv_label_set_long_mode(g_artist, LV_LABEL_LONG_DOT); lv_obj_set_size(g_artist, AW_ARTIST_W, AW_ARTIST_H);
+    lv_obj_set_style_text_align(g_artist, LV_TEXT_ALIGN_CENTER, 0); lv_obj_align(g_artist, LV_ALIGN_TOP_MID, 0, AW_ARTIST_Y);
+    lv_obj_set_style_text_font(g_artist, theme_font_fixed(THEME_FONT_USER_16), 0); lv_obj_set_style_text_color(g_artist, TC(TEXT_MUTED), 0);
 
     g_counter = lv_label_create(g_root);
-    lv_obj_align(g_counter, LV_ALIGN_TOP_MID, 0, 318);
-    lv_obj_set_style_text_font(g_counter, TF(UI_14), 0); lv_obj_set_style_text_color(g_counter, TC(TEXT_DISABLED), 0);
+    lv_label_set_long_mode(g_counter,LV_LABEL_LONG_DOT);lv_obj_set_size(g_counter,AW_COUNT_W,AW_COUNT_H);
+    lv_obj_set_style_text_align(g_counter,LV_TEXT_ALIGN_CENTER,0);
+    lv_obj_align(g_counter, LV_ALIGN_TOP_MID, 0, AW_COUNT_Y);
+    lv_obj_set_style_text_font(g_counter, theme_font_fixed(THEME_FONT_UI_12), 0); lv_obj_set_style_text_color(g_counter, TC(TEXT_DISABLED), 0);
 
     aw_render_all(); aw_labels();
 }

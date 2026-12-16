@@ -216,7 +216,7 @@ $(SV_OUT)/server-preview: $(APP)/../experimental/server-mode/server.c $(APP)/../
 	mkdir -p $(dir $@)
 	$(CC) -std=c11 -Os -Wall -Wextra -Werror -static $< -o $@
 check-server-preview-syntax:
-	cc $(filter-out -MMD -MP -static,$(CFLAGS)) -DDISKOS_SERVER_PREVIEW -fsyntax-only $(APP)/wifi.c $(APP)/settings.c $(APP)/modes.c $(APP)/main.c $(APP)/release_catalog.c $(APP)/release_type.c $(APP)/sdio.c $(APP)/musicdb.c
+	cc $(filter-out -MMD -MP -static,$(CFLAGS)) -DDISKOS_SERVER_PREVIEW -fsyntax-only $(APP)/albumwall.c $(APP)/ui.c $(APP)/wifi.c $(APP)/settings.c $(APP)/modes.c $(APP)/main.c $(APP)/release_catalog.c $(APP)/release_type.c $(APP)/sdio.c $(APP)/musicdb.c
 
 mq_ui: $(SENDER_LIBS) $(OBJS) $(AUDIODEC_OBJ) $(ARTDEC_OBJ) $(HB_LIB) $(DEP_OUT)/mipsel/libfreetype.a $(TLS_LIBS) $(SB_LIB)
 	@$(MAKE) --no-print-directory check-theme
