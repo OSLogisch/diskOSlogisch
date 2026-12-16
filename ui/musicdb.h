@@ -272,7 +272,7 @@ int  mdb_import_m3u_dir(const char *dir);
 int  mdb_import_m3u_sd(const char *root);
 #ifdef DISKOS_SERVER_PREVIEW
 int mdb_server_playlist_test_import(int with_cover,int *cover_status);
-int mdb_server_native_begin(const long *pids,unsigned count);
+int mdb_server_native_begin(const long *pids,unsigned count,int allow_art);
 int mdb_server_native_finish(void);
 void mdb_server_native_discard(void);
 #endif

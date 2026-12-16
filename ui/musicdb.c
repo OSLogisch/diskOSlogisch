@@ -4366,10 +4366,13 @@ done:
 #define SPS_ROOT "/tmp/sdcard/diskos-server-test"
 static sps_snapshot *sps_original[SPS_BATCH];
 static sps_catalog *sps_tracks;
-static unsigned sps_count_active,sps_owned;
+static unsigned sps_count_active,sps_owned,sps_art_allowed,sps_art_preview;
 static const char *sps_files[SPS_BATCH]={"Native.m3u8","Native2.m3u8","Native3.m3u8","Native4.m3u8","Native5.m3u8","Native6.m3u8","Native7.m3u8","Native8.m3u8","Native9.m3u8","Native10.m3u8","Native11.m3u8","Native12.m3u8","Native13.m3u8","Native14.m3u8","Native15.m3u8","Native16.m3u8"};
 #define SPS_INDEX_BIT (1u<<SPS_BATCH)
 #define SPS_CATALOG_BIT (1u<<(SPS_BATCH+1))
+static void sps_art_name(char out[64],unsigned i,int marker){
+    snprintf(out,64,"%s%s",sps_files[i],marker?".allow-art":".png");
+}
 static int sps_ram_dir(void){
     int fd=open(SPS_RAM,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     struct stat st;
@@ -4381,13 +4384,17 @@ void mdb_server_native_discard(void){
     for(unsigned i=0;i<SPS_BATCH;i++){
         free(sps_original[i]);sps_original[i]=NULL;
         if(dir>=0&&(sps_owned&(1u<<i)))(void)unlinkat(dir,sps_files[i],0);
+        if(dir>=0&&((sps_art_allowed|sps_art_preview)&(1u<<i))){
+            char name[64];sps_art_name(name,i,0);(void)unlinkat(dir,name,0);
+            if(sps_art_allowed&(1u<<i)){sps_art_name(name,i,1);(void)unlinkat(dir,name,0);}
+        }
     }
     if(dir>=0){
         if(sps_owned&SPS_INDEX_BIT)(void)unlinkat(dir,"NativeIndex.txt",0);
         if(sps_owned&SPS_CATALOG_BIT)(void)unlinkat(dir,"NativeCatalog.txt",0);
         close(dir);
     }
-    free(sps_tracks);sps_tracks=NULL;sps_count_active=sps_owned=0;
+    free(sps_tracks);sps_tracks=NULL;sps_count_active=sps_owned=sps_art_allowed=sps_art_preview=0;
 }
 static FILE *sps_new(int dir,const char *name,unsigned bit){
     int fd=openat(dir,name,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
@@ -4398,7 +4405,44 @@ static int sps_write_path(FILE *f,const char *absolute){
     const char *p=absolute+sizeof(SPS_ROOT);
     return fprintf(f,"%s%s\n",(*p=='#'||*p==' ')? "./":"",p)>0;
 }
-int mdb_server_native_begin(const long *pids,unsigned count){
+/* Existing PNGs are read-only snapshots (total 4 MiB). Only explicit
+ * cover-test sessions may stage a new cover for a confirmed empty UID. */
+static int sps_stage_art(int dir,unsigned i,int allow,size_t *budget){
+    int card=open("/tmp/sdcard",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    struct stat st;unsigned char *image=NULL;size_t len=0;int state=-1,ok=1;
+    if(card>=0&&fstat(card,&st)==0)state=spl_cover_probe(card,st.st_dev,sps_original[i]->uid,&image,&len);
+    if(card>=0)close(card);
+    char name[64];sps_art_name(name,i,1);
+    if(fstatat(dir,name,&st,AT_SYMLINK_NOFOLLOW)==0||errno!=ENOENT){ok=0;goto done;}
+    sps_art_name(name,i,0);
+    if(fstatat(dir,name,&st,AT_SYMLINK_NOFOLLOW)==0||errno!=ENOENT){ok=0;goto done;}
+    if((state==0&&allow)||(state==1&&len<=*budget)){
+        if(state==0){
+            sps_art_name(name,i,1);
+            int fd=openat(dir,name,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
+            if(fd<0){ok=0;goto done;}
+            sps_art_allowed|=1u<<i;if(close(fd)<0)ok=0;
+        }else{
+            int fd=openat(dir,name,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
+            if(fd<0){ok=0;goto done;}
+            sps_art_preview|=1u<<i;
+            size_t at=0;while(at<len){ssize_t n=write(fd,image+at,len-at);if(n<0&&errno==EINTR)continue;if(n<=0){ok=0;break;}at+=(size_t)n;}
+            if(close(fd)<0)ok=0;
+            *budget-=len;
+        }
+    }
+done:free(image);return ok;
+}
+/* 0 no staged cover, 1 valid staged image, -1 invalid. */
+static int sps_pending_art(int dir,unsigned i,unsigned char **image,size_t *len){
+    *image=NULL;*len=0;
+    if(!(sps_art_allowed&(1u<<i)))return 0;
+    char name[64];sps_art_name(name,i,0);struct stat st;
+    if(fstatat(dir,name,&st,AT_SYMLINK_NOFOLLOW)<0)return errno==ENOENT?0:-1;
+    if(fstat(dir,&st)<0)return -1;
+    return spl_cover_read_named(dir,st.st_dev,name,image,len)==0?1:-1;
+}
+int mdb_server_native_begin(const long *pids,unsigned count,int allow_art){
     if(sps_count_active||!count||count>SPS_BATCH||!sd_io_begin())return 0;
     int ok=0,dir=-1,txn=0;FILE *f=NULL;sqlite3 *d=db();
     if(!d||!sqlite3_get_autocommit(d))goto done;
@@ -4417,13 +4461,14 @@ int mdb_server_native_begin(const long *pids,unsigned count){
     if(sqlite3_exec(d,"ROLLBACK;",NULL,NULL,NULL)!=SQLITE_OK)goto done;
     txn=0;
     dir=sps_ram_dir();if(dir<0)goto done;
+    size_t art_budget=4u*1024u*1024u;
     for(unsigned i=0;i<count;i++){
         sps_snapshot *snap=sps_original[i];
         f=sps_new(dir,sps_files[i],1u<<i);if(!f)goto done;
         int good=fprintf(f,"#EXTM3U\n#PLAYLIST:%s\n",snap->name)>0;
         for(unsigned j=0;good&&j<snap->count;j++)good=sps_write_path(f,snap->path[j]);
         if(fclose(f)!=0)good=0;
-        f=NULL;if(!good)goto done;
+        f=NULL;if(!good||!sps_stage_art(dir,i,allow_art,&art_budget))goto done;
     }
     f=sps_new(dir,"NativeIndex.txt",SPS_INDEX_BIT);if(!f)goto done;
     int good=1;for(unsigned i=0;i<count;i++)if(fprintf(f,"%s\n",sps_files[i])<0)good=0;
@@ -4487,9 +4532,25 @@ int mdb_server_native_finish(void){
         int r=sps_apply(d,SPS_ROOT,sps_original[i],next,sps_tracks,mdb_playlist_add_song_ex,mdb_playlist_rename);
         if(r<=0){result=r;goto done;}
         if(r==1)changed=1;
+        unsigned char *image=NULL;size_t len=0;int art=sps_pending_art(dir,i,&image,&len);free(image);
+        if(art<0){result=0;goto done;}
     }
     if(sqlite3_exec(d,"COMMIT;",NULL,NULL,NULL)!=SQLITE_OK)goto done;
     txn=0;result=changed?1:2;
+    /* File publication follows the DB commit. Never replace existing UID art.
+     * Report partial results explicitly; SQLite cannot roll back SD writes. */
+    int art_failed=0;
+    for(unsigned i=0;i<sps_count_active;i++){
+        unsigned char *image=NULL;size_t len=0;int art=sps_pending_art(dir,i,&image,&len);
+        if(art==1){
+            int card=open("/tmp/sdcard",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);struct stat base;
+            if(card>=0&&fstat(card,&base)==0&&spl_cover_publish(card,base.st_dev,sps_original[i]->uid,image,len)==1)result=1;
+            else art_failed=1;
+            if(card>=0)close(card);
+        }else if(art<0)art_failed=1;
+        free(image);
+    }
+    if(art_failed)result=3;
 done:
     if(txn)sqlite3_exec(d,"ROLLBACK;",NULL,NULL,NULL);
     if(ticket)mdb_reserved_slot_release(ticket);

@@ -2165,14 +2165,14 @@ static int server_sd_fault(void){
 static sv_evidence g_server_native_evidence;
 static uint64_t g_server_native_epoch;
 static int g_server_native_active;
-int ui_server_native_begin(const long *pids,unsigned count){
+int ui_server_native_begin(const long *pids,unsigned count,int allow_art){
     if(g_server_native_active||g_server_playlist_pending||fw_os_ver()!=257||
        ui_output_blocked()||ui_is_playing()||scanner_active()||ui_receiver_in_use()||ui_cast_phase()||
        atomic_load(&g_sd_quiesce)||power_shutdown_phase()!=PW_OFF)return 0;
     sv_evidence e=server_evidence();
     if(!e.local||!e.valid||e.mode!=8||!e.mount||!sd_io_allowed())return 0;
     uint64_t epoch=ipc_library_epoch();
-    if(!mdb_server_native_begin(pids,count))return 0;
+    if(!mdb_server_native_begin(pids,count,allow_art))return 0;
     g_server_native_evidence=e;g_server_native_epoch=epoch;g_server_native_active=1;return 1;
 }
 int ui_server_native_valid(void){
@@ -2187,7 +2187,7 @@ void ui_server_native_end(int commit){
     g_server_native_active=0;
     if(!valid){mdb_server_native_discard();return;}
     int r=mdb_server_native_finish();
-    if(r==1){ui_library_check();library_refresh_views();ui_toast("Native playlists updated");}
+    if(r==1||r==3){ui_library_check();library_refresh_views();ui_toast(r==3?"Playlist sync done; cover failed or uncertain":"Native playlists updated");}
     else ui_toast(r==2?"Native playlist unchanged":r==0?"Playlist changed - sync refused":"Native sync failed");
 }
 static int server_sd_resume(int request_scan){

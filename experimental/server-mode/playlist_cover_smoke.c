@@ -13,6 +13,7 @@ int main(void){
     struct stat st;assert(!fstat(card,&st));
     unsigned char *data=NULL;size_t len=0;
     assert(spl_cover_read(card,st.st_dev,&data,&len)<0);
+    assert(spl_cover_probe(card,st.st_dev,42,&data,&len)==0);
     assert(!symlinkat("missing",card,"server-test.m3u8.png"));
     assert(spl_cover_read(card,st.st_dev,&data,&len)<0);
     assert(!unlinkat(card,"server-test.m3u8.png",0));
@@ -20,10 +21,12 @@ int main(void){
     assert(!spl_cover_read(card,st.st_dev,&data,&len)&&len==sizeof png&&!memcmp(data,png,len));
     assert(spl_cover_publish(card,st.st_dev,42,data,len)==1);
     assert(spl_cover_publish(card,st.st_dev,42,data,len)==0);
+    unsigned char *preview=NULL;size_t pn=0;assert(spl_cover_probe(card,st.st_dev,42,&preview,&pn)==1&&pn==len&&!memcmp(preview,data,len));free(preview);
     int art=openat(card,"PlaylistCovers",O_DIRECTORY|O_RDONLY);assert(art>=0);
     int fd=openat(art,"42.png",O_RDONLY);assert(fd>=0);unsigned char buf[sizeof png];
     assert(read(fd,buf,sizeof buf)==sizeof buf&&!memcmp(buf,png,sizeof buf));close(fd);
     file(art,"43.jpg",(const unsigned char*)"keep",4);
+    assert(spl_cover_probe(card,st.st_dev,43,&preview,&pn)==-1);
     assert(spl_cover_publish(card,st.st_dev,43,data,len)==0);
     assert(faccessat(art,"43.png",F_OK,0)<0&&errno==ENOENT);
     data[20]^=1;assert(spl_cover_publish(card,st.st_dev,44,data,len)==0);free(data);
@@ -31,6 +34,7 @@ int main(void){
     assert(!unlinkat(card,"PlaylistCovers",AT_REMOVEDIR));
     assert(!symlinkat(".",card,"PlaylistCovers"));
     assert(spl_cover_publish(card,st.st_dev,45,png,sizeof png)==0);
+    assert(spl_cover_probe(card,st.st_dev,45,&preview,&pn)==-1);
     assert(!unlinkat(card,"PlaylistCovers",0));assert(!unlinkat(card,"server-test.m3u8.png",0));close(card);assert(!rmdir(root));
     puts("PASS: valid PNG, bounded sidecar read, exact UID publication, no overwrite or symlink traversal");
 }

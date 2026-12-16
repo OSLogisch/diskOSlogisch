@@ -1318,9 +1318,10 @@ static int parse_length(const char *v,unsigned long long *out){
 #include "native_playlist_page.h"
 /* Exact fixed slot names only; no percent-decoding or arbitrary RAM paths. */
 static int native_slot_route(const char *path){
-    const char *prefix="/api/playlist?path=Native";size_t n=strlen(prefix);
-    if(strncmp(path,prefix,n))return 0;
-    const char *suffix=path+n;if(!strcmp(suffix,".m3u8"))return 1;
+    const char *prefixes[]={"/api/playlist?path=Native","/api/playlist-art?path=Native","/api/native-art-status?path=Native"};
+    const char *suffix=NULL;for(unsigned i=0;i<3;i++){size_t n=strlen(prefixes[i]);if(!strncmp(path,prefixes[i],n)){suffix=path+n;break;}}
+    if(!suffix)return 0;
+    if(!strcmp(suffix,".m3u8"))return 1;
     for(unsigned i=2;i<=16;i++){char expected[16];snprintf(expected,sizeof expected,"%u.m3u8",i);if(!strcmp(suffix,expected))return 1;}
     return 0;
 }
@@ -1398,7 +1399,7 @@ static void handle(int fd,long long end) {
         else if(is_cover){until=now_ms()+UPLOAD_LIMIT_MS;if(until>end)until=end;fc_receive(fd,decoded,length,initial,have,until,mp_ext(decoded)?mp_art_save:fc_save);}
         else if(is_lrc){until=now_ms()+30000;if(until>end)until=end;lr_save(fd,decoded,length,initial,have,until);}
         else if(is_pl){until=now_ms()+30000;if(until>end)until=end;pl_save(fd,decoded,length,initial,have,until);}
-        else if(is_plart){until=now_ms()+30000;if(until>end)until=end;pl_art_save(fd,decoded,length,initial,have,until);}
+        else if(is_plart){if(native_test&&!pl_native_art_allowed(decoded)){plain(fd,403,"Forbidden","Native cover locked\n",until);return;}until=now_ms()+30000;if(until>end)until=end;pl_art_save(fd,decoded,length,initial,have,until);}
         else if(is_move)move_test(fd,decoded,dest,until);
         else if(is_copy){until=now_ms()+UPLOAD_LIMIT_MS;if(until>end)until=end;copy_test(fd,decoded,dest,until);}
         else if(is_delete)delete_test(fd,decoded,until);
@@ -1414,6 +1415,11 @@ static void handle(int fd,long long end) {
     if(strcmp(method,"GET")){plain(fd,405,"Method Not Allowed","Read-only\n",until);return;}
     if(!strcmp(path,"/")){reply(fd,200,"OK","text/html; charset=utf-8",native_test?native_page:page,native_test?sizeof native_page-1:sizeof page-1,until);return;}
     if(!(auths?authok:session)){plain(fd,401,"Unauthorized","Access code required\n",until);return;}
+    if(native_test&&!strncmp(path,"/api/native-art-status?path=",28)){
+        char *slot=path+28;int f=open_path(slot,0);
+        if(f<0){plain(fd,404,"Not Found","No staged playlist\n",until);return;}close(f);
+        plain(fd,200,"OK",pl_native_art_allowed(slot)?"editable\n":"locked\n",until);return;
+    }
     if(native_test&&(!strcmp(path,"/api/native-index")||!strcmp(path,"/api/native-catalog"))){
         char name[32];strcpy(name,!strcmp(path,"/api/native-index")?"NativeIndex.txt":"NativeCatalog.txt");
         int f=open_path(name,0);struct stat st;unsigned char *data=NULL;

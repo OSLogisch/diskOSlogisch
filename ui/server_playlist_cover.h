@@ -11,9 +11,9 @@
 #include <stdlib.h>
 #include <stdio.h>
 /* Fixed sibling file only; no symlink or unbounded decode. */
-static inline int spl_cover_read(int folder,dev_t device,unsigned char **image,size_t *len){
+static inline int spl_cover_read_named(int folder,dev_t device,const char *name,unsigned char **image,size_t *len){
     *image=NULL;*len=0;
-    int fd=openat(folder,"server-test.m3u8.png",O_RDONLY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC);
+    int fd=openat(folder,name,O_RDONLY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC);
     if(fd<0)return -1;
     struct stat st;int ok=0;unsigned char *p=NULL;
     if(fstat(fd,&st)<0||!S_ISREG(st.st_mode)||st.st_dev!=device||st.st_nlink!=1||st.st_size<=0||st.st_size>FC_MAX)goto done;
@@ -22,6 +22,28 @@ static inline int spl_cover_read(int folder,dev_t device,unsigned char **image,s
     uint32_t w,h,d;if(fc_png(p,n,&w,&h,&d)<0)goto done;
     *image=p;*len=n;p=NULL;ok=1;
 done:free(p);close(fd);return ok?0:-1;
+}
+static inline int spl_cover_read(int folder,dev_t device,unsigned char **image,size_t *len){
+    return spl_cover_read_named(folder,device,"server-test.m3u8.png",image,len);
+}
+/* 0 confirmed absent, 1 valid PNG preview, -1 existing/unsafe/unknown.
+ * A JPEG or ambiguous set is deliberately locked, never treated as absent. */
+static inline int spl_cover_probe(int card,dev_t device,long long uid,unsigned char **image,size_t *len){
+    *image=NULL;*len=0;
+    if(uid<=0)return -1;
+    int dir=openat(card,"PlaylistCovers",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    if(dir<0)return errno==ENOENT?0:-1;
+    struct stat st;int result=-1;char name[64];
+    if(fstat(dir,&st)<0||st.st_dev!=device)goto done;
+    const char *ext[]={".jpg",".jpeg"};
+    for(unsigned i=0;i<2;i++){
+        snprintf(name,sizeof name,"%lld%s",uid,ext[i]);
+        if(fstatat(dir,name,&st,AT_SYMLINK_NOFOLLOW)==0||errno!=ENOENT)goto done;
+    }
+    snprintf(name,sizeof name,"%lld.png",uid);
+    if(fstatat(dir,name,&st,AT_SYMLINK_NOFOLLOW)<0){if(errno==ENOENT)result=0;goto done;}
+    if(spl_cover_read_named(dir,device,name,image,len)==0)result=1;
+done:close(dir);return result;
 }
 /* Run only AFTER confirmed Local ownership and a committed new playlist.
  * Never replace an existing UID cover, even after DB reset. A filesystem

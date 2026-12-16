@@ -1,14 +1,14 @@
 #!/bin/sh
 # Volatile, manual on-device staging only. Does not launch or replace mq_ui.
-# Usage: sh stage-preview.sh /path/to/verified/server-preview [ram|sd-read|sd-scan|sd-playlist|sd-playlist-cover|native-sync PID [PID ...]]
+# Usage: sh stage-preview.sh /path/to/verified/server-preview [ram|sd-read|sd-scan|sd-playlist|sd-playlist-cover|native-sync PID [PID ...]|native-sync-cover PID [PID ...]]
 set -eu
 umask 077
 base=/tmp/diskos-server-preview
-[ "$#" -ge 1 ] && [ "$#" -le 18 ] || { echo "usage: $0 SERVER_BINARY [ram|sd-read|sd-scan|sd-playlist|sd-playlist-cover|native-sync PID [PID ...]]" >&2; exit 2; }
+[ "$#" -ge 1 ] && [ "$#" -le 18 ] || { echo "usage: $0 SERVER_BINARY [ram|sd-read|sd-scan|sd-playlist|sd-playlist-cover|native-sync PID [PID ...]|native-sync-cover PID [PID ...]]" >&2; exit 2; }
 bin=$1
 mode=${2:-ram}
-case "$mode" in ram|sd-read|sd-scan|sd-playlist|sd-playlist-cover|native-sync) ;; *) exit 2;; esac
-if [ "$mode" = native-sync ]; then
+case "$mode" in ram|sd-read|sd-scan|sd-playlist|sd-playlist-cover|native-sync|native-sync-cover) ;; *) exit 2;; esac
+if [ "$mode" = native-sync ] || [ "$mode" = native-sync-cover ]; then
     [ "$#" -ge 3 ] || { echo "native-sync requires 1-16 disposable native playlist PIDs" >&2; exit 2; }
     shift 2
     for pid do
@@ -29,7 +29,7 @@ success=0
 cleanup(){
     if [ "$success" = 0 ]; then
         if [ "$mounted" = 1 ]; then umount "$base/music" || return; fi
-        rm -f "$base/server-preview" "$base/use-sd-test" "$base/rescan-on-return" "$base/import-on-return" "$base/cover-on-return" "$base/native-playlist-pid"
+        rm -f "$base/server-preview" "$base/use-sd-test" "$base/rescan-on-return" "$base/import-on-return" "$base/cover-on-return" "$base/native-playlist-pid" "$base/native-cover-test"
         rmdir "$base/music" 2>/dev/null || :
         rmdir "$base" 2>/dev/null || :
     fi
@@ -39,11 +39,12 @@ trap 'exit 1' HUP INT TERM
 cp "$bin" "$base/server-preview"
 chmod 700 "$base/server-preview"
 cmp "$bin" "$base/server-preview"
-if [ "$mode" = ram ] || [ "$mode" = native-sync ]; then
+if [ "$mode" = ram ] || [ "$mode" = native-sync ] || [ "$mode" = native-sync-cover ]; then
     mkdir "$base/music"
     mount -t tmpfs -o size=16m,nosuid,nodev,noexec,mode=0700 tmpfs "$base/music"
     mounted=1
-    if [ "$mode" = native-sync ]; then printf '%s\n' "$@" > "$base/native-playlist-pid"; fi
+    if [ "$mode" = native-sync ] || [ "$mode" = native-sync-cover ]; then printf '%s\n' "$@" > "$base/native-playlist-pid"; fi
+    if [ "$mode" = native-sync-cover ]; then : > "$base/native-cover-test"; fi
 else
     # No writes, mkdir or cleanup on the SD. The operator creates a disposable
     # test folder with copies separately while the device is safely offline.

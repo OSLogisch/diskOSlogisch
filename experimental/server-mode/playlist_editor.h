@@ -142,6 +142,18 @@ static int pl_still(int dir,const char *name,int fd,const struct stat *old){
     struct stat a,b;
     return fstat(fd,&a)==0&&ft_same(old,&a)&&fstatat(dir,name,&b,AT_SYMLINK_NOFOLLOW)==0&&ft_same(old,&b);
 }
+/* Marker is created only by the native owner for a confirmed missing UID. */
+static int pl_native_art_allowed(const char *slot){
+    char marker[128];int n=snprintf(marker,sizeof marker,"%s.allow-art",slot);
+    if(n<0||(size_t)n>=sizeof marker)return 0;
+    int fd=open_path(marker,0);if(fd<0)return 0;
+    struct stat st;int ok=fstat(fd,&st)==0&&st.st_size==0;close(fd);return ok;
+}
+static void pl_art_result(int client,int dir,long long until){
+    if(!native_test){synced_result(client,dir,-1,until);return;}
+    if(fsync(dir)<0){native_sync_failed=1;plain(client,503,"Unavailable","RAM cover update uncertain; session will not apply\n",until);}
+    else{session_dirty=1;plain(client,200,"OK","Done\n",until);}
+}
 static void pl_art_save(int client,char *path,unsigned long long len,const char *initial,size_t have,long long until){
     if(!pl_name(path)||!len||len>PL_FILE_MAX+2u*FC_MAX+32){plain(client,400,"Bad Request","Invalid artwork update\n",until);return;}
     unsigned char *body=malloc((size_t)len);
@@ -173,7 +185,7 @@ static void pl_art_save(int client,char *path,unsigned long long len,const char 
         if(!oldn){plain(client,200,"OK","No cover to remove\n",until);goto done;}
         if(!pl_still(dir,target,in,&old))goto conflict;
         if(unlinkat(dir,target,0)<0){mutation_error(client,errno,until);goto done;}
-        synced_result(client,dir,-1,until);goto done;
+        pl_art_result(client,dir,until);goto done;
     }
     for(unsigned k=0;k<32;k++){
         snprintf(temp,sizeof temp,".diskos-playlist-art-%ld-%u",(long)getpid(),++temp_sequence);
@@ -188,7 +200,7 @@ static void pl_art_save(int client,char *path,unsigned long long len,const char 
     if(!pl_still(dir,path,playlist,&plst))goto conflict;
     if(oldn&&!pl_still(dir,target,in,&old))goto conflict;
     if((oldn?renameat(dir,temp,dir,target):rename_between(dir,temp,dir,target))<0){mutation_error(client,errno,until);goto done;}
-    owns=0;synced_result(client,dir,-1,until);goto done;
+    owns=0;pl_art_result(client,dir,until);goto done;
 invalid:plain(client,400,"Bad Request","Invalid playlist or PNG snapshot\n",until);goto done;
 conflict:plain(client,409,"Conflict","Playlist or cover changed; reopen\n",until);
 done:
