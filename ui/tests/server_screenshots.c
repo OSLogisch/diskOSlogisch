@@ -114,7 +114,7 @@ int main(void){
     ui_dialog_t d=ui_dialog_create(lv_layer_top(),&cfg);
     char text[240];const char *pw="0123456789abcdef01234567";
     sp_hotspot_text(text,sizeof text,pw,"a81f26b9e174c0829b375fd28061ac42");
-    assert(strstr(text,"diskOS-Disc")&&strstr(text,"0123456789ab\\ncdef01234567"));
+    assert(strstr(text,"diskOS-Disc")&&strstr(text,"0123456789ab\ncdef01234567"));
     lv_obj_t *heading=ui_dialog_label(&d,"Server Mode");lv_obj_set_style_text_font(heading,TF(UI_18),0);
     lv_obj_t *label=ui_dialog_label(&d,text);lv_obj_set_style_text_font(label,TF(UI_14),0);
     lv_obj_set_style_pad_row(d.content,6,0);
