@@ -152,7 +152,7 @@ feature-screenshots: $(TOUCH_DIR)/feature_screenshots
 $(TOUCH_DIR)/fixture_server_ui.h: ../modes.c ../server_preview_ui.h fixture_server_ui.py
 	@mkdir -p $(dir $@)
 	python3 fixture_server_ui.py
-$(TOUCH_DIR)/server_screenshots: server_screenshots.c ../ui_dialog.c $(TOUCH_DIR)/fixture_server_ui.h $(TOUCH_DIR)/fixture_default_palettes.h $(TOUCH_OBJS)
+$(TOUCH_DIR)/server_screenshots: server_screenshots.c ../ui_dialog.c ../server_preview_hotspot_view.h $(TOUCH_DIR)/fixture_server_ui.h $(TOUCH_DIR)/fixture_default_palettes.h $(TOUCH_OBJS)
 	$(CC) $(TOUCH_FLAGS) -DDISKOS_SERVER_PREVIEW -I$(TOUCH_DIR) $< ../ui_dialog.c $(TOUCH_OBJS) -Wl,--gc-sections -lm -pthread -o $@
 .PHONY: server-screenshots
 server-screenshots: $(TOUCH_DIR)/server_screenshots

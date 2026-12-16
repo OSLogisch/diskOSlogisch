@@ -1818,17 +1818,21 @@ static void *wifi_worker(void *unused){
 #endif
     for(;;){
 #ifdef DISKOS_SERVER_PREVIEW
-        pthread_mutex_lock(&wifi_mu);
         if(atomic_load(&wifi_hotspot_lease)==1){
             struct wifi_proc client={0};int sockets=0;
-            int eligible=!wifi_has_request&&!atomic_load(&wifi_reload_freeze)&&wifi_want()&&
-                wifi_current()&&!g_reco_hold&&!g_conn_active&&!g_conn_dirty&&!g_save_pending&&
-                !g_initial_reload&&!g_scanning&&g_wifi_launch<=0&&g_lease.phase==LEASE_READY&&
+            /* /proc inspection belongs on the worker, outside the UI submit lock. */
+            int eligible=wifi_want()&&wifi_current()&&!g_reco_hold&&!g_conn_active&&
+                !g_conn_dirty&&!g_save_pending&&!g_initial_reload&&!g_scanning&&
+                g_wifi_launch<=0&&g_lease.phase==LEASE_READY&&
                 wifi_proc_find("udhcpc",&client)&&wifi_dhcp_idle(client,&sockets)&&!sockets;
-            atomic_store(&wifi_hotspot_lease,eligible?2:-1);
+            pthread_mutex_lock(&wifi_mu);
+            if(atomic_load(&wifi_hotspot_lease)==1){
+                eligible=eligible&&!wifi_has_request&&!atomic_load(&wifi_reload_freeze)&&wifi_current();
+                atomic_store(&wifi_hotspot_lease,eligible?2:-1);
+            }
+            pthread_mutex_unlock(&wifi_mu);
         }
         int parked=atomic_load(&wifi_hotspot_lease)==2||wifi_hotspot_marker();
-        pthread_mutex_unlock(&wifi_mu);
         if(parked){
             hotspot_parked=1;
             struct pollfd f={wifi_pipe[0],POLLIN,0};

@@ -8,6 +8,7 @@ on:
       - 'ui/tests/Makefile'
       - 'ui/modes.c'
       - 'ui/server_preview_ui.h'
+      - 'ui/server_preview_hotspot*.h'
       - '.github/workflows/server-screenshots.yml'
   workflow_dispatch:
 permissions:

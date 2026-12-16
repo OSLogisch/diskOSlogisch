@@ -62,6 +62,7 @@ lv_obj_t *ui_header(lv_obj_t *root,const char *title){
     lv_obj_set_style_text_font(l,TF(HEADER),0);lv_obj_set_style_text_color(l,TC(TEXT_PRIMARY),0);
     lv_obj_set_style_text_align(l,LV_TEXT_ALIGN_CENTER,0);return l;
 }
+#include "../server_preview_hotspot_view.h"
 #include "fixture_server_ui.h"
 static void flush(lv_display_t *d,const lv_area_t *a,uint8_t *p){(void)a;(void)p;lv_display_flush_ready(d);}
 static void capture(const char *name){
@@ -106,6 +107,22 @@ int main(void){
     sp_sd=0;sp_native=1;fixture_dialog_update();assert(strstr(lv_label_get_text(sp_status),"Native playlist test"));capture("server-running-native");
     sp_native=0;sp.state=SP_IDLE;sp.pid=0;sp_network_lost=1;fixture_dialog_update();
     assert(strstr(lv_label_get_text(sp_status),"Wi-Fi lost or changed"));capture("server-network-lost");
-    lv_obj_delete(sp_dialog);lv_display_delete(display);lv_deinit();
+    lv_obj_delete(sp_dialog);
+    /* Actual hotspot credential formatter and QR widget, with a fake password. */
+    const ui_dialog_cfg_t cfg={.width=248,.margin=6,.scrim=1,.actions=1,.fit_width=0};
+    ui_dialog_t d=ui_dialog_create(lv_layer_top(),&cfg);
+    char text[240];const char *pw="0123456789abcdef01234567";
+    sp_hotspot_text(text,sizeof text,pw,"a81f26b9e174c0829b375fd28061ac42");
+    assert(strstr(text,"diskOS-Disc")&&strstr(text,"0123456789ab\\ncdef01234567"));
+    lv_obj_t *heading=ui_dialog_label(&d,"Server Mode");lv_obj_set_style_text_font(heading,TF(UI_18),0);
+    lv_obj_t *label=ui_dialog_label(&d,text);lv_obj_set_style_text_font(label,TF(UI_14),0);
+    lv_obj_set_style_pad_row(d.content,6,0);
+    lv_obj_t *qr=sp_hotspot_make_qr(d.content,pw);assert(qr);
+    (void)ui_dialog_button(&d,"Exit",THEME_CLR_TEXT_PRIMARY,sp_exit_cb,"server.hotspot.exit");
+    ui_dialog_finalize(&d);capture("server-hotspot-credentials");
+    lv_obj_scroll_to_view(qr,LV_ANIM_OFF);capture("server-hotspot-qr");
+    lv_area_t q,v;lv_obj_get_coords(qr,&q);lv_obj_get_coords(d.viewport,&v);
+    assert(q.y1>=v.y1&&q.y2<=v.y2&&q.x1>=v.x1&&q.x2<=v.x2);
+    lv_obj_delete(d.scrim);lv_display_delete(display);lv_deinit();
     puts("PASS: native LVGL source list and server dialog rendered");return 0;
 }
