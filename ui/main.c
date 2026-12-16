@@ -159,6 +159,7 @@ static void draw_set_dark(int dark){
     }
 }
 static int g_library_check = 0, g_library_reload = 0, g_library_refreshing = 0;
+static int g_library_views_dirty = 0;
 #ifdef DISKOS_SERVER_PREVIEW
 static int g_server_playlist_pending;
 static uint64_t g_server_playlist_media;
@@ -2058,7 +2059,7 @@ static void library_refresh_views(void){
 static void library_poll_changes(void){
     static uint32_t retry_at;
     if(scanner_active() || !sd_io_allowed()) return;
-    if(!g_library_reload && !g_library_check && !mdb_load_failed()) return;
+    if(!g_library_reload && !g_library_check && !g_library_views_dirty && !mdb_load_failed()) return;
     if(mdb_load_failed() && lv_tick_elaps(retry_at) < 2000) return;
     retry_at = lv_tick_get();
     /* Keep catalogue pointers alive until every visible list has been rebuilt. */
@@ -2068,7 +2069,8 @@ static void library_poll_changes(void){
     else changed = mdb_refresh_external();
     if(mdb_load_failed()){ mdb_ui_read_end(); return; }
     g_library_reload = g_library_check = 0;
-    if(changed || recovering) library_refresh_views();
+    int force_views=g_library_views_dirty;g_library_views_dirty=0;
+    if(changed || recovering || force_views) library_refresh_views();
     mdb_ui_read_end();
 }
 static void scanner_poll(lv_timer_t *t){
@@ -2187,7 +2189,12 @@ void ui_server_native_end(int commit){
     g_server_native_active=0;
     if(!valid){mdb_server_native_discard();return;}
     int r=mdb_server_native_finish();
-    if(r==1||r==3){ui_library_check();library_refresh_views();ui_toast(r==3?"Playlist sync done; cover failed or uncertain":"Native playlists updated");}
+    if(r==1||r==3){
+        /* Native writes use our own SQLite connection: data_version alone
+         * need not change. Refresh even then, with the normal read lease. */
+        sd_io_invalidate();g_library_views_dirty=1;ui_library_check();library_poll_changes();
+        ui_toast(r==3?"Playlist sync done; cover failed or uncertain":"Native playlists updated");
+    }
     else ui_toast(r==2?"Native playlist unchanged":r==0?"Playlist changed - sync refused":"Native sync failed");
 }
 static int server_sd_resume(int request_scan){

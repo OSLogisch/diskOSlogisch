@@ -4362,6 +4362,7 @@ done:
 
 #ifdef DISKOS_SERVER_PREVIEW
 #include "server_playlist_sync.h"
+#include <sys/vfs.h>
 #define SPS_RAM "/tmp/diskos-server-preview/music"
 #define SPS_ROOT "/tmp/sdcard/diskos-server-test"
 static sps_snapshot *sps_original[SPS_BATCH];
@@ -4369,6 +4370,25 @@ static sps_catalog *sps_tracks;
 static unsigned sps_count_active,sps_owned,sps_art_allowed,sps_art_preview,sps_new_slots,sps_delete_slots;
 static unsigned char *sps_art_original[SPS_BATCH];
 static size_t sps_art_original_len[SPS_BATCH];
+static int sps_media_bound,sps_ram_bound;
+static uint64_t sps_media_generation;
+static dev_t sps_media_dev,sps_ram_dev;
+static ino_t sps_media_ino,sps_ram_ino;
+/* Pin both the real removable mount and private scratch directory. Never
+ * accept a replacement mount or reuse a stale session after revocation. */
+static int sps_card_open(void){
+    if(!sd_io_allowed())return -1;
+    uint64_t gen=sd_io_generation();struct stat st,parent;
+    int fd=open("/tmp/sdcard",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    if(fd<0)return -1;
+    if(fstat(fd,&st)<0||stat("/tmp",&parent)<0||st.st_dev==parent.st_dev||
+       gen!=sd_io_generation()||!sd_io_allowed()||
+       (sps_media_bound&&(sps_media_generation!=gen||sps_media_dev!=st.st_dev||sps_media_ino!=st.st_ino))){
+        close(fd);return -1;
+    }
+    if(!sps_media_bound){sps_media_bound=1;sps_media_generation=gen;sps_media_dev=st.st_dev;sps_media_ino=st.st_ino;}
+    return fd;
+}
 static const char *sps_files[SPS_BATCH]={"Native.m3u8","Native2.m3u8","Native3.m3u8","Native4.m3u8","Native5.m3u8","Native6.m3u8","Native7.m3u8","Native8.m3u8","Native9.m3u8","Native10.m3u8","Native11.m3u8","Native12.m3u8","Native13.m3u8","Native14.m3u8","Native15.m3u8","Native16.m3u8"};
 #define SPS_INDEX_BIT (1u<<SPS_BATCH)
 #define SPS_CATALOG_BIT (1u<<(SPS_BATCH+1))
@@ -4387,8 +4407,13 @@ static int sps_life_marker(int dir,unsigned i,int is_new){
 }
 static int sps_ram_dir(void){
     int fd=open(SPS_RAM,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
-    struct stat st;
-    if(fd>=0&&(fstat(fd,&st)<0||st.st_uid!=geteuid()||(st.st_mode&077))){close(fd);return -1;}
+    struct stat st;struct statfs fs;struct stat parent;
+    if(fd<0)return -1;
+    if(fstat(fd,&st)<0||fstatfs(fd,&fs)<0||fs.f_type!=0x01021994L||
+       stat("/tmp/diskos-server-preview",&parent)<0||st.st_dev==parent.st_dev||
+       st.st_uid!=geteuid()||(st.st_mode&077)||
+       (sps_ram_bound&&(st.st_dev!=sps_ram_dev||st.st_ino!=sps_ram_ino))){close(fd);return -1;}
+    if(!sps_ram_bound){sps_ram_bound=1;sps_ram_dev=st.st_dev;sps_ram_ino=st.st_ino;}
     return fd;
 }
 void mdb_server_native_discard(void){
@@ -4409,6 +4434,7 @@ void mdb_server_native_discard(void){
         close(dir);
     }
     free(sps_tracks);sps_tracks=NULL;sps_count_active=sps_owned=sps_art_allowed=sps_art_preview=sps_new_slots=sps_delete_slots=0;
+    sps_media_bound=sps_ram_bound=0;
 }
 static FILE *sps_new(int dir,const char *name,unsigned bit){
     int fd=openat(dir,name,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
@@ -4422,9 +4448,10 @@ static int sps_write_path(FILE *f,const char *absolute){
 /* Explicit cover-test sessions may edit absent or single valid PNG art.
  * Original bytes retained privately; 4 MiB aggregate original budget. */
 static int sps_stage_art(int dir,unsigned i,int allow,size_t *budget){
-    int card=open("/tmp/sdcard",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    int card=sps_card_open();
     struct stat st;unsigned char *image=NULL;size_t len=0;int state=-1,ok=1;
-    if(sps_original[i]&&card>=0&&fstat(card,&st)==0)state=spl_cover_probe(card,st.st_dev,sps_original[i]->uid,&image,&len);
+    if(card<0)return 0;
+    if(sps_original[i]&&fstat(card,&st)==0)state=spl_cover_probe(card,st.st_dev,sps_original[i]->uid,&image,&len);
     if(card>=0)close(card);
     char name[64];sps_art_name(name,i,1);
     if(fstatat(dir,name,&st,AT_SYMLINK_NOFOLLOW)==0||errno!=ENOENT){ok=0;goto done;}
@@ -4463,7 +4490,7 @@ static int sps_art_changed(unsigned i,const unsigned char *image,size_t len){
     return (sps_art_allowed&(1u<<i))&&(len!=sps_art_original_len[i]||(len&&memcmp(image,sps_art_original[i],len)));
 }
 static int sps_art_matches(unsigned i){
-    int card=open("/tmp/sdcard",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    int card=sps_card_open();
     struct stat st;int ok=card>=0&&fstat(card,&st)==0&&spl_cover_matches(card,st.st_dev,sps_original[i]->uid,sps_art_original[i],sps_art_original_len[i]);
     if(card>=0)close(card);
     return ok;
@@ -4473,6 +4500,7 @@ int mdb_server_native_begin(const long *pids,unsigned count,int flags){
     if(sps_count_active||!count||count>SPS_BATCH||!sd_io_begin())return 0;
     int ok=0,dir=-1,txn=0;FILE *f=NULL;sqlite3 *d=db();
     if(!d||!sqlite3_get_autocommit(d))goto done;
+    int card=sps_card_open();if(card<0)goto done;close(card);
     sps_tracks=malloc(sizeof *sps_tracks);if(!sps_tracks)goto done;
     for(unsigned i=0;i<count;i++){
         if(pids[i]==0&&lifecycle)continue;
@@ -4518,7 +4546,7 @@ done:
     sd_io_end();return ok;
 }
 static int sps_live_paths(const spl_draft *next){
-    int card=open("/tmp/sdcard",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    int card=sps_card_open();
     struct stat base,st;int root=-1,ok=0;
     if(card<0||fstat(card,&base)<0)goto done;
     root=openat(card,"diskos-server-test",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
@@ -4569,7 +4597,8 @@ int mdb_server_native_finish(void){
     int result=-1,dir=sps_ram_dir(),fd=-1,txn=0;FILE *f=NULL;
     spl_draft *next=malloc(sizeof *next);sqlite3 *d=db();
     struct stat st;unsigned ticket=0;int changed=0;
-    if(dir<0||!next||!d||!sqlite3_get_autocommit(d))goto done;
+    if(dir<0||!next||!d||!sqlite3_get_autocommit(d)||!sps_media_bound||!sps_ram_bound)goto done;
+    int card=sps_card_open();if(card<0)goto done;close(card);
     ticket=mdb_reserved_slot_claim();if(!ticket)goto done;
     if(sqlite3_exec(d,"BEGIN IMMEDIATE;",NULL,NULL,NULL)!=SQLITE_OK)goto done;
     txn=1;
@@ -4593,6 +4622,7 @@ int mdb_server_native_finish(void){
         int valid=art>=0&&(!sps_art_changed(i,image,len)||sps_art_matches(i));free(image);
         if(!valid){result=0;goto done;}
     }
+    card=sps_card_open();if(card<0){result=0;goto done;}close(card);
     if(sqlite3_exec(d,"COMMIT;",NULL,NULL,NULL)!=SQLITE_OK)goto done;
     txn=0;result=changed?1:2;
     /* File publication follows DB commit. Exact original must still match;
@@ -4601,7 +4631,7 @@ int mdb_server_native_finish(void){
     for(unsigned i=0;i<sps_count_active;i++){
         unsigned char *image=NULL;size_t len=0;int art=sps_pending_art(dir,i,&image,&len);
         if(art>=0&&sps_art_changed(i,image,len)){
-            int card=open("/tmp/sdcard",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);struct stat base;
+            int card=sps_card_open();struct stat base;
             if(card>=0&&fstat(card,&base)==0&&spl_cover_update(card,base.st_dev,sps_original[i]->uid,sps_art_original[i],sps_art_original_len[i],image,len)==1)result=1;
             else art_failed=1;
             if(card>=0)close(card);
