@@ -28,3 +28,6 @@ Flow entries. All Releases retains the original unfiltered browser.
 - Qualify round-screen touch and rendering on the default theme and the
   alternative themes, exact playback identities, duplicate album names, missing
   tags, SD removal and rescan. Keep the existing queue and stock playback intact.
+
+## Artist carousel and release-index follow-up
+The compact strips now have a short event-driven settle animation and a page-local cache of up to six previously decoded size variants (maximum 261 KiB; released on page close or art-cache generation change). No extra timer or decoding per animation frame. This is not full inertial drag. A transiently unreadable release is still shown under the conservative fallback, but explicitly reopening the category retries incomplete reads instead of treating that temporary result as authoritative until the next library scan. Valid untagged files remain cache hits.

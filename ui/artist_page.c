@@ -30,6 +30,7 @@
 #define AP_CARDS 3
 #define AP_PORTRAIT 80
 #define AP_SRC 148
+#define AP_SPRITE_CACHE 6
 #define AP_COV "/tmp/artist-page-cover.bmp"
 #define AP_THUMB "/tmp/artist-page-thumb.bmp"
 #define AP_BG "/tmp/artist-page-bg.bmp"
@@ -50,6 +51,37 @@ typedef struct {
     lv_point_t start;
 } ap_row;
 static ap_row rows[AP_ROWS];
+/* Page-local bounded cache of previously rendered size variants.
+ * No SD writes, no extra decode worker, at most 6*96*116*4 bytes. */
+static struct {uint8_t *pixels;int row,idx,w;unsigned stamp;} sprites[AP_SPRITE_CACHE];
+static unsigned sprite_stamp;
+static void sprites_clear(void){
+    for(int i=0;i<AP_SPRITE_CACHE;i++){free(sprites[i].pixels);sprites[i].pixels=NULL;}
+    sprite_stamp=0;
+}
+static uint8_t *sprite_take(int row,int idx,int w){
+    for(int i=0;i<AP_SPRITE_CACHE;i++)if(sprites[i].pixels&&sprites[i].row==row&&sprites[i].idx==idx&&sprites[i].w==w){
+        uint8_t *p=sprites[i].pixels;sprites[i].pixels=NULL;return p;
+    }
+    return NULL;
+}
+static void sprite_save(int row,int idx,int w,uint8_t *p){
+    if(!p)return;
+    int slot=0;
+    for(int i=0;i<AP_SPRITE_CACHE;i++){
+        if(!sprites[i].pixels||(sprites[i].row==row&&sprites[i].idx==idx&&sprites[i].w==w)){slot=i;break;}
+        if(sprites[i].stamp<sprites[slot].stamp)slot=i;
+    }
+    free(sprites[slot].pixels);sprites[slot].pixels=p;sprites[slot].row=row;
+    sprites[slot].idx=idx;sprites[slot].w=w;sprites[slot].stamp=++sprite_stamp;
+}
+static void strip_slide(void *var,int32_t x){
+    ap_row *r=var;
+    for(int i=0;i<AP_CARDS;i++){
+        if(r->cards[i].im)lv_obj_set_style_translate_x(r->cards[i].im,x,0);
+        if(r->cards[i].blank)lv_obj_set_style_translate_x(r->cards[i].blank,x,0);
+    }
+}
 static ap_card portrait;
 static lv_obj_t *page,*parent,*sections,*status;
 static char artist[MDB_STR],saved_artist[MDB_STR];
@@ -206,8 +238,9 @@ void artist_page_clear(void){
     if(!page)return;
     remember();atomic_fetch_add_explicit(&generation,1,memory_order_release);
     if(busy && !atomic_exchange_explicit(&job_cancel,1,memory_order_acq_rel))art_spec_cancel();
-    drop(&portrait);
+    drop(&portrait);sprites_clear();
     for(int i=0;i<AP_ROWS;i++){
+        lv_anim_delete(&rows[i],strip_slide);
         for(int j=0;j<AP_CARDS;j++)drop(&rows[i].cards[j]);
         free(rows[i].keys);memset(&rows[i],0,sizeof rows[i]);
     }
@@ -222,7 +255,20 @@ static void row_render(int row){
     ap_row *r=&rows[row];if(!r->n)return;
     for(int j=0;j<AP_CARDS;j++){
         ap_card *c=&r->cards[j];int idx=r->cur+j-1;
-        if(c->idx!=idx){drop(c);c->idx=idx;}
+        if(c->idx!=idx){
+            int w=j==1?AP_W:42;
+            if(c->pixels){
+                /* Disconnect the LVGL descriptor before transferring buffer ownership. */
+                uint8_t *p=c->pixels;
+                lv_image_set_src(c->im,NULL);lv_image_cache_drop(&c->desc);
+                c->pixels=NULL;sprite_save(row,c->idx,w,p);
+            }
+            drop(c);c->idx=idx;
+            if(idx>=0&&idx<r->n){
+                uint8_t *p=sprite_take(row,idx,w);
+                if(p)install(c,p,w,AP_H);
+            }
+        }
         if(idx<0 || idx>=r->n){lv_obj_add_flag(c->blank,LV_OBJ_FLAG_HIDDEN);lv_obj_add_flag(c->im,LV_OBJ_FLAG_HIDDEN);}
         else if(c->pixels){lv_obj_clear_flag(c->im,LV_OBJ_FLAG_HIDDEN);lv_obj_add_flag(c->blank,LV_OBJ_FLAG_HIDDEN);}
         else{lv_obj_clear_flag(c->blank,LV_OBJ_FLAG_HIDDEN);lv_obj_add_flag(c->im,LV_OBJ_FLAG_HIDDEN);}
@@ -234,6 +280,11 @@ static void move(int row,int delta){
     ap_row *r=&rows[row];int next=ap_step(r->cur,r->n,delta);
     if(next==r->cur)return;
     r->cur=next;row_render(row);
+    /* Short settle animation on existing sprites; no decode on animation frames. */
+    lv_anim_delete(r,strip_slide);
+    lv_anim_t a;lv_anim_init(&a);lv_anim_set_var(&a,r);lv_anim_set_exec_cb(&a,strip_slide);
+    lv_anim_set_values(&a,delta>0?22:-22,0);lv_anim_set_duration(&a,150);
+    lv_anim_set_path_cb(&a,lv_anim_path_ease_out);lv_anim_start(&a);
 }
 static void strip_event(lv_event_t *e){
     int row=(int)(intptr_t)lv_event_get_user_data(e);
@@ -412,7 +463,7 @@ void artist_page_poll(int lit){
     }
     if(busy)return;
     unsigned g=artcache_gen();
-    if(g!=ac_gen){ac_gen=g;for(int i=0;i<AP_ROWS;i++)for(int j=0;j<AP_CARDS;j++)if(!rows[i].cards[j].pixels)rows[i].cards[j].asked=0;}
+    if(g!=ac_gen){ac_gen=g;sprites_clear();for(int i=0;i<AP_ROWS;i++)for(int j=0;j<AP_CARDS;j++)if(!rows[i].cards[j].pixels)rows[i].cards[j].asked=0;}
     uint32_t now=lv_tick_get();
     if(!portrait.asked && (!portrait.retry_at || (int32_t)(now-portrait.retry_at)>=0) && visible(portrait.blank)){submit(-1,0,&portrait);return;}
     if(!indexed)return;
