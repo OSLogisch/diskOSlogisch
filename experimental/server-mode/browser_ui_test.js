@@ -83,7 +83,7 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         fs.writeFileSync(path.join(nativeRoot,'Native2.m3u8'),'#EXTM3U\n#PLAYLIST:Other playlist\none.mp3\n');
         fs.writeFileSync(path.join(nativeRoot,'Native16.m3u8'),'#EXTM3U\n#PLAYLIST:Empty playlist\n');fs.writeFileSync(path.join(nativeRoot,'NativeIndex.txt'),'Native.m3u8\nNative2.m3u8\nNative16.m3u8\n');
         fs.writeFileSync(path.join(nativeRoot,'NativeCatalog.txt'),'#TRUNCATED\none.mp3\ntwo.flac\nthree.mp3\nfour.mp3\n'+Array.from({length:85},(_,i)=>'track-'+i+'.mp3\n').join(''));
-        fs.writeFileSync(path.join(nativeRoot,'Native.m3u8.png'),png);fs.writeFileSync(path.join(nativeRoot,'Native16.m3u8.allow-art'),'');
+        fs.writeFileSync(path.join(nativeRoot,'Native.m3u8.png'),png);fs.writeFileSync(path.join(nativeRoot,'Native2.m3u8.png'),png);fs.writeFileSync(path.join(nativeRoot,'Native2.m3u8.allow-art'),'');fs.writeFileSync(path.join(nativeRoot,'Native16.m3u8.allow-art'),'');
         server=spawn('./server-preview',['127.0.0.1',String(port),nativeRoot,'--native-playlist-test'],{stdio:['ignore','pipe','inherit']});
         const nativeLines=readline.createInterface({input:server.stdout});let nativeCode;
         for await(const line of nativeLines){if(line.startsWith('CODE ')){nativeCode=line.slice(5);break}}
@@ -103,11 +103,12 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         await nativePage.locator('#status').filter({hasText:'Saved to RAM'}).waitFor({state:'visible'});
         assert.equal(fs.readFileSync(path.join(nativeRoot,'Native.m3u8'),'utf8'),'#EXTM3U\n#PLAYLIST:Renamed playlist\ntwo.flac\none.mp3\nfour.mp3\n');
         await nativePage.screenshot({path:path.join(out,'native-playlist-dark.png')});
-        await nativePage.locator('#selection').selectOption('Native2.m3u8');assert.equal(await nativePage.locator('#name').inputValue(),'Other playlist');await nativePage.locator('#selection').waitFor({state:'visible'});await nativePage.waitForFunction(()=>!document.getElementById('selection').disabled);
-        await nativePage.locator('#selection').selectOption('Native.m3u8');assert.equal(await nativePage.locator('#name').inputValue(),'Renamed playlist');await nativePage.waitForFunction(()=>!document.getElementById('selection').disabled);
-        assert.deepEqual(errors,[]);
+        await nativePage.locator('#selection').selectOption('Native2.m3u8');assert.equal(await nativePage.locator('#name').inputValue(),'Other playlist');await nativePage.locator('#selection').waitFor({state:'visible'});await nativePage.locator('#selection:enabled').waitFor({state:'visible'});
+        await nativePage.locator('#selection').selectOption('Native.m3u8');assert.equal(await nativePage.locator('#name').inputValue(),'Renamed playlist');await nativePage.locator('#selection:enabled').waitFor({state:'visible'});
+        await nativePage.locator('#selection').selectOption('Native2.m3u8');await nativePage.locator('#artRemove').waitFor({state:'visible'});nativePage.once('dialog',d=>d.accept());await nativePage.locator('#artRemove').click();await nativePage.locator('#nativeCover').waitFor({state:'hidden'});assert(!fs.existsSync(path.join(nativeRoot,'Native2.m3u8.png')));await nativePage.locator('#selection:enabled').waitFor({state:'visible'});
         await nativePage.locator('#selection').selectOption('Native16.m3u8');assert.equal(await nativePage.locator('#rows li').count(),0);assert.equal(await nativePage.locator('#name').inputValue(),'Empty playlist');
         await nativePage.locator('#artPick').waitFor({state:'visible'});await nativePage.locator('#artPick').setInputFiles({name:'cover.png',mimeType:'image/png',buffer:png});await nativePage.locator('#nativeCover').waitFor({state:'visible'});assert(fs.existsSync(path.join(nativeRoot,'Native16.m3u8.png')));
-        console.log('PASS: dedicated native playlist browser, order/remove/save RAM draft');
+        await nativePage.locator('#artStatus').filter({hasText:'Cover saved to RAM'}).waitFor({state:'visible'});assert.deepEqual(errors,[]);
+        console.log('PASS: dedicated native playlist browser, order/remove/save RAM draft and artwork');
     }finally{if(browser)await browser.close();if(server){server.kill('SIGTERM');await new Promise(r=>server.once('exit',r));}fs.rmSync(root,{recursive:true,force:true});}
 })().catch(e=>{console.error(e);process.exitCode=1});

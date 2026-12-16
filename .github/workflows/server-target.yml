@@ -3,7 +3,7 @@ on:
   push:
     branches: [experimental/server-mode]
     paths:
-      - '.github/workflows/server-target.yml' # preview 28: expanded native sessions and pinned mirror fallback
+      - '.github/workflows/server-target.yml' # preview 30: native artwork editing, rebuild current MIPS target
   workflow_dispatch:
 permissions:
   contents: read

@@ -51,6 +51,9 @@ with tempfile.TemporaryDirectory() as tmp:
         assert req("/api/playlist-art?path=Native16.m3u8",artbody(b"",png))[0]==200
         assert req("/api/playlist-art?path=Native16.m3u8")== (200,png)
         assert req("/api/playlist-art?path=Native16.m3u8",artbody(b"",png))[0]==409
+        assert req("/api/playlist-art?path=Native16.m3u8",artbody(png,png))[0]==200
+        assert req("/api/playlist-art?path=Native16.m3u8",artbody(png,b"invalid"))[0]==400
+        assert req("/api/playlist-art?path=Native16.m3u8")== (200,png)
         assert req("/api/playlist-art?path=Native16.m3u8",artbody(png,b""))[0]==200
         assert req("/api/playlist-art?path=Native16.m3u8")[0]==404
         assert req("/api/playlist-art?path=Native17.m3u8")[0]==404

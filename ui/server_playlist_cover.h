@@ -83,4 +83,59 @@ done:
     if(owns)(void)unlinkat(dir,tmp,0);
     close(dir);return result;
 }
+
+/* Only the Local owner may call this, with the exclusive writer contract. */
+static inline int spl_cover_dir_matches(int dir,dev_t device,long long uid,const unsigned char *old,size_t oldn){
+    struct stat st;char name[64];
+    if(uid<=0||fstat(dir,&st)<0||st.st_dev!=device)return 0;
+    const char *ext[]={".jpg",".jpeg"};
+    for(unsigned i=0;i<2;i++){
+        snprintf(name,sizeof name,"%lld%s",uid,ext[i]);
+        if(fstatat(dir,name,&st,AT_SYMLINK_NOFOLLOW)==0||errno!=ENOENT)return 0;
+    }
+    snprintf(name,sizeof name,"%lld.png",uid);
+    unsigned char *live=NULL;size_t n=0;
+    int same=spl_cover_read_named(dir,device,name,&live,&n)==0&&n==oldn&&old&&!memcmp(live,old,n);
+    free(live);return same;
+}
+static inline int spl_cover_matches(int card,dev_t device,long long uid,const unsigned char *old,size_t oldn){
+    if(!oldn){
+        unsigned char *p=NULL;size_t n=0;int state=spl_cover_probe(card,device,uid,&p,&n);free(p);return state==0;
+    }
+    int dir=openat(card,"PlaylistCovers",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    if(dir<0)return 0;
+    int same=spl_cover_dir_matches(dir,device,uid,old,oldn);close(dir);return same;
+}
+/* 1 durable, 0 refused, -1 completed but sync uncertain. */
+static inline int spl_cover_update(int card,dev_t device,long long uid,const unsigned char *old,size_t oldn,const unsigned char *next,size_t nextn){
+    uint32_t w,h,d;
+    if(!oldn)return nextn?spl_cover_publish(card,device,uid,next,nextn):0;
+    if(!old||fc_png(old,oldn,&w,&h,&d)<0||(nextn&&(!next||fc_png(next,nextn,&w,&h,&d)<0)))return 0;
+    int dir=openat(card,"PlaylistCovers",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    if(dir<0)return 0;
+    char name[64],tmp[96];int result=0,fd=-1,owns=0;
+    snprintf(name,sizeof name,"%lld.png",uid);
+    if(!spl_cover_dir_matches(dir,device,uid,old,oldn))goto done;
+    if(!nextn){
+        if(unlinkat(dir,name,0)==0)result=fsync(dir)==0?1:-1;
+        goto done;
+    }
+    for(unsigned i=0;i<32;i++){
+        snprintf(tmp,sizeof tmp,".diskos-playlist-replace-%ld-%u",(long)getpid(),i);
+        fd=openat(dir,tmp,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
+        if(fd>=0||errno!=EEXIST)break;
+    }
+    if(fd<0)goto done;
+    owns=1;size_t at=0;
+    while(at<nextn){ssize_t n=write(fd,next+at,nextn-at);if(n<0&&errno==EINTR)continue;if(n<=0)goto done;at+=(size_t)n;}
+    if(fsync(fd)<0)goto done;
+    if(close(fd)<0){fd=-1;goto done;}fd=-1;
+    if(!spl_cover_dir_matches(dir,device,uid,old,oldn))goto done;
+    if(renameat(dir,tmp,dir,name)<0)goto done;
+    owns=0;result=fsync(dir)==0?1:-1;
+done:
+    if(fd>=0)close(fd);
+    if(owns)(void)unlinkat(dir,tmp,0);
+    close(dir);return result;
+}
 #endif
