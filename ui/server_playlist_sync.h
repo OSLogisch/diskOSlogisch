@@ -83,7 +83,7 @@ static inline int sps_allowed(const sps_snapshot *old,const sps_catalog *catalog
     if(next->count>SPL_MAX||!sps_name(next->name))return 0;
     for(unsigned i=0;i<next->count;i++){
         int found=0;
-        for(unsigned j=0;j<old->count;j++)if(!strcmp(next->path[i],old->path[j]))found=1;
+        for(unsigned j=0;old&&j<old->count;j++)if(!strcmp(next->path[i],old->path[j]))found=1;
         if(catalog)for(unsigned j=0;j<catalog->count&&!found;j++)if(!strcmp(next->path[i],catalog->path[j]))found=1;
         if(!found)return 0;
         for(unsigned j=0;j<i;j++)if(!strcmp(next->path[i],next->path[j]))return 0;
@@ -127,5 +127,32 @@ done:
     sqlite3_finalize(s);free(now);
     if(sqlite3_exec(d,"ROLLBACK TO sps_edit; RELEASE sps_edit;",NULL,NULL,NULL)!=SQLITE_OK)return -1;
     return result;
+}
+
+/* The caller owns the outer transaction. Failure must roll the entire batch back. */
+static inline int sps_create(sqlite3 *d,const char *root,const spl_draft *next,const sps_catalog *catalog,long (*create)(const char*),int (*add)(long,const char*,int*),int (*identity)(long)){
+    if(!d||sqlite3_get_autocommit(d)||!sps_allowed(NULL,catalog,next))return 0;
+    int n=0;
+    if(!sps_name_conflict(d,0,next->name,&n))return -1;
+    if(n)return 0;
+    for(unsigned i=0;i<next->count;i++){
+        if(!spl_count(d,"SELECT COUNT(*) FROM SONG WHERE PATH=? COLLATE BINARY;",next->path[i],&n))return -1;
+        if(n!=1)return 0;
+        if(!spl_count(d,"SELECT COUNT(*) FROM SONG WHERE PATH=? COLLATE BINARY AND IFNULL(IS_CUE,0)=0 AND IFNULL(IS_ISO,0)=0;",next->path[i],&n))return -1;
+        if(n!=1)return 0;
+    }
+    long pid=create(next->name);if(pid<=0||!identity(pid))return -1;
+    for(unsigned i=0;i<next->count;i++){int hard=0;if(!add(pid,next->path[i],&hard)||hard||sqlite3_changes(d)!=1)return -1;}
+    sps_snapshot *now=malloc(sizeof *now);if(!now)return -1;
+    int ok=sps_read(d,pid,root,now)&&!strcmp(now->name,next->name)&&now->count==next->count;
+    for(unsigned i=0;ok&&i<next->count;i++)if(strcmp(now->path[i],next->path[i]))ok=0;
+    free(now);return ok?1:-1;
+}
+static inline int sps_remove(sqlite3 *d,const char *root,const sps_snapshot *old,int (*remove_pl)(long)){
+    if(!d||sqlite3_get_autocommit(d)||!old||!remove_pl)return 0;
+    sps_snapshot *now=malloc(sizeof *now);if(!now)return -1;
+    int same=sps_read(d,old->pid,root,now)&&sps_equal(old,now);free(now);
+    if(!same)return 0;
+    return remove_pl(old->pid)?1:-1;
 }
 #endif

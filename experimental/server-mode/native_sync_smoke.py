@@ -57,6 +57,17 @@ with tempfile.TemporaryDirectory() as tmp:
         assert req("/api/playlist-art?path=Native16.m3u8",artbody(png,b""))[0]==200
         assert req("/api/playlist-art?path=Native16.m3u8")[0]==404
         assert req("/api/playlist-art?path=Native17.m3u8")[0]==404
+        fresh=b"#EXTM3U\n#NEW:New playlist\n"
+        (root/"Native3.m3u8").write_bytes(fresh)
+        assert req("/api/playlist?path=Native3.m3u8")[0]==422
+        (root/"Native3.m3u8.allow-new").touch()
+        assert req("/api/playlist?path=Native3.m3u8")== (200,fresh)
+        assert req("/api/playlist?path=Native3.m3u8",str(len(fresh)).encode()+b"\n"+fresh+empty)[0]==200
+        deleted=b"#EXTM3U\n#DELETE:Empty\n"
+        assert req("/api/playlist?path=Native3.m3u8",str(len(empty)).encode()+b"\n"+empty+deleted)[0]==400
+        (root/"Native16.m3u8.allow-delete").touch()
+        assert req("/api/playlist?path=Native16.m3u8",str(len(empty)).encode()+b"\n"+empty+deleted)[0]==200
+        assert req("/api/playlist?path=Native16.m3u8",str(len(deleted)).encode()+b"\n"+deleted+empty)[0]==200
         print("PASS: dedicated native RAM mode, authentication, route isolation and draft update without SD files")
     finally:p.terminate();p.wait(timeout=6)
     assert p.returncode==10

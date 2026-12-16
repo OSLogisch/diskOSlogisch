@@ -35,12 +35,19 @@ static inline int spl_relative(const char *p){
     size_t n=strlen(p);
     return (n>5&&!strcasecmp(p+n-5,".flac"))||(n>4&&!strcasecmp(p+n-4,".mp3"));
 }
-static inline int spl_parse_mode(FILE *f,const char *root,spl_draft *d,unsigned limit,int allow_empty){
+/* Native lifecycle kind: 0 ordinary, 1 unused create slot, 2 staged deletion. */
+static inline int spl_parse_kind(FILE *f,const char *root,spl_draft *d,unsigned limit,int allow_empty,int *kind){
+    if(kind)*kind=0;
     if(!limit||limit>SPL_MAX)return 0;
     char line[SPL_PATH];memset(d,0,sizeof *d);
     if(spl_line(f,line,sizeof line)!=1||strcmp(line,"#EXTM3U"))return 0;
-    if(spl_line(f,line,sizeof line)!=1||strncmp(line,"#PLAYLIST:",10))return 0;
-    const char *name=line+10;size_t n=strlen(name);
+    if(spl_line(f,line,sizeof line)!=1)return 0;
+    const char *name=NULL;
+    if(!strncmp(line,"#PLAYLIST:",10))name=line+10;
+    else if(kind&&!strcmp(line,"#NEW:New playlist")){*kind=1;return spl_line(f,line,sizeof line)==0;}
+    else if(kind&&!strncmp(line,"#DELETE:",8)){*kind=2;name=line+8;}
+    else return 0;
+    size_t n=strlen(name);
     if(!n||n>=SPL_NAME||name[0]=='.'||name[0]==' '||name[n-1]==' '||strpbrk(name,"\\/:*?\"<>|"))return 0;
     memcpy(d->name,name,n+1);
     int r;
@@ -54,6 +61,7 @@ static inline int spl_parse_mode(FILE *f,const char *root,spl_draft *d,unsigned 
     }
     return r==0&&(allow_empty||d->count>0);
 }
+static inline int spl_parse_mode(FILE *f,const char *root,spl_draft *d,unsigned limit,int allow_empty){return spl_parse_kind(f,root,d,limit,allow_empty,NULL);}
 static inline int spl_parse_limit(FILE *f,const char *root,spl_draft *d,unsigned limit){return spl_parse_mode(f,root,d,limit,0);}
 static inline int spl_parse(FILE *f,const char *root,spl_draft *d){return spl_parse_limit(f,root,d,SPL_IMPORT_MAX);}
 static inline int spl_count(sqlite3 *d,const char *sql,const char *value,int *out){

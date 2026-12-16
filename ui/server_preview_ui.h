@@ -20,6 +20,7 @@
 #define SP_COVER_OPT SP_BASE "/cover-on-return"
 #define SP_NATIVE_OPT SP_BASE "/native-playlist-pid"
 #define SP_NATIVE_ART SP_BASE "/native-cover-test"
+#define SP_NATIVE_LIFE SP_BASE "/native-lifecycle-test"
 int ui_server_native_begin(const long *pids,unsigned count,int allow_art);
 int ui_server_native_valid(void);
 void ui_server_native_end(int commit);
@@ -133,8 +134,8 @@ static void sp_mode_open(void){
        ui_is_playing()||modes_output_busy()||modes_output_route()!=OUT_INTERNAL){ui_toast("Pause and return to Local first");return;}
     int opt=sp_marker(SP_SD_OPT);
     int scan=sp_marker(SP_SCAN_OPT);
-    int playlist=sp_marker(SP_PLAYLIST_OPT),cover=sp_marker(SP_COVER_OPT),native=sp_marker(SP_NATIVE_OPT),native_art=sp_marker(SP_NATIVE_ART);
-    if(native<0||native_art<0||(native_art&&!native)||(native&&(opt||scan||playlist||cover))){ui_toast("Invalid native sync marker");return;}
+    int playlist=sp_marker(SP_PLAYLIST_OPT),cover=sp_marker(SP_COVER_OPT),native=sp_marker(SP_NATIVE_OPT),native_art=sp_marker(SP_NATIVE_ART),native_life=sp_marker(SP_NATIVE_LIFE);
+    if(native<0||native_art<0||native_life<0||((native_art||native_life)&&!native)||(native_art&&native_life)||(native&&(opt||scan||playlist||cover))){ui_toast("Invalid native sync marker");return;}
     if(scan<0||playlist<0||cover<0||(playlist&&(!opt||!scan))||(cover&&!playlist)){ui_toast("Invalid scan test marker");return;}
     if(opt<0||!sp_binary_ready()||(!opt&&!sp_scratch_ready())){ui_toast("Server test files not installed");return;}
     if(!sp_wifi_ip(sp_ip)){ui_toast("Connect to a private Wi-Fi first");return;}
@@ -142,8 +143,8 @@ static void sp_mode_open(void){
     if(native){
         FILE *f=fopen(SP_NATIVE_OPT,"r");long pid;int rc=0,ok=f!=NULL;
         while(ok&&(rc=fscanf(f,"%ld",&pid))==1){
-            if(count>=sizeof pids/sizeof pids[0]||pid<=0||pid>2147483647L){ok=0;break;}
-            for(unsigned i=0;i<count;i++)if(pids[i]==pid)ok=0;
+            if(count>=sizeof pids/sizeof pids[0]||pid<0||(!pid&&!native_life)||pid>2147483647L){ok=0;break;}
+            for(unsigned i=0;i<count;i++)if(pid&&pids[i]==pid)ok=0;
             if(ok)pids[count++]=pid;
         }
         if(f)fclose(f);
@@ -157,7 +158,7 @@ static void sp_mode_open(void){
         if(ui_server_sd_begin()<0){lv_timer_del(sp_timer);sp_timer=NULL;ui_toast("SD proof unavailable; reselect Local and pause");return;}
         sp_sd=1;
     }else{
-        if(native&&!ui_server_native_begin(pids,count,native_art)){lv_timer_del(sp_timer);sp_timer=NULL;ui_toast("Native playlist not eligible");return;}
+        if(native&&!ui_server_native_begin(pids,count,native_life?2:native_art)){lv_timer_del(sp_timer);sp_timer=NULL;ui_toast("Native playlist not eligible");return;}
         sp_native=sp_native_ok=native>0;
         if(sp_start_mode(&sp,SP_BINARY,SP_ROOT,sp_ip,now,native?2:1)<0){if(sp_native)ui_server_native_end(0);sp_native=sp_native_ok=0;lv_timer_del(sp_timer);sp_timer=NULL;ui_toast("Server start failed");return;}
     }

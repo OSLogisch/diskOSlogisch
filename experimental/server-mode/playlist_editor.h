@@ -7,6 +7,12 @@ static int pl_name(const char *path){
     if(n<6||n>105||strcmp(path+n-5,".m3u8")||path[0]=='.'||strpbrk(path,"/\\:*?\"<>|"))return 0;
     return path[0]!=' '&&path[n-6]!=' ';
 }
+static int pl_native_marker(const char *slot,const char *suffix){
+    char marker[128];int n=snprintf(marker,sizeof marker,"%s%s",slot,suffix);
+    if(n<0||(size_t)n>=sizeof marker)return 0;
+    int fd=open_path(marker,0);if(fd<0)return 0;
+    struct stat st;int ok=fstat(fd,&st)==0&&st.st_size==0;close(fd);return ok;
+}
 /* Only canonical root-level drafts produced by this UI. No comments or
  * arbitrary absolute paths are silently discarded during an update. */
 static int pl_valid(const char *path,const unsigned char *data,size_t n){
@@ -15,9 +21,13 @@ static int pl_valid(const char *path,const unsigned char *data,size_t n){
     const char *line=memchr(p,'\n',end-p);
     if(!line||line-p!=7||memcmp(p,"#EXTM3U",7))return 0;
     p=line+1;line=memchr(p,'\n',end-p);size_t name=strlen(path)-5;
-    if(!line||line-p<11||memcmp(p,"#PLAYLIST:",10))return 0;
+    if(!line)return 0;
+    size_t prefix=10;
+    if(native_test&&line-p==17&&!memcmp(p,"#NEW:New playlist",17))return line+1==end&&pl_native_marker(path,".allow-new");
+    if(native_test&&line-p>8&&!memcmp(p,"#DELETE:",8)&&pl_native_marker(path,".allow-delete"))prefix=8;
+    else if(line-p<11||memcmp(p,"#PLAYLIST:",10))return 0;
     if(native_test){
-        size_t nn=(size_t)(line-p-10);const char *v=p+10;
+        size_t nn=(size_t)(line-p-prefix);const char *v=p+prefix;
         if(nn>100||v[0]=='.'||v[0]==' '||v[nn-1]==' ')return 0;
         for(size_t j=0;j<nn;j++)if(!safe_byte((unsigned char)v[j])||strchr("/:*?\"<>|",v[j]))return 0;
     }else if((size_t)(line-p)!=10+name||memcmp(p+10,path,name))return 0;
