@@ -91,6 +91,7 @@ jobs:
           python3 -c 'print("Test lyrics " * 500)' > "$fixture/lyrics.txt"
           metaflac --set-tag='RELEASETYPE=album' --set-tag='ALBUMARTIST=Souly' --set-tag="ALBUM=Ich wünschte, es würd' mich kümmern" --set-tag='ARTIST=Souly' --set-tag='ARTIST=Guest' --set-tag-from-file="LYRICS=$fixture/lyrics.txt" --import-picture-from="$fixture/cover.jpg" "$track"
           ui/tests/release_type_test "$track"
+          cc -std=gnu11 -D_GNU_SOURCE -Os -Wall -Wextra -Werror experimental/server-mode/release-probe.c ui/release_type.c -lsqlite3 -o /tmp/release-probe
           rm -rf "$fixture"
       - name: Cross-compile standalone MIPS ABI experiment (not firmware)
         run: |

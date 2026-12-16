@@ -188,7 +188,10 @@ SV_SETTINGS := $(SV_OUT)/settings.o
 SV_WIFI := $(SV_OUT)/wifi.o
 SV_SHARED := $(filter-out $(APP)/modes.o $(APP)/main.o $(APP)/release_catalog.o $(APP)/musicdb.o $(APP)/settings.o $(APP)/wifi.o,$(OBJS))
 .PHONY: server-preview-ui check-server-preview-syntax
-server-preview-ui: check-theme $(SV_OUT)/mq_ui.server-preview $(SV_OUT)/server-preview
+server-preview-ui: check-theme $(SV_OUT)/mq_ui.server-preview $(SV_OUT)/server-preview $(SV_OUT)/release-probe
+$(SV_OUT)/release-probe: $(APP)/../experimental/server-mode/release-probe.c $(APP)/release_type.c $(APP)/release_type.h $(APP)/sqlite3.o
+	mkdir -p $(dir $@)
+	$(CC) -std=gnu11 -Os -Wall -Wextra -Werror -static -pthread -D_GNU_SOURCE $< $(APP)/release_type.c $(APP)/sqlite3.o -lm -ldl -o $@
 $(SV_MODE): $(APP)/modes.c $(APP)/server_preview_ui.h $(APP)/server_preview_process.h $(APP)/server_preview_connection.h $(APP)/server_preview_limits.h $(APP)/server_preview_hotspot.h $(APP)/server_preview_hotspot_view.h
 	mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -DDISKOS_SERVER_PREVIEW -c $< -o $@

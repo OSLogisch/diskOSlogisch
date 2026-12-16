@@ -78,6 +78,18 @@ int main(int argc,char **argv){
         for(int i=0;i<34;i++)fputc(0,f);
         rewind(f);assert(!release_flac_read(f,&k) && k==RELEASE_UNKNOWN);fclose(f);
     }
+    /* Match the reported FLAC's block order and sizes without copying audio,
+     * artwork, or private metadata. The final padding follows a large cover. */
+    f=tmpfile();assert(f);
+    fwrite("fLaC",1,4,f);header(f,0,34);
+    for(int i=0;i<34;i++)fputc(0,f);
+    header(f,3,54);for(int i=0;i<54;i++)fputc(0,f);
+    const char *type_tag="RELEASETYPE=album";
+    unsigned type_len=(unsigned)strlen(type_tag);
+    header(f,4,12+type_len);le(f,0);le(f,1);le(f,type_len);fwrite(type_tag,1,type_len,f);
+    header(f,6,259477);for(int i=0;i<259477;i++)fputc(0,f);
+    header(f,0x81,8207);for(int i=0;i<8207;i++)fputc(0,f);
+    rewind(f);assert(release_flac_read(f,&k)&&k==RELEASE_ALBUM);fclose(f);
     static const unsigned char id4[]="\x03" "RELEASETYPE\0ep";
     f=id3fixture(4,id4,sizeof id4-1,0);assert(release_mp3_read(f,&k)&&k==RELEASE_EP);fclose(f);
     static const unsigned char alias[]="\x03" "MUSICBRAINZ_ALBUMTYPE\0single\0album";
