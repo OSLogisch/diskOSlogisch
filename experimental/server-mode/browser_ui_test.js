@@ -83,11 +83,19 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         await page.locator('#libraryRows .rowMenu').first().click();
         await page.getByRole('button',{name:'Open folder',exact:true}).click();
         await page.getByRole('button',{name:'Edit song',exact:true}).first().waitFor({state:'visible'});
-        await page.screenshot({path:path.join(out,'file-manager-dark.png')});
+        for(const filename of await page.locator('#files li>span').all()){
+            const box=await filename.boundingBox(),row=await filename.locator('..').boundingBox();
+            assert(box&&row&&box.width>=row.width-2,'filename must have a full-width line');
+        }
+        await noOverflow(page);await page.screenshot({path:path.join(out,'file-manager-dark.png')});
         await page.getByRole('button',{name:'Edit song',exact:true}).first().click();
         await page.locator('#tagClose:enabled').waitFor({state:'visible'});
         assert(await page.locator('#tagSave').isEnabled());
         await page.screenshot({path:path.join(out,'song-tags-dark.png')});
+        const release=page.getByRole('textbox',{name:'Release type',exact:true});
+        await release.scrollIntoViewIfNeeded();await page.screenshot({path:path.join(out,'release-type-dark.png')});
+        const lyrics=page.getByRole('textbox',{name:'Lyrics',exact:true});
+        await lyrics.scrollIntoViewIfNeeded();await page.screenshot({path:path.join(out,'embedded-lyrics-dark.png')});
         await page.locator('#lrcSection').waitFor({state:'visible'});
         await page.locator('#lrcText').scrollIntoViewIfNeeded();
         await page.screenshot({path:path.join(out,'song-lyrics-lrc-dark.png')});
