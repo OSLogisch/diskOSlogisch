@@ -56,6 +56,7 @@ jobs:
           node playlist_browser_test.js
           python3 playlist_edit_smoke.py ./server-preview
           sh -n wifi-capability-probe.sh
+          python3 hotspot_proof_test.py
           sh -n resource-probe.sh
           sh resource-probe.sh 1 2 >/tmp/server-resource-samples.tsv
           awk -F '\t' 'NF!=13{exit 1} END{if(NR!=3)exit 1}' /tmp/server-resource-samples.tsv
