@@ -4369,6 +4369,7 @@ static sps_snapshot *sps_original[SPS_BATCH];
 static sps_catalog *sps_tracks;
 static unsigned sps_count_active,sps_owned,sps_art_allowed,sps_art_preview,sps_new_slots,sps_delete_slots;
 static unsigned char *sps_art_original[SPS_BATCH];
+static unsigned sps_art_kind[SPS_BATCH],sps_art_jpeg_marker;
 static size_t sps_art_original_len[SPS_BATCH];
 static int sps_media_bound,sps_ram_bound;
 static uint64_t sps_media_generation;
@@ -4393,7 +4394,7 @@ static const char *sps_files[SPS_BATCH]={"Native.m3u8","Native2.m3u8","Native3.m
 #define SPS_INDEX_BIT (1u<<SPS_BATCH)
 #define SPS_CATALOG_BIT (1u<<(SPS_BATCH+1))
 static void sps_art_name(char out[64],unsigned i,int marker){
-    snprintf(out,64,"%s%s",sps_files[i],marker?".allow-art":".png");
+    snprintf(out,64,"%s%s",sps_files[i],marker==1?".allow-art":marker==2?".jpeg-art":sps_art_kind[i]>1?".jpg":".png");
 }
 static void sps_life_name(char out[64],unsigned i,int is_new){
     snprintf(out,64,"%s%s",sps_files[i],is_new?".allow-new":".allow-delete");
@@ -4427,13 +4428,15 @@ void mdb_server_native_discard(void){
             char name[64];sps_art_name(name,i,0);(void)unlinkat(dir,name,0);
             if(sps_art_allowed&(1u<<i)){sps_art_name(name,i,1);(void)unlinkat(dir,name,0);}
         }
+        if(dir>=0&&(sps_art_jpeg_marker&(1u<<i))){char marker[64];sps_art_name(marker,i,2);(void)unlinkat(dir,marker,0);}
+        sps_art_kind[i]=0;
     }
     if(dir>=0){
         if(sps_owned&SPS_INDEX_BIT)(void)unlinkat(dir,"NativeIndex.txt",0);
         if(sps_owned&SPS_CATALOG_BIT)(void)unlinkat(dir,"NativeCatalog.txt",0);
         close(dir);
     }
-    free(sps_tracks);sps_tracks=NULL;sps_count_active=sps_owned=sps_art_allowed=sps_art_preview=sps_new_slots=sps_delete_slots=0;
+    free(sps_tracks);sps_tracks=NULL;sps_count_active=sps_owned=sps_art_allowed=sps_art_preview=sps_new_slots=sps_delete_slots=sps_art_jpeg_marker=0;
     sps_media_bound=sps_ram_bound=0;
 }
 static FILE *sps_new(int dir,const char *name,unsigned bit){
@@ -4445,26 +4448,38 @@ static int sps_write_path(FILE *f,const char *absolute){
     const char *p=absolute+sizeof(SPS_ROOT);
     return fprintf(f,"%s%s\n",(*p=='#'||*p==' ')? "./":"",p)>0;
 }
-/* Explicit cover-test sessions may edit absent or single valid PNG art.
+/* Explicit cover-test sessions may edit absent or single valid PNG/JPEG art.
  * Original bytes retained privately; 4 MiB aggregate original budget. */
 static int sps_stage_art(int dir,unsigned i,int allow,size_t *budget){
     int card=sps_card_open();
     struct stat st;unsigned char *image=NULL;size_t len=0;int state=sps_original[i]?-1:0,ok=1;
     if(card<0)return 0;
-    if(sps_original[i]&&fstat(card,&st)==0)state=spl_cover_probe(card,st.st_dev,sps_original[i]->uid,&image,&len);
+    if(sps_original[i]&&fstat(card,&st)==0)state=spl_cover_probe_typed(card,st.st_dev,sps_original[i]->uid,&image,&len);
     if(card>=0)close(card);
     char name[64];sps_art_name(name,i,1);
     if(fstatat(dir,name,&st,AT_SYMLINK_NOFOLLOW)==0||errno!=ENOENT){ok=0;goto done;}
-    sps_art_name(name,i,0);
+    sps_art_name(name,i,2);
     if(fstatat(dir,name,&st,AT_SYMLINK_NOFOLLOW)==0||errno!=ENOENT){ok=0;goto done;}
-    if((state==0&&allow)||(state==1&&len<=*budget)){
+    const char *ext[]={".png",".jpg"};
+    for(unsigned k=0;k<2;k++){
+        snprintf(name,sizeof name,"%s%s",sps_files[i],ext[k]);
+        if(fstatat(dir,name,&st,AT_SYMLINK_NOFOLLOW)==0||errno!=ENOENT){ok=0;goto done;}
+    }
+    if((state==0&&allow)||(state>0&&len<=*budget)){
+        sps_art_kind[i]=state>0?(unsigned)state:1u;
+        if(state>1){
+            sps_art_name(name,i,2);
+            int fd=openat(dir,name,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
+            if(fd<0){ok=0;goto done;}
+            sps_art_jpeg_marker|=1u<<i;if(close(fd)<0)ok=0;
+        }
         if(allow){
             sps_art_name(name,i,1);
             int fd=openat(dir,name,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
             if(fd<0){ok=0;goto done;}
             sps_art_allowed|=1u<<i;if(close(fd)<0)ok=0;
         }
-        if(state==1){
+        if(state>0){
             sps_art_name(name,i,0);
             int fd=openat(dir,name,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
             if(fd<0){ok=0;goto done;}
@@ -4484,14 +4499,14 @@ static int sps_pending_art(int dir,unsigned i,unsigned char **image,size_t *len)
     char name[64];sps_art_name(name,i,0);struct stat st;
     if(fstatat(dir,name,&st,AT_SYMLINK_NOFOLLOW)<0)return errno==ENOENT?0:-1;
     if(fstat(dir,&st)<0)return -1;
-    return spl_cover_read_named(dir,st.st_dev,name,image,len)==0?1:-1;
+    return spl_cover_read_typed(dir,st.st_dev,name,sps_art_kind[i],image,len)==0?1:-1;
 }
 static int sps_art_changed(unsigned i,const unsigned char *image,size_t len){
     return (sps_art_allowed&(1u<<i))&&(len!=sps_art_original_len[i]||(len&&memcmp(image,sps_art_original[i],len)));
 }
 static int sps_art_matches(unsigned i,long long uid){
     int card=sps_card_open();
-    struct stat st;int ok=card>=0&&fstat(card,&st)==0&&spl_cover_matches(card,st.st_dev,uid,sps_art_original[i],sps_art_original_len[i]);
+    struct stat st;int ok=card>=0&&fstat(card,&st)==0&&spl_cover_matches_typed(card,st.st_dev,uid,sps_art_kind[i],sps_art_original[i],sps_art_original_len[i]);
     if(card>=0)close(card);
     return ok;
 }
@@ -4642,7 +4657,7 @@ int mdb_server_native_finish(void){
         unsigned char *image=NULL;size_t len=0;int art=sps_pending_art(dir,i,&image,&len);
         if(art>=0&&sps_art_changed(i,image,len)){
             int card=sps_card_open();struct stat base;
-            if(card>=0&&fstat(card,&base)==0&&spl_cover_update(card,base.st_dev,apply_uid[i],sps_art_original[i],sps_art_original_len[i],image,len)==1)result=1;
+            if(card>=0&&fstat(card,&base)==0&&spl_cover_update_typed(card,base.st_dev,apply_uid[i],sps_art_kind[i],sps_art_original[i],sps_art_original_len[i],image,len)==1)result=1;
             else art_failed=1;
             if(card>=0)close(card);
         }else if(art<0)art_failed=1;

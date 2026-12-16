@@ -11,7 +11,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 /* Fixed sibling file only; no symlink or unbounded decode. */
-static inline int spl_cover_read_named(int folder,dev_t device,const char *name,unsigned char **image,size_t *len){
+static inline int spl_cover_read_typed(int folder,dev_t device,const char *name,int kind,unsigned char **image,size_t *len){
     *image=NULL;*len=0;
     int fd=openat(folder,name,O_RDONLY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC);
     if(fd<0)return -1;
@@ -19,31 +19,42 @@ static inline int spl_cover_read_named(int folder,dev_t device,const char *name,
     if(fstat(fd,&st)<0||!S_ISREG(st.st_mode)||st.st_dev!=device||st.st_nlink!=1||st.st_size<=0||st.st_size>FC_MAX)goto done;
     size_t n=(size_t)st.st_size,at=0;p=malloc(n);if(!p)goto done;
     while(at<n){ssize_t r=read(fd,p+at,n-at);if(r<0&&errno==EINTR)continue;if(r<=0)goto done;at+=(size_t)r;}
-    uint32_t w,h,d;if(fc_png(p,n,&w,&h,&d)<0)goto done;
+    if(kind<1||kind>3||!fc_cover_valid(p,n,kind>1))goto done;
     *image=p;*len=n;p=NULL;ok=1;
 done:free(p);close(fd);return ok?0:-1;
+}
+static inline int spl_cover_read_named(int folder,dev_t device,const char *name,unsigned char **image,size_t *len){
+    return spl_cover_read_typed(folder,device,name,1,image,len);
+}
+static inline const char *spl_cover_ext(int kind){
+    return kind==1?".png":kind==2?".jpg":kind==3?".jpeg":"";
 }
 static inline int spl_cover_read(int folder,dev_t device,unsigned char **image,size_t *len){
     return spl_cover_read_named(folder,device,"server-test.m3u8.png",image,len);
 }
-/* 0 confirmed absent, 1 valid PNG preview, -1 existing/unsafe/unknown.
- * A JPEG or ambiguous set is deliberately locked, never treated as absent. */
-static inline int spl_cover_probe(int card,dev_t device,long long uid,unsigned char **image,size_t *len){
+/* 0 absent, 1 PNG, 2 JPG, 3 JPEG, -1 ambiguous/invalid/unsafe. */
+static inline int spl_cover_probe_typed(int card,dev_t device,long long uid,unsigned char **image,size_t *len){
     *image=NULL;*len=0;
     if(uid<=0)return -1;
     int dir=openat(card,"PlaylistCovers",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     if(dir<0)return errno==ENOENT?0:-1;
     struct stat st;int result=-1;char name[64];
     if(fstat(dir,&st)<0||st.st_dev!=device)goto done;
-    const char *ext[]={".jpg",".jpeg"};
-    for(unsigned i=0;i<2;i++){
-        snprintf(name,sizeof name,"%lld%s",uid,ext[i]);
-        if(fstatat(dir,name,&st,AT_SYMLINK_NOFOLLOW)==0||errno!=ENOENT)goto done;
+    int found=0;
+    for(int k=1;k<=3;k++){
+        snprintf(name,sizeof name,"%lld%s",uid,spl_cover_ext(k));
+        if(fstatat(dir,name,&st,AT_SYMLINK_NOFOLLOW)==0){if(found)goto done;found=k;}
+        else if(errno!=ENOENT)goto done;
     }
-    snprintf(name,sizeof name,"%lld.png",uid);
-    if(fstatat(dir,name,&st,AT_SYMLINK_NOFOLLOW)<0){if(errno==ENOENT)result=0;goto done;}
-    if(spl_cover_read_named(dir,device,name,image,len)==0)result=1;
+    if(!found){result=0;goto done;}
+    snprintf(name,sizeof name,"%lld%s",uid,spl_cover_ext(found));
+    if(spl_cover_read_typed(dir,device,name,found,image,len)==0)result=found;
 done:close(dir);return result;
+}
+/* Legacy PNG-only proof deliberately treats JPEG as occupied. */
+static inline int spl_cover_probe(int card,dev_t device,long long uid,unsigned char **image,size_t *len){
+    int k=spl_cover_probe_typed(card,device,uid,image,len);
+    if(k>1){free(*image);*image=NULL;*len=0;return -1;}return k;
 }
 /* Run only AFTER confirmed Local ownership and a committed new playlist.
  * Never replace an existing UID cover, even after DB reset. A filesystem
@@ -85,37 +96,36 @@ done:
 }
 
 /* Only the Local owner may call this, with the exclusive writer contract. */
-static inline int spl_cover_dir_matches(int dir,dev_t device,long long uid,const unsigned char *old,size_t oldn){
+static inline int spl_cover_dir_matches_typed(int dir,dev_t device,long long uid,int kind,const unsigned char *old,size_t oldn){
     struct stat st;char name[64];
-    if(uid<=0||fstat(dir,&st)<0||st.st_dev!=device)return 0;
-    const char *ext[]={".jpg",".jpeg"};
-    for(unsigned i=0;i<2;i++){
-        snprintf(name,sizeof name,"%lld%s",uid,ext[i]);
+    if(uid<=0||kind<1||kind>3||fstat(dir,&st)<0||st.st_dev!=device)return 0;
+    for(int k=1;k<=3;k++)if(k!=kind){
+        snprintf(name,sizeof name,"%lld%s",uid,spl_cover_ext(k));
         if(fstatat(dir,name,&st,AT_SYMLINK_NOFOLLOW)==0||errno!=ENOENT)return 0;
     }
-    snprintf(name,sizeof name,"%lld.png",uid);
+    snprintf(name,sizeof name,"%lld%s",uid,spl_cover_ext(kind));
     unsigned char *live=NULL;size_t n=0;
-    int same=spl_cover_read_named(dir,device,name,&live,&n)==0&&n==oldn&&old&&!memcmp(live,old,n);
+    int same=spl_cover_read_typed(dir,device,name,kind,&live,&n)==0&&n==oldn&&old&&!memcmp(live,old,n);
     free(live);return same;
 }
-static inline int spl_cover_matches(int card,dev_t device,long long uid,const unsigned char *old,size_t oldn){
+static inline int spl_cover_matches_typed(int card,dev_t device,long long uid,int kind,const unsigned char *old,size_t oldn){
     if(!oldn){
         unsigned char *p=NULL;size_t n=0;int state=spl_cover_probe(card,device,uid,&p,&n);free(p);return state==0;
     }
     int dir=openat(card,"PlaylistCovers",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     if(dir<0)return 0;
-    int same=spl_cover_dir_matches(dir,device,uid,old,oldn);close(dir);return same;
+    int same=spl_cover_dir_matches_typed(dir,device,uid,kind,old,oldn);close(dir);return same;
 }
 /* 1 durable, 0 refused, -1 completed but sync uncertain. */
-static inline int spl_cover_update(int card,dev_t device,long long uid,const unsigned char *old,size_t oldn,const unsigned char *next,size_t nextn){
-    uint32_t w,h,d;
-    if(!oldn)return nextn?spl_cover_publish(card,device,uid,next,nextn):0;
-    if(!old||fc_png(old,oldn,&w,&h,&d)<0||(nextn&&(!next||fc_png(next,nextn,&w,&h,&d)<0)))return 0;
+static inline int spl_cover_update_typed(int card,dev_t device,long long uid,int kind,const unsigned char *old,size_t oldn,const unsigned char *next,size_t nextn){
+    if(kind<1||kind>3)return 0;
+    if(!oldn)return kind==1&&nextn?spl_cover_publish(card,device,uid,next,nextn):0;
+    if(!old||!fc_cover_valid(old,oldn,kind>1)||(nextn&&(!next||!fc_cover_valid(next,nextn,kind>1))))return 0;
     int dir=openat(card,"PlaylistCovers",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     if(dir<0)return 0;
     char name[64],tmp[96];int result=0,fd=-1,owns=0;
-    snprintf(name,sizeof name,"%lld.png",uid);
-    if(!spl_cover_dir_matches(dir,device,uid,old,oldn))goto done;
+    snprintf(name,sizeof name,"%lld%s",uid,spl_cover_ext(kind));
+    if(!spl_cover_dir_matches_typed(dir,device,uid,kind,old,oldn))goto done;
     if(!nextn){
         if(unlinkat(dir,name,0)==0)result=fsync(dir)==0?1:-1;
         goto done;
@@ -130,12 +140,18 @@ static inline int spl_cover_update(int card,dev_t device,long long uid,const uns
     while(at<nextn){ssize_t n=write(fd,next+at,nextn-at);if(n<0&&errno==EINTR)continue;if(n<=0)goto done;at+=(size_t)n;}
     if(fsync(fd)<0)goto done;
     if(close(fd)<0){fd=-1;goto done;}fd=-1;
-    if(!spl_cover_dir_matches(dir,device,uid,old,oldn))goto done;
+    if(!spl_cover_dir_matches_typed(dir,device,uid,kind,old,oldn))goto done;
     if(renameat(dir,tmp,dir,name)<0)goto done;
     owns=0;result=fsync(dir)==0?1:-1;
 done:
     if(fd>=0)close(fd);
     if(owns)(void)unlinkat(dir,tmp,0);
     close(dir);return result;
+}
+static inline int spl_cover_matches(int card,dev_t device,long long uid,const unsigned char *old,size_t oldn){
+    return spl_cover_matches_typed(card,device,uid,1,old,oldn);
+}
+static inline int spl_cover_update(int card,dev_t device,long long uid,const unsigned char *old,size_t oldn,const unsigned char *next,size_t nextn){
+    return spl_cover_update_typed(card,device,uid,1,old,oldn,next,nextn);
 }
 #endif

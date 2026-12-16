@@ -32,4 +32,48 @@ static inline int fc_png(const unsigned char *p,size_t n,uint32_t *w,uint32_t *h
     }
     return -1;
 }
+
+/* Bounded JPEG framing check (not an entropy decoder). Accept 8-bit
+ * baseline/progressive grayscale or RGB, bounded dimensions and scans.
+ * Reject arithmetic/lossless frames, malformed segments and trailing data. */
+static inline int fc_jpeg(const unsigned char *p,size_t n){
+    if(!p||n<16||n>FC_MAX||p[0]!=0xff||p[1]!=0xd8)return -1;
+    size_t at=2;unsigned frame=0,scans=0,components=0,segments=0;
+    int entropy=0;
+    while(at<n&&segments<4096){
+        if(entropy){
+            while(at<n&&p[at]!=0xff)at++;
+            if(at>=n)return -1;
+            size_t mark=at++;
+            while(at<n&&p[at]==0xff)at++;
+            if(at>=n)return -1;
+            unsigned b=p[at++];
+            if(b==0|| (b>=0xd0&&b<=0xd7))continue;
+            at=mark;entropy=0;
+        }
+        if(p[at++]!=0xff)return -1;
+        while(at<n&&p[at]==0xff)at++;
+        if(at>=n)return -1;
+        unsigned m=p[at++];segments++;
+        if(m==0xd9)return frame&&scans&&at==n?0:-1;
+        if(m==0||m==0xd8||m==1||(m>=0xd0&&m<=0xd7)||n-at<2)return -1;
+        size_t z=((size_t)p[at]<<8)|p[at+1];
+        if(z<2||z>n-at)return -1;
+        const unsigned char *v=p+at+2;size_t k=z-2;
+        if(m==0xc0||m==0xc2){
+            if(frame||k<6||v[0]!=8)return -1;
+            unsigned h=((unsigned)v[1]<<8)|v[2],w=((unsigned)v[3]<<8)|v[4];components=v[5];
+            if(!w||!h||w>1200||h>1200||(components!=1&&components!=3)||k!=6+3*components)return -1;
+            frame=1;
+        }else if(m==0xda){
+            if(!frame||k<4||!v[0]||v[0]>components||k!=4+2u*v[0]||++scans>64)return -1;
+            entropy=1;
+        }else if(m!=0xc4&&m!=0xdb&&m!=0xdd&&m!=0xfe&&!(m>=0xe0&&m<=0xef))return -1;
+        at+=z;
+    }
+    return -1;
+}
+static inline int fc_cover_valid(const unsigned char *p,size_t n,int jpeg){
+    uint32_t w,h,d;return jpeg?fc_jpeg(p,n)==0:fc_png(p,n,&w,&h,&d)==0;
+}
 #endif

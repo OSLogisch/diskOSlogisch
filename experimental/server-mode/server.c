@@ -1418,7 +1418,7 @@ static void handle(int fd,long long end) {
     if(native_test&&!strncmp(path,"/api/native-art-status?path=",28)){
         char *slot=path+28;int f=open_path(slot,0);
         if(f<0){plain(fd,404,"Not Found","No staged playlist\n",until);return;}close(f);
-        plain(fd,200,"OK",pl_native_art_allowed(slot)?"editable\n":"locked\n",until);return;
+        plain(fd,200,"OK",pl_native_art_allowed(slot)?(pl_native_marker(slot,".jpeg-art")?"editable-jpeg\n":"editable\n"):"locked\n",until);return;
     }
     if(native_test&&(!strcmp(path,"/api/native-index")||!strcmp(path,"/api/native-catalog"))){
         char name[32];strcpy(name,!strcmp(path,"/api/native-index")?"NativeIndex.txt":"NativeCatalog.txt");

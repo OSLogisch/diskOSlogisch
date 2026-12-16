@@ -55,8 +55,9 @@ static int pl_valid(const char *path,const unsigned char *data,size_t n){
 }
 static void pl_get(int client,char *path,long long until,int art){
     if(!pl_name(path)){plain(client,400,"Bad Request","Root M3U8 only\n",until);return;}
+    int jpeg=art&&native_test&&pl_native_marker(path,".jpeg-art");
     char target[110];size_t pn=strlen(path);memcpy(target,path,pn);
-    memcpy(target+pn,art?".png":"",art?5:1);
+    memcpy(target+pn,art?(jpeg?".jpg":".png"):"",art?5:1);
     int fd=open_path(target,0);struct stat st;unsigned char *data=NULL;
     if(fd<0){
         struct stat s;int absent=fstatat(rootfd,target,&s,AT_SYMLINK_NOFOLLOW)<0&&errno==ENOENT;
@@ -66,9 +67,9 @@ static void pl_get(int client,char *path,long long until,int art){
     size_t n=(size_t)st.st_size;data=malloc(n);
     if(!data){plain(client,503,"Unavailable","Memory unavailable\n",until);goto done;}
     if(ft_read(fd,data,n,0)<0)goto invalid;
-    if(art){uint32_t w,h,d;if(fc_png(data,n,&w,&h,&d)<0)goto invalid;}
+    if(art){if(!fc_cover_valid(data,n,jpeg))goto invalid;}
     else if(!pl_valid(path,data,n))goto invalid;
-    reply(client,200,"OK",art?"image/png":"text/plain; charset=utf-8",(const char*)data,n,until);goto done;
+    reply(client,200,"OK",art?(jpeg?"image/jpeg":"image/png"):"text/plain; charset=utf-8",(const char*)data,n,until);goto done;
 invalid:plain(client,422,"Unprocessable Content","Unsupported playlist or artwork\n",until);
 done:free(data);close(fd);
 }
@@ -181,9 +182,9 @@ static void pl_art_save(int client,char *path,unsigned long long len,const char 
     size_t at=0,pn=0,oldn=0;
     if(!pl_length(body,n,&at,&pn)||!pl_length(body,n,&at,&oldn)||!pn||pn>PL_FILE_MAX||oldn>FC_MAX||pn>n-at||oldn>n-at-pn)goto invalid;
     const unsigned char *p=body+at,*previous=p+pn,*next=previous+oldn;
-    size_t nextn=n-at-pn-oldn;uint32_t w,h,d;
-    if(nextn>FC_MAX||!pl_valid(path,p,pn)||(oldn&&fc_png(previous,oldn,&w,&h,&d)<0)||(nextn&&fc_png(next,nextn,&w,&h,&d)<0))goto invalid;
-    size_t name_n=strlen(path);memcpy(target,path,name_n);memcpy(target+name_n,".png",5);
+    size_t nextn=n-at-pn-oldn;int jpeg=native_test&&pl_native_marker(path,".jpeg-art");
+    if(nextn>FC_MAX||!pl_valid(path,p,pn)||(oldn&&!fc_cover_valid(previous,oldn,jpeg))||(nextn&&!fc_cover_valid(next,nextn,jpeg)))goto invalid;
+    size_t name_n=strlen(path);memcpy(target,path,name_n);memcpy(target+name_n,jpeg?".jpg":".png",5);
     dir=open_path("",1);playlist=open_path(path,0);
     if(dir<0||playlist<0||!pl_same_bytes(playlist,p,pn,&plst))goto conflict;
     if(oldn){
@@ -211,7 +212,7 @@ static void pl_art_save(int client,char *path,unsigned long long len,const char 
     if(oldn&&!pl_still(dir,target,in,&old))goto conflict;
     if((oldn?renameat(dir,temp,dir,target):rename_between(dir,temp,dir,target))<0){mutation_error(client,errno,until);goto done;}
     owns=0;pl_art_result(client,dir,until);goto done;
-invalid:plain(client,400,"Bad Request","Invalid playlist or PNG snapshot\n",until);goto done;
+invalid:plain(client,400,"Bad Request","Invalid playlist or artwork snapshot\n",until);goto done;
 conflict:plain(client,409,"Conflict","Playlist or cover changed; reopen\n",until);
 done:
     if(out>=0)close(out);

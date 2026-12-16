@@ -68,6 +68,15 @@ with tempfile.TemporaryDirectory() as tmp:
         (root/"Native16.m3u8.allow-delete").touch()
         assert req("/api/playlist?path=Native16.m3u8",str(len(empty)).encode()+b"\n"+empty+deleted)[0]==200
         assert req("/api/playlist?path=Native16.m3u8",str(len(deleted)).encode()+b"\n"+deleted+empty)[0]==200
+        jpg=base64.b64decode("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAACAAIDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAf/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAABQb/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCfgHE6/9k=")
+        (root/"Native16.m3u8.jpg").write_bytes(jpg)
+        (root/"Native16.m3u8.jpeg-art").touch()
+        assert req("/api/native-art-status?path=Native16.m3u8")== (200,b"editable-jpeg\n")
+        assert req("/api/playlist-art?path=Native16.m3u8")== (200,jpg)
+        assert req("/api/playlist-art?path=Native16.m3u8",artbody(jpg,png))[0]==400
+        assert req("/api/playlist-art?path=Native16.m3u8",artbody(jpg,jpg))[0]==200
+        assert req("/api/playlist-art?path=Native16.m3u8",artbody(jpg,b""))[0]==200
+        assert not (root/"Native16.m3u8.jpg").exists()
         print("PASS: dedicated native RAM mode, authentication, route isolation and draft update without SD files")
     finally:p.terminate();p.wait(timeout=6)
     assert p.returncode==10
