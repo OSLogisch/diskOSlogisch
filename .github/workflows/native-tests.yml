@@ -46,6 +46,8 @@ jobs:
         run: |
           make -C ui check-feature-syntax check-theme
           python3 ui/tools/gen_theme_presets.py --check
+      - name: Test artist portrait import
+        run: python3 tests/test_artist_portrait.py
       - name: Test read-only slot diagnostic
         run: |
           cc -std=c11 -g -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer ui/tools/queue_slot_trace.c -lsqlite3 -o /tmp/queue-slot-trace

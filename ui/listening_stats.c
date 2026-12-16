@@ -180,7 +180,7 @@ static void rebuild(void){
     sqlite3 *d=open_db(0);
     if(!d){line(access(LS_DB,F_OK)==0?"History unavailable":"No listening data yet",14,0);return;}
     sqlite3_stmt *s=NULL;
-    int ok=sqlite3_prepare_v2(d,"SELECT COALESCE(SUM(MS),0),COALESCE(SUM(PLAYS),0),COUNT(DISTINCT PATH),COUNT(DISTINCT AT/86400) FROM LISTEN_LOG WHERE AT>=? AND MS>0",-1,&s,NULL)==SQLITE_OK;
+    int ok=sqlite3_prepare_v2(d,"SELECT COALESCE(SUM(MS),0),COALESCE(SUM(PLAYS),0),COUNT(DISTINCT CASE WHEN MS>0 THEN PATH END),COUNT(DISTINCT CASE WHEN MS>0 THEN AT/86400 END) FROM LISTEN_LOG WHERE AT>=?",-1,&s,NULL)==SQLITE_OK;
     if(ok){sqlite3_bind_int64(s,1,from);ok=sqlite3_step(s)==SQLITE_ROW;}
     if(ok){
         char b[72],t[40];fmt(t,sizeof t,sqlite3_column_int64(s,0));snprintf(b,sizeof b,"%s listened",t);line(b,20,1);
