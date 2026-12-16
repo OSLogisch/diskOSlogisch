@@ -14,6 +14,7 @@
 static uint32_t fb[360*360];
 static lv_display_t *display;
 static int sp_sd=0,sp_exiting=0,sp_sd_error=0,sp_native=0,sp_sd_write=0;
+static int sp_network_lost;
 static sp_process sp;
 static lv_obj_t *sp_dialog,*sp_status,*sp_choice;
 static void sp_choice_deleted(lv_event_t *e){(void)e;sp_choice=NULL;}
@@ -103,6 +104,8 @@ int main(void){
     sp_sd=1;fixture_dialog_update();capture("server-running-sd");
     sp_sd_write=1;fixture_dialog_update();assert(strstr(lv_label_get_text(sp_status),"SD test / write"));capture("server-running-sd-write");sp_sd_write=0;
     sp_sd=0;sp_native=1;fixture_dialog_update();assert(strstr(lv_label_get_text(sp_status),"Native playlist test"));capture("server-running-native");
+    sp_native=0;sp.state=SP_IDLE;sp.pid=0;sp_network_lost=1;fixture_dialog_update();
+    assert(strstr(lv_label_get_text(sp_status),"Wi-Fi lost or changed"));capture("server-network-lost");
     lv_obj_delete(sp_dialog);lv_display_delete(display);lv_deinit();
     puts("PASS: native LVGL source list and server dialog rendered");return 0;
 }

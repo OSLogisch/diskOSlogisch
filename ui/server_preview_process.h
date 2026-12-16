@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
+#include <net/if.h>
 
 enum sp_state { SP_IDLE, SP_STARTING, SP_RUNNING, SP_STOPPING, SP_FAILED };
 typedef struct {
@@ -25,6 +26,12 @@ static int sp_private_ip(const char *ip){
     unsigned a,b,c,d;char tail;
     if(sscanf(ip,"%u.%u.%u.%u%c",&a,&b,&c,&d,&tail)!=4||a>255||b>255||c>255||d>255)return 0;
     return a==10||(a==172&&b>=16&&b<=31)||(a==192&&b==168)||a==127;
+}
+/* Device LAN admission: a cached address alone is not proof of a live link.
+ * Keep loopback accepted only by the isolated host process tests. */
+static inline int sp_lan_ready(int connected,unsigned flags,const char *ip){
+    return connected==1&&(flags&(IFF_UP|IFF_RUNNING))==(IFF_UP|IFF_RUNNING)&&
+        !(flags&IFF_LOOPBACK)&&ip&&sp_private_ip(ip)&&strncmp(ip,"127.",4)!=0;
 }
 static void sp_init(sp_process *p){memset(p,0,sizeof *p);p->fd=-1;}
 static void sp_close_pipe(sp_process *p){if(p->fd>=0){close(p->fd);p->fd=-1;}}

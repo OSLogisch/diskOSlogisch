@@ -27,6 +27,19 @@ static void request_check(const sp_process *p,const char *method,const char *pat
 }
 int main(int argc,char **argv){
     assert(argc==3);sp_process p;sp_init(&p);
+    const unsigned up=IFF_UP|IFF_RUNNING;
+    assert(sp_lan_ready(1,up,"192.168.1.24"));
+    assert(sp_lan_ready(1,up,"172.20.10.2"));
+    assert(sp_lan_ready(1,up,"10.0.0.4"));
+    assert(!sp_lan_ready(0,up,"192.168.1.24"));
+    assert(!sp_lan_ready(-1,up,"192.168.1.24"));
+    assert(!sp_lan_ready(1,IFF_UP,"192.168.1.24"));
+    assert(!sp_lan_ready(1,IFF_RUNNING,"192.168.1.24"));
+    assert(!sp_lan_ready(1,up|IFF_LOOPBACK,"192.168.1.24"));
+    assert(!sp_lan_ready(1,up,"127.0.0.1"));
+    assert(!sp_lan_ready(1,up,"169.254.1.1"));
+    assert(!sp_lan_ready(1,up,"8.8.8.8"));
+    assert(!sp_lan_ready(1,up,NULL));
     assert(sp_start(&p,argv[1],argv[2],"8.8.8.8",tick())<0);
     assert(!sp_start(&p,argv[1],argv[2],"127.0.0.1",tick()));
     until(&p,SP_RUNNING,"127.0.0.1");
