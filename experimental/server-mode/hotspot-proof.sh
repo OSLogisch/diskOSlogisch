@@ -224,9 +224,9 @@ dnsmasq --no-daemon --conf-file=/dev/null --port=0 --interface="$iface" \
     --pid-file="$base/dnsmasq.pid" --log-dhcp > "$base/dhcp.log" 2>&1 &
 dhcp=$!
 if [ "$ui" = 1 ]; then
-    "$stage/server-preview" "$addr" 8080 "$stage/music" --write-test > "$base/http.private" 2>&1 &
+    "$stage/server-preview" "$addr" 8080 "$stage/music" --write-test > "$base/http.private" 2>"$base/http.log" &
 else
-    "$stage/server-preview" "$addr" 8080 "$stage/music" > "$base/http.private" 2>&1 &
+    "$stage/server-preview" "$addr" 8080 "$stage/music" > "$base/http.private" 2>"$base/http.log" &
 fi
 http=$!
 sleep 1
