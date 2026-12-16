@@ -151,7 +151,6 @@ int sd_io_allowed(void){return 1;}
 int sd_io_begin(void){return 1;}void sd_io_end(void){}
 int sd_write_begin(void){return 1;}void sd_write_end(void){}
 int wifi_connectivity(void){return 0;}
-void ui_notify(unsigned bits){(void)bits;}
 void proc_cancel(unsigned handle){(void)handle;}
 int ao_name_valid(const char *s){return s&&*s;}
 int ao_search(const char *s,ao_candidate out[AO_RESULTS],atomic_uint *handle,const atomic_int *cancel){(void)s;(void)out;(void)handle;(void)cancel;return -1;}

@@ -65,9 +65,9 @@ static int string(const ao_json *j,int i,char *out,size_t cap){
                 if(c<32||c==127)return 0;
                 unsigned char b[4];size_t n=1;
                 if(c<128)b[0]=c;
-                else if(c<2048){n=2;b[0]=0xc0|(c>>6);b[1]=0x80|(c&63);}
-                else if(c<65536){n=3;b[0]=0xe0|(c>>12);b[1]=0x80|((c>>6)&63);b[2]=0x80|(c&63);}
-                else{n=4;b[0]=0xf0|(c>>18);b[1]=0x80|((c>>12)&63);b[2]=0x80|((c>>6)&63);b[3]=0x80|(c&63);}
+                else if(c<2048){n=2;b[0]=192u|(c>>6);b[1]=128u|(c&63);}
+                else if(c<65536){n=3;b[0]=224u|(c>>12);b[1]=128u|((c>>6)&63);b[2]=128u|(c&63);}
+                else{n=4;b[0]=240u|(c>>18);b[1]=128u|((c>>12)&63);b[2]=128u|((c>>6)&63);b[3]=128u|(c&63);}
                 if(w+n>=cap)return 0;
                 memcpy(out+w,b,n);w+=n;continue;
             }
@@ -172,10 +172,30 @@ int ao_search(const char *artist,ao_candidate out[AO_RESULTS],atomic_uint *handl
     int n=0,r=fetch(cmd,body,AO_JSON_CAP,&n,handle,cancel)?ao_parse(body,(size_t)n,out):-1;
     free(body);return r;
 }
+static int dimensions(unsigned w,unsigned h){return w>0&&h>0&&w<=2048&&h<=2048;}
+static unsigned be16(const unsigned char *p){return (unsigned)p[0]*256+p[1];}
+static uint32_t be32(const unsigned char *p){return (uint32_t)p[0]<<24|(uint32_t)p[1]<<16|(uint32_t)p[2]<<8|p[3];}
 static const char *image_ext(const unsigned char *data,size_t n){
     if(!data||n<64||n>=AO_IMAGE_CAP)return NULL;
-    if(data[0]==255&&data[1]==216&&data[2]==255&&data[n-2]==255&&data[n-1]==217)return ".jpg";
-    if(!memcmp(data,"\x89PNG\r\n\x1a\n",8)&&!memcmp(data+n-8,"IEND\xae\x42\x60\x82",8))return ".png";
+    if(!memcmp(data,"\x89PNG\r\n\x1a\n",8)&&be32(data+8)==13&&!memcmp(data+12,"IHDR",4)&&
+       dimensions(be32(data+16),be32(data+20))&&!memcmp(data+n-8,"IEND\xae\x42\x60\x82",8))return ".png";
+    if(data[0]!=255||data[1]!=216||data[n-2]!=255||data[n-1]!=217)return NULL;
+    size_t pos=2;
+    while(pos+4<n){
+        if(data[pos++]!=255)return NULL;
+        while(pos<n&&data[pos]==255)pos++;
+        if(pos>=n)return NULL;
+        unsigned mark=data[pos++];
+        if(mark==218||mark==217||mark==0||mark==1||(mark>=208&&mark<=215))return NULL;
+        if(pos+2>n)return NULL;
+        unsigned len=be16(data+pos);
+        if(len<2||len>n-pos)return NULL;
+        if((mark>=192&&mark<=195)||(mark>=197&&mark<=199)||(mark>=201&&mark<=203)||(mark>=205&&mark<=207)){
+            if(len<8)return NULL;
+            return dimensions(be16(data+pos+5),be16(data+pos+3))?".jpg":NULL;
+        }
+        pos+=len;
+    }
     return NULL;
 }
 int ao_download(const ao_candidate *c,unsigned char **data,size_t *n,atomic_uint *handle,const atomic_int *cancel){
