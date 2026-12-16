@@ -322,6 +322,7 @@ static void settle_cb(lv_timer_t *t){
 }
 
 #ifdef DISKOS_SERVER_PREVIEW
+#include "ipc.h"
 #include "server_preview_ui.h"
 int modes_server_active(void){return sp_timer!=NULL;}
 void modes_server_stop(void){if(sp_timer){sp_exiting=1;sp_stop(&sp,lv_tick_get());}}

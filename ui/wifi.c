@@ -75,6 +75,18 @@ static int wifi_has_request,wifi_started,wifi_seed=-1,wifi_pipe[2]={-1,-1};
 static unsigned wifi_hints,wifi_worker_epoch=1,wifi_worker_player,wifi_capture_handle;
 static atomic_int wifi_desired=1,wifi_page,wifi_lit,wifi_reload_freeze;
 static unsigned wifi_reload_requested,wifi_reload_player;
+#ifdef DISKOS_SERVER_PREVIEW
+#define WIFI_HOTSPOT_MARKER "/tmp/.diskos_hotspot_active"
+/* The worker grants at an iteration boundary, never while executing radio IPC.
+ * The boot-scoped marker also fences a new UI after an interrupted session. */
+static atomic_int wifi_hotspot_lease;
+static int wifi_hotspot_marker(void){
+    struct stat s;return lstat(WIFI_HOTSPOT_MARKER,&s)==0||errno!=ENOENT;
+}
+static int wifi_hotspot_blocked(void){
+    return atomic_load(&wifi_hotspot_lease)!=0||wifi_hotspot_marker();
+}
+#endif
 static pid_t g_wifi_launch;
 static int g_wifi_launch_grouped;
 static int wifi_launch_stop(int off);
@@ -1801,7 +1813,35 @@ static void *wifi_worker(void *unused){
     (void)unused;
     uint32_t now=wifi_now();
     struct wifi_worker_state state={.health=now,.reco=now,.conn=now};
+#ifdef DISKOS_SERVER_PREVIEW
+    int hotspot_parked=0;
+#endif
     for(;;){
+#ifdef DISKOS_SERVER_PREVIEW
+        pthread_mutex_lock(&wifi_mu);
+        if(atomic_load(&wifi_hotspot_lease)==1){
+            struct wifi_proc client={0};int sockets=0;
+            int eligible=!wifi_has_request&&!atomic_load(&wifi_reload_freeze)&&wifi_want()&&
+                wifi_current()&&!g_reco_hold&&!g_conn_active&&!g_conn_dirty&&!g_save_pending&&
+                !g_initial_reload&&!g_scanning&&g_wifi_launch<=0&&g_lease.phase==LEASE_READY&&
+                wifi_proc_find("udhcpc",&client)&&wifi_dhcp_idle(client,&sockets)&&!sockets;
+            atomic_store(&wifi_hotspot_lease,eligible?2:-1);
+        }
+        int parked=atomic_load(&wifi_hotspot_lease)==2||wifi_hotspot_marker();
+        pthread_mutex_unlock(&wifi_mu);
+        if(parked){
+            hotspot_parked=1;
+            struct pollfd f={wifi_pipe[0],POLLIN,0};
+            poll(&f,1,1000);
+            char bytes[64];while(read(wifi_pipe[0],bytes,sizeof bytes)>0){}
+            continue;
+        }
+        if(hotspot_parked){
+            hotspot_parked=0;wifi_monitor_lost();
+            g_lease.phase=LEASE_NONE;wifi_lease_retry_reset();
+            state.health=state.reco=wifi_now();
+        }
+#endif
         if(atomic_load(&wifi_reload_freeze)){
             struct pollfd f={wifi_pipe[0],POLLIN,0};poll(&f,1,-1);
             char b[64];while(read(wifi_pipe[0],b,sizeof b)>0){}
@@ -1830,6 +1870,9 @@ static void wifi_hint(unsigned hints){
 }
 static void wifi_submit(int kind,const char *ssid,const char *key,int on){
     wifi_init_intent();pthread_mutex_lock(&wifi_mu);
+#ifdef DISKOS_SERVER_PREVIEW
+    if(wifi_hotspot_blocked()){pthread_mutex_unlock(&wifi_mu);return;}
+#endif
     if(kind!=WIFI_RELOAD)atomic_store(&wifi_reload_freeze,0);
     if(kind==WIFI_POWER)atomic_store(&wifi_desired,!!on);
     unsigned epoch=atomic_fetch_add(&g_intent_epoch,1)+1;
@@ -1845,15 +1888,26 @@ static void wifi_submit_connect(const char *ssid,const char *key){
     wifi_submit(WIFI_CONNECT,ssid,key,-1);
 }
 void wifi_power_set(int on){
+#ifdef DISKOS_SERVER_PREVIEW
+    if(wifi_hotspot_blocked()){ui_toast("Exit Hotspot first");return;}
+#endif
     g_view.ready=0;g_view.online=on ? -1 : 0;
     wifi_submit(WIFI_POWER,NULL,NULL,on);
     cfg_set_int("wifi_on",!!on);
     if(g_sw){if(on)lv_obj_add_state(g_sw,LV_STATE_CHECKED);else lv_obj_clear_state(g_sw,LV_STATE_CHECKED);}
     if(screen_current()==SCR_WIFI)list_msg(on ? "Starting Wi-Fi..." : "Wi-Fi is off");
 }
-int wifi_toggle(void){int on=!wifi_control_on();wifi_power_set(on);return on;}
+int wifi_toggle(void){
+#ifdef DISKOS_SERVER_PREVIEW
+    if(wifi_hotspot_blocked()){ui_toast("Exit Hotspot first");return wifi_control_on();}
+#endif
+    int on=!wifi_control_on();wifi_power_set(on);return on;
+}
 int wifi_power_pending(void){return wifi_control_on() && !g_view.ready;}
 int wifi_connectivity(void){
+#ifdef DISKOS_SERVER_PREVIEW
+    if(wifi_hotspot_blocked())return -1;
+#endif
     if(!wifi_control_on())return 0;
     if(g_view.epoch!=atomic_load(&g_intent_epoch) || g_view.player!=ipc_generation())return -1;
     return g_view.online;
@@ -1894,7 +1948,27 @@ void wifi_supervise(void){
     if(mail.toast_seq!=toast && mail.toast[0])ui_toast(tr(mail.toast));
     if(lit){if(page==SCR_WIFI)scan_fill();if(page==SCR_WIFI_INFO)wifi_info_refresh();}
 }
+#ifdef DISKOS_SERVER_PREVIEW
+int wifi_hotspot_begin(void){
+    if(wifi_connectivity()!=1)return 0;
+    pthread_mutex_lock(&wifi_mu);
+    int ok=wifi_started&&!wifi_hotspot_blocked()&&!wifi_has_request&&!atomic_load(&wifi_reload_freeze);
+    if(ok){atomic_store(&wifi_hotspot_lease,1);wifi_poke();}
+    pthread_mutex_unlock(&wifi_mu);return ok;
+}
+int wifi_hotspot_result(void){
+    int lease=atomic_load(&wifi_hotspot_lease);
+    return lease==2?1:lease==1?0:-1;
+}
+void wifi_hotspot_end(void){
+    pthread_mutex_lock(&wifi_mu);atomic_store(&wifi_hotspot_lease,0);wifi_poke();
+    pthread_mutex_unlock(&wifi_mu);
+}
+#endif
 int wifi_prepare_reload(void){
+#ifdef DISKOS_SERVER_PREVIEW
+    if(wifi_hotspot_blocked())return 0;
+#endif
     if(wifi_reload_requested && g_view.epoch==wifi_reload_requested)return g_view.reloaded;
     if(!wifi_reload_requested){
         wifi_reload_player=ipc_generation();

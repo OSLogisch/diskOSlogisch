@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Explicit, time-limited V2.57 AP qualification. Not called by firmware/UI.
+# Explicit, time-limited V2.57 AP qualification; UI mode uses a parked preview worker.
 # prepare prints the per-run password before SSH disconnects; run is supervised
 # by the shell and must be launched with nohup. Never point at the real SD.
 set -eu
@@ -20,6 +20,22 @@ wpa(){ wpa_cli -i "$iface" "$@"; }
 ok(){ [ "$(wpa "$@")" = OK ]; }
 field(){ printf '%s\n' "$1" | awk -F= -v k="$2" '$1==k{print substr($0,length(k)+2);exit}'; }
 state(){ printf '%s\n' "$1" > "$base/state"; printf '%s\n' "$1"; }
+ui=0
+marker=/tmp/.diskos_hotspot_active
+case "${1:-}" in
+ui)
+    [ "$#" = 1 ] || die "usage: $0 ui"
+    ui=1
+    base=/tmp/diskos-hotspot-ui
+    mkdir "$base" || die "previous UI proof exists; reboot"
+    trap 'rm -rf "$base"' EXIT
+    password=$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')
+    [ "${#password}" = 24 ] || die "random generation failed"
+    printf '%s\n' "$password" > "$base/password"
+    state OFF
+    set -- run 600
+    ;;
+esac
 case "${1:-}" in
 prepare)
     [ "$#" = 1 ] || die "usage: $0 prepare"
@@ -40,7 +56,7 @@ case "$duration" in ''|*[!0-9]*) die "invalid duration";; esac
 [ -d "$base" ] && [ ! -L "$base" ] && [ -f "$base/password" ] && [ ! -L "$base/password" ] || die "prepare first"
 [ "$(cat "$base/state")" = OFF ] || die "proof already used"
 mkdir "$base/run.lock" || die "proof already running"
-trap 'rm -f "$base/password"; state ERROR' EXIT
+trap 'rm -f "$base/password"; state ERROR; if [ "$ui" = 1 ]; then rm -rf "$base"; fi' EXIT
 trap 'exit 1' HUP INT TERM
 password=$(cat "$base/password")
 case "$password" in *[!0-9a-f]*) die "invalid prepared password";; esac
@@ -75,6 +91,12 @@ case "$update" in 0|1) ;; *) die "cannot snapshot update_config";; esac
 wpa list_networks | awk -F '\t' 'NR>1 && $1~/^[0-9]+$/ && $4 !~ /DISABLED|P2P-PERSISTENT/{print $1}' > "$base/enabled"
 grep -qx "$old" "$base/enabled" || die "cannot snapshot enabled station networks"
 ap= added_ip=0 dhcp= http= changed_update=0 selected=0 ap_unknown=0
+client= client_start= client_stopped=0 marker_owned=0
+client_identity(){
+    [ -n "$client" ] && [ -r "/proc/$client/stat" ] &&
+    [ "$(awk '{print $22}' "/proc/$client/stat")" = "$client_start" ] &&
+    [ "$(cat "/proc/$client/comm")" = udhcpc ]
+}
 cleanup(){
     rc=$?
     trap - EXIT
@@ -124,12 +146,45 @@ cleanup(){
     [ "$(wpa get update_config)" = "$update" ] || failed=1
     wpa list_networks | awk -F '\t' 'NR>1 && $1~/^[0-9]+$/ && $4 !~ /DISABLED|P2P-PERSISTENT/{print $1}' > "$base/enabled.after"
     cmp -s "$base/enabled" "$base/enabled.after" || failed=1
+    if [ "$client_stopped" = 1 ]; then
+        if client_identity; then kill -CONT "$client" || failed=1; else failed=1; fi
+    fi
     rm -f "$base/password" "$base/http.private"
-    if [ "$failed" = 0 ]; then state OFF; echo "Station restored"; else state ERROR; echo "Restoration uncertain; reboot the Disc before further tests"; rc=1; fi
+    if [ "$failed" = 0 ]; then
+        state OFF; echo "Station restored"
+        if [ "$marker_owned" = 1 ]; then rmdir "$marker" || { failed=1; rc=1; }; fi
+    fi
+    if [ "$failed" != 0 ]; then state ERROR; echo "Restoration uncertain; reboot the Disc before further tests"; rc=1; fi
+    if [ "$ui" = 1 ] && [ "$failed" = 0 ]; then rm -rf "$base"; fi
     exit "$rc"
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
+if [ "$ui" = 1 ]; then
+    trap 'exit 0' TERM
+    # The preview worker grants only with a settled idle stock lease.
+    # Fence any replacement UI before touching the stock client or AP.
+    mkdir "$marker" || die "hotspot ownership already held"
+    marker_owned=1
+    client=$(pidof udhcpc)
+    case "$client" in ''|*[!0-9]*) die "exactly one stock DHCP client required";; esac
+    client_start=$(awk '{print $22}' "/proc/$client/stat")
+    [ -n "$client_start" ] && client_identity || die "stock DHCP identity"
+    [ "$(awk '{print $3}' "/proc/$client/stat")" != T ] || die "stock DHCP already stopped"
+    client_stopped=1
+    kill -STOP "$client" || die "cannot park stock DHCP"
+    # SIGSTOP is asynchronous: require a stopped client and no running lease script.
+    for i in 1 2 3 4 5; do
+        [ "$(awk '{print $3}' "/proc/$client/stat")" = T ] && break
+        sleep 1
+    done
+    client_identity && [ "$(awk '{print $3}' "/proc/$client/stat")" = T ] || die "stock DHCP not parked"
+    for procstat in /proc/[0-9]*/stat; do
+        [ -r "$procstat" ] || continue
+        parent=$(awk '{sub(/^.*\\) /,"");print $2}' "$procstat" 2>/dev/null) || continue
+        [ "$parent" != "$client" ] || die "stock DHCP lease script still running"
+    done
+fi
 state STARTING
 changed_update=1
 ok set update_config 0 || die "could not disable config saving"
@@ -168,16 +223,21 @@ dnsmasq --no-daemon --conf-file=/dev/null --port=0 --interface="$iface" \
     --dhcp-option=3 --dhcp-option=6 --dhcp-leasefile="$base/leases" \
     --pid-file="$base/dnsmasq.pid" --log-dhcp > "$base/dhcp.log" 2>&1 &
 dhcp=$!
-"$stage/server-preview" "$addr" 8080 "$stage/music" > "$base/http.private" 2>&1 &
+if [ "$ui" = 1 ]; then
+    "$stage/server-preview" "$addr" 8080 "$stage/music" --write-test > "$base/http.private" 2>&1 &
+else
+    "$stage/server-preview" "$addr" 8080 "$stage/music" > "$base/http.private" 2>&1 &
+fi
 http=$!
 sleep 1
 kill -0 "$dhcp" && kill -0 "$http" || die "DHCP or HTTP startup failed"
 grep -qx "URL http://$addr:8080/" "$base/http.private" || die "HTTP readiness missing"
 state AP_ACTIVE
-rm -f "$base/password"
+[ "$ui" = 1 ] || rm -f "$base/password"
 echo "Connect iPhone to diskOS-Disc; open http://192.168.4.1:8080/"
 # Finite lifetime, no daemon outside the qualification session.
 while [ "$duration" -gt 0 ]; do
+    if [ "$ui" = 1 ]; then client_identity && [ "$(awk '{print $3}' "/proc/$client/stat")" = T ] || die "stock DHCP ownership lost"; fi
     ap_ready || die "AP mode lost"
     ip -4 addr show dev "$iface" | grep -Fq "$addr/24" || die "AP address lost"
     kill -0 "$dhcp" && kill -0 "$http" || die "DHCP or HTTP exited"

@@ -696,7 +696,7 @@ static const char *const OPT_APPEARANCE[] = { "Dark", "Light" };
 static const char *const OPT_FONTSIZE[] = { "Small", "Medium", "Large" };
 static const char *const OPT_ALBUMVIEW[] = { "List", "Cover Flow" };
 #ifdef DISKOS_SERVER_PREVIEW
-static const char *const OPT_SERVER_CONNECTION[] = { "Wi-Fi", "Hotspot (not available)" };
+static const char *const OPT_SERVER_CONNECTION[] = { "Wi-Fi", "Hotspot (test)" };
 #endif
 static const char *const OPT_QUEUE_TEST[] = { "Off", "Copy first (test)", "Editable (test)" };
 static const char *const OPT_SAVERSTYLE[] = { "Cover", "Analog", "Minimal", "Digital", "Vinyl", "Custom" };

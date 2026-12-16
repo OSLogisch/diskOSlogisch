@@ -221,10 +221,12 @@ static void sp_choice_start(lv_event_t *e){
     if(!sp_choice||mode<1||mode>3)return;
     lv_obj_delete(sp_choice);if(screen_current()==SCR_WORKMODE)sp_mode_start(mode);
 }
+#include "server_preview_hotspot.h"
 static void sp_mode_open(void){
     if(sp_choice||sp_dialog||sp_timer){ui_toast("Close the server preview first");return;}
     if(!ui_server_preview_can_start()){ui_toast("UI or shutdown transition pending");return;}
     if(!sp_connection_supported(cfg_get_int(SP_CONNECTION_KEY,SP_CONNECTION_WIFI))){ui_toast("Select Wi-Fi in Server Connection");return;}
+    if(cfg_get_int(SP_CONNECTION_KEY,SP_CONNECTION_WIFI)==SP_CONNECTION_HOTSPOT){sp_hotspot_open();return;}
     int suite=sp_marker(SP_SUITE);
     if(suite<=0){sp_mode_start(0);return;}
     if(!sp_binary_ready()||!sp_scratch_ready()||!sp_sd_root_ready()){

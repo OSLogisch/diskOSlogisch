@@ -1,0 +1,137 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Separate RAM-only AP lifecycle; no stock SD or native playlist mutations. */
+#include "server_preview_hotspot_view.h"
+#define SH_HELPER SP_BASE "/hotspot-proof.sh"
+#define SH_BASE "/tmp/diskos-hotspot-ui"
+#define SH_FENCE "/tmp/.diskos_hotspot_active"
+static pid_t sh_pid;
+static unsigned sh_generation;
+static uint32_t sh_since;
+static int sh_stopping,sh_active,sh_close,sh_fault;
+static lv_obj_t *sh_content,*sh_qr;
+static char sh_password[25],sh_code[33];
+static int sh_read(const char *path,char *buf,size_t cap){
+    int fd=open(path,O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+    if(fd<0)return 0;
+    struct stat st;ssize_t n=-1;
+    if(fstat(fd,&st)==0&&S_ISREG(st.st_mode)&&st.st_uid==geteuid()&&!(st.st_mode&077)&&st.st_size>0&&(uint64_t)st.st_size<cap)
+        n=read(fd,buf,cap-1);
+    close(fd);if(n<=0)return 0;buf[n]=0;return 1;
+}
+static int sh_hex(const char *s,size_t n){
+    if(strlen(s)!=n)return 0;
+    for(size_t i=0;i<n;i++)if(!((s[i]>='0'&&s[i]<='9')||(s[i]>='a'&&s[i]<='f')))return 0;
+    return 1;
+}
+static int sh_credentials(void){
+    char pw[32]={0},http[128]={0};int ok=0;
+    if(sh_read(SH_BASE "/password",pw,sizeof pw)&&sh_read(SH_BASE "/http.private",http,sizeof http)){
+        char *nl=strchr(pw,'\n');if(nl)*nl=0;
+        const char prefix[]="URL http://192.168.4.1:8080/\nCODE ";
+        if(!strncmp(http,prefix,sizeof prefix-1)){
+            char *code=http+sizeof prefix-1;nl=strchr(code,'\n');if(nl)*nl=0;
+            if(sh_hex(pw,24)&&sh_hex(code,32)){memcpy(sh_password,pw,25);memcpy(sh_code,code,33);ok=1;}
+        }
+    }
+    memset(pw,0,sizeof pw);memset(http,0,sizeof http);return ok;
+}
+static void sh_clear(void){
+    if(sh_qr){lv_obj_delete(sh_qr);sh_qr=NULL;}
+    memset(sh_password,0,sizeof sh_password);memset(sh_code,0,sizeof sh_code);
+}
+static void sh_label(const char *text){
+    if(sp_status&&strcmp(lv_label_get_text(sp_status),text))lv_label_set_text(sp_status,text);
+}
+static int sh_launch(void){
+    long maxfd=sysconf(_SC_OPEN_MAX);if(maxfd<0||maxfd>1048576)return 0;
+    pid_t parent=getpid(),child=fork();if(child<0)return 0;
+    if(!child){
+        struct sigaction sa={.sa_handler=SIG_DFL};sigemptyset(&sa.sa_mask);
+        sigaction(SIGTERM,&sa,NULL);sigaction(SIGHUP,&sa,NULL);sigaction(SIGINT,&sa,NULL);
+        sigset_t mask;sigemptyset(&mask);sigprocmask(SIG_SETMASK,&mask,NULL);
+        if(prctl(PR_SET_PDEATHSIG,SIGTERM)<0||getppid()!=parent)_exit(126);
+        int nullfd=open("/dev/null",O_RDWR);
+        if(nullfd<0||dup2(nullfd,0)<0||dup2(nullfd,1)<0||dup2(nullfd,2)<0)_exit(126);
+        int closed=0;
+#ifdef SYS_close_range
+        closed=syscall(SYS_close_range,3u,~0u,0u)==0;
+#endif
+        if(!closed)for(int fd=3;fd<maxfd;fd++)close(fd);
+        execl("/bin/sh","sh",SH_HELPER,"ui",(char*)NULL);_exit(127);
+    }
+    sh_pid=child;return 1;
+}
+static void sh_finish(int failed){
+    sh_clear();wifi_hotspot_end();
+    lv_timer_del(sp_timer);sp_timer=NULL;power_set_hold(POWER_HOLD_SERVER,0);mark_selected();
+    if(sh_close&&!failed&&sp_dialog){lv_obj_delete(sp_dialog);return;}
+    sh_label(failed?"Hotspot stopped / failed\nIf WLAN does not recover, reboot":"Hotspot stopped\nWi-Fi restoring");
+}
+static void sh_deleted(lv_event_t *e){
+    (void)e;sp_dialog=sp_status=sh_content=sh_qr=NULL;sp_exiting=1;
+}
+static void sh_exit(lv_event_t *e){
+    (void)e;sh_close=1;sp_exiting=1;
+    if(!sp_timer&&sp_dialog)lv_obj_delete(sp_dialog);
+}
+static void sh_tick(lv_timer_t *t){
+    (void)t;uint32_t now=lv_tick_get();
+    if(power_shutdown_phase()!=PW_OFF||ui_get_source_mode()!=0||ui_detect_source_mode()!=0||
+       ui_source_switch_pending()||ui_is_playing()||screen_current()!=SCR_WORKMODE||
+       ipc_generation()!=sh_generation||cfg_get_int(SP_CONNECTION_KEY,SP_CONNECTION_WIFI)!=SP_CONNECTION_HOTSPOT)sp_exiting=1;
+    if(!sh_pid){
+        if(sp_exiting){sh_finish(0);return;}
+        int result=wifi_hotspot_result();
+        if(result<0||(uint32_t)(now-sh_since)>10000){sh_finish(1);return;}
+        if(result==1){if(!sh_launch()){sh_finish(1);return;}sh_since=now;sh_label("Starting Hotspot...");}
+        return;
+    }
+    int status=0;pid_t r=waitpid(sh_pid,&status,WNOHANG);
+    if(r==sh_pid||(r<0&&errno==ECHILD)){
+        sh_pid=0;struct stat st;int fenced=lstat(SH_FENCE,&st)==0||errno!=ENOENT;
+        sh_finish(sh_fault||fenced||r<0||!WIFEXITED(status)||WEXITSTATUS(status)!=0);return;
+    }
+    if(!sh_active&&!sh_stopping&&(uint32_t)(now-sh_since)>45000){sp_exiting=1;sh_fault=1;}
+    if(sp_exiting&&!sh_stopping){
+        sh_stopping=1;sh_clear();(void)kill(sh_pid,SIGTERM);
+        sh_label("Stopping Hotspot...\nRestoring Wi-Fi");
+    }
+    if(sh_stopping)return; /* Never SIGKILL a supervisor during radio rollback. */
+    char state[32]={0};
+    if(!sh_read(SH_BASE "/state",state,sizeof state))return;
+    if(!strcmp(state,"AP_ACTIVE\n")&&!sh_active&&sh_credentials()){
+        sh_active=1;
+        if(sp_status){
+            char text[240];sp_hotspot_text(text,sizeof text,sh_password,sh_code);sh_label(text);memset(text,0,sizeof text);
+            sh_qr=sp_hotspot_make_qr(sh_content,sh_password);
+        }
+        mark_selected_mode(mode_row(0x302));
+    }else if(!strcmp(state,"RESTORING\n")||!strcmp(state,"STOPPING\n")||!strcmp(state,"ERROR\n")){
+        sh_clear();sh_label("Restoring Wi-Fi...");
+    }
+}
+static void sp_hotspot_open(void){
+    if(!ui_server_preview_can_start()||ui_get_source_mode()!=0||ui_detect_source_mode()!=0||
+       ui_source_switch_pending()||ui_source_switch_failed()||ui_is_playing()||
+       modes_output_busy()||modes_output_route()!=OUT_INTERNAL){ui_toast("Pause and return to Local first");return;}
+    if(!sp_scratch_ready()||!sp_secure_path(SH_HELPER,0)||
+       sp_marker(SP_SD_OPT)!=0||sp_marker(SP_SUITE)!=0||sp_marker(SP_NATIVE_OPT)!=0){
+        ui_toast("Stage Hotspot RAM test first");return;
+    }
+    if(!wifi_hotspot_begin()){ui_toast("Connect to private Wi-Fi first");return;}
+    sp_exiting=sh_stopping=sh_active=sh_close=sh_fault=0;sh_pid=0;sh_generation=ipc_generation();sh_since=lv_tick_get();
+    sp_timer=lv_timer_create(sh_tick,250,NULL);
+    if(!sp_timer){wifi_hotspot_end();ui_toast("Hotspot timer unavailable");return;}
+    power_set_hold(POWER_HOLD_SERVER,1);
+    const ui_dialog_cfg_t cfg={.width=248,.margin=6,.scrim=1,.actions=1,.fit_width=0};
+    ui_dialog_t d=ui_dialog_create(lv_layer_top(),&cfg);sp_dialog=d.scrim;sh_content=d.content;
+    lv_obj_add_event_cb(sp_dialog,sh_deleted,LV_EVENT_DELETE,NULL);
+    lv_obj_set_style_pad_row(d.content,6,0);
+    lv_obj_t *heading=ui_dialog_label(&d,"Server Mode");
+    lv_obj_set_style_text_font(heading,TF(UI_18),0);
+    sp_status=ui_dialog_label(&d,"Preparing Hotspot...");
+    lv_obj_set_style_text_font(sp_status,TF(UI_14),0);
+    lv_obj_set_style_text_color(sp_status,TC(TEXT_PRIMARY),0);
+    (void)ui_dialog_button(&d,"Exit",THEME_CLR_TEXT_PRIMARY,sh_exit,"server.hotspot.exit");
+    ui_dialog_finalize(&d);mark_pending(mode_row(0x302));
+}

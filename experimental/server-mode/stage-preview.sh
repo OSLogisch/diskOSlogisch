@@ -1,13 +1,13 @@
 #!/bin/sh
 # Volatile, manual on-device staging only. Does not launch or replace mq_ui.
-# Usage: sh stage-preview.sh /path/to/verified/server-preview [ram|sd-read|sd-write|sd-scan|sd-playlist|sd-playlist-cover|native-sync PID [PID ...]|native-sync-cover PID [PID ...]|native-sync-lifecycle PID-or-0 [PID-or-0 ...]|native-sync-full PID-or-0 [PID-or-0 ...]|native-auto|suite]
+# Usage: sh stage-preview.sh /path/to/verified/server-preview [ram|hotspot|sd-read|sd-write|sd-scan|sd-playlist|sd-playlist-cover|native-sync PID [PID ...]|native-sync-cover PID [PID ...]|native-sync-lifecycle PID-or-0 [PID-or-0 ...]|native-sync-full PID-or-0 [PID-or-0 ...]|native-auto|suite]
 set -eu
 umask 077
 base=/tmp/diskos-server-preview
-[ "$#" -ge 1 ] && [ "$#" -le 26 ] || { echo "usage: $0 SERVER_BINARY [ram|sd-read|sd-write|sd-scan|sd-playlist|sd-playlist-cover|native-sync PID [PID ...]|native-sync-cover PID [PID ...]|native-sync-lifecycle PID-or-0 [PID-or-0 ...]|native-sync-full PID-or-0 [PID-or-0 ...]|native-auto|suite]" >&2; exit 2; }
+[ "$#" -ge 1 ] && [ "$#" -le 26 ] || { echo "usage: $0 SERVER_BINARY [ram|hotspot|sd-read|sd-write|sd-scan|sd-playlist|sd-playlist-cover|native-sync PID [PID ...]|native-sync-cover PID [PID ...]|native-sync-lifecycle PID-or-0 [PID-or-0 ...]|native-sync-full PID-or-0 [PID-or-0 ...]|native-auto|suite]" >&2; exit 2; }
 bin=$1
 mode=${2:-ram}
-case "$mode" in ram|sd-read|sd-write|sd-scan|sd-playlist|sd-playlist-cover|native-sync|native-sync-cover|native-sync-lifecycle|native-sync-full|native-auto|suite) ;; *) exit 2;; esac
+case "$mode" in ram|hotspot|sd-read|sd-write|sd-scan|sd-playlist|sd-playlist-cover|native-sync|native-sync-cover|native-sync-lifecycle|native-sync-full|native-auto|suite) ;; *) exit 2;; esac
 if [ "$mode" = native-sync ] || [ "$mode" = native-sync-cover ] || [ "$mode" = native-sync-lifecycle ] || [ "$mode" = native-sync-full ]; then
     [ "$#" -ge 3 ] || { echo "native-sync requires 1-24 disposable native playlist PIDs" >&2; exit 2; }
     shift 2
@@ -29,7 +29,7 @@ success=0
 cleanup(){
     if [ "$success" = 0 ]; then
         if [ "$mounted" = 1 ]; then umount "$base/music" || return; fi
-        rm -f "$base/server-preview" "$base/use-sd-test" "$base/sd-write-test" "$base/rescan-on-return" "$base/import-on-return" "$base/cover-on-return" "$base/native-playlist-pid" "$base/native-cover-test" "$base/native-lifecycle-test" "$base/native-auto-test" "$base/suite-test"
+        rm -f "$base/hotspot-proof.sh" "$base/server-preview" "$base/use-sd-test" "$base/sd-write-test" "$base/rescan-on-return" "$base/import-on-return" "$base/cover-on-return" "$base/native-playlist-pid" "$base/native-cover-test" "$base/native-lifecycle-test" "$base/native-auto-test" "$base/suite-test"
         rmdir "$base/music" 2>/dev/null || :
         rmdir "$base" 2>/dev/null || :
     fi
@@ -39,11 +39,18 @@ trap 'exit 1' HUP INT TERM
 cp "$bin" "$base/server-preview"
 chmod 700 "$base/server-preview"
 cmp "$bin" "$base/server-preview"
+if [ "$mode" = hotspot ]; then
+    helper=$(dirname "$0")/hotspot-proof.sh
+    [ -f "$helper" ] && [ ! -L "$helper" ] || { echo "Missing verified hotspot-proof.sh next to staging script" >&2; exit 1; }
+    cp "$helper" "$base/hotspot-proof.sh"
+    chmod 700 "$base/hotspot-proof.sh"
+    cmp "$helper" "$base/hotspot-proof.sh"
+fi
 if [ "$mode" = suite ]; then
     [ -d /tmp/sdcard/diskos-server-test ] && [ ! -L /tmp/sdcard/diskos-server-test ] || exit 1
     awk '$2=="/tmp/sdcard"{ok=1} END{exit !ok}' /proc/mounts || exit 1
 fi
-if [ "$mode" = suite ] || [ "$mode" = ram ] || [ "$mode" = native-sync ] || [ "$mode" = native-sync-cover ] || [ "$mode" = native-sync-lifecycle ] || [ "$mode" = native-sync-full ] || [ "$mode" = native-auto ]; then
+if [ "$mode" = suite ] || [ "$mode" = ram ] || [ "$mode" = hotspot ] || [ "$mode" = native-sync ] || [ "$mode" = native-sync-cover ] || [ "$mode" = native-sync-lifecycle ] || [ "$mode" = native-sync-full ] || [ "$mode" = native-auto ]; then
     mkdir "$base/music"
     mount -t tmpfs -o size=16m,nosuid,nodev,noexec,mode=0700 tmpfs "$base/music"
     mounted=1
