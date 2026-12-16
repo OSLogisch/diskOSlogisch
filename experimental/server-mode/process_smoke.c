@@ -40,6 +40,9 @@ int main(int argc,char **argv){
     until(&p,SP_RUNNING,"127.0.0.1");
     sp_tick(&p,tick(),"127.0.0.2");
     assert(p.state==SP_STOPPING);until(&p,SP_IDLE,"127.0.0.2");
+    /* SD-write child cannot use an arbitrary host test directory. */
+    assert(!sp_start_mode(&p,argv[1],argv[2],"127.0.0.1",tick(),3));
+    until(&p,SP_FAILED,"127.0.0.1");assert(!p.pid&&!p.changed);
     assert(!sp_start_mode(&p,argv[1],argv[2],"127.0.0.1",tick(),0));
     until(&p,SP_RUNNING,"127.0.0.1");request_check(&p,"GET","/api/capabilities","\r\n\r\nread-only\n");sp_stop(&p,tick());until(&p,SP_IDLE,"127.0.0.1");assert(!p.changed);
     assert(!sp_start(&p,"/not/a/server",argv[2],"127.0.0.1",tick()));

@@ -1,13 +1,13 @@
 #!/bin/sh
 # Volatile, manual on-device staging only. Does not launch or replace mq_ui.
-# Usage: sh stage-preview.sh /path/to/verified/server-preview [ram|sd-read|sd-scan|sd-playlist|sd-playlist-cover|native-sync PID [PID ...]|native-sync-cover PID [PID ...]|native-sync-lifecycle PID-or-0 [PID-or-0 ...]|native-sync-full PID-or-0 [PID-or-0 ...]|native-auto]
+# Usage: sh stage-preview.sh /path/to/verified/server-preview [ram|sd-read|sd-write|sd-scan|sd-playlist|sd-playlist-cover|native-sync PID [PID ...]|native-sync-cover PID [PID ...]|native-sync-lifecycle PID-or-0 [PID-or-0 ...]|native-sync-full PID-or-0 [PID-or-0 ...]|native-auto]
 set -eu
 umask 077
 base=/tmp/diskos-server-preview
-[ "$#" -ge 1 ] && [ "$#" -le 18 ] || { echo "usage: $0 SERVER_BINARY [ram|sd-read|sd-scan|sd-playlist|sd-playlist-cover|native-sync PID [PID ...]|native-sync-cover PID [PID ...]|native-sync-lifecycle PID-or-0 [PID-or-0 ...]|native-sync-full PID-or-0 [PID-or-0 ...]|native-auto]" >&2; exit 2; }
+[ "$#" -ge 1 ] && [ "$#" -le 18 ] || { echo "usage: $0 SERVER_BINARY [ram|sd-read|sd-write|sd-scan|sd-playlist|sd-playlist-cover|native-sync PID [PID ...]|native-sync-cover PID [PID ...]|native-sync-lifecycle PID-or-0 [PID-or-0 ...]|native-sync-full PID-or-0 [PID-or-0 ...]|native-auto]" >&2; exit 2; }
 bin=$1
 mode=${2:-ram}
-case "$mode" in ram|sd-read|sd-scan|sd-playlist|sd-playlist-cover|native-sync|native-sync-cover|native-sync-lifecycle|native-sync-full|native-auto) ;; *) exit 2;; esac
+case "$mode" in ram|sd-read|sd-write|sd-scan|sd-playlist|sd-playlist-cover|native-sync|native-sync-cover|native-sync-lifecycle|native-sync-full|native-auto) ;; *) exit 2;; esac
 if [ "$mode" = native-sync ] || [ "$mode" = native-sync-cover ] || [ "$mode" = native-sync-lifecycle ] || [ "$mode" = native-sync-full ]; then
     [ "$#" -ge 3 ] || { echo "native-sync requires 1-16 disposable native playlist PIDs" >&2; exit 2; }
     shift 2
@@ -29,7 +29,7 @@ success=0
 cleanup(){
     if [ "$success" = 0 ]; then
         if [ "$mounted" = 1 ]; then umount "$base/music" || return; fi
-        rm -f "$base/server-preview" "$base/use-sd-test" "$base/rescan-on-return" "$base/import-on-return" "$base/cover-on-return" "$base/native-playlist-pid" "$base/native-cover-test" "$base/native-lifecycle-test" "$base/native-auto-test"
+        rm -f "$base/server-preview" "$base/use-sd-test" "$base/sd-write-test" "$base/rescan-on-return" "$base/import-on-return" "$base/cover-on-return" "$base/native-playlist-pid" "$base/native-cover-test" "$base/native-lifecycle-test" "$base/native-auto-test"
         rmdir "$base/music" 2>/dev/null || :
         rmdir "$base" 2>/dev/null || :
     fi
@@ -53,6 +53,7 @@ else
     [ -d /tmp/sdcard/diskos-server-test ] && [ ! -L /tmp/sdcard/diskos-server-test ] || { echo "Missing disposable SD test folder" >&2; exit 1; }
     awk '$2=="/tmp/sdcard"{ok=1} END{exit !ok}' /proc/mounts || { echo "SD mount unavailable" >&2; exit 1; }
     : > "$base/use-sd-test"
+    if [ "$mode" = sd-write ]; then : > "$base/sd-write-test"; fi
     if [ "$mode" = sd-scan ] || [ "$mode" = sd-playlist ] || [ "$mode" = sd-playlist-cover ]; then : > "$base/rescan-on-return"; fi
     if [ "$mode" = sd-playlist ] || [ "$mode" = sd-playlist-cover ]; then : > "$base/import-on-return"; fi
     if [ "$mode" = sd-playlist-cover ]; then : > "$base/cover-on-return"; fi

@@ -15,6 +15,7 @@
 #define SP_ROOT SP_BASE "/music"
 #define SP_SD_ROOT "/tmp/sdcard/diskos-server-test"
 #define SP_SD_OPT SP_BASE "/use-sd-test"
+#define SP_SD_WRITE SP_BASE "/sd-write-test"
 #define SP_SCAN_OPT SP_BASE "/rescan-on-return"
 #define SP_PLAYLIST_OPT SP_BASE "/import-on-return"
 #define SP_COVER_OPT SP_BASE "/cover-on-return"
@@ -34,7 +35,7 @@ static lv_timer_t *sp_timer;
 static lv_obj_t *sp_dialog,*sp_status;
 static char sp_ip[INET_ADDRSTRLEN];
 static uint32_t sp_last_probe;
-static int sp_ready=0,sp_sd=0,sp_exiting=0,sp_sd_error=0,sp_close_requested=0,sp_scan_test=0,sp_native=0,sp_native_ok=0;
+static int sp_ready=0,sp_sd=0,sp_exiting=0,sp_sd_error=0,sp_close_requested=0,sp_scan_test=0,sp_native=0,sp_native_ok=0,sp_sd_write=0,sp_sd_clean=0;
 static int sp_secure_path(const char *path,int dir){
     struct stat s;return lstat(path,&s)==0&&s.st_uid==geteuid()&&!(s.st_mode&022)&&
         (dir?S_ISDIR(s.st_mode):S_ISREG(s.st_mode)&&(s.st_mode&0100));
@@ -76,6 +77,7 @@ static void sp_dialog_deleted(lv_event_t *e){
 static void sp_exit_cb(lv_event_t *e){
     (void)e;
     if(sp_native&&(sp_exiting||sp.state!=SP_RUNNING))sp_native_ok=0;
+    if(sp_sd_write&&(sp_exiting||sp.state!=SP_RUNNING))sp_sd_clean=0;
     sp_close_requested=1;sp_exiting=1;sp_stop(&sp,lv_tick_get());
     /* Keep the dialog visible during asynchronous player restoration. */
     if(!sp_timer&&sp_dialog)lv_obj_delete(sp_dialog);
@@ -93,28 +95,30 @@ static void sp_update(lv_timer_t *t){
         int locked=ui_server_sd_poll();
         if(locked<0){sp_exiting=1;sp_sd_error=1;}
         else if(locked==1&&sp.pid<=0&&sp.state==SP_IDLE){
-            if(!sp_sd_root_ready()||sp_start_mode(&sp,SP_BINARY,SP_SD_ROOT,sp_ip,now,0)<0){sp_exiting=1;sp_sd_error=1;}
+            if(!sp_sd_root_ready()||sp_start_mode(&sp,SP_BINARY,SP_SD_ROOT,sp_ip,now,sp_sd_write?3:0)<0){sp_exiting=1;sp_sd_error=1;}
         }
     }
     if(sp_native&&sp_exiting&&!sp_close_requested)sp_native_ok=0;
+    if(sp_sd_write&&sp_exiting&&!sp_close_requested)sp_sd_clean=0;
     if(sp_exiting)sp_stop(&sp,now);
     enum sp_state before=sp.state;sp_tick(&sp,now,sp_ip);
     if(before!=SP_IDLE&&sp.pid<=0){
         sp_exiting=1;
-        if(sp_sd&&(sp.changed||sp.state==SP_FAILED))sp_sd_error=1; /* SD helper is read-only; impossible result fails closed for scan. */
+        if(sp_sd&&(sp.state==SP_FAILED||(!sp_sd_write&&sp.changed)||(sp_sd_write&&sp.changed&&(!sp_sd_clean||!sp_close_requested||!sp.requested_stop))))sp_sd_error=1;
     }
     int restoring=0;
     if(sp_sd&&sp_exiting&&sp.pid<=0){
-        int done=ui_server_sd_end(sp_close_requested&&!sp_sd_error&&sp.state==SP_IDLE&&sp.requested_stop?sp_scan_test:0);
+        int request_scan=sp_sd_write?(sp.changed&&sp_sd_clean?1:0):sp_scan_test;
+        int done=ui_server_sd_end(sp_close_requested&&!sp_sd_error&&sp.state==SP_IDLE&&sp.requested_stop?request_scan:0);
         if(done==0)restoring=1;
         else{sp_sd=0;if(done<0)sp_sd_error=1;}
     }
     if(sp_status){
         char msg[190];
         if(restoring)snprintf(msg,sizeof msg,"Restoring Local Playback...");
-        else if(sp_sd_error)snprintf(msg,sizeof msg,"SD proof stopped / failed\nIf held, reboot the Disc");
+        else if(sp_sd_error)snprintf(msg,sizeof msg,sp_sd_write?"SD write proof interrupted\nCheck files; rescan after Local return":"SD proof stopped / failed\nIf held, reboot the Disc");
         else if(sp_sd&&sp.pid<=0&&!sp_exiting)snprintf(msg,sizeof msg,"Waiting for player lock...");
-        else if(sp.state==SP_RUNNING)snprintf(msg,sizeof msg,"Server running\n%s\nAccess code\n%.16s\n%.16s\n%s",sp.url,sp.code,sp.code+16,sp_sd?"SD test / read-only":sp_native?"Native playlist test":"RAM test folder");
+        else if(sp.state==SP_RUNNING)snprintf(msg,sizeof msg,"Server running\n%s\nAccess code\n%.16s\n%.16s\n%s",sp.url,sp.code,sp.code+16,sp_sd?(sp_sd_write?"SD test / write":"SD test / read-only"):sp_native?"Native playlist test":"RAM test folder");
         else if(sp.state==SP_STARTING)snprintf(msg,sizeof msg,"Starting server...");
         else if(sp.state==SP_STOPPING)snprintf(msg,sizeof msg,"Stopping server...");
         else snprintf(msg,sizeof msg,"%s",sp.state==SP_FAILED?"Server failed / unavailable":"Server stopped");
@@ -133,11 +137,11 @@ static void sp_mode_open(void){
     if(!ui_server_preview_can_start()){ui_toast("UI or shutdown transition pending");return;}
     if(ui_get_source_mode()!=0||ui_detect_source_mode()!=0||ui_source_switch_pending()||ui_source_switch_failed()||
        ui_is_playing()||modes_output_busy()||modes_output_route()!=OUT_INTERNAL){ui_toast("Pause and return to Local first");return;}
-    int opt=sp_marker(SP_SD_OPT);
+    int opt=sp_marker(SP_SD_OPT),sd_write=sp_marker(SP_SD_WRITE);
     int scan=sp_marker(SP_SCAN_OPT);
     int playlist=sp_marker(SP_PLAYLIST_OPT),cover=sp_marker(SP_COVER_OPT),native=sp_marker(SP_NATIVE_OPT),native_art=sp_marker(SP_NATIVE_ART),native_life=sp_marker(SP_NATIVE_LIFE),native_auto=sp_marker(SP_NATIVE_AUTO);
     if(native<0||native_art<0||native_life<0||native_auto<0||((native_art||native_life||native_auto)&&!native)||(native_auto&&(!native_art||!native_life))||(native&&(opt||scan||playlist||cover))){ui_toast("Invalid native sync marker");return;}
-    if(scan<0||playlist<0||cover<0||(playlist&&(!opt||!scan))||(cover&&!playlist)){ui_toast("Invalid scan test marker");return;}
+    if(sd_write<0||(sd_write&&(!opt||scan||playlist||cover))||scan<0||playlist<0||cover<0||(playlist&&(!opt||!scan))||(cover&&!playlist)){ui_toast("Invalid scan test marker");return;}
     if(opt<0||!sp_binary_ready()||(!opt&&!sp_scratch_ready())){ui_toast("Server test files not installed");return;}
     if(!sp_wifi_ip(sp_ip)){ui_toast("Connect to a private Wi-Fi first");return;}
     long pids[16];unsigned count=0;
@@ -154,6 +158,7 @@ static void sp_mode_open(void){
     uint32_t now=lv_tick_get();
     sp_last_probe=now;sp_timer=lv_timer_create(sp_update,100,NULL);
     if(!sp_timer){ui_toast("Server timer unavailable");return;}
+    sp_sd_write=sd_write>0;sp_sd_clean=sp_sd_write;
     sp_exiting=sp_sd_error=sp_close_requested=0;sp_scan_test=opt>0&&scan>0?(playlist>0?(cover>0?3:2):1):0;sp_init(&sp);
     if(opt){
         if(ui_server_sd_begin()<0){lv_timer_del(sp_timer);sp_timer=NULL;ui_toast("SD proof unavailable; reselect Local and pause");return;}

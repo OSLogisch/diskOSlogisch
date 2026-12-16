@@ -31,8 +31,27 @@ static volatile sig_atomic_t stop;
 static char token[33], authority[64];
 static int rootfd;
 static dev_t rootdev;
-static int write_test,session_dirty,native_test,native_sync_failed;
+static int write_test,session_dirty,native_test,native_sync_failed,sd_write_test,sd_sync_failed;
 static unsigned temp_sequence;
+/* Extra admission for the on-device disposable SD proof. The UI owns the
+ * stock-player lock; the helper independently pins the exact SD test root
+ * and refuses any replaced mount or missing boot-scoped handoff marker. */
+static int sd_test_root_current(void){
+    struct stat root,live,card,parent,mark;char b[8];
+    int fd=open("/tmp/.diskos_sd_export_intent",O_RDONLY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC);
+    if(fd<0)return 0;
+    int ok=fstat(fd,&mark)==0&&S_ISREG(mark.st_mode)&&mark.st_uid==geteuid()&&mark.st_nlink==1&&
+           !(mark.st_mode&077)&&mark.st_size==4&&read(fd,b,sizeof b)==4&&!memcmp(b,"S 0\n",4);
+    close(fd);if(!ok)return 0;
+    int c=open("/tmp/sdcard",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    if(c<0)return 0;
+    fd=openat(c,"diskos-server-test",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    ok=fd>=0&&fstat(c,&card)==0&&stat("/tmp",&parent)==0&&card.st_dev!=parent.st_dev&&
+       fstat(rootfd,&root)==0&&fstat(fd,&live)==0&&root.st_dev==card.st_dev&&
+       root.st_dev==live.st_dev&&root.st_ino==live.st_ino;
+    if(fd>=0)close(fd);
+    close(c);return ok;
+}
 static void stopped(int s) { (void)s; stop=1; }
 static long long now_ms(void) {
     struct timespec ts;
@@ -1160,6 +1179,7 @@ static void created(int client,int dir,long long until){
     /* The name is already committed. A directory sync failure cannot be
      * reported as a clean rollback; report created, log the durability warning. */
     if(fsync(dir)<0){
+        if(sd_write_test)sd_sync_failed=1;
         fprintf(stderr,"warning: directory fsync failed after commit: %s\n",strerror(errno));
         plain(client,201,"Created","Created; directory sync not confirmed\n",until);
     }else plain(client,201,"Created","Created\n",until);
@@ -1234,7 +1254,7 @@ static void synced_result(int client,int a,int b,long long until){
     session_dirty=1;
     int ok=fsync(a)==0;
     if(b>=0&&fsync(b)<0)ok=0;
-    if(!ok)fprintf(stderr,"warning: directory sync failed after mutation\n");
+    if(!ok){if(sd_write_test)sd_sync_failed=1;fprintf(stderr,"warning: directory sync failed after mutation\n");}
     plain(client,200,"OK",ok?"Done\n":"Done; directory sync not confirmed\n",until);
 }
 static void move_test(int client,char *src,char *dst,long long until){
@@ -1326,6 +1346,7 @@ static int native_slot_route(const char *path){
     return 0;
 }
 static void handle(int fd,long long end) {
+    if(sd_write_test&&(!sd_test_root_current()||sd_sync_failed)){sd_sync_failed=1;stop=1;return;}
     char buf[LIMIT+1];size_t n=0;char *endhdr=NULL;
     long long until=now_ms()+5000;if(until>end)until=end;
     while(n<LIMIT && wait_fd(fd,POLLIN,until)){
@@ -1481,8 +1502,10 @@ static int random_token(void) {
     close(fd);for(size_t i=0;i<sizeof bytes;i++)snprintf(token+i*2,3,"%02x",(unsigned)bytes[i]);return 0;
 }
 int main(int argc,char **argv) {
-    if(argc!=4&&(argc!=5||(strcmp(argv[4],"--write-test")&&strcmp(argv[4],"--native-playlist-test")))){fprintf(stderr,"usage: %s PRIVATE_IPV4 PORT TEST_MUSIC_DIRECTORY [--write-test]\n",argv[0]);return 2;}
+    if(argc!=4&&(argc!=5||(strcmp(argv[4],"--write-test")&&strcmp(argv[4],"--native-playlist-test")&&strcmp(argv[4],"--sd-write-test")))){fprintf(stderr,"usage: %s PRIVATE_IPV4 PORT TEST_MUSIC_DIRECTORY [--write-test]\n",argv[0]);return 2;}
     write_test=argc==5;native_test=argc==5&&!strcmp(argv[4],"--native-playlist-test");
+    sd_write_test=argc==5&&!strcmp(argv[4],"--sd-write-test");
+    if(sd_write_test&&strcmp(argv[3],"/tmp/sdcard/diskos-server-test"))return 2;
     struct sockaddr_in addr={0};addr.sin_family=AF_INET;
     char *tail;errno=0;long port=strtol(argv[2],&tail,10);
     if(errno||*tail||port<1024||port>65535||inet_pton(AF_INET,argv[1],&addr.sin_addr)!=1)return 2;
@@ -1494,6 +1517,7 @@ int main(int argc,char **argv) {
     struct stat rootst;
     if(rootfd<0||fstat(rootfd,&rootst)<0||random_token()<0){perror("initialization");if(rootfd>=0)close(rootfd);return 1;}
     rootdev=rootst.st_dev;
+    if(sd_write_test&&!sd_test_root_current()){fprintf(stderr,"SD write proof refused: root/ownership marker mismatch\n");close(rootfd);return 1;}
     if(write_test)fprintf(stderr,"WRITE TEST ENABLED: disposable directory only; no concurrent writers\n");
     int server=socket(AF_INET,SOCK_STREAM,0);
     if(server<0){perror("socket");close(rootfd);return 1;}
@@ -1508,5 +1532,6 @@ int main(int argc,char **argv) {
         if(fd<0){if(errno==EINTR)continue;close(server);close(rootfd);return 1;}
         handle(fd,end);finish_connection(fd,end);close(fd);
     }
-    close(server);close(rootfd);return native_sync_failed?1:session_dirty?10:0;
+    if(sd_write_test&&!sd_test_root_current())sd_sync_failed=1;
+    close(server);close(rootfd);return native_sync_failed||sd_sync_failed?1:session_dirty?10:0;
 }
