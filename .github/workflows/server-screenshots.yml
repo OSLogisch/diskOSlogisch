@@ -24,6 +24,13 @@ jobs:
           persist-credentials: false
       - name: Render production LVGL widgets with host fixture
         run: make -C ui/tests -j4 server-screenshots
+      - name: Decode Wi-Fi QR from rendered 360x360 screenshot
+        run: |
+          apt_opts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo apt-get "${apt_opts[@]}" update
+          sudo apt-get "${apt_opts[@]}" install -y zbar-tools
+          actual="$(zbarimg --quiet --raw ui/tests/screenshots/server-hotspot-qr.png)"
+          test "$actual" = 'WIFI:T:WPA;S:diskOS-Disc;P:0123456789abcdef01234567;;'
       - uses: actions/upload-artifact@v4
         with:
           name: server-preview-native-screenshots

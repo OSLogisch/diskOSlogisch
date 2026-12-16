@@ -8,13 +8,19 @@ on:
       - 'ui/server_preview_hotspot*.h'
       - 'ui/wifi.c'
       - 'ui/server_preview_limits.h'
+      - 'ui/theme.c'
+      - 'ui/theme.h'
+      - 'ui/wifi.h'
+      - 'ui/Makefile'
+      - 'experimental/server-mode/hotspot-proof.sh'
+      - 'experimental/server-mode/stage-preview.sh'
       - 'ui/toolchain/mcm-config.mak'
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
   group: server-target-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   build:
     if: github.ref == 'refs/heads/experimental/server-mode'
