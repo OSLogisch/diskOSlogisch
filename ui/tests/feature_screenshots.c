@@ -148,6 +148,15 @@ uint64_t ipc_library_epoch(void){return 1;}
 uint64_t sd_io_media_generation(void){return 1;}
 uint64_t sd_io_generation(void){return 1;}
 int sd_io_allowed(void){return 1;}
+int sd_io_begin(void){return 1;}void sd_io_end(void){}
+int sd_write_begin(void){return 1;}void sd_write_end(void){}
+int wifi_connectivity(void){return 0;}
+void ui_notify(unsigned bits){(void)bits;}
+void proc_cancel(unsigned handle){(void)handle;}
+int ao_name_valid(const char *s){return s&&*s;}
+int ao_search(const char *s,ao_candidate out[AO_RESULTS],atomic_uint *handle,const atomic_int *cancel){(void)s;(void)out;(void)handle;(void)cancel;return -1;}
+int ao_download(const ao_candidate *c,unsigned char **data,size_t *n,atomic_uint *handle,const atomic_int *cancel){(void)c;(void)data;(void)n;(void)handle;(void)cancel;return 0;}
+int ao_store(const char *root,const char *artist_name,const ao_candidate *c,const unsigned char *data,size_t n){(void)root;(void)artist_name;(void)c;(void)data;(void)n;return 0;}
 void library_artist_page_all(void){}
 void library_artist_page_release(const mdb_album_key_t *k){(void)k;}
 /* Real sprite install/render path, using generated test artwork instead of
@@ -473,8 +482,15 @@ static void render_features(void){
         for(int j=0;j<3;j++)if(rows[i].cards[j].idx>=0 && rows[i].cards[j].idx<rows[i].n)
             sample(&rows[i].cards[j],j==1?AP_W:42,AP_H,1+i*3+j,0);}
     sample(&portrait,AP_PORTRAIT,AP_PORTRAIT,7,1);
-    capture("artist-top");lv_obj_scroll_to_y(scroll,185,LV_ANIM_OFF);capture("artist-albums-eps");
-    lv_obj_scroll_to_y(scroll,365,LV_ANIM_OFF);capture("artist-eps-singles");
+    capture("artist-top");
+    lv_obj_scroll_to_y(scroll,233,LV_ANIM_OFF);capture("artist-albums-eps");
+    lv_obj_scroll_to_y(scroll,413,LV_ANIM_OFF);capture("artist-eps-singles");
+    online_n=1;online_selected=-1;
+    snprintf(online_choices[0].title,sizeof online_choices[0].title,"File:Example musician live.jpg");
+    snprintf(online_choices[0].author,sizeof online_choices[0].author,"Example photographer");
+    snprintf(online_choices[0].license,sizeof online_choices[0].license,"CC BY 4.0");
+    online_draw();lv_obj_scroll_to_view_recursive(online_panel,LV_ANIM_OFF);capture("artist-online-results");
+    online_selected=0;online_draw();lv_obj_scroll_to_view_recursive(online_panel,LV_ANIM_OFF);capture("artist-online-confirm");
     lv_obj_delete(page); /* implicit teardown (e.g. UI rebuild) */
     assert(!page && !parent && !portrait.pixels);
     for(int i=0;i<AP_ROWS;i++)assert(!rows[i].keys && !rows[i].cards[1].pixels);

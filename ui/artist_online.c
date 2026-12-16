@@ -100,7 +100,7 @@ static int safe_url(const char *s,const char *prefix){
     return 1;
 }
 static int accepted_license(const ao_candidate *c){
-    if(!strncmp(c->license,"CC BY",5)||!strcmp(c->license,"CC0"))
+    if(!strncmp(c->license,"CC BY ",6)||!strncmp(c->license,"CC BY-SA ",9)||!strcmp(c->license,"CC0"))
         return safe_url(c->license_url,"https://creativecommons.org/");
     return !strcmp(c->license,"Public domain")||!strcmp(c->license,"PDM");
 }
