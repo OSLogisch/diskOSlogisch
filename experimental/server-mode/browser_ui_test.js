@@ -46,7 +46,7 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         await page.locator('#playlistCoverRemove').click();await page.locator('#playlistCoverImage').waitFor({state:'hidden'});
         await page.locator('#playlistCoverPick').setInputFiles({name:'cover.png',mimeType:'image/png',buffer:png});
         await page.locator('#playlistCoverImage').waitFor({state:'visible'});
-        await page.locator('#playlistName').fill('Test Cover');await page.screenshot({path:path.join(out,'playlist-cover-dark.png')});
+        await page.locator('#playlistName').fill('Test Cover');const pickBox=await page.locator('#playlistCoverPick').boundingBox(),artBox=await page.locator('.playlistArt').boundingBox();assert(pickBox&&artBox&&pickBox.width>=200&&pickBox.x+pickBox.width<=artBox.x+artBox.width+1);await noOverflow(page);await page.screenshot({path:path.join(out,'playlist-cover-dark.png')});
         page.once('dialog',d=>d.accept());await page.locator('#playlistSave').click();
         await page.locator('#playlistStatus').filter({hasText:'Saved Test Cover.m3u8 + cover'}).waitFor({state:'visible'});
         assert(fs.existsSync(path.join(root,'Test Cover.m3u8.png'))&&fs.existsSync(path.join(root,'Test Cover.m3u8')));
@@ -74,7 +74,7 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         assert(fs.existsSync(path.join(root,'Test Cover.m3u8.png')));
         assert.equal(fs.readFileSync(path.join(root,'Test Cover.m3u8'),'utf8'),updated);
         await page.locator('#playlistClose').click();
-        await page.locator('#tab-upload').click();await page.locator('#writes details summary').click();assert(await page.locator('#zipImport').isVisible());await page.screenshot({path:path.join(out,'upload-dark.png')});
+        await page.locator('#tab-upload').click();await page.locator('#writes details summary').click();assert(await page.locator('#zipImport').isVisible());const folderBox=await page.locator('#folderImport').boundingBox(),zipLabel=await page.locator('label[for=zipPick]').boundingBox();assert(folderBox&&zipLabel&&zipLabel.y>=folderBox.y+folderBox.height+8);await noOverflow(page);await page.screenshot({path:path.join(out,'upload-dark.png')});
         await page.locator('#tab-settings').click();await page.locator('#themeChoice').selectOption('light');await page.locator('#tab-library').click();await page.locator('#libraryRows .musicRow').nth(3).waitFor({state:'visible'});await page.locator('#libraryPause').waitFor({state:'hidden'});assert.equal(await page.locator('#trackCount').innerText(),'8');await page.screenshot({path:path.join(out,'library-light.png')});
         await page.locator('#tab-settings').click();await page.locator('#lock').click();await page.locator('#login').waitFor({state:'visible'});await page.locator('#browser').waitFor({state:'hidden'});
         assert.deepEqual(errors,[]);

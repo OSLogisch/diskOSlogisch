@@ -184,14 +184,14 @@ static void sp_mode_start(int suite_choice){
     const ui_dialog_cfg_t cfg={.width=248,.margin=6,.scrim=1,.actions=1,.fit_width=0};
     ui_dialog_t d=ui_dialog_create(lv_layer_top(),&cfg);sp_dialog=d.scrim;
     lv_obj_add_event_cb(sp_dialog,sp_dialog_deleted,LV_EVENT_DELETE,NULL);
-    lv_obj_set_style_pad_row(d.content,12,0);
+    lv_obj_set_style_pad_row(d.content,6,0);
     lv_obj_t *heading=ui_dialog_label(&d,"Server Mode");
     lv_obj_set_style_text_font(heading,TF(UI_18),0);
     lv_obj_set_style_text_color(heading,TC(TEXT_PRIMARY),0);
     sp_status=ui_dialog_label(&d,"Starting server...");
     lv_obj_set_style_text_font(sp_status,TF(UI_14),0);
     lv_obj_set_style_text_color(sp_status,TC(TEXT_PRIMARY),0);
-    lv_obj_set_style_text_line_space(sp_status,3,0);
+    lv_obj_set_style_text_line_space(sp_status,1,0);
     (void)ui_dialog_button(&d,"Exit",THEME_CLR_TEXT_PRIMARY,sp_exit_cb,"server.preview.exit");
     ui_dialog_finalize(&d);
     mark_pending(mode_row(0x302));
@@ -216,11 +216,11 @@ static void sp_mode_open(void){
     }
     ui_dialog_t d=ui_dialog_menu_create(lv_layer_top());sp_choice=d.scrim;
     lv_obj_add_event_cb(sp_choice,sp_choice_deleted,LV_EVENT_DELETE,NULL);
-    lv_obj_t *heading=ui_dialog_label(&d,"Server Mode · test");
+    lv_obj_t *heading=ui_dialog_label(&d,"Server Mode");
     lv_obj_set_style_text_font(heading,TF(UI_18),0);
     (void)ui_menu_list_row(d.content,"Music files","Disposable SD · write",NULL,THEME_CLR_TEXT_PRIMARY,sp_choice_start,(void*)(intptr_t)1,"server.suite.files");
-    (void)ui_menu_list_row(d.content,"Playlists","Native drafts and covers",NULL,THEME_CLR_TEXT_PRIMARY,sp_choice_start,(void*)(intptr_t)2,"server.suite.playlists");
-    (void)ui_menu_list_row(d.content,"Read only","Inspect test SD files",NULL,THEME_CLR_TEXT_PRIMARY,sp_choice_start,(void*)(intptr_t)3,"server.suite.read");
+    (void)ui_menu_list_row(d.content,"Playlists","Playlists and covers",NULL,THEME_CLR_TEXT_PRIMARY,sp_choice_start,(void*)(intptr_t)2,"server.suite.playlists");
+    (void)ui_menu_list_row(d.content,"Read only","Inspect SD test files",NULL,THEME_CLR_TEXT_PRIMARY,sp_choice_start,(void*)(intptr_t)3,"server.suite.read");
     (void)ui_dialog_menu_button(&d,"Cancel",THEME_CLR_TEXT_PRIMARY,sp_choice_close,"server.suite.cancel");
     ui_dialog_finalize(&d);
 }

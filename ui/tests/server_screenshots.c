@@ -3,6 +3,7 @@
 #include "../screens.h"
 #include "../theme.h"
 #include "../theme_kit.h"
+#include "../indic.h"
 #include "../ui_dialog.h"
 #include "../modes.h"
 #include "../server_preview_process.h"
@@ -38,6 +39,15 @@ const lv_font_t *theme_font(theme_font_role_t r){
     }
 }
 void kit_pass(lv_obj_t *o){(void)o;}
+/* Same Latin LVGL text path as the device; no Indic shaping or full theme kit in this host fixture. */
+static const theme_kit_t fixture_kit={.id="default"};
+const theme_kit_t *theme_kit(void){return &fixture_kit;}
+static lv_obj_t *menu_rows[8];static int menu_flags[8];static unsigned menu_count;
+void kit_menu_row(lv_obj_t *o,int flags){assert(menu_count<8);menu_rows[menu_count]=o;menu_flags[menu_count++]=flags;}
+int kit_menu_row_flags(const lv_obj_t *o){for(unsigned i=0;i<menu_count;i++)if(menu_rows[i]==o)return menu_flags[i];return -1;}
+lv_obj_t *indic_label_create(lv_obj_t *o){return lv_label_create(o);}
+int indic_line_height(const char *t,const lv_font_t *f){(void)t;return f->line_height;}
+void indic_text_get_size(lv_point_t *sz,const char *t,const lv_font_t *f,int32_t tracking,int32_t gap,int32_t w,lv_text_flag_t flags){lv_text_get_size(sz,t,f,tracking,gap,w,flags);}
 void ui_on(lv_obj_t *o,lv_event_cb_t cb,lv_event_code_t code,void *ud,const char *a,ui_tier_t t){
     (void)a;(void)t;lv_obj_add_event_cb(o,cb,code,ud);
 }
@@ -83,7 +93,7 @@ int main(void){
     lv_area_t row,view;lv_obj_get_coords(g_row[i],&row);lv_obj_get_coords(lv_obj_get_parent(g_row[i]),&view);
     assert(row.y1>=view.y1&&row.y2<=view.y2);
     capture("server-source");
-    fixture_choice_open();assert(sp_choice);capture("server-suite");lv_obj_delete(sp_choice);assert(!sp_choice);
+    fixture_choice_open();assert(sp_choice&&menu_count==3);capture("server-suite");for(unsigned k=0;k<menu_count;k++){lv_area_t a,b,r;lv_obj_get_coords(lv_obj_get_child(menu_rows[k],0),&a);lv_obj_get_coords(lv_obj_get_child(menu_rows[k],1),&b);lv_obj_get_coords(menu_rows[k],&r);assert(a.y2<b.y1&&b.y2<=r.y2&&a.x1>=r.x1&&b.x2<=r.x2);}lv_obj_delete(sp_choice);assert(!sp_choice);
     fixture_dialog_open();mark_pending(i);
     sp.state=SP_RUNNING;sp.pid=123;
     snprintf(sp.url,sizeof sp.url,"http://192.168.1.24:8080/");

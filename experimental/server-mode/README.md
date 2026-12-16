@@ -156,3 +156,5 @@ Single, bounded, structurally supported baseline/progressive JPEG covers are now
 ## Preview 35 regression pass
 
 Native browser: unsaved warning and lock confirmation, preserve selected draft on reload, cover read failures isolated from playlist editing, password field, responsive action grid and narrow screen overflow checks. Browser CI exercises Chromium and WebKit; WebKit on Linux is not physical iPhone Safari. Native screenshot fixture also renders suite chooser. Exit rechecks current network/source and ownership evidence before authorizing native commit or automatic scan.
+
+Visual review of Preview 34 artifacts: cover picker had too little horizontal space and upload ZIP label shared a line with the previous button; use stacked cover layout, explicit import groups, tighter native dialog spacing. The SD-write dashboard now reports actual SD-test capability instead of describing the writable card as RAM. Host suite fixture uses the production menu geometry with Latin font/theme shims and checks row label bounds.
