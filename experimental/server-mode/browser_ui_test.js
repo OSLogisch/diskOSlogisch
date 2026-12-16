@@ -22,6 +22,7 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         const page=await browser.newPage({viewport:{width:393,height:852},deviceScaleFactor:2,isMobile:true,hasTouch:true,colorScheme:'dark'});
         const errors=[];page.on('pageerror',e=>errors.push(String(e)));
         await page.goto('http://127.0.0.1:'+port+'/');
+        await page.screenshot({path:path.join(out,'login-dark.png')});
         await page.locator('#code').fill(code);await page.locator('#open').click();
         await page.locator('#libraryRows .musicRow').nth(3).waitFor({state:'visible'});
         await page.locator('#libraryPause').waitFor({state:'hidden'});
@@ -38,6 +39,7 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         await page.locator('#librarySearch').fill('Meteora');assert.equal(await page.locator('#libraryRows .musicRow').count(),1);
         await page.locator('#librarySearch').fill('');
         await page.locator('#libraryRows .musicRow').filter({hasText:'Meteora'}).click();assert.equal(await page.locator('#libraryRows .musicRow').count(),2);
+        await page.screenshot({path:path.join(out,'album-detail-dark.png')});
         await page.locator('#libraryRows .rowMenu').first().click();await page.getByRole('button',{name:'Add to playlist',exact:true}).click();
         await page.locator('#libraryRows .rowMenu').nth(1).click();await page.getByRole('button',{name:'Add to playlist',exact:true}).click();
         await page.locator('#tab-tags').click();await page.locator('#playlistOpen').click();assert.match(await page.locator('#playlistNotice').innerText(),/2 tracks/);const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMoXzUTAANWAbt0PVBdAAAAAElFTkSuQmCC','base64');
@@ -74,8 +76,37 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         assert(fs.existsSync(path.join(root,'Test Cover.m3u8.png')));
         assert.equal(fs.readFileSync(path.join(root,'Test Cover.m3u8'),'utf8'),updated);
         await page.locator('#playlistClose').click();
+        // Capture the existing real tag editor, not a mock-up.
+        await page.locator('#tab-library').click();
+        await page.locator('#libraryGroup').selectOption('artists');await page.locator('#libraryGroup').selectOption('albums');
+        await page.locator('#libraryRows .musicRow').filter({hasText:'Meteora'}).click();
+        await page.locator('#libraryRows .rowMenu').first().click();
+        await page.getByRole('button',{name:'Open folder',exact:true}).click();
+        await page.getByRole('button',{name:'Edit song',exact:true}).first().waitFor({state:'visible'});
+        await page.screenshot({path:path.join(out,'file-manager-dark.png')});
+        await page.getByRole('button',{name:'Edit song',exact:true}).first().click();
+        await page.locator('#tagClose:enabled').waitFor({state:'visible'});
+        assert(await page.locator('#tagSave').isEnabled());
+        await page.screenshot({path:path.join(out,'song-tags-dark.png')});
+        await page.locator('#lrcSection').waitFor({state:'visible'});
+        await page.locator('#lrcText').scrollIntoViewIfNeeded();
+        await page.screenshot({path:path.join(out,'song-lyrics-lrc-dark.png')});
+        await page.locator('#coverPick').scrollIntoViewIfNeeded();
+        await page.screenshot({path:path.join(out,'song-cover-dark.png')});
+        await page.locator('#tagClose').click();
+        page.once('dialog',d=>d.accept());
+        await page.locator('#albumEdit').click();
+        await page.locator('#tagClose:enabled').waitFor({state:'visible'});
+        assert(await page.locator('#tagSave').isEnabled());
+        await page.locator('#albumScope summary').click();
+        await page.screenshot({path:path.join(out,'album-tags-dark.png')});
+        await page.locator('#tagClose').click();
+        await page.locator('#up').click();await page.locator('#up').click();
+        await page.locator('#tab-library').click();
+        await page.locator('#libraryGroup').selectOption('artists');await page.locator('#libraryGroup').selectOption('albums');
+        await page.locator('#tab-tags').click();
         await page.locator('#tab-upload').click();await page.locator('#writes details summary').click();assert(await page.locator('#zipImport').isVisible());const folderBox=await page.locator('#folderImport').boundingBox(),zipLabel=await page.locator('label[for=zipPick]').boundingBox();assert(folderBox&&zipLabel&&zipLabel.y>=folderBox.y+folderBox.height+8);await noOverflow(page);await page.screenshot({path:path.join(out,'upload-dark.png')});
-        await page.locator('#tab-settings').click();await page.locator('#themeChoice').selectOption('light');await page.locator('#tab-library').click();await page.locator('#libraryRows .musicRow').nth(3).waitFor({state:'visible'});await page.locator('#libraryPause').waitFor({state:'hidden'});assert.equal(await page.locator('#trackCount').innerText(),'8');await page.screenshot({path:path.join(out,'library-light.png')});
+        await page.locator('#tab-settings').click();await page.screenshot({path:path.join(out,'settings-dark.png')});await page.locator('#themeChoice').selectOption('light');await page.locator('#tab-library').click();await page.locator('#libraryRows .musicRow').nth(3).waitFor({state:'visible'});await page.locator('#libraryPause').waitFor({state:'hidden'});assert.equal(await page.locator('#trackCount').innerText(),'8');await page.screenshot({path:path.join(out,'library-light.png')});
         await page.locator('#tab-settings').click();await page.locator('#lock').click();await page.locator('#login').waitFor({state:'visible'});await page.locator('#browser').waitFor({state:'hidden'});
         assert.deepEqual(errors,[]);
         console.log('PASS: real server dashboard, stats, search, album detail, playlist draft, upload, appearance, lock');
@@ -114,8 +145,8 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         await nativePage.locator('#selection').selectOption('Native24.m3u8');assert.equal(await nativePage.locator('#rows li').count(),0);assert.equal(await nativePage.locator('#name').inputValue(),'Empty playlist');
         await nativePage.locator('#artPick').waitFor({state:'visible'});await nativePage.locator('#artPick').setInputFiles({name:'cover.png',mimeType:'image/png',buffer:png});await nativePage.locator('#nativeCover').waitFor({state:'visible'});assert(fs.existsSync(path.join(nativeRoot,'Native24.m3u8.png')));
         await nativePage.locator('#artStatus').filter({hasText:'Cover saved to RAM'}).waitFor({state:'visible'});assert.deepEqual(errors,[]);
-        await nativePage.locator('#selection:enabled').waitFor({state:'visible'});await nativePage.locator('#selection').selectOption('Native3.m3u8');await nativePage.locator('#selection:enabled').waitFor({state:'visible'});await nativePage.locator('#name').fill('Created on phone');nativePage.once('dialog',d=>d.accept());await nativePage.locator('#save').click();await nativePage.locator('#status').filter({hasText:'Saved to RAM'}).waitFor({state:'visible'});assert.match(fs.readFileSync(path.join(nativeRoot,'Native3.m3u8'),'utf8'),/#PLAYLIST:Created on phone/);await nativePage.locator('#artPick:enabled').waitFor({state:'visible'});await nativePage.locator('#artPick').setInputFiles({name:'cover.png',mimeType:'image/png',buffer:png});await nativePage.locator('#nativeCover').waitFor({state:'visible'});assert(fs.existsSync(path.join(nativeRoot,'Native3.m3u8.png')));await nativePage.locator('#deleteNative').filter({hasText:'Cancel creation'}).waitFor({state:'visible'});nativePage.once('dialog',d=>d.accept());await nativePage.locator('#deleteNative').click();await nativePage.getByRole('button',{name:'Create playlist'}).waitFor({state:'visible'});assert.match(fs.readFileSync(path.join(nativeRoot,'Native3.m3u8'),'utf8'),/#NEW:/);assert(!fs.existsSync(path.join(nativeRoot,'Native3.m3u8.png')));
-        await nativePage.locator('#selection:enabled').waitFor({state:'visible'});await nativePage.locator('#selection').selectOption('Native2.m3u8');await nativePage.locator('#deleteNative').waitFor({state:'visible'});nativePage.once('dialog',d=>d.accept());await nativePage.locator('#deleteNative').click();await nativePage.getByRole('button',{name:'Undo deletion'}).waitFor({state:'visible'});assert.match(fs.readFileSync(path.join(nativeRoot,'Native2.m3u8'),'utf8'),/#DELETE:/);await nativePage.locator('#deleteNative').click();await nativePage.getByRole('button',{name:'Delete playlist'}).waitFor({state:'visible'});assert.match(fs.readFileSync(path.join(nativeRoot,'Native2.m3u8'),'utf8'),/#PLAYLIST:/);await nativePage.locator('#selection:enabled').waitFor({state:'visible'});fs.writeFileSync(path.join(nativeRoot,'Native24.m3u8.png'),'invalid cover');await nativePage.locator('#selection').selectOption('Native24.m3u8');await nativePage.locator('#artStatus').filter({hasText:'playlist editing still enabled'}).waitFor({state:'visible'});assert(await nativePage.locator('#artPick').isHidden());await nativePage.locator('#save:enabled').waitFor({state:'visible'});await nativePage.locator('#name').fill('Cover failure does not block edits');nativePage.once('dialog',d=>d.accept());await nativePage.locator('#save').click();await nativePage.locator('#status').filter({hasText:'Saved to RAM'}).waitFor({state:'visible'});assert.deepEqual(errors,[]);
+        await nativePage.locator('#selection:enabled').waitFor({state:'visible'});await nativePage.locator('#selection').selectOption('Native3.m3u8');await nativePage.locator('#selection:enabled').waitFor({state:'visible'});await nativePage.locator('#name').fill('Created on phone');nativePage.once('dialog',d=>d.accept());await nativePage.locator('#save').click();await nativePage.locator('#status').filter({hasText:'Saved to RAM'}).waitFor({state:'visible'});assert.match(fs.readFileSync(path.join(nativeRoot,'Native3.m3u8'),'utf8'),/#PLAYLIST:Created on phone/);await nativePage.locator('#artPick:enabled').waitFor({state:'visible'});await nativePage.locator('#artPick').setInputFiles({name:'cover.png',mimeType:'image/png',buffer:png});await nativePage.locator('#nativeCover').waitFor({state:'visible'});assert(fs.existsSync(path.join(nativeRoot,'Native3.m3u8.png')));await nativePage.screenshot({path:path.join(out,'native-playlist-create-dark.png')});await nativePage.locator('#deleteNative').filter({hasText:'Cancel creation'}).waitFor({state:'visible'});nativePage.once('dialog',d=>d.accept());await nativePage.locator('#deleteNative').click();await nativePage.getByRole('button',{name:'Create playlist'}).waitFor({state:'visible'});assert.match(fs.readFileSync(path.join(nativeRoot,'Native3.m3u8'),'utf8'),/#NEW:/);assert(!fs.existsSync(path.join(nativeRoot,'Native3.m3u8.png')));
+        await nativePage.locator('#selection:enabled').waitFor({state:'visible'});await nativePage.locator('#selection').selectOption('Native2.m3u8');await nativePage.locator('#deleteNative').waitFor({state:'visible'});nativePage.once('dialog',d=>d.accept());await nativePage.locator('#deleteNative').click();await nativePage.getByRole('button',{name:'Undo deletion'}).waitFor({state:'visible'});assert.match(fs.readFileSync(path.join(nativeRoot,'Native2.m3u8'),'utf8'),/#DELETE:/);await nativePage.screenshot({path:path.join(out,'native-playlist-delete-dark.png')});await nativePage.locator('#deleteNative').click();await nativePage.getByRole('button',{name:'Delete playlist'}).waitFor({state:'visible'});assert.match(fs.readFileSync(path.join(nativeRoot,'Native2.m3u8'),'utf8'),/#PLAYLIST:/);await nativePage.locator('#selection:enabled').waitFor({state:'visible'});fs.writeFileSync(path.join(nativeRoot,'Native24.m3u8.png'),'invalid cover');await nativePage.locator('#selection').selectOption('Native24.m3u8');await nativePage.locator('#artStatus').filter({hasText:'playlist editing still enabled'}).waitFor({state:'visible'});assert(await nativePage.locator('#artPick').isHidden());await nativePage.locator('#save:enabled').waitFor({state:'visible'});await nativePage.locator('#name').fill('Cover failure does not block edits');nativePage.once('dialog',d=>d.accept());await nativePage.locator('#save').click();await nativePage.locator('#status').filter({hasText:'Saved to RAM'}).waitFor({state:'visible'});assert.deepEqual(errors,[]);
         console.log('PASS: dedicated native playlist browser, order/remove/save RAM draft and artwork');
     }finally{if(browser)await browser.close();if(server){server.kill('SIGTERM');await new Promise(r=>server.once('exit',r));}fs.rmSync(root,{recursive:true,force:true});}
 })().catch(e=>{console.error(e);process.exitCode=1});
