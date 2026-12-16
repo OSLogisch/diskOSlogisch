@@ -83,6 +83,15 @@ jobs:
         run: |
           make -C ui check-server-preview-syntax check-theme
           make -C ui/tests server-release-check
+          # Real FLAC with Unicode/apostrophe path, multiple artists, large lyric and cover.
+          fixture="$(mktemp -d)"
+          track="$fixture/Ich wünschte, es würd' mich kümmern.flac"
+          ffmpeg -v error -f lavfi -i sine=frequency=440:sample_rate=44100:duration=0.2 -c:a flac "$track"
+          ffmpeg -v error -f lavfi -i color=c=green:s=1000x1000 -frames:v 1 -threads 1 "$fixture/cover.jpg"
+          python3 -c 'print("Test lyrics " * 500)' > "$fixture/lyrics.txt"
+          metaflac --set-tag='RELEASETYPE=album' --set-tag='ALBUMARTIST=Souly' --set-tag="ALBUM=Ich wünschte, es würd' mich kümmern" --set-tag='ARTIST=Souly' --set-tag='ARTIST=Guest' --set-tag-from-file="LYRICS=$fixture/lyrics.txt" --import-picture-from="$fixture/cover.jpg" "$track"
+          ui/tests/release_type_test "$track"
+          rm -rf "$fixture"
       - name: Cross-compile standalone MIPS ABI experiment (not firmware)
         run: |
           apt_opts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)

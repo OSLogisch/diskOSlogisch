@@ -84,8 +84,11 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         await page.getByRole('button',{name:'Open folder',exact:true}).click();
         await page.getByRole('button',{name:'Edit song',exact:true}).first().waitFor({state:'visible'});
         for(const filename of await page.locator('#files li>span').all()){
-            const box=await filename.boundingBox(),row=await filename.locator('..').boundingBox();
-            assert(box&&row&&box.width>=row.width-2,'filename must have a full-width line');
+            const geometry=await filename.evaluate(el=>{
+                const row=el.parentElement,style=getComputedStyle(row);
+                return {width:el.getBoundingClientRect().width,inner:row.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight)};
+            });
+            assert(geometry.width>=geometry.inner-2,'filename must fill the content line: '+JSON.stringify(geometry));
         }
         await noOverflow(page);await page.screenshot({path:path.join(out,'file-manager-dark.png')});
         await page.getByRole('button',{name:'Edit song',exact:true}).first().click();

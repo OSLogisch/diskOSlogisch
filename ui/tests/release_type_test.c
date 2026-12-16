@@ -25,7 +25,14 @@ static FILE *id3fixture(unsigned ver,const unsigned char *body,unsigned n,int br
     if(ver==4)sync4(frame+4,n);else for(unsigned i=0;i<4;i++)frame[4+i]=(unsigned char)(n>>(24-8*i));
     assert(fwrite(tag,1,10,f)==10&&fwrite(frame,1,10,f)==10&&fwrite(body,1,n,f)==n);rewind(f);return f;
 }
-int main(void){
+int main(int argc,char **argv){
+    /* Also exercise real encoder-produced FLAC files, not only synthetic blocks. */
+    if(argc==2){
+        FILE *real=fopen(argv[1],"rb");assert(real);
+        enum release_kind actual=RELEASE_UNKNOWN;
+        assert(release_flac_read(real,&actual)&&actual==RELEASE_ALBUM);
+        fclose(real);puts("real FLAC: explicit album tag recognized");return 0;
+    }
     assert(tag("RELEASETYPE=Album;Compilation")==RELEASE_ALBUM);
     assert(tag("musicbrainz_albumtype=EP")==RELEASE_EP);
     assert(tag("RELEASETYPE= Single / Live")==RELEASE_SINGLE);
