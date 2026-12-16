@@ -7,6 +7,7 @@ on:
       - '.github/workflows/server-preview.yml'
       - 'ui/server_preview_*.h'
       - 'ui/modes.c'
+      - 'ui/settings.c'
       - 'ui/modes.h'
       - 'ui/power.h'
       - 'ui/main.c'

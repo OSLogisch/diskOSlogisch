@@ -5,6 +5,7 @@
 #include "ui_dialog.h"
 #include "power.h"
 #include "wifi.h"
+#include "server_preview_connection.h"
 #include <sys/socket.h>
 #include <sys/ioctl.h>
 #include <sys/vfs.h>
@@ -79,6 +80,7 @@ static int sp_wifi_ip(char out[INET_ADDRSTRLEN]){
     close(fd);return ok;
 }
 static int sp_network_valid(void){
+    if(!sp_connection_supported(cfg_get_int(SP_CONNECTION_KEY,SP_CONNECTION_WIFI)))return 0;
     char ip[INET_ADDRSTRLEN];
     return sp_wifi_ip(ip)&&!strcmp(ip,sp_ip);
 }
@@ -166,6 +168,7 @@ static void sp_mode_start(int suite_choice){
     if(native<0||native_art<0||native_life<0||native_auto<0||((native_art||native_life||native_auto)&&!native)||(native_auto&&(!native_art||!native_life))||(native&&(opt||scan||playlist||cover))){ui_toast("Invalid native sync marker");return;}
     if(sd_write<0||(sd_write&&(!opt||scan||playlist||cover))||scan<0||playlist<0||cover<0||(playlist&&(!opt||!scan))||(cover&&!playlist)){ui_toast("Invalid scan test marker");return;}
     if(opt<0||!sp_binary_ready()||(!opt&&!sp_scratch_ready())){ui_toast("Server test files not installed");return;}
+    if(!sp_connection_supported(cfg_get_int(SP_CONNECTION_KEY,SP_CONNECTION_WIFI))){ui_toast("Select Wi-Fi in Server Connection");return;}
     if(!sp_wifi_ip(sp_ip)){ui_toast("Connect to a private Wi-Fi and wait until connected");return;}
     long pids[16];unsigned count=0;
     if(native&&suite_choice!=2){
@@ -220,6 +223,7 @@ static void sp_choice_start(lv_event_t *e){
 static void sp_mode_open(void){
     if(sp_choice||sp_dialog||sp_timer){ui_toast("Close the server preview first");return;}
     if(!ui_server_preview_can_start()){ui_toast("UI or shutdown transition pending");return;}
+    if(!sp_connection_supported(cfg_get_int(SP_CONNECTION_KEY,SP_CONNECTION_WIFI))){ui_toast("Select Wi-Fi in Server Connection");return;}
     int suite=sp_marker(SP_SUITE);
     if(suite<=0){sp_mode_start(0);return;}
     if(!sp_binary_ready()||!sp_scratch_ready()||!sp_sd_root_ready()){

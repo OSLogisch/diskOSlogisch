@@ -184,10 +184,14 @@ SV_MODE := $(SV_OUT)/modes.o
 SV_MAIN := $(SV_OUT)/main.o
 SV_RELEASE := $(SV_OUT)/release_catalog.o
 SV_DB := $(SV_OUT)/musicdb.o
-SV_SHARED := $(filter-out $(APP)/modes.o $(APP)/main.o $(APP)/release_catalog.o $(APP)/musicdb.o,$(OBJS))
+SV_SETTINGS := $(SV_OUT)/settings.o
+SV_SHARED := $(filter-out $(APP)/modes.o $(APP)/main.o $(APP)/release_catalog.o $(APP)/musicdb.o $(APP)/settings.o,$(OBJS))
 .PHONY: server-preview-ui check-server-preview-syntax
 server-preview-ui: check-theme $(SV_OUT)/mq_ui.server-preview $(SV_OUT)/server-preview
-$(SV_MODE): $(APP)/modes.c $(APP)/server_preview_ui.h $(APP)/server_preview_process.h
+$(SV_MODE): $(APP)/modes.c $(APP)/server_preview_ui.h $(APP)/server_preview_process.h $(APP)/server_preview_connection.h
+	mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -DDISKOS_SERVER_PREVIEW -c $< -o $@
+$(SV_SETTINGS): $(APP)/settings.c $(APP)/server_preview_connection.h
 	mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -DDISKOS_SERVER_PREVIEW -c $< -o $@
 $(SV_MAIN): $(APP)/main.c $(APP)/server_sd_gate.h $(APP)/sdio.h
@@ -199,8 +203,8 @@ $(SV_RELEASE): $(APP)/release_catalog.c $(APP)/release_type.h
 $(SV_DB): $(APP)/musicdb.c $(APP)/musicdb.h $(APP)/server_playlist_import.h $(APP)/server_playlist_cover.h $(APP)/server_playlist_sync.h $(APP)/server_png.h
 	mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -DDISKOS_SERVER_PREVIEW -c $< -o $@
-$(SV_OUT)/mq_ui.server-preview: $(SENDER_LIBS) $(SV_SHARED) $(SV_MODE) $(SV_MAIN) $(SV_RELEASE) $(SV_DB) $(AUDIODEC_OBJ) $(ARTDEC_OBJ) $(HB_LIB) $(DEP_OUT)/mipsel/libfreetype.a $(TLS_LIBS) $(SB_LIB)
-	$(CC) $(LDFLAGS) -o $@ $(SV_SHARED) $(SV_MODE) $(SV_MAIN) $(SV_RELEASE) $(SV_DB) $(AUDIODEC_OBJ) $(ARTDEC_OBJ) $(LDLIBS)
+$(SV_OUT)/mq_ui.server-preview: $(SENDER_LIBS) $(SV_SHARED) $(SV_MODE) $(SV_MAIN) $(SV_RELEASE) $(SV_DB) $(SV_SETTINGS) $(AUDIODEC_OBJ) $(ARTDEC_OBJ) $(HB_LIB) $(DEP_OUT)/mipsel/libfreetype.a $(TLS_LIBS) $(SB_LIB)
+	$(CC) $(LDFLAGS) -o $@ $(SV_SHARED) $(SV_MODE) $(SV_MAIN) $(SV_RELEASE) $(SV_DB) $(SV_SETTINGS) $(AUDIODEC_OBJ) $(ARTDEC_OBJ) $(LDLIBS)
 	$(CROSS)strip $@
 	python3 -I -B $(AUDIODEC_TOOL) verify $@ diskos-audiodec $(AUDIODEC_RAW)
 	python3 -I -B $(AUDIODEC_TOOL) verify --kind artdec $@ diskos-artdec $(ARTDEC_RAW)
@@ -208,7 +212,7 @@ $(SV_OUT)/server-preview: $(APP)/../experimental/server-mode/server.c $(APP)/../
 	mkdir -p $(dir $@)
 	$(CC) -std=c11 -Os -Wall -Wextra -Werror -static $< -o $@
 check-server-preview-syntax:
-	cc $(filter-out -MMD -MP -static,$(CFLAGS)) -DDISKOS_SERVER_PREVIEW -fsyntax-only $(APP)/modes.c $(APP)/main.c $(APP)/release_catalog.c $(APP)/release_type.c $(APP)/sdio.c $(APP)/musicdb.c
+	cc $(filter-out -MMD -MP -static,$(CFLAGS)) -DDISKOS_SERVER_PREVIEW -fsyntax-only $(APP)/settings.c $(APP)/modes.c $(APP)/main.c $(APP)/release_catalog.c $(APP)/release_type.c $(APP)/sdio.c $(APP)/musicdb.c
 
 mq_ui: $(SENDER_LIBS) $(OBJS) $(AUDIODEC_OBJ) $(ARTDEC_OBJ) $(HB_LIB) $(DEP_OUT)/mipsel/libfreetype.a $(TLS_LIBS) $(SB_LIB)
 	@$(MAKE) --no-print-directory check-theme

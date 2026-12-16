@@ -4,6 +4,9 @@
 #include "theme.h"
 #include "theme_kit.h"
 #include "config.h"
+#ifdef DISKOS_SERVER_PREVIEW
+#include "server_preview_connection.h"
+#endif
 #include "anim.h"
 #include "musicdb.h"
 #include "fwcaps.h"
@@ -692,6 +695,9 @@ static const char *const OPT_NPSTYLE[] = { "Cover", "Vinyl" };
 static const char *const OPT_APPEARANCE[] = { "Dark", "Light" };
 static const char *const OPT_FONTSIZE[] = { "Small", "Medium", "Large" };
 static const char *const OPT_ALBUMVIEW[] = { "List", "Cover Flow" };
+#ifdef DISKOS_SERVER_PREVIEW
+static const char *const OPT_SERVER_CONNECTION[] = { "Wi-Fi", "Hotspot (not available)" };
+#endif
 static const char *const OPT_QUEUE_TEST[] = { "Off", "Copy first (test)", "Editable (test)" };
 static const char *const OPT_SAVERSTYLE[] = { "Cover", "Analog", "Minimal", "Digital", "Vinyl", "Custom" };
 static const char *const OPT_OLDTAGS[] = { "Auto", "Western", "Cyrillic" };
@@ -743,6 +749,10 @@ static const setting_t TABLE[] = {
     { "Network", NULL, "Device name", ST_ACTION, NULL, 0,0,0, NULL,0, LV_SYMBOL_RIGHT, dnui_open, 0 },
     { "Network", NULL, "Bluetooth name", ST_ACTION, NULL, 0,0,0, NULL,0, LV_SYMBOL_RIGHT, apply_bluetooth_name, 0 },
     { "Network", NULL, "Audio Source", ST_ACTION, NULL, 0,0,0, NULL,0, LV_SYMBOL_RIGHT, apply_workmode, 0 },
+#ifdef DISKOS_SERVER_PREVIEW
+    { "Network", "Server Mode", "Server Connection", ST_CHOICE, SP_CONNECTION_KEY, 0,0,0,
+      OPT_SERVER_CONNECTION, SP_CONNECTION_COUNT, NULL, NULL, SP_CONNECTION_WIFI },
+#endif
     /* ---- Display ---- */
     { "Display", "Screen", "Brightness",  ST_SLIDER, "brightness", 4,40,2, NULL,0, NULL, apply_brightness_row, 16 },
     { "Display", "Screen", "Font Size",   ST_CYCLER, "font_size", 0,0,0, OPT_FONTSIZE, 3, NULL, apply_font_size, 1 },
@@ -809,6 +819,12 @@ static int get_val(const setting_t *s){
     return s->cfg_key ? cfg_get_int(s->cfg_key, s->def) : 0;
 }
 static void set_val(const setting_t *s, int v){
+#ifdef DISKOS_SERVER_PREVIEW
+    if(s->cfg_key && !strcmp(s->cfg_key, SP_CONNECTION_KEY) && !sp_connection_supported(v)){
+        ui_toast("Hotspot not available");
+        return; /* do not persist an unsupported mode or touch the radio */
+    }
+#endif
     if(s->cfg_key && !strcmp(s->cfg_key, "queue_live_session")){
         if(lqui_select_experiment(v))ui_toast(v?"Experimental queue enabled":"Experimental queue disabled");
         lv_async_call(detail_refresh_async,NULL);
@@ -1129,8 +1145,18 @@ void setting_detail_refresh(void){
         for(int i = 0; i < s->nopts; i++){
             lv_obj_t *row = setting_card(list);
             int cur = (i == v);
+#ifdef DISKOS_SERVER_PREVIEW
+            if(!strcmp(s->cfg_key, SP_CONNECTION_KEY) && !sp_connection_supported(i))cur=0;
+#endif
             if(cur) lv_obj_set_style_bg_color(row, TC(SURFACE_SELECTED), 0);
-            ui_on(row, detail_choice_cb, LV_EVENT_CLICKED, (void*)(intptr_t)i, "settings.detail_choice", UI_CORE);
+            int unavailable = 0;
+#ifdef DISKOS_SERVER_PREVIEW
+            unavailable = !strcmp(s->cfg_key, SP_CONNECTION_KEY) && !sp_connection_supported(i);
+#endif
+            if(unavailable){
+                lv_obj_clear_flag(row, LV_OBJ_FLAG_CLICKABLE);
+                lv_obj_add_state(row, LV_STATE_DISABLED);
+            } else ui_on(row, detail_choice_cb, LV_EVENT_CLICKED, (void*)(intptr_t)i, "settings.detail_choice", UI_CORE);
             if(is_theme) kit_row_layout(row, KIT_ROW_SWATCH);
             int x = 18;
             if(is_theme){
@@ -1153,7 +1179,7 @@ void setting_detail_refresh(void){
             lv_label_set_text(lbl, tr(s->opts[i]));
             lv_obj_align(lbl, LV_ALIGN_LEFT_MID, x, 0);
             lv_obj_set_style_text_font(lbl, s->opts == i18n_lang_names ? TF(USER_16) : TF(UI_16), 0);   /* native names: any script */
-            lv_obj_set_style_text_color(lbl, TC(TEXT_PRIMARY), 0);
+            lv_obj_set_style_text_color(lbl, unavailable ? TC(TEXT_MUTED) : TC(TEXT_PRIMARY), 0);
             int custom = is_saver && i == SS_CUSTOM;   /* Custom: check + chevron (it opens the Custom page) */
             if(cur){
                 lv_obj_t *ck = lv_label_create(row);

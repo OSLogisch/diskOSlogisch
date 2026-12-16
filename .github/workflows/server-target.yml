@@ -3,7 +3,8 @@ on:
   push:
     branches: [experimental/server-mode]
     paths:
-      - '.github/workflows/server-target.yml' # preview 34: build complete staged suite and SD writer
+      - '.github/workflows/server-target.yml' # preview 37: qualify isolated settings and WLAN build
+      - 'ui/server_preview_connection.h'
   workflow_dispatch:
 permissions:
   contents: read

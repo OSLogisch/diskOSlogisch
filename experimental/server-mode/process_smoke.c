@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #define _GNU_SOURCE
 #include "../../ui/server_preview_process.h"
+#include "../../ui/server_preview_connection.h"
 #include <assert.h>
 #include <time.h>
 #include <stdlib.h>
@@ -27,6 +28,10 @@ static void request_check(const sp_process *p,const char *method,const char *pat
 }
 int main(int argc,char **argv){
     assert(argc==3);sp_process p;sp_init(&p);
+    assert(sp_connection_supported(SP_CONNECTION_WIFI));
+    assert(!sp_connection_supported(SP_CONNECTION_HOTSPOT));
+    assert(!sp_connection_supported(-1));
+    assert(!sp_connection_supported(SP_CONNECTION_COUNT));
     const unsigned up=IFF_UP|IFF_RUNNING;
     assert(sp_lan_ready(1,up,"192.168.1.24"));
     assert(sp_lan_ready(1,up,"172.20.10.2"));
