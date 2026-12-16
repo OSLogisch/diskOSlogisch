@@ -1,29 +1,39 @@
-# diskOS documentation
+# diskOSlogisch documentation
 
-[Back to the diskOS README](../README.md)
+[← Project home](../README.md)
 
-## Install
+Start with the [development status](PROJECT_STATUS.md) for an overview of the fork, its branches and outstanding device qualification. The remaining original diskOS documentation describes the upstream base unless stated otherwise.
 
-- [Install, upgrade, restore, and recover](INSTALL.md) - host setup, flashing steps, and error codes.
-- [1.2.2 release notes](RELEASE_NOTES_1.2.2.md) - additions, changes, and fixes.
-- [Release history](../CHANGELOG.md) - changes by version.
-- [Privacy and network use](PRIVACY.md) - device and installer network behavior.
+## Explore the interface
 
-## Explore
+- [Interface tour](TOUR.md) — original screens, controls, settings and limitations.
+- [Design system](DESIGN_SYSTEM.md) — round-screen layout and theme choices.
+- [Immersive Mode](https://github.com/OSLogisch/diskOSlogisch/blob/feature/immersive-mode/docs/diskoslogisch-immersive.md)
+- [Playlist Cover Flow](https://github.com/OSLogisch/diskOSlogisch/blob/feature/immersive-mode/docs/diskoslogisch-playlists.md)
+- [Artist and release browsing](https://github.com/OSLogisch/diskOSlogisch/blob/feature/immersive-mode/docs/release-artist-roadmap.md)
+- [Queue development](https://github.com/OSLogisch/diskOSlogisch/blob/feature/immersive-mode/docs/diskoslogisch-queue.md)
+- [Server Mode](https://github.com/OSLogisch/diskOSlogisch/blob/experimental/server-mode/experimental/server-mode/README.md)
 
-- [A tour of diskOS](TOUR.md) - screens, controls, settings, and limitations.
-- [Design system](DESIGN_SYSTEM.md) - round-screen layout and visual choices.
+## Install and recover
 
-## Develop
+- [Install, upgrade, restore and recover](INSTALL.md) — upstream host setup, flashing steps and error codes.
+- [Emergency recovery](../RECOVERY.txt).
+- [1.2.2 release notes](RELEASE_NOTES_1.2.2.md) and [upstream release history](../CHANGELOG.md).
+- [Privacy and network use](PRIVACY.md).
+- [Fork-specific OTA workflow](https://github.com/OSLogisch/diskOSlogisch/blob/feature/immersive-mode/docs/logisch-ota-release.md) — development only.
 
-- [Contributing](../CONTRIBUTING.md) - project and patch guidance.
+## Develop and test
+
+- [Contributing](../CONTRIBUTING.md).
 - [UI development workflow](DEV_WORKFLOW.md) and [UI source](../ui/README.md).
 - [Native flash tools](../build/NATIVE_TOOLS.md) and [tool scripts](../tools/README.md).
-- [Hardware](HARDWARE.md), [command map](COMMAND_MAP.md), and [reverse-engineering catalogue](RE_CATALOGUE.md).
+- [Hardware](HARDWARE.md), [command map](COMMAND_MAP.md) and [reverse-engineering catalogue](RE_CATALOGUE.md).
+- [Queue device qualification](https://github.com/OSLogisch/diskOSlogisch/blob/feature/immersive-mode/docs/queue-device-qualification.md).
+- [Server device qualification](https://github.com/OSLogisch/diskOSlogisch/blob/experimental/server-mode/experimental/server-mode/DEVICE-TEST.md).
 
-## Legal
+## Legal and security
 
-- [License](../LICENSE), [UI license](../ui/COPYING), [third-party notice](../NOTICE.md), and [license texts](../licenses/README.md).
+- [License](../LICENSE), [UI license](../ui/COPYING), [third-party notice](../NOTICE.md) and [license texts](../licenses/README.md).
 - [SPL source and DDR parameter provenance](../SPL_SOURCE.md).
-- [Onefile dependency inventory](../build/ONEFILE_DEPENDENCIES.md) for optional self-built bundles.
+- [Onefile dependency inventory](../build/ONEFILE_DEPENDENCIES.md).
 - [Security reporting](../SECURITY.md).
