@@ -3,8 +3,8 @@
 #define DISKOS_SERVER_PLAYLIST_SYNC_H
 #include "server_playlist_import.h"
 #include <stdint.h>
-#define SPS_BATCH 16
-#define SPS_CATALOG_MAX 2048
+#define SPS_BATCH SP_NATIVE_SLOTS
+#define SPS_CATALOG_MAX SP_NATIVE_CATALOG
 typedef struct {unsigned count,truncated;char path[SPS_CATALOG_MAX][SPL_PATH];} sps_catalog;
 typedef struct {
     long pid;long long uid;char token[33],name[SPL_NAME];
@@ -127,12 +127,24 @@ static inline int sps_name_conflict(sqlite3 *d,long pid,const char *name,int *ou
     if(sqlite3_finalize(s)!=SQLITE_OK)ok=0;
     return ok;
 }
+/* Catalog is produced in SQLite BINARY order by sps_catalog_read.
+ * Use binary search rather than scanning the whole catalog per track. */
+static inline int sps_catalog_has(const sps_catalog *catalog,const char *path){
+    if(!catalog)return 0;
+    unsigned lo=0,hi=catalog->count;
+    while(lo<hi){
+        unsigned mid=lo+(hi-lo)/2;int cmp=strcmp(path,catalog->path[mid]);
+        if(!cmp)return 1;
+        if(cmp<0)hi=mid;else lo=mid+1;
+    }
+    return 0;
+}
 static inline int sps_allowed(const sps_snapshot *old,const sps_catalog *catalog,const spl_draft *next){
     if(next->count>SPL_MAX||!sps_name(next->name))return 0;
     for(unsigned i=0;i<next->count;i++){
         int found=0;
         for(unsigned j=0;old&&j<old->count;j++)if(!strcmp(next->path[i],old->path[j]))found=1;
-        if(catalog)for(unsigned j=0;j<catalog->count&&!found;j++)if(!strcmp(next->path[i],catalog->path[j]))found=1;
+        if(!found)found=sps_catalog_has(catalog,next->path[i]);
         if(!found)return 0;
         for(unsigned j=0;j<i;j++)if(!strcmp(next->path[i],next->path[j]))return 0;
     }

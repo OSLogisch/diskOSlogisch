@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #define PL_FILE_MAX (1024u*1024u)
-#define PL_NATIVE_MAX 256u
-#define PL_NATIVE_BYTES 131072u
+#include "../../ui/server_preview_limits.h"
+#define PL_NATIVE_MAX SP_NATIVE_TRACKS
+#define PL_NATIVE_BYTES SP_NATIVE_DRAFT_BYTES
 static int pl_name(const char *path){
     size_t n=strlen(path);
     if(n<6||n>105||strcmp(path+n-5,".m3u8")||path[0]=='.'||strpbrk(path,"/\\:*?\"<>|"))return 0;

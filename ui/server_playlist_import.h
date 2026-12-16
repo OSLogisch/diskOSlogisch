@@ -9,7 +9,8 @@
 /* First hardware proof: one explicitly selected small playlist, never a
  * recursive import. Parse before opening the transaction. */
 #define SPL_IMPORT_MAX 64
-#define SPL_MAX 256
+#include "server_preview_limits.h"
+#define SPL_MAX SP_NATIVE_TRACKS
 #define SPL_PATH 512
 #define SPL_NAME 101
 typedef struct {char name[SPL_NAME];char path[SPL_MAX][SPL_PATH];unsigned count;} spl_draft;

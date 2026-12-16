@@ -1351,7 +1351,7 @@ static int native_slot_route(const char *path){
     const char *suffix=NULL;for(unsigned i=0;i<3;i++){size_t n=strlen(prefixes[i]);if(!strncmp(path,prefixes[i],n)){suffix=path+n;break;}}
     if(!suffix)return 0;
     if(!strcmp(suffix,".m3u8"))return 1;
-    for(unsigned i=2;i<=16;i++){char expected[16];snprintf(expected,sizeof expected,"%u.m3u8",i);if(!strcmp(suffix,expected))return 1;}
+    for(unsigned i=2;i<=SP_NATIVE_SLOTS;i++){char expected[16];snprintf(expected,sizeof expected,"%u.m3u8",i);if(!strcmp(suffix,expected))return 1;}
     return 0;
 }
 static void handle(int fd,long long end) {
@@ -1453,7 +1453,7 @@ static void handle(int fd,long long end) {
     if(native_test&&(!strcmp(path,"/api/native-index")||!strcmp(path,"/api/native-catalog"))){
         char name[32];strcpy(name,!strcmp(path,"/api/native-index")?"NativeIndex.txt":"NativeCatalog.txt");
         int f=open_path(name,0);struct stat st;unsigned char *data=NULL;
-        if(f<0||fstat(f,&st)<0||st.st_size<0||st.st_size>1048576)goto native_invalid;
+        if(f<0||fstat(f,&st)<0||st.st_size<0||st.st_size>SP_NATIVE_CATALOG_BYTES)goto native_invalid;
         size_t sz=(size_t)st.st_size;data=malloc(sz?sz:1);
         if(!data||ft_read(f,data,sz,0)<0||!ft_utf8(data,sz))goto native_invalid;
         reply(fd,200,"OK","text/plain; charset=utf-8",(const char*)data,sz,until);

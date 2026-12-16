@@ -48,8 +48,10 @@ int main(void){
     assert(spl_parse_limit(f,"/test",&next,SPL_MAX)&&next.count==SPL_MAX);
     fseek(f,0,SEEK_END);fputs("overflow.mp3\n",f);rewind(f);
     assert(!spl_parse_limit(f,"/test",&next,SPL_MAX));fclose(f);
-    assert(sqlite3_exec(db,"WITH RECURSIVE seq(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM seq WHERE i<2048) INSERT INTO SONG SELECT printf('/test/track-%04d.mp3',i),0,0 FROM seq;",0,0,0)==SQLITE_OK);
+    assert(sqlite3_exec(db,"WITH RECURSIVE seq(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM seq WHERE i<4096) INSERT INTO SONG SELECT printf('/test/track-%04d.mp3',i),0,0 FROM seq;",0,0,0)==SQLITE_OK);
     assert(sps_catalog_read(db,"/test",&cat)&&cat.count==SPS_CATALOG_MAX&&cat.truncated);
+    assert(sps_catalog_has(&cat,cat.path[0])&&sps_catalog_has(&cat,cat.path[cat.count-1]));
+    assert(!sps_catalog_has(&cat,"/test/missing.mp3"));
     assert(sqlite3_exec(db,"INSERT INTO PLAYLIST_INFO VALUES(9,'Empty');INSERT INTO DISKOS_PL_EXPORT VALUES(9,44,'0123456789abcdef0123456789abcdef');",0,0,0)==SQLITE_OK);
     assert(sps_read(db,9,"/test",&old)&&old.count==0);
     memset(&next,0,sizeof next);strcpy(next.name,"Empty");next.count=1;strcpy(next.path[0],"/test/one.mp3");
@@ -72,7 +74,7 @@ int main(void){
     FILE *life=tmpfile();assert(life);fputs("#EXTM3U\n#NEW:New playlist\n",life);rewind(life);int kind=0;
     assert(spl_parse_kind(life,"/test",&next,SPL_MAX,1,&kind)&&kind==1);rewind(life);assert(!spl_parse_mode(life,"/test",&next,SPL_MAX,1));fclose(life);
     life=tmpfile();assert(life);fputs("#EXTM3U\n#DELETE:Example\none.mp3\n",life);rewind(life);assert(spl_parse_kind(life,"/test",&next,SPL_MAX,1,&kind)&&kind==2&&next.count==1);fclose(life);
-    long ids[16];unsigned found=0;int partial=0;
+    long ids[SPS_BATCH];unsigned found=0;int partial=0;
     assert(sps_discover(db,"/test",ids,16,&found,&partial)&&found==1&&ids[0]==7);
     assert(sps_discover(db,"/test",ids,0,&found,&partial)&&found==0&&partial);
     assert(sps_discover(db,"/other",ids,16,&found,&partial)&&found==0&&!partial);

@@ -4390,7 +4390,8 @@ static int sps_card_open(void){
     if(!sps_media_bound){sps_media_bound=1;sps_media_generation=gen;sps_media_dev=st.st_dev;sps_media_ino=st.st_ino;}
     return fd;
 }
-static const char *sps_files[SPS_BATCH]={"Native.m3u8","Native2.m3u8","Native3.m3u8","Native4.m3u8","Native5.m3u8","Native6.m3u8","Native7.m3u8","Native8.m3u8","Native9.m3u8","Native10.m3u8","Native11.m3u8","Native12.m3u8","Native13.m3u8","Native14.m3u8","Native15.m3u8","Native16.m3u8"};
+static const char *sps_files[SPS_BATCH]={"Native.m3u8","Native2.m3u8","Native3.m3u8","Native4.m3u8","Native5.m3u8","Native6.m3u8","Native7.m3u8","Native8.m3u8","Native9.m3u8","Native10.m3u8","Native11.m3u8","Native12.m3u8","Native13.m3u8","Native14.m3u8","Native15.m3u8","Native16.m3u8","Native17.m3u8","Native18.m3u8","Native19.m3u8","Native20.m3u8","Native21.m3u8","Native22.m3u8","Native23.m3u8","Native24.m3u8"};
+_Static_assert(SPS_BATCH+1<sizeof(unsigned)*8,"native ownership bit capacity");
 #define SPS_INDEX_BIT (1u<<SPS_BATCH)
 #define SPS_CATALOG_BIT (1u<<(SPS_BATCH+1))
 static void sps_art_name(char out[64],unsigned i,int marker){
@@ -4624,7 +4625,7 @@ int mdb_server_native_finish(void){
     txn=1;
     for(unsigned i=0;i<sps_count_active;i++){
         fd=openat(dir,sps_files[i],O_RDONLY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC);
-        if(fd<0||fstat(fd,&st)<0||!S_ISREG(st.st_mode)||st.st_nlink!=1||st.st_size<=0||st.st_size>131072)goto done;
+        if(fd<0||fstat(fd,&st)<0||!S_ISREG(st.st_mode)||st.st_nlink!=1||st.st_size<=0||st.st_size>SP_NATIVE_DRAFT_BYTES)goto done;
         f=fdopen(fd,"r");if(!f)goto done;fd=-1;
         int kind=0,parsed=spl_parse_kind(f,SPS_ROOT,next,SPL_MAX,1,&kind);fclose(f);f=NULL;
         if(!parsed){result=0;goto done;}

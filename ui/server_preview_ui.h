@@ -6,6 +6,7 @@
 #include "power.h"
 #include "wifi.h"
 #include "server_preview_connection.h"
+#include "server_preview_limits.h"
 #include <sys/socket.h>
 #include <sys/ioctl.h>
 #include <sys/vfs.h>
@@ -170,7 +171,7 @@ static void sp_mode_start(int suite_choice){
     if(opt<0||!sp_binary_ready()||(!opt&&!sp_scratch_ready())){ui_toast("Server test files not installed");return;}
     if(!sp_connection_supported(cfg_get_int(SP_CONNECTION_KEY,SP_CONNECTION_WIFI))){ui_toast("Select Wi-Fi in Server Connection");return;}
     if(!sp_wifi_ip(sp_ip)){ui_toast("Connect to a private Wi-Fi and wait until connected");return;}
-    long pids[16];unsigned count=0;
+    long pids[SP_NATIVE_SLOTS];unsigned count=0;
     if(native&&suite_choice!=2){
         FILE *f=fopen(SP_NATIVE_OPT,"r");long pid;int rc=0,ok=f!=NULL;
         while(ok&&(rc=fscanf(f,"%ld",&pid))==1){

@@ -4,12 +4,12 @@
 set -eu
 umask 077
 base=/tmp/diskos-server-preview
-[ "$#" -ge 1 ] && [ "$#" -le 18 ] || { echo "usage: $0 SERVER_BINARY [ram|sd-read|sd-write|sd-scan|sd-playlist|sd-playlist-cover|native-sync PID [PID ...]|native-sync-cover PID [PID ...]|native-sync-lifecycle PID-or-0 [PID-or-0 ...]|native-sync-full PID-or-0 [PID-or-0 ...]|native-auto|suite]" >&2; exit 2; }
+[ "$#" -ge 1 ] && [ "$#" -le 26 ] || { echo "usage: $0 SERVER_BINARY [ram|sd-read|sd-write|sd-scan|sd-playlist|sd-playlist-cover|native-sync PID [PID ...]|native-sync-cover PID [PID ...]|native-sync-lifecycle PID-or-0 [PID-or-0 ...]|native-sync-full PID-or-0 [PID-or-0 ...]|native-auto|suite]" >&2; exit 2; }
 bin=$1
 mode=${2:-ram}
 case "$mode" in ram|sd-read|sd-write|sd-scan|sd-playlist|sd-playlist-cover|native-sync|native-sync-cover|native-sync-lifecycle|native-sync-full|native-auto|suite) ;; *) exit 2;; esac
 if [ "$mode" = native-sync ] || [ "$mode" = native-sync-cover ] || [ "$mode" = native-sync-lifecycle ] || [ "$mode" = native-sync-full ]; then
-    [ "$#" -ge 3 ] || { echo "native-sync requires 1-16 disposable native playlist PIDs" >&2; exit 2; }
+    [ "$#" -ge 3 ] || { echo "native-sync requires 1-24 disposable native playlist PIDs" >&2; exit 2; }
     shift 2
     for pid do
         case "$pid" in ""|*[!0-9]*) exit 2;; esac

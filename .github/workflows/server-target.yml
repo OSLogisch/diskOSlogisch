@@ -5,6 +5,8 @@ on:
     paths:
       - '.github/workflows/server-target.yml' # preview 37: qualify isolated settings and WLAN build
       - 'ui/server_preview_connection.h'
+      - 'ui/server_preview_limits.h'
+      - 'ui/toolchain/mcm-config.mak'
   workflow_dispatch:
 permissions:
   contents: read

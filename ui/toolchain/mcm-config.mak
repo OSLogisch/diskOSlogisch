@@ -14,3 +14,7 @@ BINUTILS_VER = 2.44
 GCC_CONFIG += --with-arch=mips32r2 --with-nan=2008 --with-fp-32=64 --with-odd-spreg-32
 GCC_CONFIG += --disable-libquadmath --disable-libsanitizer --enable-languages=c
 COMMON_CONFIG += MAKEINFO=true
+
+# Avoid the automatic GNU mirror redirect: a selected mirror returned an invalid
+# TLS certificate in the target build. Keep TLS and pinned source hashes enabled.
+GNU_SITE = https://ftp.gnu.org/gnu
