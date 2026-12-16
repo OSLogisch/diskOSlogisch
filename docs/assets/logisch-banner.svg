@@ -1,11 +1,16 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="450" viewBox="0 0 1200 450" role="img" aria-labelledby="title desc">
-<title id="title">diskOSlogisch — Your music. Your Disc.</title><desc id="desc">A charcoal and mint project banner with an abstract vinyl record and round-screen player.</desc>
-<defs><linearGradient id="bg" x2="1" y2="1"><stop stop-color="#101916"/><stop offset="1" stop-color="#202a27"/></linearGradient><linearGradient id="art" x2="1" y2="1"><stop stop-color="#b5d8a9"/><stop offset=".55" stop-color="#4b877f"/><stop offset="1" stop-color="#173b42"/></linearGradient><radialGradient id="vinyl"><stop stop-color="#24332e"/><stop offset="1" stop-color="#101513"/></radialGradient><clipPath id="label"><circle cx="943" cy="225" r="75"/></clipPath></defs>
-<rect width="1200" height="450" rx="30" fill="url(#bg)"/><rect x="1" y="1" width="1198" height="448" rx="29" fill="none" stroke="#46534c"/>
-<g stroke="#93bda0" fill="none" opacity=".13"><circle cx="943" cy="225" r="216"/><circle cx="943" cy="225" r="203"/><circle cx="943" cy="225" r="190"/><path d="M727 225h432M943 9v432"/></g>
-<g font-family="system-ui, -apple-system, sans-serif"><text x="72" y="76" fill="#a8cbb3" font-size="17" font-weight="600" letter-spacing="4">A FiiO SNOWSKY DISC PROJECT</text><text x="68" y="184" fill="#f5f8f3" font-size="83" font-weight="700" letter-spacing="-5">diskOS<tspan fill="#a8d8a9">logisch</tspan></text><text x="73" y="243" font-size="30" fill="#e0e9e1" font-weight="500">Your music. Your Disc.</text><text x="74" y="292" font-size="20" fill="#aebfb4">Local music, immersive listening and more control.</text>
-<rect x="74" y="346" width="183" height="40" rx="20" fill="#a8d8a9"/><text x="165.5" y="372" text-anchor="middle" font-size="15" font-weight="700" fill="#17251b" letter-spacing="1">OPEN SOURCE</text><rect x="271" y="346" width="234" height="40" rx="20" fill="none" stroke="#728b7a"/><text x="388" y="372" text-anchor="middle" font-size="15" font-weight="600" fill="#d9e7da" letter-spacing="1">IN DEVELOPMENT</text></g>
-<circle cx="943" cy="225" r="172" fill="#131a17" stroke="#697b6e" stroke-width="3"/><circle cx="943" cy="225" r="158" fill="url(#vinyl)"/>
-<g fill="none" stroke="#77847e" opacity=".28"><circle cx="943" cy="225" r="84"/><circle cx="943" cy="225" r="88.5"/><circle cx="943" cy="225" r="93"/><circle cx="943" cy="225" r="97.5"/><circle cx="943" cy="225" r="102"/><circle cx="943" cy="225" r="106.5"/><circle cx="943" cy="225" r="111"/><circle cx="943" cy="225" r="115.5"/><circle cx="943" cy="225" r="120"/><circle cx="943" cy="225" r="124.5"/><circle cx="943" cy="225" r="129"/><circle cx="943" cy="225" r="133.5"/><circle cx="943" cy="225" r="138"/><circle cx="943" cy="225" r="142.5"/><circle cx="943" cy="225" r="147"/><circle cx="943" cy="225" r="151.5"/></g>
-<g clip-path="url(#label)"><rect x="868" y="150" width="150" height="150" fill="url(#art)"/><circle cx="977" cy="185" r="31" fill="#e6e5bc"/><path d="M862 278L919 205l37 45 29-26 39 63v19H862z" fill="#284a46"/><path d="M862 280l52-29 33 30 38-21 42 26v20H862z" fill="#132d32"/></g><circle cx="943" cy="225" r="75" fill="none" stroke="#b0c7ac" stroke-opacity=".45"/><circle cx="943" cy="225" r="6" fill="#111915" stroke="#a5b3a8"/><path d="M835 338a156 156 0 0 0 216 0" fill="none" stroke="#a8d8a9" stroke-width="3" stroke-linecap="round"/><circle cx="1051" cy="338" r="4" fill="#a8d8a9"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="300" viewBox="0 0 1200 300" role="img" aria-labelledby="title desc">
+  <title id="title">diskOSlogisch</title>
+  <desc id="desc">Minimal charcoal wordmark with an off-white disc symbol and muted green accent.</desc>
+  <rect width="1200" height="300" rx="12" fill="#191b1a"/>
+  <g font-family="Arial, Helvetica, sans-serif">
+    <text x="64" y="151" font-size="86" font-weight="700" letter-spacing="-4" fill="#f3f2ed">diskOS<tspan fill="#a8c6a4">logisch</tspan></text>
+    <text x="68" y="202" font-size="26" letter-spacing=".1" fill="#b9bdb8">An independent diskOS fork for the Snowsky Disc.</text>
+  </g>
+  <g transform="translate(1002 150)" fill="none" stroke="#f3f2ed">
+    <circle r="96" stroke-width="3"/>
+    <circle r="78" stroke-width="1.5" opacity=".35"/>
+    <circle r="33" stroke-width="3"/>
+    <circle r="6" fill="#a8c6a4" stroke="none"/>
+    <path d="M-68 -38 A78 78 0 0 1 -38 -68" stroke="#a8c6a4" stroke-width="5" stroke-linecap="round"/>
+  </g>
 </svg>
