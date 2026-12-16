@@ -37,7 +37,11 @@ jobs:
         with:
           persist-credentials: false
       - name: Install FLAC and MP3 reference codecs
-        run: sudo apt-get update && sudo apt-get install -y flac ffmpeg libsqlite3-dev
+        run: |
+          # All proof packages come from Ubuntu, not the runner's third-party feeds.
+          apt_opts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo apt-get "${apt_opts[@]}" update
+          sudo apt-get "${apt_opts[@]}" install -y flac ffmpeg libsqlite3-dev
       - name: Native compile and smoke test
         working-directory: experimental/server-mode
         run: |
@@ -70,8 +74,8 @@ jobs:
           make -C ui/tests server-release-check
       - name: Cross-compile standalone MIPS ABI experiment (not firmware)
         run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc-mipsel-linux-gnu libc6-dev-mipsel-cross
+          apt_opts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo apt-get "${apt_opts[@]}" install -y gcc-mipsel-linux-gnu libc6-dev-mipsel-cross
           mkdir -p /tmp/server-preview-artifact
           mipsel-linux-gnu-gcc -std=c11 -Os -Wall -Wextra -Werror -static experimental/server-mode/server.c -o /tmp/server-preview-artifact/server-preview-mipsel
           file /tmp/server-preview-artifact/server-preview-mipsel
