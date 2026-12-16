@@ -47,14 +47,15 @@ jobs:
               cd /output
               sha256sum mq_ui.server-preview server-preview > SHA256SUMS
             '
-          cp experimental/server-mode/README.md experimental/server-mode/stage-preview.sh experimental/server-mode/DEVICE-TEST.md experimental/server-mode/wifi-capability-probe.sh experimental/server-mode/resource-probe.sh tools/diskos-deploy.sh "$RUNNER_TEMP/server-target/"
+          cp experimental/server-mode/README.md experimental/server-mode/stage-preview.sh experimental/server-mode/DEVICE-TEST.md experimental/server-mode/wifi-capability-probe.sh experimental/server-mode/resource-probe.sh experimental/server-mode/hotspot-proof.sh tools/diskos-deploy.sh "$RUNNER_TEMP/server-target/"
           sh -n "$RUNNER_TEMP/server-target/stage-preview.sh"
           sh -n "$RUNNER_TEMP/server-target/wifi-capability-probe.sh"
           sh -n "$RUNNER_TEMP/server-target/resource-probe.sh"
+          sh -n "$RUNNER_TEMP/server-target/hotspot-proof.sh"
           bash -n "$RUNNER_TEMP/server-target/diskos-deploy.sh"
           printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/server-target/SOURCE_COMMIT"
           cd "$RUNNER_TEMP/server-target"
-          sha256sum mq_ui.server-preview server-preview README.md stage-preview.sh DEVICE-TEST.md wifi-capability-probe.sh resource-probe.sh diskos-deploy.sh SOURCE_COMMIT > SHA256SUMS
+          sha256sum mq_ui.server-preview server-preview README.md stage-preview.sh DEVICE-TEST.md wifi-capability-probe.sh resource-probe.sh hotspot-proof.sh diskos-deploy.sh SOURCE_COMMIT > SHA256SUMS
           sha256sum -c SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
