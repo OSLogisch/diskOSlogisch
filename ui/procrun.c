@@ -169,16 +169,18 @@ unsigned proc_start(const char *cmd, int timeout_ms, int cap){
     }
     signal_worker(); pthread_mutex_unlock(&mu); return id;
 }
-int proc_poll(unsigned id, char *out, int cap){
+static int proc_poll_data(unsigned id,char *out,int cap,int *bytes){
+    if(bytes)*bytes=0;
     int r = 0; if(cap < 1) return 0;
     out[0] = 0; pthread_mutex_lock(&mu);
     for(int i=0;i<PROC_SLOTS;i++) if(id && jobs[i].id == id && !jobs[i].consumed && jobs[i].done){
         struct job *j = &jobs[i]; int n = j->n < cap-1 ? j->n : cap-1;
-        memcpy(out, j->out, n); out[n] = 0;
+        memcpy(out, j->out, n); out[n] = 0;if(bytes)*bytes=n;
         r = n < j->n ? PROC_TRUNCATED : j->done; j->consumed = 1; signal_worker(); break;
     }
     pthread_mutex_unlock(&mu); return r;
 }
+int proc_poll(unsigned id,char *out,int cap){return proc_poll_data(id,out,cap,NULL);}
 void proc_cancel(unsigned id){
     pthread_mutex_lock(&mu);
     for(int i=0;i<PROC_SLOTS;i++) if(id && jobs[i].id == id && !jobs[i].done){
@@ -186,7 +188,8 @@ void proc_cancel(unsigned id){
     }
     pthread_mutex_unlock(&mu);
 }
-int proc_wait(unsigned id, char *out, int cap){
+int proc_wait_data(unsigned id,char *out,int cap,int *bytes){
+    if(bytes)*bytes=0;
     if(!id || cap<1) return PROC_FAILED;
     pthread_mutex_lock(&mu);
     for(;;){
@@ -198,5 +201,6 @@ int proc_wait(unsigned id, char *out, int cap){
     }
     /* Only this caller owns the handle. Poll performs the existing consume. */
     pthread_mutex_unlock(&mu);
-    return proc_poll(id,out,cap);
+    return proc_poll_data(id,out,cap,bytes);
 }
+int proc_wait(unsigned id,char *out,int cap){return proc_wait_data(id,out,cap,NULL);}

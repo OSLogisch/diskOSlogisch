@@ -11,5 +11,7 @@ unsigned proc_start(const char *cmd, int timeout_ms, int cap);
 int proc_poll(unsigned handle, char *out, int cap);
 /* Worker callers only: condition wait, consumed exactly once like proc_poll. */
 int proc_wait(unsigned handle, char *out, int cap);
+/* Binary-safe wait: actual copied byte count, including any embedded NUL. */
+int proc_wait_data(unsigned handle,char *out,int cap,int *bytes);
 void proc_cancel(unsigned handle);
 #endif

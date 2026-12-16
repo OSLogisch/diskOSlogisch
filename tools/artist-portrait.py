@@ -99,7 +99,7 @@ def install(root, name, data, credit):
             raise ValueError("Refusing symlink directory")
         part.mkdir(exist_ok=True)
     # Never overwrite a local portrait or its attribution.
-    for suffix in (".jpg", ".jpeg", ".png", ".bmp", ".credit.json"):
+    for suffix in (".jpg", ".jpeg", ".png", ".bmp", ".credit.json", ".credit.txt"):
         p = folder / (name + suffix)
         if p.exists() or p.is_symlink():
             raise FileExistsError(str(p))
