@@ -29,6 +29,7 @@ int receiver_available(void){return 1;}
 const char *tr(const char *s){return s;}
 int theme_preset(void){return 0;}
 lv_color_t theme_color(theme_color_role_t role){return lv_color_hex(DEFAULT_DARK[role]);}
+lv_color_t theme_qr_color(int dark){return lv_color_hex(dark?0:0xffffff);}
 lv_color_t ui_current_accent(void){return TC(ACCENT_PRIMARY);}
 const lv_font_t *theme_font(theme_font_role_t r){
     switch(r){

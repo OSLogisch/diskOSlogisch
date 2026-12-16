@@ -756,3 +756,6 @@ static void theme_install_lvgl(void){
 
 /* the active preset's component kit (theme_kit.h); presets without their own kit use Default's builders */
 const theme_kit_t *theme_kit_for_active(void){ return (g_def && g_def->kit) ? g_def->kit : &theme_kit_default; }
+
+/* Machine-readable QR codes must retain dark modules on an opaque white quiet zone. */
+lv_color_t theme_qr_color(int dark){return dark?lv_color_black():lv_color_white();}

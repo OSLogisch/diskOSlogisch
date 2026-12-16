@@ -12,13 +12,13 @@ static inline lv_obj_t *sp_hotspot_make_qr(lv_obj_t *parent,const char *password
     /* White 4-module quiet zone outside the LVGL canvas, independent of theme. */
     lv_obj_t *frame=lv_obj_create(parent);
     lv_obj_remove_style_all(frame);lv_obj_set_size(frame,148,148);
-    lv_obj_set_style_bg_color(frame,lv_color_white(),0);
+    lv_obj_set_style_bg_color(frame,theme_qr_color(0),0);
     lv_obj_set_style_bg_opa(frame,LV_OPA_COVER,0);
     lv_obj_clear_flag(frame,LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_t *qr=lv_qrcode_create(frame);
     lv_qrcode_set_size(qr,112);
-    lv_qrcode_set_dark_color(qr,lv_color_black());
-    lv_qrcode_set_light_color(qr,lv_color_white());
+    lv_qrcode_set_dark_color(qr,theme_qr_color(1));
+    lv_qrcode_set_light_color(qr,theme_qr_color(0));
     lv_obj_center(qr);
     lv_result_t r=lv_qrcode_update(qr,data,(uint32_t)n);
     memset(data,0,sizeof data);

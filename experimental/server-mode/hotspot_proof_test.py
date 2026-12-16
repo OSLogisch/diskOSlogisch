@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import time
 import tempfile
 
 SOURCE = Path(__file__).with_name("hotspot-proof.sh")
@@ -20,6 +21,8 @@ def reply(msg="OK"):
     print(msg)
 if name == "id":
     print(0)
+elif name == "pidof":
+    print(4242)
 elif name == "sleep":
     time.sleep(.12 if a == ["1"] else .025)
 elif name == "ip":
@@ -78,7 +81,7 @@ else:
     sys.exit(2)
 '''
 
-def test(case):
+def test(case, ui=False):
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
         base, stage, bins = root/"proof", root/"stage", root/"bin"
@@ -88,7 +91,7 @@ def test(case):
         mock = bins/"mock"
         mock.write_text(MOCK)
         mock.chmod(0o700)
-        for n in ("id", "sleep", "ip", "wpa_cli", "dnsmasq"):
+        for n in ("id", "sleep", "ip", "wpa_cli", "dnsmasq", "pidof"):
             (bins/n).symlink_to(mock)
         # The real script rejects symlinked server binaries.
         (stage/"server-preview").write_text(MOCK)
@@ -106,6 +109,30 @@ def test(case):
                          ("/proc/sys/net/ipv4/ip_forward",forwarding)):
             assert old in source
             source = source.replace(old, str(new))
+        ui_base, fence, proc = root/"ui", root/"fence", root/"proc"
+        stock = proc/"4242"
+        stock.mkdir(parents=True)
+        (stock/"comm").write_text("udhcpc\n")
+        def proc_stat(state):
+            return "4242 (udhcpc) " + state + " " + " ".join(["1"]*18) + " 777\n"
+        (stock/"stat").write_text(proc_stat("S"))
+        if ui:
+            # Redirect only test fixture paths; intercept only the fake stock PID.
+            source = source.replace("/tmp/diskos-hotspot-ui", str(ui_base))
+            source = source.replace("/tmp/.diskos_hotspot_active", str(fence))
+            source = source.replace("/proc/$client/", str(proc)+"/$client/")
+            source = source.replace("/proc/[0-9]*/stat", str(proc)+"/[0-9]*/stat")
+            source = source.replace("set -eu", """set -eu
+kill(){
+    if [ "$#" = 2 ] && [ "$2" = 4242 ]; then
+        case "$1" in
+        -STOP) printf '%s' '${stopped}' > '${statpath}';;
+        -CONT) printf '%s' '${running}' > '${statpath}';;
+        *) return 1;;
+        esac
+    else command kill "$@"; fi
+}
+""".replace("${stopped}", proc_stat("T")).replace("${running}", proc_stat("S")).replace("${statpath}", str(stock/"stat")),1)
         script = root/"proof.sh"
         script.write_text(source)
         env = dict(os.environ, PATH=str(bins)+":"+os.environ["PATH"],
@@ -113,6 +140,48 @@ def test(case):
         def run(*args):
             return subprocess.run(["sh",str(script),*args],env=env,
                                   capture_output=True,text=True,timeout=25)
+        if ui:
+            def session():
+                child = subprocess.Popen(["sh",str(script),"ui"],env=env,
+                                         stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+                try:
+                    if case in ("success","restore_fail"):
+                        deadline = time.monotonic()+15
+                        while time.monotonic()<deadline and child.poll() is None:
+                            marker = ui_base/"state"
+                            if marker.exists() and marker.read_text().strip()=="AP_ACTIVE":
+                                break
+                            time.sleep(.03)
+                        else:
+                            raise AssertionError("UI AP readiness not reached")
+                        assert fence.is_dir() and (stock/"stat").read_text().split()[2]=="T"
+                        password = (ui_base/"password").read_text().strip()
+                        assert len(password)==24 and (ui_base/"http.private").read_text().startswith("URL http://192.168.4.1:8080/\nCODE ")
+                        child.terminate()
+                    else:
+                        password = None
+                    out, err = child.communicate(timeout=25)
+                    assert (child.returncode==0)==(case=="success"), (case,out,err)
+                    if password: assert password not in out+err
+                    assert (stock/"stat").read_text().split()[2]=="S"
+                    assert not (ui_base/"password").exists() and not (ui_base/"http.private").exists()
+                    final=json.loads(state.read_text())
+                    assert not final["ip"] and not final["ap"], final
+                    if case=="restore_fail":
+                        assert fence.exists() and (ui_base/"state").read_text().strip()=="ERROR"
+                    else:
+                        assert not fence.exists() and not ui_base.exists()
+                        assert final==initial, final
+                    return password
+                finally:
+                    if child.poll() is None:
+                        child.terminate()
+                        child.communicate(timeout=25)
+            first=session()
+            if case=="success":
+                assert first != session()  # repeated start, new random credential
+            print("ui",case,"passed")
+            return
         prep = run("prepare")
         assert prep.returncode == 0, prep
         password = (base/"password").read_text().strip()
@@ -143,3 +212,5 @@ if __name__ == "__main__":
     subprocess.run(["sh","-n",str(SOURCE)],check=True)
     for case in ("success","config_fail","dhcp_fail","overlap","restore_fail"):
         test(case)
+    for case in ("success","config_fail","dhcp_fail","overlap","restore_fail"):
+        test(case, ui=True)

@@ -102,6 +102,7 @@ void        theme_screen_solid(lv_obj_t *root);    /* this screen is plain canva
 const lv_font_t *theme_font_base(int px);          /* Montserrat 14/16/18/20: the symbol-carrying base of the
                                                     * international/CJK fallback chains (never themed) */
 lv_color_t  theme_color(theme_color_role_t role);
+lv_color_t  theme_qr_color(int dark); /* scanner-readable fixed contrast, not a theme surface */
 lv_color_t  theme_color_from_rgb(uint32_t rgb);     /* runtime colours: album accent, user-picked RGB */
 lv_color_t  theme_on_color(lv_color_t bg);          /* readable text on a fill of bg (ON_ACCENT, else black/white) */
 lv_color_t  theme_accent_from_rgb(uint32_t rgb);    /* an album/user ACCENT made readable on this variant's surfaces */
