@@ -2,6 +2,7 @@
 #include "albumwall_round.h"
 #include "albumwall_layout.h"
 #include "albumwall_labels.h"
+#include "theme_kit.h"
 #include "playlist_cover.h"
 #include <sys/stat.h>
 /* SPDX-License-Identifier: GPL-3.0-or-later */
@@ -823,5 +824,6 @@ void albumwall_refresh(void){
     lv_obj_align(g_counter, LV_ALIGN_TOP_MID, 0, AW_COUNT_Y);
     lv_obj_set_style_text_font(g_counter, theme_font_fixed(THEME_FONT_UI_12), 0); lv_obj_set_style_text_color(g_counter, TC(TEXT_DISABLED), 0);
 
+    kit_keep(g_name);kit_keep(g_artist);kit_keep(g_counter);
     aw_render_all(); aw_labels();
 }

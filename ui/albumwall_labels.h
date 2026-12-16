@@ -8,7 +8,7 @@
 static inline void aw_fit_caption(lv_obj_t *label,const char *text,int height,theme_font_role_t normal,theme_font_role_t small){
     const lv_font_t *font=theme_font_fixed(normal);
     if(indic_line_height(text,font)>height)font=theme_font_fixed(small);
-    if(indic_line_height(text,font)>height)font=theme_font_fixed(THEME_FONT_USER_12);
+    if(indic_line_height(text,font)>height)font=theme_font_fixed(THEME_FONT_UI_12);
     if(lv_obj_get_style_text_font(label,0)!=font)lv_obj_set_style_text_font(label,font,0);
     lv_obj_set_style_pad_all(label,0,0);
     lv_obj_set_height(label,height);

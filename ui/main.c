@@ -2410,7 +2410,7 @@ int ui_queue_window_qualified(unsigned ticket,uint64_t attempt,const lqc_sample 
      * stock raw stopped state and near-end position are experimental
      * evidence; actual EOF semantics still need the Disc trace. */
     return (intent==LQC_INTENT_END || intent==LQC_INTENT_KEY_STOP) &&
-        raw.state==2 && !s->e.playing && s->duration_ms>0 && s->e.position_ms>=0 &&
+        raw.state==2 && !s->e.playing && s->duration_ms>0 && s->e.position_ms>=0 && s->e.position_ms<=s->duration_ms &&
         (intent==LQC_INTENT_KEY_STOP || s->e.position_ms>=s->duration_ms-LQ_BOUNDARY_END_MS) &&
         lql_position_fresh(s->e.pos_seq,s->e.path_seq);
 }
