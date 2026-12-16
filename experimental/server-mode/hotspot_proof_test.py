@@ -22,7 +22,7 @@ def reply(msg="OK"):
 if name == "id":
     print(0)
 elif name == "pidof":
-    print(4242)
+    print(4243 if a==["wpa_supplicant"] else 4242)
 elif name == "sleep":
     time.sleep(.12 if a == ["1"] else .025)
 elif name == "ip":
@@ -75,7 +75,7 @@ elif name == "dnsmasq":
     time.sleep(120)
 elif name == "server-preview":
     print("URL http://192.168.4.1:8080/", flush=True)
-    print("CODE " + "a"*32, flush=True)
+    print("CODE " + ("bad" if case=="bad_ready" else "a"*32), flush=True)
     time.sleep(120)
 else:
     sys.exit(2)
@@ -116,11 +116,16 @@ def test(case, ui=False):
         def proc_stat(state):
             return "4242 (udhcpc) " + state + " " + " ".join(["1"]*18) + " 777\n"
         (stock/"stat").write_text(proc_stat("S"))
+        supp=proc/"4243"
+        supp.mkdir()
+        (supp/"comm").write_text("wpa_supplicant\n")
+        (supp/"stat").write_text(proc_stat("S").replace("4242 (udhcpc)","4243 (wpa_supplicant)"))
         if ui:
             # Redirect only test fixture paths; intercept only the fake stock PID.
             source = source.replace("/tmp/diskos-hotspot-ui", str(ui_base))
             source = source.replace("/tmp/.diskos_hotspot_active", str(fence))
             source = source.replace("/proc/$client/", str(proc)+"/$client/")
+            source = source.replace("/proc/$wpa_pid/", str(proc)+"/$wpa_pid/")
             source = source.replace("/proc/[0-9]*/stat", str(proc)+"/[0-9]*/stat")
             source = source.replace("set -eu", """set -eu
 kill(){
@@ -145,7 +150,7 @@ kill(){
                 child = subprocess.Popen(["sh",str(script),"ui"],env=env,
                                          stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
                 try:
-                    if case in ("success","restore_fail"):
+                    if case in ("success","restore_fail","owner_lost","forward_changed"):
                         deadline = time.monotonic()+15
                         while time.monotonic()<deadline and child.poll() is None:
                             marker = ui_base/"state"
@@ -157,7 +162,12 @@ kill(){
                         assert fence.is_dir() and (stock/"stat").read_text().split()[2]=="T"
                         password = (ui_base/"password").read_text().strip()
                         assert len(password)==24 and (ui_base/"http.private").read_text().startswith("URL http://192.168.4.1:8080/\nCODE ")
-                        child.terminate()
+                        if case=="owner_lost":
+                            (supp/"stat").write_text((supp/"stat").read_text().replace("777","888"))
+                        elif case=="forward_changed":
+                            forwarding.write_text("1\n")
+                        else:
+                            child.terminate()
                     else:
                         password = None
                     out, err = child.communicate(timeout=25)
@@ -166,8 +176,13 @@ kill(){
                     assert (stock/"stat").read_text().split()[2]=="S"
                     assert not (ui_base/"password").exists() and not (ui_base/"http.private").exists()
                     final=json.loads(state.read_text())
-                    assert not final["ip"] and not final["ap"], final
-                    if case=="restore_fail":
+                    assert not final["ip"], final
+                    if case=="owner_lost":
+                        # A stale ID must not be removed from the replacement daemon.
+                        assert final["ap"] and final["selected"]==7 and final["update"]==0, final
+                    else:
+                        assert not final["ap"], final
+                    if case in ("restore_fail","owner_lost"):
                         assert fence.exists() and (ui_base/"state").read_text().strip()=="ERROR"
                     else:
                         assert not fence.exists() and not ui_base.exists()
@@ -212,5 +227,5 @@ if __name__ == "__main__":
     subprocess.run(["sh","-n",str(SOURCE)],check=True)
     for case in ("success","config_fail","dhcp_fail","overlap","restore_fail"):
         test(case)
-    for case in ("success","config_fail","dhcp_fail","overlap","restore_fail"):
+    for case in ("success","config_fail","dhcp_fail","overlap","restore_fail","bad_ready","owner_lost","forward_changed"):
         test(case, ui=True)

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Separate RAM-only AP lifecycle; no stock SD or native playlist mutations. */
 #include "server_preview_hotspot_view.h"
+#include "fwcaps.h"
 #define SH_HELPER SP_BASE "/hotspot-proof.sh"
 #define SH_BASE "/tmp/diskos-hotspot-ui"
 #define SH_FENCE "/tmp/.diskos_hotspot_active"
@@ -104,6 +105,12 @@ static void sh_tick(lv_timer_t *t){
         if(sp_status){
             char text[240];sp_hotspot_text(text,sizeof text,sh_password,sh_code);sh_label(text);memset(text,0,sizeof text);
             sh_qr=sp_hotspot_make_qr(sh_content,sh_password);
+            if(!sh_qr){
+                char fallback[240];snprintf(fallback,sizeof fallback,
+                    "Hotspot active\ndiskOS-Disc\nPassword\n%.12s\n%.12s\nhttp://192.168.4.1:8080/\nAccess code\n%.16s\n%.16s\nJoin Wi-Fi manually",
+                    sh_password,sh_password+12,sh_code,sh_code+16);
+                sh_label(fallback);memset(fallback,0,sizeof fallback);
+            }
         }
         mark_selected_mode(mode_row(0x302));
     }else if(!strcmp(state,"RESTORING\n")||!strcmp(state,"STOPPING\n")||!strcmp(state,"ERROR\n")){
@@ -111,11 +118,15 @@ static void sh_tick(lv_timer_t *t){
     }
 }
 static void sp_hotspot_open(void){
+    if(fw_os_ver()!=257){ui_toast("Hotspot test requires V2.57");return;}
     if(!ui_server_preview_can_start()||ui_get_source_mode()!=0||ui_detect_source_mode()!=0||
        ui_source_switch_pending()||ui_source_switch_failed()||ui_is_playing()||
        modes_output_busy()||modes_output_route()!=OUT_INTERNAL){ui_toast("Pause and return to Local first");return;}
     if(!sp_scratch_ready()||!sp_secure_path(SH_HELPER,0)||
-       sp_marker(SP_SD_OPT)!=0||sp_marker(SP_SUITE)!=0||sp_marker(SP_NATIVE_OPT)!=0){
+       sp_marker(SP_SD_OPT)!=0||sp_marker(SP_SD_WRITE)!=0||sp_marker(SP_SCAN_OPT)!=0||
+       sp_marker(SP_PLAYLIST_OPT)!=0||sp_marker(SP_COVER_OPT)!=0||sp_marker(SP_SUITE)!=0||
+       sp_marker(SP_NATIVE_OPT)!=0||sp_marker(SP_NATIVE_ART)!=0||sp_marker(SP_NATIVE_LIFE)!=0||
+       sp_marker(SP_NATIVE_AUTO)!=0){
         ui_toast("Stage Hotspot RAM test first");return;
     }
     if(!wifi_hotspot_begin()){ui_toast("Connect to private Wi-Fi first");return;}

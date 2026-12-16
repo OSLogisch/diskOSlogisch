@@ -15,11 +15,22 @@ die(){ echo "ERROR: $*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || die "root on test Disc required"
 awk '$2=="/tmp" && $3=="tmpfs"{ok=1} END{exit !ok}' /proc/mounts || die "volatile /tmp required"
 for tool in wpa_cli ip dnsmasq od tr awk; do command -v "$tool" >/dev/null || die "missing $tool"; done
-wpa(){ wpa_cli -i "$iface" "$@"; }
+wpa_pid= wpa_start=
+wpa_owner(){
+    [ -n "$wpa_pid" ] && [ "$(pidof wpa_supplicant)" = "$wpa_pid" ] &&
+    [ "$(awk '{print $22}' "/proc/$wpa_pid/stat" 2>/dev/null)" = "$wpa_start" ] &&
+    [ "$(cat "/proc/$wpa_pid/comm" 2>/dev/null)" = wpa_supplicant ]
+}
+wpa(){
+    # Network IDs are scoped to a particular supplicant lifetime. Never
+    # issue rollback commands against a replacement daemon.
+    if [ -n "$wpa_pid" ]; then wpa_owner || return 1; fi
+    wpa_cli -i "$iface" "$@"
+}
 # wpa_cli may exit zero even when the daemon replies FAIL.
 ok(){ [ "$(wpa "$@")" = OK ]; }
 field(){ printf '%s\n' "$1" | awk -F= -v k="$2" '$1==k{print substr($0,length(k)+2);exit}'; }
-state(){ printf '%s\n' "$1" > "$base/state"; printf '%s\n' "$1"; }
+state(){ printf '%s\n' "$1" > "$base/state.new" && mv -f "$base/state.new" "$base/state"; printf '%s\n' "$1"; }
 ui=0
 marker=/tmp/.diskos_hotspot_active
 case "${1:-}" in
@@ -64,6 +75,12 @@ case "$password" in *[!0-9a-f]*) die "invalid prepared password";; esac
 [ -x "$stage/server-preview" ] && [ ! -L "$stage/server-preview" ] && [ ! -L "$stage/music" ] || die "stage RAM server first"
 awk -v p="$stage/music" '$2==p && $3=="tmpfs"{ok=1} END{exit !ok}' /proc/mounts || die "RAM scratch mount required"
 [ ! -e "$stage/use-sd-test" ] && [ ! -e "$stage/suite-test" ] && [ ! -e "$stage/native-playlist-pid" ] || die "RAM-only stage required"
+if [ "$ui" = 1 ]; then
+    wpa_pid=$(pidof wpa_supplicant)
+    case "$wpa_pid" in ''|*[!0-9]*) die "exactly one supplicant required";; esac
+    wpa_start=$(awk '{print $22}' "/proc/$wpa_pid/stat")
+    [ -n "$wpa_start" ] && wpa_owner || die "supplicant identity"
+fi
 status=$(wpa status)
 old=$(field "$status" id)
 case "$old" in ''|*[!0-9]*) die "connected station required";; esac
@@ -93,7 +110,7 @@ grep -qx "$old" "$base/enabled" || die "cannot snapshot enabled station networks
 ap= added_ip=0 dhcp= http= changed_update=0 selected=0 ap_unknown=0
 client= client_start= client_stopped=0 marker_owned=0
 client_identity(){
-    [ -n "$client" ] && [ -r "/proc/$client/stat" ] &&
+    [ -n "$client" ] && [ "$(pidof udhcpc)" = "$client" ] && [ -r "/proc/$client/stat" ] &&
     [ "$(awk '{print $22}' "/proc/$client/stat")" = "$client_start" ] &&
     [ "$(cat "/proc/$client/comm")" = udhcpc ]
 }
@@ -133,7 +150,10 @@ cleanup(){
         ok set update_config "$update" || failed=1
     fi
     restored=0
+    # Do not wait for, or reconfigure, a replacement supplicant.
+    if [ -n "$wpa_pid" ] && !wpa_owner; then failed=1; fi
     for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+        if [ -n "$wpa_pid" ] && !wpa_owner; then break; fi
         s=$(wpa status)
         if [ "$(field "$s" id)" = "$old" ] && [ "$(field "$s" mode)" = station ] && [ "$(field "$s" wpa_state)" = COMPLETED ]; then
             restored=1; break
@@ -231,13 +251,17 @@ fi
 http=$!
 sleep 1
 kill -0 "$dhcp" && kill -0 "$http" || die "DHCP or HTTP startup failed"
-grep -qx "URL http://$addr:8080/" "$base/http.private" || die "HTTP readiness missing"
+awk -v url="URL http://$addr:8080/" '
+NR==1 { if($0!=url) bad=1 }
+NR==2 { if($1!="CODE" || length($2)!=32 || $2~/[^0-9a-f]/ || NF!=2) bad=1 }
+END { exit (bad || NR!=2) }' "$base/http.private" || die "HTTP readiness missing or malformed"
 state AP_ACTIVE
 [ "$ui" = 1 ] || rm -f "$base/password"
 echo "Connect iPhone to diskOS-Disc; open http://192.168.4.1:8080/"
 # Finite lifetime, no daemon outside the qualification session.
 while [ "$duration" -gt 0 ]; do
     if [ "$ui" = 1 ]; then client_identity && [ "$(awk '{print $3}' "/proc/$client/stat")" = T ] || die "stock DHCP ownership lost"; fi
+    [ "$(cat /proc/sys/net/ipv4/ip_forward)" = 0 ] || die "IP forwarding changed"
     ap_ready || die "AP mode lost"
     ip -4 addr show dev "$iface" | grep -Fq "$addr/24" || die "AP address lost"
     kill -0 "$dhcp" && kill -0 "$http" || die "DHCP or HTTP exited"

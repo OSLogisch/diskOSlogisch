@@ -1824,7 +1824,8 @@ static void *wifi_worker(void *unused){
             int eligible=wifi_want()&&wifi_current()&&!g_reco_hold&&!g_conn_active&&
                 !g_conn_dirty&&!g_save_pending&&!g_initial_reload&&!g_scanning&&
                 g_wifi_launch<=0&&g_lease.phase==LEASE_READY&&
-                wifi_proc_find("udhcpc",&client)&&wifi_dhcp_idle(client,&sockets)&&!sockets;
+                wifi_proc_find("udhcpc",&client)&&wifi_proc_eq(client,g_lease.net.dhcp)&&
+                wifi_dhcp_idle(client,&sockets)&&!sockets;
             pthread_mutex_lock(&wifi_mu);
             if(atomic_load(&wifi_hotspot_lease)==1){
                 eligible=eligible&&!wifi_has_request&&!atomic_load(&wifi_reload_freeze)&&wifi_current();
@@ -1965,7 +1966,9 @@ int wifi_hotspot_result(void){
     return lease==2?1:lease==1?0:-1;
 }
 void wifi_hotspot_end(void){
-    pthread_mutex_lock(&wifi_mu);atomic_store(&wifi_hotspot_lease,0);wifi_poke();
+    /* The pre-AP station snapshot is no longer valid; wait for a fresh lease. */
+    g_view.ready=0;g_view.online=-1;
+    pthread_mutex_lock(&wifi_mu);wifi_mail_ready=0;atomic_store(&wifi_hotspot_lease,0);wifi_poke();
     pthread_mutex_unlock(&wifi_mu);
 }
 #endif
