@@ -40,6 +40,8 @@ case "$duration" in ''|*[!0-9]*) die "invalid duration";; esac
 [ -d "$base" ] && [ ! -L "$base" ] && [ -f "$base/password" ] && [ ! -L "$base/password" ] || die "prepare first"
 [ "$(cat "$base/state")" = OFF ] || die "proof already used"
 mkdir "$base/run.lock" || die "proof already running"
+trap 'rm -f "$base/password"; state ERROR' EXIT
+trap 'exit 1' HUP INT TERM
 password=$(cat "$base/password")
 case "$password" in *[!0-9a-f]*) die "invalid prepared password";; esac
 [ "${#password}" = 24 ] || die "invalid prepared password"
@@ -54,7 +56,16 @@ old_ip=$(field "$status" ip_address)
 [ -n "$old_ip" ] || die "station IPv4 required"
 # Fail closed on an overlapping subnet or a pre-existing proof address.
 ip -4 route show > "$base/routes.before"
-if grep -Eq '(^|[[:space:]])192\.168\.4\.' "$base/routes.before"; then die "hotspot subnet overlaps existing route"; fi
+if awk '
+function num(ip, a){split(ip,a,".");return ((a[1]*256+a[2])*256+a[3])*256+a[4]}
+$1 ~ /^[0-9]+\./ {
+    split($1,p,"/"); bits=(p[2]==""?32:p[2]+0)
+    size=2^(32-bits); first=int(num(p[1])/size)*size
+    target=num("192.168.4.0")
+    if(first<=target+255 && first+size-1>=target) overlap=1
+}
+END{exit !overlap}' "$base/routes.before"; then die "hotspot subnet overlaps existing route"; fi
+[ "$(cat /proc/sys/net/ipv4/ip_forward)" = 0 ] || die "IP forwarding active"
 ip -4 addr show dev "$iface" > "$base/addresses.before"
 if grep -Fq "$addr/" "$base/addresses.before"; then die "hotspot address exists"; fi
 wpa get_capability modes strict | grep -qw AP || die "AP not advertised"
@@ -63,7 +74,7 @@ case "$update" in 0|1) ;; *) die "cannot snapshot update_config";; esac
 # Store only numeric IDs; never copy SSIDs, BSSIDs, or passwords.
 wpa list_networks | awk -F '\t' 'NR>1 && $1~/^[0-9]+$/ && $4 !~ /DISABLED|P2P-PERSISTENT/{print $1}' > "$base/enabled"
 grep -qx "$old" "$base/enabled" || die "cannot snapshot enabled station networks"
-ap= added_ip=0 dhcp= http= changed_update=0 selected=0
+ap= added_ip=0 dhcp= http= changed_update=0 selected=0 ap_unknown=0
 cleanup(){
     rc=$?
     trap - EXIT
@@ -85,6 +96,7 @@ cleanup(){
     failed=0
     [ "$added_ip" = 0 ] || ip addr del "$addr/24" dev "$iface" || failed=1
     removed=1
+    if [ "$ap_unknown" = 1 ]; then removed=0; failed=1; fi
     if [ -n "$ap" ]; then
         ok remove_network "$ap" || { failed=1; removed=0; }
     fi
@@ -109,6 +121,9 @@ cleanup(){
     [ "$restored" = 1 ] || failed=1
     s=$(wpa status)
     [ -n "$(field "$s" ip_address)" ] || failed=1
+    [ "$(wpa get update_config)" = "$update" ] || failed=1
+    wpa list_networks | awk -F '\t' 'NR>1 && $1~/^[0-9]+$/ && $4 !~ /DISABLED|P2P-PERSISTENT/{print $1}' > "$base/enabled.after"
+    cmp -s "$base/enabled" "$base/enabled.after" || failed=1
     rm -f "$base/password" "$base/http.private"
     if [ "$failed" = 0 ]; then state OFF; echo "Station restored"; else state ERROR; echo "Restoration uncertain; reboot the Disc before further tests"; rc=1; fi
     exit "$rc"
@@ -118,8 +133,10 @@ trap 'exit 1' HUP INT TERM
 state STARTING
 changed_update=1
 ok set update_config 0 || die "could not disable config saving"
+ap_unknown=1
 ap=$(wpa add_network)
 case "$ap" in ''|*[!0-9]*) ap=; die "add_network failed";; esac
+ap_unknown=0
 ok set_network "$ap" ssid "\"$ssid\"" || die "SSID"
 ok set_network "$ap" mode 2 || die "AP mode"
 ok set_network "$ap" frequency 2437 || die "channel"
@@ -157,6 +174,7 @@ sleep 1
 kill -0 "$dhcp" && kill -0 "$http" || die "DHCP or HTTP startup failed"
 grep -qx "URL http://$addr:8080/" "$base/http.private" || die "HTTP readiness missing"
 state AP_ACTIVE
+rm -f "$base/password"
 echo "Connect iPhone to diskOS-Disc; open http://192.168.4.1:8080/"
 # Finite lifetime, no daemon outside the qualification session.
 while [ "$duration" -gt 0 ]; do
