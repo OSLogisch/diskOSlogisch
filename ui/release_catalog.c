@@ -32,7 +32,7 @@
 #define RC_MAX_TRACKS 100000u
 typedef struct { char *path; size_t release; } rc_track;
 static rc_release *cache,*result;
-static int cache_n=-1,result_n=-1,known,running;
+static int cache_n=-1,result_n=-1,known,running,cache_incomplete,result_incomplete;
 static uint64_t cache_library,cache_media,job_library,job_media;
 static pthread_t worker;
 static atomic_int done;
@@ -119,7 +119,7 @@ static void store_put(rc_store *s,const char *path,const struct stat *st,enum re
 #ifdef RC_TEST
 extern void rc_test_parsed(void);
 #endif
-static int read_type(rc_store *store,const char *path,enum release_kind *kind){
+static int read_type(rc_store *store,const char *path,enum release_kind *kind,int *incomplete){
     *kind=RELEASE_UNKNOWN;
     size_t n=strlen(path);
     int flac=n>=5&&!strcasecmp(path+n-5,".flac");
@@ -127,9 +127,10 @@ static int read_type(rc_store *store,const char *path,enum release_kind *kind){
     if(!flac&&!mp3)return 1;
     if(!sd_io_begin())return 0;
     if(!current()){sd_io_end();return 0;}
-    struct stat before,opened,after;int save=0;
+    struct stat before,opened,after;int save=0,valid=0;
     if(stat(path,&before)==0 && S_ISREG(before.st_mode)){
-        if(!store_get(store,path,&before,kind)){
+        if(store_get(store,path,&before,kind))valid=1;
+        else{
             int fd=open(path,O_RDONLY|O_NONBLOCK|O_CLOEXEC);
             if(fd>=0){
                 FILE *f=NULL;
@@ -142,12 +143,13 @@ static int read_type(rc_store *store,const char *path,enum release_kind *kind){
                     int parsed=mp3?release_mp3_read(f,kind):release_flac_read(f,kind);
                     int stable=parsed && fstat(fd,&after)==0 && same_file(&opened,&after);
                     fclose(f);
-                    if(stable && current())save=1;
+                    if(stable && current())save=valid=1;
                     else *kind=RELEASE_UNKNOWN;
                 }else close(fd);
             }
         }
     }
+    if(!valid)*incomplete=1;
     sd_io_end();
     /* SQLite writes are internal flash work, not SD I/O. Release the lease
      * before updating the cache so USB/card ownership is not delayed. */
@@ -159,6 +161,7 @@ static void *build(void *unused){
     sqlite3 *d=NULL;sqlite3_stmt *s=NULL;
     rc_release *rows=NULL;rc_track *tracks=NULL;
     size_t nr=0,nt=0,rcap=0,tcap=0,bytes=0;
+    int incomplete=0;
     int ok=current() && sqlite3_open_v2(RC_DB_PATH,&d,SQLITE_OPEN_READONLY|SQLITE_OPEN_NOMUTEX,NULL)==SQLITE_OK;
     if(ok){
         sqlite3_busy_timeout(d,150);
@@ -198,7 +201,7 @@ static void *build(void *unused){
     if(ok && nt)store_open(&store);
     for(size_t i=0;ok && i<nt;i++){
         enum release_kind kind;
-        ok=read_type(&store,tracks[i].path,&kind);
+        ok=read_type(&store,tracks[i].path,&kind,&incomplete);
         if(ok)rows[tracks[i].release].kind=release_merge(rows[tracks[i].release].kind,kind);
     }
     store_close(&store,ok && current());
@@ -207,7 +210,7 @@ static void *build(void *unused){
     if(ok && current()){
         if(nr>1)qsort(rows,nr,sizeof *rows,cmp);
         if(nr && nr<rcap){rc_release *p=realloc(rows,nr*sizeof *rows);if(p)rows=p;}
-        result=rows;result_n=(int)nr;
+        result=rows;result_n=(int)nr;result_incomplete=incomplete;
     }else{free(rows);result=NULL;result_n=-1;}
     atomic_store_explicit(&done,1,memory_order_release);ui_notify(UI_WAKE_ART);return NULL;
 }
@@ -216,11 +219,14 @@ int release_catalog_poll(void){
     pthread_join(worker,NULL);running=0;
     free(cache);cache=NULL;cache_n=-1;known=0;
     if(job_library==ipc_library_epoch() && job_media==sd_io_media_generation()){
-        cache=result;cache_n=result_n;cache_library=job_library;cache_media=job_media;known=1;
+        cache=result;cache_n=result_n;cache_library=job_library;cache_media=job_media;cache_incomplete=result_incomplete;known=1;
     }else free(result);
     result=NULL;return 1;
 }
-void release_catalog_retry(void){if(known && cache_n<0)known=0;}
+/* Only explicit re-entry retries failed reads. Genuine untagged files are
+ * stable cache hits, while transiently unavailable FLACs are not frozen as
+ * Unclassified for the remainder of the library epoch. */
+void release_catalog_retry(void){if(known && (cache_n<0 || cache_incomplete))known=0;}
 int release_catalog_get(const rc_release **rows){
     *rows=NULL;release_catalog_poll();
     if(known && cache_library==ipc_library_epoch() && cache_media==sd_io_media_generation()){

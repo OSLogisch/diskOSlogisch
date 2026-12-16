@@ -1,7 +1,7 @@
 name: Native regression tests
 on:
   push:
-    branches: [feature/immersive-mode]
+    branches: [feature/immersive-mode, experimental/server-mode]
   pull_request:
     paths:
       - 'ui/**'

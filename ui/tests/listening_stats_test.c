@@ -7,6 +7,10 @@ int main(void){
     assert(!ls_advance(&c,1000,1,3,0,1));
     assert(!ls_advance(&c,1100,1,3,0,1));
     assert(ls_advance(&c,1250,2,3,250,1)==250);
+    assert(!ls_advance(&c,1300,1,3,0,1)); /* stale report must not rewind baseline */
+    assert(c.seq==2 && c.pos==250);
+    ls_clock wrap={UINT32_MAX,3,1250,250,1,1};
+    assert(ls_advance(&wrap,1500,0,3,500,1)==250);
     assert(!ls_advance(&c,1500,3,4,50000,1)); /* explicit seek */
     assert(ls_advance(&c,1750,4,4,50250,1)==250);
     assert(!ls_advance(&c,2000,5,4,70000,1)); /* physical seek */

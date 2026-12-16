@@ -51,6 +51,15 @@ int main(void){
     assert(!lqw_feed(&w,&a,100,&prev));
     lql_anchor ended=a;ended.playing=0;ended.pos_seq++;ended.position_ms=10000;
     assert(lqw_end_candidate(&w,&ended,200));
+    lql_anchor malformed=ended;malformed.position_ms=malformed.duration_ms+1;
+    assert(!lqw_end_candidate(&w,&malformed,200));
+    malformed=ended;malformed.duration_ms++;
+    assert(!lqw_end_candidate(&w,&malformed,200));
+    lqw altered=w;
+    lqw_defer(&altered,&a,&ended,200,1);
+    lql_anchor renewed=a;renewed.path_seq++;renewed.pos_seq++;
+    assert(!lqw_feed(&altered,&renewed,201,&prev) && !altered.pending);
+    assert(!lqw_end_candidate(&altered,&ended,202));
     lql_anchor same_pos=a;same_pos.playing=0;
     assert(lqw_end_candidate(&w,&same_pos,200));
     same_pos.position_ms--;assert(!lqw_end_candidate(&w,&same_pos,200));

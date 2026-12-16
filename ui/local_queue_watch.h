@@ -44,7 +44,8 @@ static inline int lqw_end_candidate(const lqw *w,const lql_anchor *a,unsigned no
         lql_same(&w->last,a) && a->path_seq==w->last.path_seq &&
         (lql_position_fresh(a->pos_seq,w->last.pos_seq) ||
          (a->pos_seq==w->last.pos_seq && a->position_ms==w->last.position_ms)) &&
-        a->position_ms>=w->last.position_ms &&
+        a->position_ms>=w->last.position_ms && a->position_ms<=a->duration_ms &&
+        a->duration_ms==w->last.duration_ms &&
         w->last.duration_ms-w->last.position_ms<=LQ_BOUNDARY_END_MS;
 }
 /* Emit once per observed new token. Invalid/reset reports can bridge a
@@ -52,6 +53,11 @@ static inline int lqw_end_candidate(const lqw *w,const lql_anchor *a,unsigned no
 static inline int lqw_feed(lqw *w,const lql_anchor *a,unsigned now,lql_anchor *previous){
     if(!lqw_valid(a))return 0;
     if(w->valid && lql_same(&w->last,a)){
+        if(a->path_seq!=w->last.path_seq){
+            /* Same token with a replaced path report is a new baseline,
+             * not evidence that the old retained row ended. */
+            w->last=*a;w->at=now;w->pending=0;return 0;
+        }
         if(lql_position_fresh(a->pos_seq,w->last.pos_seq)){
             w->last=*a;w->at=now;
         }

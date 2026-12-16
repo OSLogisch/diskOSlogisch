@@ -95,6 +95,16 @@ int main(void){
     assert(release_catalog_get(&r)==-2);n=ready(&r);
     assert(n==7 && find(r,n,"Artist B","Shared")->kind==RELEASE_ALBUM);
     assert(atomic_load(&parsed)==9+2*extra); /* only edited file opened */
+    /* A temporary file read failure must be recoverable without a rescan
+     * or reboot; reopening the category retries incomplete reads only. */
+    assert(unlink(p[0])==0);
+    atomic_fetch_add(&library,1);assert(release_catalog_get(&r)==-2);n=ready(&r);
+    assert(find(r,n,"Artist A","Shared")->kind==RELEASE_UNKNOWN);
+    tags(p[0],"RELEASETYPE=album");
+    assert(release_catalog_get(&r)==7);
+    release_catalog_retry();assert(release_catalog_get(&r)==-2);n=ready(&r);
+    assert(find(r,n,"Artist A","Shared")->kind==RELEASE_ALBUM);
+    release_catalog_retry();assert(release_catalog_get(&r)==7);
     atomic_fetch_add(&media,1);atomic_store(&allowed,0);
     assert(release_catalog_get(&r)==-1 && !r);
     atomic_store(&allowed,1);assert(release_catalog_get(&r)==-2);
