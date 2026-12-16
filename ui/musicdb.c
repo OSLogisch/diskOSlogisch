@@ -4449,7 +4449,7 @@ static int sps_write_path(FILE *f,const char *absolute){
  * Original bytes retained privately; 4 MiB aggregate original budget. */
 static int sps_stage_art(int dir,unsigned i,int allow,size_t *budget){
     int card=sps_card_open();
-    struct stat st;unsigned char *image=NULL;size_t len=0;int state=-1,ok=1;
+    struct stat st;unsigned char *image=NULL;size_t len=0;int state=sps_original[i]?-1:0,ok=1;
     if(card<0)return 0;
     if(sps_original[i]&&fstat(card,&st)==0)state=spl_cover_probe(card,st.st_dev,sps_original[i]->uid,&image,&len);
     if(card>=0)close(card);
@@ -4489,18 +4489,23 @@ static int sps_pending_art(int dir,unsigned i,unsigned char **image,size_t *len)
 static int sps_art_changed(unsigned i,const unsigned char *image,size_t len){
     return (sps_art_allowed&(1u<<i))&&(len!=sps_art_original_len[i]||(len&&memcmp(image,sps_art_original[i],len)));
 }
-static int sps_art_matches(unsigned i){
+static int sps_art_matches(unsigned i,long long uid){
     int card=sps_card_open();
-    struct stat st;int ok=card>=0&&fstat(card,&st)==0&&spl_cover_matches(card,st.st_dev,sps_original[i]->uid,sps_art_original[i],sps_art_original_len[i]);
+    struct stat st;int ok=card>=0&&fstat(card,&st)==0&&spl_cover_matches(card,st.st_dev,uid,sps_art_original[i],sps_art_original_len[i]);
     if(card>=0)close(card);
     return ok;
 }
 int mdb_server_native_begin(const long *pids,unsigned count,int flags){
-    int allow_art=flags==1,lifecycle=flags==2;
-    if(sps_count_active||!count||count>SPS_BATCH||!sd_io_begin())return 0;
+    int allow_art=flags&1,lifecycle=flags&2,automatic=flags&4;
+    long discovered[SPS_BATCH];int partial=0;
+    if(sps_count_active||(!count&&!automatic)||count>SPS_BATCH||(automatic&&count)||!sd_io_begin())return 0;
     int ok=0,dir=-1,txn=0;FILE *f=NULL;sqlite3 *d=db();
     if(!d||!sqlite3_get_autocommit(d))goto done;
     int card=sps_card_open();if(card<0)goto done;close(card);
+    if(automatic){
+        if(!sps_discover(d,SPS_ROOT,discovered,SPS_BATCH-2,&count,&partial))goto done;
+        discovered[count++]=0;discovered[count++]=0;pids=discovered;
+    }
     sps_tracks=malloc(sizeof *sps_tracks);if(!sps_tracks)goto done;
     for(unsigned i=0;i<count;i++){
         if(pids[i]==0&&lifecycle)continue;
@@ -4529,7 +4534,7 @@ int mdb_server_native_begin(const long *pids,unsigned count,int flags){
         if(!sps_stage_art(dir,i,allow_art,&art_budget))goto done;
     }
     f=sps_new(dir,"NativeIndex.txt",SPS_INDEX_BIT);if(!f)goto done;
-    int good=1;for(unsigned i=0;i<count;i++)if(fprintf(f,"%s%s\n",(sps_new_slots&(1u<<i))?"+":(sps_delete_slots&(1u<<i))?"-":"",sps_files[i])<0)good=0;
+    int good=!partial||fputs("#PARTIAL\n",f)!=EOF;for(unsigned i=0;i<count;i++)if(fprintf(f,"%s%s\n",(sps_new_slots&(1u<<i))?"+":(sps_delete_slots&(1u<<i))?"-":"",sps_files[i])<0)good=0;
     if(fclose(f)!=0)good=0;
     f=NULL;if(!good)goto done;
     f=sps_new(dir,"NativeCatalog.txt",SPS_CATALOG_BIT);if(!f)goto done;
@@ -4596,7 +4601,7 @@ int mdb_server_native_finish(void){
     if(!sps_count_active||!sd_io_begin()){mdb_server_native_discard();return -1;}
     int result=-1,dir=sps_ram_dir(),fd=-1,txn=0;FILE *f=NULL;
     spl_draft *next=malloc(sizeof *next);sqlite3 *d=db();
-    struct stat st;unsigned ticket=0;int changed=0;
+    struct stat st;unsigned ticket=0;int changed=0;long long apply_uid[SPS_BATCH]={0};
     if(dir<0||!next||!d||!sqlite3_get_autocommit(d)||!sps_media_bound||!sps_ram_bound)goto done;
     int card=sps_card_open();if(card<0)goto done;close(card);
     ticket=mdb_reserved_slot_claim();if(!ticket)goto done;
@@ -4612,14 +4617,18 @@ int mdb_server_native_finish(void){
         if(sps_new_slots&(1u<<i)){
             if(kind==1)continue;
             if(kind||!sps_live_paths(next)){result=0;goto done;}
-            r=sps_create(d,SPS_ROOT,next,sps_tracks,sps_create_native,mdb_playlist_add_song_ex,sps_create_identity);
+            r=sps_create(d,SPS_ROOT,next,sps_tracks,sps_create_native,mdb_playlist_add_song_ex,sps_create_identity,&apply_uid[i]);
         }else if(kind==2&&(sps_delete_slots&(1u<<i))){
             r=sps_remove(d,SPS_ROOT,sps_original[i],sps_delete_native);
-        }else if(!kind&&sps_live_paths(next))r=sps_apply(d,SPS_ROOT,sps_original[i],next,sps_tracks,mdb_playlist_add_song_ex,mdb_playlist_rename);
+        }else if(!kind&&sps_live_paths(next)){
+            r=sps_apply(d,SPS_ROOT,sps_original[i],next,sps_tracks,mdb_playlist_add_song_ex,mdb_playlist_rename);
+            if(r>0)apply_uid[i]=sps_original[i]->uid;
+        }
         if(r<=0){result=r;goto done;}
         if(r==1)changed=1;
+        if(!apply_uid[i])continue; /* deleted slot: keep original sidecar */
         unsigned char *image=NULL;size_t len=0;int art=sps_pending_art(dir,i,&image,&len);
-        int valid=art>=0&&(!sps_art_changed(i,image,len)||sps_art_matches(i));free(image);
+        int valid=art>=0&&(!sps_art_changed(i,image,len)||sps_art_matches(i,apply_uid[i]));free(image);
         if(!valid){result=0;goto done;}
     }
     card=sps_card_open();if(card<0){result=0;goto done;}close(card);
@@ -4629,10 +4638,11 @@ int mdb_server_native_finish(void){
      * SQLite cannot roll back SD writes, report partial results. */
     int art_failed=0;
     for(unsigned i=0;i<sps_count_active;i++){
+        if(!apply_uid[i])continue;
         unsigned char *image=NULL;size_t len=0;int art=sps_pending_art(dir,i,&image,&len);
         if(art>=0&&sps_art_changed(i,image,len)){
             int card=sps_card_open();struct stat base;
-            if(card>=0&&fstat(card,&base)==0&&spl_cover_update(card,base.st_dev,sps_original[i]->uid,sps_art_original[i],sps_art_original_len[i],image,len)==1)result=1;
+            if(card>=0&&fstat(card,&base)==0&&spl_cover_update(card,base.st_dev,apply_uid[i],sps_art_original[i],sps_art_original_len[i],image,len)==1)result=1;
             else art_failed=1;
             if(card>=0)close(card);
         }else if(art<0)art_failed=1;

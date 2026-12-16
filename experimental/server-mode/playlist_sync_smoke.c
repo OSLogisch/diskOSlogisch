@@ -61,9 +61,10 @@ int main(void){
     assert(!spl_parse(empty,"/test",&next));rewind(empty);assert(spl_parse_mode(empty,"/test",&next,SPL_MAX,1)&&next.count==0);fclose(empty);
     memset(&next,0,sizeof next);strcpy(next.name,"Created");next.count=1;strcpy(next.path[0],"/test/one.mp3");
     assert(sqlite3_exec(db,"BEGIN IMMEDIATE;",0,0,0)==SQLITE_OK);
-    assert(sps_create(db,"/test",&next,&cat,create_pl,add,identity)==1);
+    long long created_uid=0;
+    assert(sps_create(db,"/test",&next,&cat,create_pl,add,identity,&created_uid)==1&&created_uid==45);
     assert(sps_read(db,10,"/test",&old)&&old.count==1&&old.uid==45);
-    assert(sps_create(db,"/test",&next,&cat,create_pl,add,identity)==0);
+    assert(sps_create(db,"/test",&next,&cat,create_pl,add,identity,&created_uid)==0);
     assert(sps_remove(db,"/test",&old,remove_pl)==1);
     assert(!sps_read(db,10,"/test",&now));
     assert(sqlite3_exec(db,"ROLLBACK;",0,0,0)==SQLITE_OK);
@@ -71,5 +72,11 @@ int main(void){
     FILE *life=tmpfile();assert(life);fputs("#EXTM3U\n#NEW:New playlist\n",life);rewind(life);int kind=0;
     assert(spl_parse_kind(life,"/test",&next,SPL_MAX,1,&kind)&&kind==1);rewind(life);assert(!spl_parse_mode(life,"/test",&next,SPL_MAX,1));fclose(life);
     life=tmpfile();assert(life);fputs("#EXTM3U\n#DELETE:Example\none.mp3\n",life);rewind(life);assert(spl_parse_kind(life,"/test",&next,SPL_MAX,1,&kind)&&kind==2&&next.count==1);fclose(life);
+    long ids[16];unsigned found=0;int partial=0;
+    assert(sps_discover(db,"/test",ids,16,&found,&partial)&&found==1&&ids[0]==7);
+    assert(sps_discover(db,"/test",ids,0,&found,&partial)&&found==0&&partial);
+    assert(sps_discover(db,"/other",ids,16,&found,&partial)&&found==0&&!partial);
+    assert(sqlite3_exec(db,"INSERT INTO PLAYLIST_INFO VALUES(11,'Mixed');INSERT INTO DISKOS_PL_EXPORT VALUES(11,46,'0123456789abcdef0123456789abcdef');INSERT INTO CUSTOM_PLAYLIST(PLAYLIST_ID,PATH,IS_CUE,IS_ISO) VALUES(11,'/test/one.mp3',0,0),(11,'/real/song.mp3',0,0);",0,0,0)==SQLITE_OK);
+    assert(sps_discover(db,"/test",ids,16,&found,&partial)&&found==1&&ids[0]==7&&partial);
     sqlite3_close(db);puts("PASS: native lifetime identity, exact order, subset, stale snapshot, rollback, other playlist preservation");
 }

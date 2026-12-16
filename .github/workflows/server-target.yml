@@ -3,7 +3,7 @@ on:
   push:
     branches: [experimental/server-mode]
     paths:
-      - '.github/workflows/server-target.yml' # preview 30: native artwork editing, rebuild current MIPS target
+      - '.github/workflows/server-target.yml' # preview 32: combined native lifecycle and automatic discovery
   workflow_dispatch:
 permissions:
   contents: read

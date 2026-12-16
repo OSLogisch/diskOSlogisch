@@ -65,6 +65,24 @@ done:
     if(sqlite3_finalize(s)!=SQLITE_OK)ok=0;
     return ok;
 }
+/* Auto mode only discovers nonempty, identified playlists entirely inside
+ * the disposable test root. Empty/unidentified production lists are excluded.
+ * Reserve creation slots and bound candidate inspection. */
+static inline int sps_discover(sqlite3 *d,const char *root,long *pids,unsigned cap,unsigned *count,int *partial){
+    *count=0;*partial=0;sqlite3_stmt *s=NULL;int ok=0,rc=SQLITE_ERROR;unsigned seen=0;
+    sps_snapshot *v=malloc(sizeof *v);if(!v)return 0;
+    const char *q="SELECT p.ID FROM PLAYLIST_INFO p JOIN DISKOS_PL_EXPORT e ON e.PID=p.ID WHERE p.ID>0 AND p.ID<=2147483647 AND e.UID>0 AND length(e.TOKEN)=32 AND EXISTS(SELECT 1 FROM CUSTOM_PLAYLIST m WHERE m.PLAYLIST_ID=p.ID AND substr(m.PATH,1,length(?1)+1)=?1||'/') ORDER BY p.ID LIMIT 129;";
+    if(sqlite3_prepare_v2(d,q,-1,&s,NULL)!=SQLITE_OK||sqlite3_bind_text(s,1,root,-1,SQLITE_STATIC)!=SQLITE_OK)goto done;
+    while((rc=sqlite3_step(s))==SQLITE_ROW){
+        if(seen++>=128){*partial=1;break;}
+        long pid=(long)sqlite3_column_int64(s,0);
+        if(!sps_read(d,pid,root,v)||!v->count){*partial=1;continue;}
+        if(*count>=cap){*partial=1;break;}
+        pids[(*count)++]=pid;
+    }
+    ok=rc==SQLITE_DONE||(rc==SQLITE_ROW&&*partial);
+done:if(sqlite3_finalize(s)!=SQLITE_OK)ok=0;free(v);return ok;
+}
 static inline int sps_equal(const sps_snapshot *a,const sps_snapshot *b){
     if(a->pid!=b->pid||a->uid!=b->uid||strcmp(a->token,b->token)||strcmp(a->name,b->name)||a->count!=b->count)return 0;
     for(unsigned i=0;i<a->count;i++)if(a->row[i]!=b->row[i]||strcmp(a->path[i],b->path[i]))return 0;
@@ -130,7 +148,8 @@ done:
 }
 
 /* The caller owns the outer transaction. Failure must roll the entire batch back. */
-static inline int sps_create(sqlite3 *d,const char *root,const spl_draft *next,const sps_catalog *catalog,long (*create)(const char*),int (*add)(long,const char*,int*),int (*identity)(long)){
+static inline int sps_create(sqlite3 *d,const char *root,const spl_draft *next,const sps_catalog *catalog,long (*create)(const char*),int (*add)(long,const char*,int*),int (*identity)(long),long long *uid){
+    if(uid)*uid=0;
     if(!d||sqlite3_get_autocommit(d)||!sps_allowed(NULL,catalog,next))return 0;
     int n=0;
     if(!sps_name_conflict(d,0,next->name,&n))return -1;
@@ -146,6 +165,7 @@ static inline int sps_create(sqlite3 *d,const char *root,const spl_draft *next,c
     sps_snapshot *now=malloc(sizeof *now);if(!now)return -1;
     int ok=sps_read(d,pid,root,now)&&!strcmp(now->name,next->name)&&now->count==next->count;
     for(unsigned i=0;ok&&i<next->count;i++)if(strcmp(now->path[i],next->path[i]))ok=0;
+    if(ok&&uid)*uid=now->uid;
     free(now);return ok?1:-1;
 }
 static inline int sps_remove(sqlite3 *d,const char *root,const sps_snapshot *old,int (*remove_pl)(long)){
