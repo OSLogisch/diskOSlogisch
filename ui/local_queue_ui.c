@@ -638,7 +638,7 @@ static int live_window_next(void *ctx,const lqc_sample *s){
 static int live_window_key_stop(void *ctx,const lqc_sample *s){
     (void)ctx;
     if(!s || !live_key.direction || live_key.epoch!=s->e.transport ||
-       lv_tick_get()-live_key.at>5000u || !live_ticket || live_retired)return 0;
+       lv_tick_get()-live_key.at>LQ_BOUNDARY_AGE_MS || !live_ticket || live_retired)return 0;
     track_state_t raw;unsigned serial;uint64_t received_ms;
     return ipc_queue_raw_report(&raw,&serial,&received_ms) &&
         lq_key_report_after(live_key.pressed_ms,received_ms,live_key.serial,serial) &&
@@ -991,12 +991,18 @@ void lqui_watch_tick(unsigned now,const track_state_t *report,int playing){
             int fresh=report && lqp_report_changed(&watch_report,
                 report->player_generation,report->seq,epoch,playing);
             if(live_key.direction && !live_initial_key_stop){
-                if(epoch!=live_key.epoch || now-live_key.at>1500u)live_key.direction=0;
-                else if(fresh || now-live->poll_at>=250u){
+                if(epoch==live_key.epoch && (fresh || now-live->poll_at>=250u)){
                     lqc_sample stopped;
                     if(ui_queue_follow_sample(&stopped) && live_window_key_stop(NULL,&stopped) &&
                        lqr_key_stop(&live_runner,live_key.direction,live_key.position))return;
                 }
+                int key_state=lq_key_pending(now-live_key.at,epoch==live_key.epoch,
+                    report && report->player_confirmed && !report->provisional &&
+                    report->playback_token==live->last_token && report->pos_id_valid &&
+                    report->pos_id==live->ack.row,playing);
+                if(key_state==LQ_KEY_REFUSE){live_key.direction=0;lqr_cancel(&live_runner);finish_live();return;}
+                if(key_state==LQ_KEY_CLEAR)live_key.direction=0;
+                else if(!playing && live->status==LQC_WINDOW_WAIT)return; /* key STOP is not EOF */
             }
             if(fresh && playing && report->playback_token==live->last_token &&
                report->pos_id_valid && report->pos_id==live->ack.row &&

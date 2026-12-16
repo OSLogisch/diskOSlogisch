@@ -201,8 +201,14 @@ static void *build(void *unused){
     if(ok && nt)store_open(&store);
     for(size_t i=0;ok && i<nt;i++){
         enum release_kind kind;
-        ok=read_type(&store,tracks[i].path,&kind,&incomplete);
-        if(ok)rows[tracks[i].release].kind=release_merge(rows[tracks[i].release].kind,kind);
+        int failed=0;
+        ok=read_type(&store,tracks[i].path,&kind,&failed);
+        if(ok){
+            rc_release *r=&rows[tracks[i].release];
+            r->kind=release_merge(r->kind,kind);
+            if(failed){r->unreadable++;incomplete=1;}
+            else if(kind==RELEASE_UNKNOWN)r->untagged++;
+        }
     }
     store_close(&store,ok && current());
     for(size_t i=0;i<nt;i++)free(tracks[i].path);

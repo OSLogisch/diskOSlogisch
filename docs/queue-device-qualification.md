@@ -109,3 +109,5 @@ Live playback remains opt-in until the V2.57 copy assumptions and actual
 EOF/key reports are qualified on the device. The IPC recorder above is
 useful for checking ordering and identity. Measure audio transitions with
 the recorder disabled.
+
+An unconfirmed physical track key must not turn into a natural EOF: if the retained STOP cannot be attributed to the key, the live session is cancelled rather than treating Previous as an automatic Next. This is intentionally conservative and does not intercept the stock handler.

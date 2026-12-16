@@ -8,6 +8,15 @@
 #define LQ_BOUNDARY_END_MS 4000L
 #define LQ_BOUNDARY_REMAIN_MS 2000L
 #define LQ_BOUNDARY_AGE_MS 5000u
+#define LQ_KEY_WINDOW_MS 1500u
+/* An unproved stopped report after an explicit track key must not turn
+ * into an automatic EOF (which could reverse Previous into Next). */
+enum { LQ_KEY_WAIT, LQ_KEY_CLEAR, LQ_KEY_REFUSE };
+static inline int lq_key_pending(unsigned age,int same_epoch,int confirmed,int playing){
+    if(!same_epoch)return LQ_KEY_REFUSE;
+    if(age<=LQ_KEY_WINDOW_MS)return LQ_KEY_WAIT;
+    return confirmed && playing?LQ_KEY_CLEAR:LQ_KEY_REFUSE;
+}
 /* Different intents must not share the natural-transition time window:
  * manual Next is valid mid-track, but never on paused or stale evidence.
  * This does not authorize a slot write or certify a natural end. */

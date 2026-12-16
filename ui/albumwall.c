@@ -1,6 +1,7 @@
 #include "indic.h"
 #include "albumwall_round.h"
 #include "albumwall_layout.h"
+#include "albumwall_labels.h"
 #include "playlist_cover.h"
 #include <sys/stat.h>
 /* SPDX-License-Identifier: GPL-3.0-or-later */
@@ -344,7 +345,10 @@ static void aw_labels(void){
         char count[48]; snprintf(count,sizeof count,"%d %s",g_counts[g_cur],g_counts[g_cur]==1?"song":"songs");
         lv_label_set_text(g_artist,count);
     }else lv_label_set_text(g_artist, mdb_artist_missing(g_artists[g_cur]) ? "Unknown artist" : g_artists[g_cur]);
-    indic_stack_fit(g_name,g_artist,NULL);
+    /* Fixed round-screen geometry: shared stack fitting can push the
+     * artist below its safe band for Indic or large fallback fonts. */
+    aw_fit_caption(g_name,g_names[g_cur],AW_NAME_H,THEME_FONT_USER_18,THEME_FONT_USER_16);
+    aw_fit_caption(g_artist,lv_label_get_text(g_artist),AW_ARTIST_H,THEME_FONT_USER_16,THEME_FONT_USER_14);
     char cc[24]; snprintf(cc,sizeof cc,"%d / %d", g_cur+1, g_nalb); lv_label_set_text(g_counter, cc);
 }
 static void aw_render_all(void){ for(int c=0;c<AW_CARDS;c++) aw_render_card(c); }
@@ -777,6 +781,7 @@ void albumwall_refresh(void){
     if(g_nalb <= 0){
         lv_obj_t *e = lv_label_create(g_root);
         lv_label_set_text(e,g_release_wait?"Reading release tags...":busy?"Library busy - reopen":!g_names?"Out of memory":g_playlist_mode?"No playlists\nGo back to create one":g_release_mode>=0?"No releases of this type":"No albums found");
+        lv_obj_set_width(e,240);lv_label_set_long_mode(e,LV_LABEL_LONG_WRAP);
         lv_obj_set_style_text_align(e,LV_TEXT_ALIGN_CENTER,0);
         lv_obj_center(e); lv_obj_set_style_text_color(e, TC(TEXT_MUTED), 0);
         return;

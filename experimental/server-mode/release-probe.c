@@ -41,7 +41,7 @@ int main(int argc,char **argv){
         fprintf(stderr,"song.db: %s\n",d?sqlite3_errmsg(d):"open failed");goto done;
     }
     sqlite3_busy_timeout(d,150);
-    if(sqlite3_prepare_v2(d,"SELECT PATH,ALBUM,COALESCE(ALBUM_ARTIST,ARTIST) FROM SONG WHERE instr(PATH,?1)>0 OR instr(ALBUM,?1)>0 ORDER BY PATH LIMIT 100",-1,&q,NULL)!=SQLITE_OK){
+    if(sqlite3_prepare_v2(d,"WITH MATCHED AS (SELECT DISTINCT ALBUM,COALESCE(ALBUM_ARTIST,ARTIST) OWNER FROM SONG WHERE instr(PATH,?1)>0 OR instr(ALBUM,?1)>0) SELECT DISTINCT S.PATH,S.ALBUM,COALESCE(S.ALBUM_ARTIST,S.ARTIST) FROM SONG S JOIN MATCHED M ON S.ALBUM IS M.ALBUM AND COALESCE(S.ALBUM_ARTIST,S.ARTIST) IS M.OWNER WHERE S.PATH IS NOT NULL AND lower(S.PATH) NOT LIKE '%.m4b' ORDER BY 2,3,1 LIMIT 100",-1,&q,NULL)!=SQLITE_OK){
         fprintf(stderr,"query: %s\n",sqlite3_errmsg(d));goto done;
     }
     sqlite3_bind_text(q,1,argv[1],-1,SQLITE_TRANSIENT);

@@ -3,6 +3,11 @@
 #include <assert.h>
 #include <stdio.h>
 int main(void){
+    assert(lq_key_pending(100,1,1,0)==LQ_KEY_WAIT);
+    assert(lq_key_pending(1501,1,1,0)==LQ_KEY_REFUSE);
+    assert(lq_key_pending(1501,1,1,1)==LQ_KEY_CLEAR);
+    assert(lq_key_pending(1501,1,0,1)==LQ_KEY_REFUSE);
+    assert(lq_key_pending(100,0,1,1)==LQ_KEY_REFUSE);
     assert(lq_key_report_after(10000,10001,5,5)); /* report processed before evdev */
     assert(!lq_key_report_after(10000,9999,4,5)); /* stale STOP */
     assert(!lq_key_report_after(10000,11501,4,5));

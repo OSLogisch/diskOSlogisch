@@ -77,6 +77,7 @@ int main(void){
     assert(find(r,n,"Artist A","Conflict")->kind==RELEASE_CONFLICT);
     assert(rc_matches(find(r,n,"Artist A","Conflict"),RELEASE_UNKNOWN));
     assert(find(r,n,NULL,"Unknown")->kind==RELEASE_UNKNOWN);
+    assert(find(r,n,NULL,"Unknown")->untagged==1 && !find(r,n,NULL,"Unknown")->unreadable);
     assert(find(r,n,"","Unknown")->kind==RELEASE_SINGLE);
     assert(find(r,n,"Artist A","MP3")->kind==RELEASE_ALBUM);
     assert(release_catalog_get(&r)==7); /* same generation, no extra scan */
@@ -100,6 +101,7 @@ int main(void){
     assert(unlink(p[0])==0);
     atomic_fetch_add(&library,1);assert(release_catalog_get(&r)==-2);n=ready(&r);
     assert(find(r,n,"Artist A","Shared")->kind==RELEASE_UNKNOWN);
+    assert(find(r,n,"Artist A","Shared")->unreadable==1 && !find(r,n,"Artist A","Shared")->untagged);
     tags(p[0],"RELEASETYPE=album");
     assert(release_catalog_get(&r)==7);
     release_catalog_retry();assert(release_catalog_get(&r)==-2);n=ready(&r);

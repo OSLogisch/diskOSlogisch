@@ -4,7 +4,7 @@
 #include "musicdb.h"
 #include <string.h>
 #include "release_type.h"
-typedef struct { mdb_album_key_t key; int count; enum release_kind kind; } rc_release;
+typedef struct { mdb_album_key_t key; int count; enum release_kind kind; unsigned unreadable,untagged; } rc_release;
 static inline int rc_key_equal(const mdb_album_key_t *a,const mdb_album_key_t *b){
     return a->owner_null==b->owner_null && !strcmp(a->owner,b->owner) && !strcmp(a->album,b->album);
 }
