@@ -3,7 +3,8 @@ on:
   push:
     branches: [experimental/server-mode]
     paths:
-      - 'experimental/server-mode/server.c'
+      - 'experimental/server-mode/**'
+      - 'ui/server_png.h'
       - 'experimental/server-mode/browser_ui_test.js'
       - '.github/workflows/server-browser-ui.yml'
   workflow_dispatch:
@@ -13,7 +14,11 @@ jobs:
   browser:
     if: github.ref == 'refs/heads/experimental/server-mode'
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
     defaults:
       run:
         working-directory: experimental/server-mode
@@ -23,17 +28,19 @@ jobs:
           persist-credentials: false
       - name: Prepare browser and audio fixtures
         run: |
-          sudo apt-get update && sudo apt-get install -y ffmpeg
+          apt_opts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo apt-get "${apt_opts[@]}" update
+          sudo apt-get "${apt_opts[@]}" install -y ffmpeg
           npm install --prefix "$RUNNER_TEMP/disc-browser" playwright@1.51.1
-          "$RUNNER_TEMP/disc-browser/node_modules/.bin/playwright" install --with-deps chromium
+          "$RUNNER_TEMP/disc-browser/node_modules/.bin/playwright" install --with-deps ${{ matrix.browser }}
       - name: Render and exercise actual server UI
         run: |
           cc -std=c11 -Os -Wall -Wextra -Werror server.c -o server-preview
-          NODE_PATH="$RUNNER_TEMP/disc-browser/node_modules" node browser_ui_test.js
+          BROWSER_ENGINE=${{ matrix.browser }} NODE_PATH="$RUNNER_TEMP/disc-browser/node_modules" node browser_ui_test.js
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: server-browser-screenshots
+          name: server-browser-screenshots-${{ matrix.browser }}
           path: experimental/server-mode/screenshots/*.png
           if-no-files-found: warn
           retention-days: 7

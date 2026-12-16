@@ -14,7 +14,10 @@ static uint32_t fb[360*360];
 static lv_display_t *display;
 static int sp_sd=0,sp_exiting=0,sp_sd_error=0,sp_native=0,sp_sd_write=0;
 static sp_process sp;
-static lv_obj_t *sp_dialog,*sp_status;
+static lv_obj_t *sp_dialog,*sp_status,*sp_choice;
+static void sp_choice_deleted(lv_event_t *e){(void)e;sp_choice=NULL;}
+static void sp_choice_close(lv_event_t *e){(void)e;if(sp_choice)lv_obj_delete(sp_choice);}
+static void sp_choice_start(lv_event_t *e){(void)e;}
 static void sp_dialog_deleted(lv_event_t *e){(void)e;sp_dialog=sp_status=NULL;}
 static void sp_exit_cb(lv_event_t *e){(void)e;}
 static void row_cb(lv_event_t *e){(void)e;}
@@ -80,6 +83,7 @@ int main(void){
     lv_area_t row,view;lv_obj_get_coords(g_row[i],&row);lv_obj_get_coords(lv_obj_get_parent(g_row[i]),&view);
     assert(row.y1>=view.y1&&row.y2<=view.y2);
     capture("server-source");
+    fixture_choice_open();assert(sp_choice);capture("server-suite");lv_obj_delete(sp_choice);assert(!sp_choice);
     fixture_dialog_open();mark_pending(i);
     sp.state=SP_RUNNING;sp.pid=123;
     snprintf(sp.url,sizeof sp.url,"http://192.168.1.24:8080/");

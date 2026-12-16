@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Included only by modes.c in isolated server preview builds. Scratch root
- * is on bounded tmpfs by default. Opt-in SD proof is read-only. */
+ * is on bounded tmpfs by default. Opt-in SD proofs use a disposable folder. */
 #include "server_preview_process.h"
 #include "ui_dialog.h"
 #include "power.h"
@@ -72,24 +72,28 @@ static int sp_wifi_ip(char out[INET_ADDRSTRLEN]){
     struct sockaddr_in *a=(struct sockaddr_in*)&req.ifr_addr;
     return inet_ntop(AF_INET,&a->sin_addr,out,INET_ADDRSTRLEN)!=NULL&&sp_private_ip(out)&&strncmp(out,"127.",4)!=0;
 }
+static int sp_context_valid(void){
+    char ip[INET_ADDRSTRLEN];
+    return power_shutdown_phase()==PW_OFF&&sp_wifi_ip(ip)&&!strcmp(ip,sp_ip)&&ui_get_source_mode()==0&&ui_detect_source_mode()==0&&
+        !ui_source_switch_pending()&&!ui_is_playing()&&screen_current()==SCR_WORKMODE;
+}
 static void sp_dialog_deleted(lv_event_t *e){
     (void)e;sp_dialog=sp_status=NULL;sp_exiting=1;sp_stop(&sp,lv_tick_get());
 }
 static void sp_exit_cb(lv_event_t *e){
     (void)e;
-    if(sp_native&&(sp_exiting||sp.state!=SP_RUNNING))sp_native_ok=0;
-    if(sp_sd_write&&(sp_exiting||sp.state!=SP_RUNNING))sp_sd_clean=0;
+    if(sp_native&&(sp_exiting||sp.state!=SP_RUNNING||!sp_context_valid()||!ui_server_native_valid()))sp_native_ok=0;
+    if(sp_sd_write&&(sp_exiting||sp.state!=SP_RUNNING||!sp_context_valid()||ui_server_sd_poll()!=1))sp_sd_clean=0;
     sp_close_requested=1;sp_exiting=1;sp_stop(&sp,lv_tick_get());
     /* Keep the dialog visible during asynchronous player restoration. */
     if(!sp_timer&&sp_dialog)lv_obj_delete(sp_dialog);
 }
 static void sp_update(lv_timer_t *t){
     (void)t;uint32_t now=lv_tick_get();
-    if(power_shutdown_phase()!=PW_OFF)sp_exiting=1;
+    if(power_shutdown_phase()!=PW_OFF){sp_exiting=1;sp_native_ok=sp_sd_clean=0;}
     if((uint32_t)(now-sp_last_probe)>=1000){
-        sp_last_probe=now;char ip[INET_ADDRSTRLEN];
-        if(!sp_wifi_ip(ip)||strcmp(ip,sp_ip)||ui_get_source_mode()!=0||ui_detect_source_mode()!=0||
-           ui_source_switch_pending()||ui_is_playing()||screen_current()!=SCR_WORKMODE)sp_exiting=1;
+        sp_last_probe=now;
+        if(!sp_context_valid()){sp_exiting=1;sp_native_ok=sp_sd_clean=0;}
         if(sp_native&&!ui_server_native_valid()){sp_native_ok=0;sp_exiting=1;}
     }
     if(sp_sd&&!sp_exiting){
@@ -200,10 +204,11 @@ static void sp_choice_close(lv_event_t *e){(void)e;if(sp_choice)lv_obj_delete(sp
 static void sp_choice_start(lv_event_t *e){
     int mode=(int)(intptr_t)lv_event_get_user_data(e);
     if(!sp_choice||mode<1||mode>3)return;
-    lv_obj_delete(sp_choice);sp_mode_start(mode);
+    lv_obj_delete(sp_choice);if(screen_current()==SCR_WORKMODE)sp_mode_start(mode);
 }
 static void sp_mode_open(void){
     if(sp_choice||sp_dialog||sp_timer){ui_toast("Close the server preview first");return;}
+    if(!ui_server_preview_can_start()){ui_toast("UI or shutdown transition pending");return;}
     int suite=sp_marker(SP_SUITE);
     if(suite<=0){sp_mode_start(0);return;}
     if(!sp_binary_ready()||!sp_scratch_ready()||!sp_sd_root_ready()){

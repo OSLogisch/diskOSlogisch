@@ -152,3 +152,7 @@ Single, bounded, structurally supported baseline/progressive JPEG covers are now
 ## Preview 34: one staged suite and persistent test playlist identity
 
 `stage-preview.sh SERVER_BINARY suite` prepares a single volatile qualification suite. On Disc, Server Mode offers separate Music files (disposable SD write), Playlists (native automatic drafts and covers), and Read only sessions. No restaging or PID entry between phases. Each session must end and restore its ownership before another starts. The two writers never run concurrently. Newly created disposable playlists and eligible playlists emptied by this server retain a test provenance row keyed by UID/PID/token, so empty test playlists can be rediscovered safely in later sessions; other empty lists and recycled identities remain excluded. The regular modes and production firmware are unchanged.
+
+## Preview 35 regression pass
+
+Native browser: unsaved warning and lock confirmation, preserve selected draft on reload, cover read failures isolated from playlist editing, password field, responsive action grid and narrow screen overflow checks. Browser CI exercises Chromium and WebKit; WebKit on Linux is not physical iPhone Safari. Native screenshot fixture also renders suite chooser. Exit rechecks current network/source and ownership evidence before authorizing native commit or automatic scan.
