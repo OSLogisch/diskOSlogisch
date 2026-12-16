@@ -104,7 +104,7 @@ static void pl_save(int client,char *path,unsigned long long len,const char *ini
         char song[PATH_LIMIT+1];size_t size=(size_t)(line-start);memcpy(song,start,size);song[size]=0;
         int fd=open_path(song,0);if(fd<0){plain(client,409,"Conflict","Song missing or unavailable\n",until);goto done;}close(fd);q=line+1;
     }
-    if(stop||now_ms()>=until)goto done;
+    if(!mutation_admitted()||now_ms()>=until)goto done;
     for(unsigned k=0;k<32;k++){
         snprintf(temp,sizeof temp,".diskos-playlist-%ld-%u",(long)getpid(),++temp_sequence);
         out=openat(dir,temp,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
@@ -114,7 +114,7 @@ static void pl_save(int client,char *path,unsigned long long len,const char *ini
     int ok=write_all_file(out,(const char*)next,next_n)==0&&fchmod(out,old.st_mode&0777)==0&&fsync(out)==0;
     if(close(out)<0)ok=0;
     out=-1;
-    if(!ok||stop||now_ms()>=until){plain(client,503,"Unavailable","Update not committed\n",until);goto done;}
+    if(!ok||!mutation_admitted()||now_ms()>=until){plain(client,503,"Unavailable","Update not committed\n",until);goto done;}
     if(fstat(in,&check)<0||!ft_same(&old,&check)||fstatat(dir,path,&check,AT_SYMLINK_NOFOLLOW)<0||!ft_same(&old,&check)){plain(client,409,"Conflict","Playlist changed; reopen\n",until);goto done;}
     if(renameat(dir,temp,dir,path)<0){mutation_error(client,errno,until);goto done;}
     owns=0;
@@ -190,7 +190,7 @@ static void pl_art_save(int client,char *path,unsigned long long len,const char 
     if(oldn){
         in=open_path(target,0);if(in<0||!pl_same_bytes(in,previous,oldn,&old))goto conflict;
     }else if(fstatat(dir,target,&check,AT_SYMLINK_NOFOLLOW)==0||errno!=ENOENT)goto conflict;
-    if(stop||now_ms()>=until)goto done;
+    if(!mutation_admitted()||now_ms()>=until)goto done;
     if(!nextn){
         if(!pl_still(dir,path,playlist,&plst))goto conflict;
         if(!oldn){plain(client,200,"OK","No cover to remove\n",until);goto done;}
@@ -207,7 +207,7 @@ static void pl_art_save(int client,char *path,unsigned long long len,const char 
     int ok=write_all_file(out,(const char*)next,nextn)==0&&(!oldn||fchmod(out,old.st_mode&0777)==0)&&fsync(out)==0;
     if(close(out)<0)ok=0;
     out=-1;
-    if(!ok||stop||now_ms()>=until){plain(client,503,"Unavailable","Cover not committed\n",until);goto done;}
+    if(!ok||!mutation_admitted()||now_ms()>=until){plain(client,503,"Unavailable","Cover not committed\n",until);goto done;}
     if(!pl_still(dir,path,playlist,&plst))goto conflict;
     if(oldn&&!pl_still(dir,target,in,&old))goto conflict;
     if((oldn?renameat(dir,temp,dir,target):rename_between(dir,temp,dir,target))<0){mutation_error(client,errno,until);goto done;}

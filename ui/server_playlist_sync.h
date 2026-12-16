@@ -68,15 +68,45 @@ done:
 /* Auto mode only discovers nonempty, identified playlists entirely inside
  * the disposable test root. Empty/unidentified production lists are excluded.
  * Reserve creation slots and bound candidate inspection. */
+/* Keep only exact test playlist lifetimes; an unrelated empty or recycled PID
+ * must never be implicitly selected for editing. Write only in owner txn. */
+static inline int sps_test_table(sqlite3 *d,int *present){
+    sqlite3_stmt *s=NULL;int ok=0;
+    if(sqlite3_prepare_v2(d,"SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='DISKOS_SERVER_TEST_PLAYLIST';",-1,&s,NULL)==SQLITE_OK&&sqlite3_step(s)==SQLITE_ROW){
+        *present=sqlite3_column_int(s,0)==1;ok=sqlite3_step(s)==SQLITE_DONE;
+    }
+    if(sqlite3_finalize(s)!=SQLITE_OK)ok=0;
+    return ok;
+}
+static inline int sps_remember_test(sqlite3 *d,long long uid){
+    if(uid<=0||sqlite3_get_autocommit(d))return 0;
+    if(sqlite3_exec(d,"CREATE TABLE IF NOT EXISTS DISKOS_SERVER_TEST_PLAYLIST(UID INTEGER PRIMARY KEY,PID INTEGER NOT NULL,TOKEN TEXT NOT NULL);",NULL,NULL,NULL)!=SQLITE_OK)return 0;
+    sqlite3_stmt *s=NULL;int ok=0;
+    if(sqlite3_prepare_v2(d,"INSERT OR REPLACE INTO DISKOS_SERVER_TEST_PLAYLIST SELECT e.UID,e.PID,e.TOKEN FROM DISKOS_PL_EXPORT e JOIN PLAYLIST_INFO p ON p.ID=e.PID WHERE e.UID=? AND length(e.TOKEN)=32;",-1,&s,NULL)==SQLITE_OK&&
+       sqlite3_bind_int64(s,1,uid)==SQLITE_OK&&sqlite3_step(s)==SQLITE_DONE&&sqlite3_changes(d)==1)ok=1;
+    if(sqlite3_finalize(s)!=SQLITE_OK)ok=0;
+    return ok;
+}
+static inline int sps_forget_test(sqlite3 *d,long pid){
+    int present=0;if(sqlite3_get_autocommit(d)||!sps_test_table(d,&present))return 0;
+    if(!present)return 1;
+    sqlite3_stmt *s=NULL;int ok=0;
+    if(sqlite3_prepare_v2(d,"DELETE FROM DISKOS_SERVER_TEST_PLAYLIST WHERE PID=?;",-1,&s,NULL)==SQLITE_OK&&sqlite3_bind_int64(s,1,pid)==SQLITE_OK&&sqlite3_step(s)==SQLITE_DONE)ok=1;
+    if(sqlite3_finalize(s)!=SQLITE_OK)ok=0;
+    return ok;
+}
 static inline int sps_discover(sqlite3 *d,const char *root,long *pids,unsigned cap,unsigned *count,int *partial){
     *count=0;*partial=0;sqlite3_stmt *s=NULL;int ok=0,rc=SQLITE_ERROR;unsigned seen=0;
     sps_snapshot *v=malloc(sizeof *v);if(!v)return 0;
-    const char *q="SELECT p.ID FROM PLAYLIST_INFO p JOIN DISKOS_PL_EXPORT e ON e.PID=p.ID WHERE p.ID>0 AND p.ID<=2147483647 AND e.UID>0 AND length(e.TOKEN)=32 AND EXISTS(SELECT 1 FROM CUSTOM_PLAYLIST m WHERE m.PLAYLIST_ID=p.ID AND substr(m.PATH,1,length(?1)+1)=?1||'/') ORDER BY p.ID LIMIT 129;";
+    int present=0;if(!sps_test_table(d,&present))goto done;
+    const char *q=present?
+        "SELECT p.ID FROM PLAYLIST_INFO p JOIN DISKOS_PL_EXPORT e ON e.PID=p.ID WHERE p.ID>0 AND p.ID<=2147483647 AND e.UID>0 AND length(e.TOKEN)=32 AND (EXISTS(SELECT 1 FROM CUSTOM_PLAYLIST m WHERE m.PLAYLIST_ID=p.ID AND substr(m.PATH,1,length(?1)+1)=?1||'/') OR (NOT EXISTS(SELECT 1 FROM CUSTOM_PLAYLIST m WHERE m.PLAYLIST_ID=p.ID) AND EXISTS(SELECT 1 FROM DISKOS_SERVER_TEST_PLAYLIST t WHERE t.UID=e.UID AND t.PID=e.PID AND t.TOKEN=e.TOKEN))) ORDER BY p.ID LIMIT 129;":
+        "SELECT p.ID FROM PLAYLIST_INFO p JOIN DISKOS_PL_EXPORT e ON e.PID=p.ID WHERE p.ID>0 AND p.ID<=2147483647 AND e.UID>0 AND length(e.TOKEN)=32 AND EXISTS(SELECT 1 FROM CUSTOM_PLAYLIST m WHERE m.PLAYLIST_ID=p.ID AND substr(m.PATH,1,length(?1)+1)=?1||'/') ORDER BY p.ID LIMIT 129;";
     if(sqlite3_prepare_v2(d,q,-1,&s,NULL)!=SQLITE_OK||sqlite3_bind_text(s,1,root,-1,SQLITE_STATIC)!=SQLITE_OK)goto done;
     while((rc=sqlite3_step(s))==SQLITE_ROW){
         if(seen++>=128){*partial=1;break;}
         long pid=(long)sqlite3_column_int64(s,0);
-        if(!sps_read(d,pid,root,v)||!v->count){*partial=1;continue;}
+        if(!sps_read(d,pid,root,v)){*partial=1;continue;}
         if(*count>=cap){*partial=1;break;}
         pids[(*count)++]=pid;
     }

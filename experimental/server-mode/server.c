@@ -52,6 +52,15 @@ static int sd_test_root_current(void){
     if(fd>=0)close(fd);
     close(c);return ok;
 }
+/* Recheck admission immediately before each user-visible mutation, not
+ * only at request arrival (uploads/tag rewrites can run for minutes). */
+static int mutation_admitted(void){
+    if(stop)return 0;
+    if(sd_write_test&&(sd_sync_failed||!sd_test_root_current())){
+        sd_sync_failed=1;stop=1;errno=ESTALE;return 0;
+    }
+    return 1;
+}
 static void stopped(int s) { (void)s; stop=1; }
 static long long now_ms(void) {
     struct timespec ts;
@@ -1187,7 +1196,7 @@ static void created(int client,int dir,long long until){
 static void mkdir_test(int client,char *path,long long until){
     const char *name;int dir=parent_for(path,&name);
     if(dir<0){plain(client,404,"Not Found","Parent unavailable\n",until);return;}
-    if(stop||now_ms()>=until){close(dir);return;}
+    if(!mutation_admitted()||now_ms()>=until){close(dir);return;}
     if(mkdirat(dir,name,0700)<0){
         if(errno==EEXIST)plain(client,409,"Conflict","Already exists\n",until);
         else plain(client,503,"Unavailable","Cannot create folder\n",until);
@@ -1220,7 +1229,7 @@ static void upload_test(int client,char *path,unsigned long long len,
     }
     if(ok&&fsync(f)<0)ok=0;
     if(close(f)<0)ok=0;
-    if(stop||now_ms()>=until)ok=0;
+    if(!mutation_admitted()||now_ms()>=until)ok=0;
     if(!ok){
         if(unlinkat(dir,temp,0)<0)perror("remove incomplete upload");
         close(dir);plain(client,503,"Unavailable","Upload not committed\n",until);return;
@@ -1262,7 +1271,7 @@ static void move_test(int client,char *src,char *dst,long long until){
     if(a<0||b<0||!safe_entry(a,from,&st)){
         plain(client,404,"Not Found","Source or destination parent unavailable\n",until);goto done;
     }
-    if(stop||now_ms()>=until)goto done;
+    if(!mutation_admitted()||now_ms()>=until)goto done;
     if(!strcmp(src,dst)){plain(client,409,"Conflict","Same path\n",until);goto done;}
     if(rename_between(a,from,b,to)<0)mutation_error(client,errno,until);
     else synced_result(client,a,b,until);
@@ -1276,7 +1285,7 @@ static void delete_test(int client,char *path,long long until){
         if(dir>=0)close(dir);
         plain(client,404,"Not Found","Entry unavailable\n",until);return;
     }
-    if(!stop&&now_ms()<until){
+    if(mutation_admitted()&&now_ms()<until){
         if(unlinkat(dir,name,S_ISDIR(st.st_mode)?AT_REMOVEDIR:0)<0)mutation_error(client,errno,until);
         else synced_result(client,dir,-1,until);
     }
@@ -1310,7 +1319,7 @@ static void copy_test(int client,char *src,char *dst,long long until){
     if(ok&&fsync(out)<0)ok=0;
     if(close(out)<0)ok=0;
     out=-1;
-    if(!ok||stop||now_ms()>=until){plain(client,503,"Unavailable","Copy not committed\n",until);goto done;}
+    if(!ok||!mutation_admitted()||now_ms()>=until){plain(client,503,"Unavailable","Copy not committed\n",until);goto done;}
     if(rename_between(dir,temp,dir,name)<0){mutation_error(client,errno,until);goto done;}
     committed=1;created(client,dir,until);
 done:

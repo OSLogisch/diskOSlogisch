@@ -248,7 +248,7 @@ static int mp_publish(int client,int dir,const char *name,int in,const struct st
     if(ok&&fchmod(out,st->st_mode&0777)<0)ok=0;
     if(ok&&fsync(out)<0)ok=0;
     if(close(out)<0)ok=0;
-    if(!ok||stop||now_ms()>=until)plain(client,503,"Unavailable","MP3 edit not committed\n",until);
+    if(!ok||!mutation_admitted()||now_ms()>=until)plain(client,503,"Unavailable","MP3 edit not committed\n",until);
     else if(fstat(in,&check)<0||!ft_same(st,&check)||fstatat(dir,name,&check,AT_SYMLINK_NOFOLLOW)<0||!ft_same(st,&check))plain(client,409,"Conflict","Source changed\n",until);
     else if(renameat(dir,temp,dir,name)<0)mutation_error(client,errno,until);
     else{synced_result(client,dir,-1,until);return 0;}

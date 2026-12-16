@@ -61,7 +61,7 @@ static void lr_save(int client,char *song,unsigned long long len,const char *ini
     if(ok&&fsync(out)<0)ok=0;
     if(close(out)<0)ok=0;
     out=-1;
-    if(!ok||stop||now_ms()>=until){plain(client,503,"Unavailable","LRC not committed\n",until);goto close_dir;}
+    if(!ok||!mutation_admitted()||now_ms()>=until){plain(client,503,"Unavailable","LRC not committed\n",until);goto close_dir;}
     if(exists&&(fstatat(dir,name,&check,AT_SYMLINK_NOFOLLOW)<0||!ft_same(&old,&check))){
         plain(client,409,"Conflict","LRC changed\n",until);goto close_dir;
     }

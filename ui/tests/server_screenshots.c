@@ -12,7 +12,7 @@
 #include "fixture_default_palettes.h"
 static uint32_t fb[360*360];
 static lv_display_t *display;
-static int sp_sd=0,sp_exiting=0,sp_sd_error=0,sp_native=0;
+static int sp_sd=0,sp_exiting=0,sp_sd_error=0,sp_native=0,sp_sd_write=0;
 static sp_process sp;
 static lv_obj_t *sp_dialog,*sp_status;
 static void sp_dialog_deleted(lv_event_t *e){(void)e;sp_dialog=sp_status=NULL;}
@@ -87,6 +87,7 @@ int main(void){
     fixture_dialog_update();assert(sp_status&&strstr(lv_label_get_text(sp_status),"Server running"));
     capture("server-running");
     sp_sd=1;fixture_dialog_update();capture("server-running-sd");
+    sp_sd_write=1;fixture_dialog_update();assert(strstr(lv_label_get_text(sp_status),"SD test / write"));capture("server-running-sd-write");sp_sd_write=0;
     sp_sd=0;sp_native=1;fixture_dialog_update();assert(strstr(lv_label_get_text(sp_status),"Native playlist test"));capture("server-running-native");
     lv_obj_delete(sp_dialog);lv_display_delete(display);lv_deinit();
     puts("PASS: native LVGL source list and server dialog rendered");return 0;

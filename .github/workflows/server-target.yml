@@ -3,7 +3,7 @@ on:
   push:
     branches: [experimental/server-mode]
     paths:
-      - '.github/workflows/server-target.yml' # preview 32: combined native lifecycle and automatic discovery
+      - '.github/workflows/server-target.yml' # preview 34: build complete staged suite and SD writer
   workflow_dispatch:
 permissions:
   contents: read

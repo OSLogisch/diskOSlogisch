@@ -109,7 +109,7 @@ static void fc_save(int client,char *path,const unsigned char *png,size_t len,lo
     if(ok&&fsync(out)<0)ok=0;
     if(close(out)<0)ok=0;
     out=-1;
-    if(!ok||stop||now_ms()>=until){plain(client,503,"Unavailable","Cover edit not committed\n",until);goto done;}
+    if(!ok||!mutation_admitted()||now_ms()>=until){plain(client,503,"Unavailable","Cover edit not committed\n",until);goto done;}
     if(fstat(in,&check)<0||!ft_same(&st,&check)||fstatat(dir,name,&check,AT_SYMLINK_NOFOLLOW)<0||!ft_same(&st,&check)){
         plain(client,409,"Conflict","Source changed; not replaced\n",until);goto done;}
     if(renameat(dir,temp,dir,name)<0){mutation_error(client,errno,until);goto done;}

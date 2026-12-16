@@ -78,5 +78,14 @@ int main(void){
     assert(sps_discover(db,"/other",ids,16,&found,&partial)&&found==0&&!partial);
     assert(sqlite3_exec(db,"INSERT INTO PLAYLIST_INFO VALUES(11,'Mixed');INSERT INTO DISKOS_PL_EXPORT VALUES(11,46,'0123456789abcdef0123456789abcdef');INSERT INTO CUSTOM_PLAYLIST(PLAYLIST_ID,PATH,IS_CUE,IS_ISO) VALUES(11,'/test/one.mp3',0,0),(11,'/real/song.mp3',0,0);",0,0,0)==SQLITE_OK);
     assert(sps_discover(db,"/test",ids,16,&found,&partial)&&found==1&&ids[0]==7&&partial);
+    assert(sqlite3_exec(db,"BEGIN IMMEDIATE;",0,0,0)==SQLITE_OK);
+    assert(sps_remember_test(db,44));assert(sqlite3_exec(db,"COMMIT;",0,0,0)==SQLITE_OK);
+    assert(sps_discover(db,"/test",ids,16,&found,&partial)&&found==2&&ids[0]==7&&ids[1]==9&&partial);
+    assert(sqlite3_exec(db,"UPDATE DISKOS_PL_EXPORT SET TOKEN='bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' WHERE PID=9;",0,0,0)==SQLITE_OK);
+    assert(sps_discover(db,"/test",ids,16,&found,&partial)&&found==1&&ids[0]==7);
+    assert(sqlite3_exec(db,"BEGIN IMMEDIATE;",0,0,0)==SQLITE_OK);
+    assert(sps_remember_test(db,44)&&sps_forget_test(db,9));
+    assert(sqlite3_exec(db,"COMMIT;",0,0,0)==SQLITE_OK);
+    assert(sps_discover(db,"/test",ids,16,&found,&partial)&&found==1&&ids[0]==7);
     sqlite3_close(db);puts("PASS: native lifetime identity, exact order, subset, stale snapshot, rollback, other playlist preservation");
 }

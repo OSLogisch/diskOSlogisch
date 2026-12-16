@@ -4610,7 +4610,7 @@ static int sps_delete_native(long pid){
     int ok=0;sqlite3_int64 exists=mdb_scalar_i64(d,"SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='DISKOS_PL_SYNCED';",&ok);
     if(!ok)return 0;
     if(exists){snprintf(q,sizeof q,"DELETE FROM DISKOS_PL_SYNCED WHERE PID=%ld;",pid);if(sqlite3_exec(d,q,NULL,NULL,NULL)!=SQLITE_OK)return 0;}
-    return 1;
+    return sps_forget_test(d,pid);
 }
 int mdb_server_native_finish(void){
     if(!sps_count_active||!sd_io_begin()){mdb_server_native_discard();return -1;}
@@ -4641,6 +4641,8 @@ int mdb_server_native_finish(void){
         }
         if(r<=0){result=r;goto done;}
         if(r==1)changed=1;
+        if(apply_uid[i]&&((sps_new_slots&(1u<<i))||(sps_original[i]&&sps_original[i]->count&&!next->count))&&
+           !sps_remember_test(d,apply_uid[i]))goto done;
         if(!apply_uid[i])continue; /* deleted slot: keep original sidecar */
         unsigned char *image=NULL;size_t len=0;int art=sps_pending_art(dir,i,&image,&len);
         int valid=art>=0&&(!sps_art_changed(i,image,len)||sps_art_matches(i,apply_uid[i]));free(image);

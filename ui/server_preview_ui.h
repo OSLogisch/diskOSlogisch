@@ -23,6 +23,7 @@
 #define SP_NATIVE_ART SP_BASE "/native-cover-test"
 #define SP_NATIVE_LIFE SP_BASE "/native-lifecycle-test"
 #define SP_NATIVE_AUTO SP_BASE "/native-auto-test"
+#define SP_SUITE SP_BASE "/suite-test"
 int ui_server_native_begin(const long *pids,unsigned count,int allow_art);
 int ui_server_native_valid(void);
 void ui_server_native_end(int commit);
@@ -32,7 +33,7 @@ int ui_server_sd_end(int request_scan);
 #define SP_TMPFS_MAGIC 0x01021994
 static sp_process sp;
 static lv_timer_t *sp_timer;
-static lv_obj_t *sp_dialog,*sp_status;
+static lv_obj_t *sp_dialog,*sp_status,*sp_choice;
 static char sp_ip[INET_ADDRSTRLEN];
 static uint32_t sp_last_probe;
 static int sp_ready=0,sp_sd=0,sp_exiting=0,sp_sd_error=0,sp_close_requested=0,sp_scan_test=0,sp_native=0,sp_native_ok=0,sp_sd_write=0,sp_sd_clean=0;
@@ -131,7 +132,7 @@ static void sp_update(lv_timer_t *t){
         if(sp_close_requested&&!sp_sd_error&&sp.state!=SP_FAILED&&sp_dialog)lv_obj_delete(sp_dialog);
     }
 }
-static void sp_mode_open(void){
+static void sp_mode_start(int suite_choice){
     if(!sp_ready){sp_init(&sp);sp_ready=1;}
     if(sp.pid>0||sp_dialog||sp_timer){ui_toast("Close the server preview first");return;}
     if(!ui_server_preview_can_start()){ui_toast("UI or shutdown transition pending");return;}
@@ -140,12 +141,19 @@ static void sp_mode_open(void){
     int opt=sp_marker(SP_SD_OPT),sd_write=sp_marker(SP_SD_WRITE);
     int scan=sp_marker(SP_SCAN_OPT);
     int playlist=sp_marker(SP_PLAYLIST_OPT),cover=sp_marker(SP_COVER_OPT),native=sp_marker(SP_NATIVE_OPT),native_art=sp_marker(SP_NATIVE_ART),native_life=sp_marker(SP_NATIVE_LIFE),native_auto=sp_marker(SP_NATIVE_AUTO);
+    int suite=sp_marker(SP_SUITE);
+    if(suite<0||(!suite&&suite_choice)||(suite&&(!suite_choice||opt||sd_write||scan||playlist||cover||native||native_art||native_life||native_auto))){
+        ui_toast("Invalid server suite staging");return;
+    }
+    if(suite_choice==1){opt=1;sd_write=1;}
+    else if(suite_choice==2){native=native_art=native_life=native_auto=1;}
+    else if(suite_choice==3)opt=1;
     if(native<0||native_art<0||native_life<0||native_auto<0||((native_art||native_life||native_auto)&&!native)||(native_auto&&(!native_art||!native_life))||(native&&(opt||scan||playlist||cover))){ui_toast("Invalid native sync marker");return;}
     if(sd_write<0||(sd_write&&(!opt||scan||playlist||cover))||scan<0||playlist<0||cover<0||(playlist&&(!opt||!scan))||(cover&&!playlist)){ui_toast("Invalid scan test marker");return;}
     if(opt<0||!sp_binary_ready()||(!opt&&!sp_scratch_ready())){ui_toast("Server test files not installed");return;}
     if(!sp_wifi_ip(sp_ip)){ui_toast("Connect to a private Wi-Fi first");return;}
     long pids[16];unsigned count=0;
-    if(native){
+    if(native&&suite_choice!=2){
         FILE *f=fopen(SP_NATIVE_OPT,"r");long pid;int rc=0,ok=f!=NULL;
         while(ok&&(rc=fscanf(f,"%ld",&pid))==1){
             if(count>=sizeof pids/sizeof pids[0]||pid<0||(!pid&&!native_life)||pid>2147483647L){ok=0;break;}
@@ -183,4 +191,31 @@ static void sp_mode_open(void){
     (void)ui_dialog_button(&d,"Exit",THEME_CLR_TEXT_PRIMARY,sp_exit_cb,"server.preview.exit");
     ui_dialog_finalize(&d);
     mark_pending(mode_row(0x302));
+}
+
+/* A staged suite offers separate ownership phases, never simultaneous
+ * direct SD mutations and native DB commits. No marker rewriting in UI. */
+static void sp_choice_deleted(lv_event_t *e){(void)e;sp_choice=NULL;}
+static void sp_choice_close(lv_event_t *e){(void)e;if(sp_choice)lv_obj_delete(sp_choice);}
+static void sp_choice_start(lv_event_t *e){
+    int mode=(int)(intptr_t)lv_event_get_user_data(e);
+    if(!sp_choice||mode<1||mode>3)return;
+    lv_obj_delete(sp_choice);sp_mode_start(mode);
+}
+static void sp_mode_open(void){
+    if(sp_choice||sp_dialog||sp_timer){ui_toast("Close the server preview first");return;}
+    int suite=sp_marker(SP_SUITE);
+    if(suite<=0){sp_mode_start(0);return;}
+    if(!sp_binary_ready()||!sp_scratch_ready()||!sp_sd_root_ready()){
+        ui_toast("Server suite test files unavailable");return;
+    }
+    ui_dialog_t d=ui_dialog_menu_create(lv_layer_top());sp_choice=d.scrim;
+    lv_obj_add_event_cb(sp_choice,sp_choice_deleted,LV_EVENT_DELETE,NULL);
+    lv_obj_t *heading=ui_dialog_label(&d,"Server Mode · test");
+    lv_obj_set_style_text_font(heading,TF(UI_18),0);
+    (void)ui_menu_list_row(d.content,"Music files","Disposable SD · write",NULL,THEME_CLR_TEXT_PRIMARY,sp_choice_start,(void*)(intptr_t)1,"server.suite.files");
+    (void)ui_menu_list_row(d.content,"Playlists","Native drafts and covers",NULL,THEME_CLR_TEXT_PRIMARY,sp_choice_start,(void*)(intptr_t)2,"server.suite.playlists");
+    (void)ui_menu_list_row(d.content,"Read only","Inspect test SD files",NULL,THEME_CLR_TEXT_PRIMARY,sp_choice_start,(void*)(intptr_t)3,"server.suite.read");
+    (void)ui_dialog_menu_button(&d,"Cancel",THEME_CLR_TEXT_PRIMARY,sp_choice_close,"server.suite.cancel");
+    ui_dialog_finalize(&d);
 }
