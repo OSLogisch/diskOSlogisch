@@ -1,0 +1,168 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Explicit, time-limited V2.57 AP qualification. Not called by firmware/UI.
+# prepare prints the per-run password before SSH disconnects; run is supervised
+# by the shell and must be launched with nohup. Never point at the real SD.
+set -eu
+umask 077
+export LC_ALL=C
+base=/tmp/diskos-hotspot-proof
+stage=/tmp/diskos-server-preview
+iface=wlan0
+addr=192.168.4.1
+ssid=diskOS-Disc
+die(){ echo "ERROR: $*" >&2; exit 1; }
+[ "$(id -u)" = 0 ] || die "root on test Disc required"
+awk '$2=="/tmp" && $3=="tmpfs"{ok=1} END{exit !ok}' /proc/mounts || die "volatile /tmp required"
+for tool in wpa_cli ip dnsmasq od tr awk; do command -v "$tool" >/dev/null || die "missing $tool"; done
+wpa(){ wpa_cli -i "$iface" "$@"; }
+# wpa_cli may exit zero even when the daemon replies FAIL.
+ok(){ [ "$(wpa "$@")" = OK ]; }
+field(){ printf '%s\n' "$1" | awk -F= -v k="$2" '$1==k{print substr($0,length(k)+2);exit}'; }
+state(){ printf '%s\n' "$1" > "$base/state"; printf '%s\n' "$1"; }
+case "${1:-}" in
+prepare)
+    [ "$#" = 1 ] || die "usage: $0 prepare"
+    mkdir "$base" || die "previous proof exists; inspect or reboot before another test"
+    password=$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')
+    [ "${#password}" = 24 ] || die "random generation failed"
+    printf '%s\n' "$password" > "$base/password"
+    state OFF
+    printf 'SSID: %s\nWPA2 password: %s\nSafari: http://%s:8080/\n' "$ssid" "$password" "$addr"
+    exit 0;;
+run) ;;
+*) die "usage: $0 prepare | run [seconds]" ;;
+esac
+[ "$#" -le 2 ] || die "too many arguments"
+duration=${2:-180}
+case "$duration" in ''|*[!0-9]*) die "invalid duration";; esac
+[ "$duration" -ge 30 ] && [ "$duration" -le 600 ] || die "duration must be 30-600 seconds"
+[ -d "$base" ] && [ ! -L "$base" ] && [ -f "$base/password" ] && [ ! -L "$base/password" ] || die "prepare first"
+[ "$(cat "$base/state")" = OFF ] || die "proof already used"
+mkdir "$base/run.lock" || die "proof already running"
+password=$(cat "$base/password")
+case "$password" in *[!0-9a-f]*) die "invalid prepared password";; esac
+[ "${#password}" = 24 ] || die "invalid prepared password"
+[ -x "$stage/server-preview" ] && [ ! -L "$stage/server-preview" ] && [ ! -L "$stage/music" ] || die "stage RAM server first"
+awk -v p="$stage/music" '$2==p && $3=="tmpfs"{ok=1} END{exit !ok}' /proc/mounts || die "RAM scratch mount required"
+[ ! -e "$stage/use-sd-test" ] && [ ! -e "$stage/suite-test" ] && [ ! -e "$stage/native-playlist-pid" ] || die "RAM-only stage required"
+status=$(wpa status)
+old=$(field "$status" id)
+case "$old" in ''|*[!0-9]*) die "connected station required";; esac
+[ "$(field "$status" wpa_state)" = COMPLETED ] && [ "$(field "$status" mode)" = station ] || die "connected station required"
+old_ip=$(field "$status" ip_address)
+[ -n "$old_ip" ] || die "station IPv4 required"
+# Fail closed on an overlapping subnet or a pre-existing proof address.
+ip -4 route show > "$base/routes.before"
+if grep -Eq '(^|[[:space:]])192\.168\.4\.' "$base/routes.before"; then die "hotspot subnet overlaps existing route"; fi
+ip -4 addr show dev "$iface" > "$base/addresses.before"
+if grep -Fq "$addr/" "$base/addresses.before"; then die "hotspot address exists"; fi
+wpa get_capability modes strict | grep -qw AP || die "AP not advertised"
+update=$(wpa get update_config)
+case "$update" in 0|1) ;; *) die "cannot snapshot update_config";; esac
+# Store only numeric IDs; never copy SSIDs, BSSIDs, or passwords.
+wpa list_networks | awk -F '\t' 'NR>1 && $1~/^[0-9]+$/ && $4 !~ /DISABLED|P2P-PERSISTENT/{print $1}' > "$base/enabled"
+grep -qx "$old" "$base/enabled" || die "cannot snapshot enabled station networks"
+ap= added_ip=0 dhcp= http= changed_update=0 selected=0
+cleanup(){
+    rc=$?
+    trap - EXIT
+    trap '' HUP INT TERM
+    set +e
+    state STOPPING
+    for pid in "$http" "$dhcp"; do
+        [ -n "$pid" ] || continue
+        kill "$pid" 2>/dev/null
+    done
+    # Bound daemon shutdown before restoring the radio.
+    [ -z "$http$dhcp" ] || sleep 1
+    for pid in "$http" "$dhcp"; do
+        [ -n "$pid" ] || continue
+        kill -KILL "$pid" 2>/dev/null
+        wait "$pid" 2>/dev/null
+    done
+    state RESTORING
+    failed=0
+    [ "$added_ip" = 0 ] || ip addr del "$addr/24" dev "$iface" || failed=1
+    removed=1
+    if [ -n "$ap" ]; then
+        ok remove_network "$ap" || { failed=1; removed=0; }
+    fi
+    if [ "$selected" = 1 ]; then
+        ok select_network "$old" || failed=1
+        while IFS= read -r id; do
+            [ "$id" = "$old" ] || ok enable_network "$id" || failed=1
+        done < "$base/enabled"
+    fi
+    # Do not re-enable persistent saves while a temporary AP may remain.
+    if [ "$changed_update" = 1 ] && [ "$removed" = 1 ]; then
+        ok set update_config "$update" || failed=1
+    fi
+    restored=0
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+        s=$(wpa status)
+        if [ "$(field "$s" id)" = "$old" ] && [ "$(field "$s" mode)" = station ] && [ "$(field "$s" wpa_state)" = COMPLETED ]; then
+            restored=1; break
+        fi
+        sleep 1
+    done
+    [ "$restored" = 1 ] || failed=1
+    s=$(wpa status)
+    [ -n "$(field "$s" ip_address)" ] || failed=1
+    rm -f "$base/password" "$base/http.private"
+    if [ "$failed" = 0 ]; then state OFF; echo "Station restored"; else state ERROR; echo "Restoration uncertain; reboot the Disc before further tests"; rc=1; fi
+    exit "$rc"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+state STARTING
+changed_update=1
+ok set update_config 0 || die "could not disable config saving"
+ap=$(wpa add_network)
+case "$ap" in ''|*[!0-9]*) ap=; die "add_network failed";; esac
+ok set_network "$ap" ssid "\"$ssid\"" || die "SSID"
+ok set_network "$ap" mode 2 || die "AP mode"
+ok set_network "$ap" frequency 2437 || die "channel"
+ok set_network "$ap" key_mgmt WPA-PSK || die "WPA"
+ok set_network "$ap" proto RSN || die "RSN"
+ok set_network "$ap" pairwise CCMP || die "CCMP"
+ok set_network "$ap" group CCMP || die "group CCMP"
+ok set_network "$ap" psk "\"$password\"" || die "PSK"
+unset password
+selected=1
+ok select_network "$ap" || die "select AP"
+ap_ready(){
+    s=$(wpa status)
+    [ "$(field "$s" id)" = "$ap" ] && [ "$(field "$s" mode)" = AP ] &&
+    [ "$(field "$s" wpa_state)" = COMPLETED ] && [ "$(field "$s" freq)" = 2437 ]
+}
+ready=0
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+    if ap_ready; then ready=1; break; fi
+    sleep 1
+done
+[ "$ready" = 1 ] || die "AP did not become active"
+# Add only our secondary address, never flush stock IP or routes.
+ip addr add "$addr/24" dev "$iface" || die "AP address"
+added_ip=1
+# Ignore global dnsmasq config; no DNS, gateway or internet advertisement.
+dnsmasq --no-daemon --conf-file=/dev/null --port=0 --interface="$iface" \
+    --bind-interfaces --listen-address="$addr" --dhcp-range=192.168.4.20,192.168.4.49,255.255.255.0,5m \
+    --dhcp-option=3 --dhcp-option=6 --dhcp-leasefile="$base/leases" \
+    --pid-file="$base/dnsmasq.pid" --log-dhcp > "$base/dhcp.log" 2>&1 &
+dhcp=$!
+"$stage/server-preview" "$addr" 8080 "$stage/music" > "$base/http.private" 2>&1 &
+http=$!
+sleep 1
+kill -0 "$dhcp" && kill -0 "$http" || die "DHCP or HTTP startup failed"
+grep -qx "URL http://$addr:8080/" "$base/http.private" || die "HTTP readiness missing"
+state AP_ACTIVE
+echo "Connect iPhone to diskOS-Disc; open http://192.168.4.1:8080/"
+# Finite lifetime, no daemon outside the qualification session.
+while [ "$duration" -gt 0 ]; do
+    ap_ready || die "AP mode lost"
+    ip -4 addr show dev "$iface" | grep -Fq "$addr/24" || die "AP address lost"
+    kill -0 "$dhcp" && kill -0 "$http" || die "DHCP or HTTP exited"
+    sleep 2
+    duration=$((duration-2))
+done
