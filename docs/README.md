@@ -8,10 +8,10 @@ Start with the [development status](PROJECT_STATUS.md) for an overview of the fo
 
 - [Interface tour](TOUR.md) — original screens, controls, settings and limitations.
 - [Design system](DESIGN_SYSTEM.md) — round-screen layout and theme choices.
-- [Immersive Mode](https://github.com/OSLogisch/diskOSlogisch/blob/feature/immersive-mode/docs/diskoslogisch-immersive.md)
-- [Playlist Cover Flow](https://github.com/OSLogisch/diskOSlogisch/blob/feature/immersive-mode/docs/diskoslogisch-playlists.md)
-- [Artist and release browsing](https://github.com/OSLogisch/diskOSlogisch/blob/feature/immersive-mode/docs/release-artist-roadmap.md)
-- [Queue development](https://github.com/OSLogisch/diskOSlogisch/blob/feature/immersive-mode/docs/diskoslogisch-queue.md)
+- [Immersive Mode](https://github.com/OSLogisch/diskOSlogisch/blob/experimental/server-mode/docs/diskoslogisch-immersive.md)
+- [Playlist Cover Flow](https://github.com/OSLogisch/diskOSlogisch/blob/experimental/server-mode/docs/diskoslogisch-playlists.md)
+- [Artist and release browsing](https://github.com/OSLogisch/diskOSlogisch/blob/experimental/server-mode/docs/release-artist-roadmap.md)
+- [Queue development](https://github.com/OSLogisch/diskOSlogisch/blob/experimental/server-mode/docs/diskoslogisch-queue.md)
 - [Server Mode](https://github.com/OSLogisch/diskOSlogisch/blob/experimental/server-mode/experimental/server-mode/README.md)
 
 ## Install and recover
@@ -20,7 +20,7 @@ Start with the [development status](PROJECT_STATUS.md) for an overview of the fo
 - [Emergency recovery](../RECOVERY.txt).
 - [1.2.2 release notes](RELEASE_NOTES_1.2.2.md) and [upstream release history](../CHANGELOG.md).
 - [Privacy and network use](PRIVACY.md).
-- [Fork-specific OTA workflow](https://github.com/OSLogisch/diskOSlogisch/blob/feature/immersive-mode/docs/logisch-ota-release.md) — development only.
+- [Fork-specific OTA workflow](https://github.com/OSLogisch/diskOSlogisch/blob/experimental/server-mode/docs/logisch-ota-release.md) — development only.
 
 ## Develop and test
 
@@ -28,7 +28,7 @@ Start with the [development status](PROJECT_STATUS.md) for an overview of the fo
 - [UI development workflow](DEV_WORKFLOW.md) and [UI source](../ui/README.md).
 - [Native flash tools](../build/NATIVE_TOOLS.md) and [tool scripts](../tools/README.md).
 - [Hardware](HARDWARE.md), [command map](COMMAND_MAP.md) and [reverse-engineering catalogue](RE_CATALOGUE.md).
-- [Queue device qualification](https://github.com/OSLogisch/diskOSlogisch/blob/feature/immersive-mode/docs/queue-device-qualification.md).
+- [Queue device qualification](https://github.com/OSLogisch/diskOSlogisch/blob/experimental/server-mode/docs/queue-device-qualification.md).
 - [Server device qualification](https://github.com/OSLogisch/diskOSlogisch/blob/experimental/server-mode/experimental/server-mode/DEVICE-TEST.md).
 
 ## Legal and security

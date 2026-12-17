@@ -7,11 +7,11 @@
 | Area | Current state | Remaining qualification |
 | --- | --- | --- |
 | Upstream diskOS 1.2.3 | Base on `main` | Follow upstream installation and compatibility guidance |
-| Immersive listening | Vinyl/cover rotation, touch scrubbing, metadata visibility implemented in feature branch | Physical gestures, frame rate and battery |
+| Immersive listening | Vinyl/cover rotation, touch scrubbing, metadata visibility implemented in active integration branch | Physical gestures, frame rate and battery |
 | Playlist Cover Flow | Native cover browser, List alternative and custom artwork implemented | Touch, rendering, playback identity |
 | Editable Up Next | Persistent duplicate-aware queue, ordering, editing and opt-in live copy/editable adapters | Safe stock-player ownership, physical controls, transition correctness and device acceptance |
-| Artist & release browsing | Artist pages, local portraits, FLAC release classification and category strips implemented | Other formats, online portraits and device rendering |
-| Server Mode | Bundled RAM server, routerless and Wi-Fi-off Hotspot, paged file browser, resumable transfers, Trash and playlist drafts | Browser drag regression, productive SD and native playlist handoff, actual iPhone DHCP/Safari, resource tests |
+| Artist & release browsing | Artist pages, local and online portraits, FLAC/MP3 release classification and category strips implemented | Original Souly files, additional formats, device rendering |
+| Server Mode | Bundled RAM server, offline hotspot, paged file browser, resumable uploads, Trash, playlist drafts and metadata editing | Productive SD access, native playlist handoff, actual iPhone DHCP/Safari, SD durability and device resource tests |
 | Wi-Fi updates | Fork-specific signing and release workflow prepared | Qualified bootstrap, explicit release authorization and hardware rollback |
 
 ## Branches
@@ -19,10 +19,10 @@
 | Branch | Purpose |
 | --- | --- |
 | [main](https://github.com/OSLogisch/diskOSlogisch/tree/main) | Upstream base and public project overview |
-| [feature/immersive-mode](https://github.com/OSLogisch/diskOSlogisch/tree/feature/immersive-mode) | Native UI, queue and fork release development |
-| [experimental/server-mode](https://github.com/OSLogisch/diskOSlogisch/tree/experimental/server-mode) | Active integration branch; contains the immersive branch plus Server Mode and subsequent fixes |
+| [feature/immersive-mode](https://github.com/OSLogisch/diskOSlogisch/tree/feature/immersive-mode) | Historical native UI and queue branch; preserved |
+| [experimental/server-mode](https://github.com/OSLogisch/diskOSlogisch/tree/experimental/server-mode) | Active integration branch and qualification |
 
-The immutable recovery reference `backup/server-mode-7265f84` preserves the 23 recovered commits. The active integration branch includes the main documentation changes; do not overwrite it with an older local checkout.
+The recovery branch `backup/server-mode-7265f84` preserves the recovered history; never reset or force-push over it. [Active draft PR #2](https://github.com/OSLogisch/diskOSlogisch/pull/2) tracks integration. All software CI checks for `dd7e14f`, including the regular and preview MIPS build, passed; this is not hardware qualification.
 
 ## What to test next
 
@@ -34,11 +34,11 @@ The immutable recovery reference `backup/server-mode-7265f84` preserves the 23 r
 
 ## Detailed engineering notes
 
-- [Immersive interaction](https://github.com/OSLogisch/diskOSlogisch/blob/feature/immersive-mode/docs/diskoslogisch-immersive.md)
-- [Playlist Cover Flow](https://github.com/OSLogisch/diskOSlogisch/blob/feature/immersive-mode/docs/diskoslogisch-playlists.md)
-- [Queue implementation](https://github.com/OSLogisch/diskOSlogisch/blob/feature/immersive-mode/docs/diskoslogisch-queue.md) and [device qualification](https://github.com/OSLogisch/diskOSlogisch/blob/feature/immersive-mode/docs/queue-device-qualification.md)
-- [Artist and release categories](https://github.com/OSLogisch/diskOSlogisch/blob/feature/immersive-mode/docs/release-artist-roadmap.md)
+- [Immersive interaction](https://github.com/OSLogisch/diskOSlogisch/blob/experimental/server-mode/docs/diskoslogisch-immersive.md)
+- [Playlist Cover Flow](https://github.com/OSLogisch/diskOSlogisch/blob/experimental/server-mode/docs/diskoslogisch-playlists.md)
+- [Queue implementation](https://github.com/OSLogisch/diskOSlogisch/blob/experimental/server-mode/docs/diskoslogisch-queue.md) and [device qualification](https://github.com/OSLogisch/diskOSlogisch/blob/experimental/server-mode/docs/queue-device-qualification.md)
+- [Artist and release categories](https://github.com/OSLogisch/diskOSlogisch/blob/experimental/server-mode/docs/release-artist-roadmap.md)
 - [Server preview](https://github.com/OSLogisch/diskOSlogisch/blob/experimental/server-mode/experimental/server-mode/README.md) and [device checklist](https://github.com/OSLogisch/diskOSlogisch/blob/experimental/server-mode/experimental/server-mode/DEVICE-TEST.md)
-- [Fork OTA trust and release procedure](https://github.com/OSLogisch/diskOSlogisch/blob/feature/immersive-mode/docs/logisch-ota-release.md)
+- [Fork OTA trust and release procedure](https://github.com/OSLogisch/diskOSlogisch/blob/experimental/server-mode/docs/logisch-ota-release.md)
 
 Preview artifacts are not installable production releases. A passing software test does not establish safe player or SD-card behavior on the Disc. See [Actions](https://github.com/OSLogisch/diskOSlogisch/actions) for individual runs and commit-specific evidence.
