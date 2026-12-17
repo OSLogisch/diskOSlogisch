@@ -159,6 +159,39 @@ with tempfile.TemporaryDirectory() as tmp:
         last=req("GET",trash,guard)[1].decode().strip().split("\t")[0]
         assert req("POST",trash+"?restore="+last,guard)[0]==200
         assert req("GET",trash,guard)==(200,b"")
+        # Irreversible nested purge, admission checks, and crash recovery.
+        (nested/"song.flac").write_bytes(b"purge")
+        assert req("POST",trash+"?path="+old,guard)[0]==200
+        item=req("GET",trash,guard)[1].decode().split("\t")[0]
+        purge=trash+"?purge="+item
+        assert req("POST",purge,auth)[0]==403
+        assert req("POST",purge,{"X-Server-Preview":"1"})[0]==401
+        assert req("POST",purge,guard,b"x")[0]==400
+        assert req("POST",trash+"?purge=../bad",guard)[0]==400
+        assert req("POST",purge,guard)[0]==200
+        assert not (root/".diskos-trash"/item).exists()
+        assert req("POST",trash+"?restore="+item,guard)[0]==404
+        # An unsafe subtree must be rejected without deleting its contents.
+        protected=root/"protected"
+        protected.mkdir();(protected/"safe.flac").write_bytes(b"safe")
+        (protected/"link").symlink_to(tmp,target_is_directory=True)
+        assert req("POST",trash+"?path=protected",guard)[0]==200
+        item=req("GET",trash,guard)[1].decode().split("\t")[0]
+        slot=root/".diskos-trash"/item
+        assert req("POST",trash+"?purge="+item,guard)[0]==409
+        assert (slot/"payload"/"safe.flac").read_bytes()==b"safe"
+        assert req("POST",trash+"?restore="+item,guard)[0]==200
+        assert (protected/"link").is_symlink()
+        # Simulated interruption after durable intent, with partial data left.
+        (root/"retry.flac").write_bytes(b"remaining")
+        assert req("POST",trash+"?path=retry.flac",guard)[0]==200
+        item=req("GET",trash,guard)[1].decode().split("\t")[0]
+        slot=root/".diskos-trash"/item
+        (slot/"original").rename(slot/"purging")
+        assert b"\tpurging\n" in req("GET",trash,guard)[1]
+        assert req("POST",trash+"?restore="+item,guard)[0]==404
+        assert req("POST",trash+"?purge="+item,guard)[0]==200
+        assert req("GET",trash,guard)==(200,b"")
         # Ambiguous framing is rejected before touching the filesystem.
         with socket.create_connection(("127.0.0.1",port),timeout=5) as s:
             s.sendall(("PUT /api/upload?path=ambiguous.flac HTTP/1.1\r\n"

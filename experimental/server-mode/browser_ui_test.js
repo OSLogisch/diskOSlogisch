@@ -155,6 +155,31 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         await page.locator('#trashRows li').waitFor({state:'detached'});
         await page.locator('#trashClose').click();
         assert(fs.existsSync(path.join(many,removed)));
+        await page.locator('#fileNext:enabled').waitFor({state:'visible'});
+        async function moveToTrash(){
+            const name=await page.locator('#files li span').first().innerText();
+            const response=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().includes('/api/trash?path='));
+            page.once('dialog',d=>d.accept());
+            await page.getByLabel('Actions for '+name,{exact:true}).selectOption('delete');
+            assert.equal((await response).status(),200);
+            await page.locator('#trashOpen:enabled').waitFor({state:'visible'});
+            return name;
+        }
+        const permanent=await moveToTrash();
+        await page.locator('#trashOpen:enabled').click();
+        await page.getByRole('button',{name:'Delete permanently',exact:true}).waitFor({state:'visible'});
+        page.once('dialog',d=>d.accept());
+        await page.getByRole('button',{name:'Delete permanently',exact:true}).click();
+        await page.waitForFunction(()=>document.getElementById('trashStatus').textContent==='Permanently deleted');
+        await page.locator('#trashClose:enabled').click();
+        assert(!fs.existsSync(path.join(many,permanent)));
+        await moveToTrash();await moveToTrash();
+        await page.locator('#trashOpen:enabled').click();
+        await page.getByRole('button',{name:'Delete permanently',exact:true}).first().waitFor({state:'visible'});
+        page.once('dialog',d=>d.accept());await page.locator('#trashEmpty').click();
+        await page.locator('#trashRows li').first().waitFor({state:'detached'});
+        await page.locator('#trashClose:enabled').click();
+        assert.equal(fs.readdirSync(path.join(path.dirname(many),'.diskos-trash')).length,0);
         await page.locator('#up').click();
         await page.locator('#tab-library').click();
         await page.locator('#libraryGroup').selectOption('artists');await page.locator('#libraryGroup').selectOption('albums');
