@@ -13,10 +13,15 @@ static int upload_number(const char *s,unsigned long long *n){
     return !*end&&*n<=INT64_MAX&&end>s;
 }
 static int resume_file(int dir,const char *name,int flags){
+    struct stat before,st;
+    if(!(flags&O_CREAT)){
+        if(fstatat(dir,name,&before,AT_SYMLINK_NOFOLLOW)<0)return -1;
+        if(!S_ISREG(before.st_mode)||before.st_nlink!=1||before.st_dev!=rootdev){errno=EINVAL;return -1;}
+    }
     int f=openat(dir,name,flags|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK,0600);
     if(f<0)return -1;
-    struct stat st;
-    if(fstat(f,&st)==0&&S_ISREG(st.st_mode)&&st.st_nlink==1&&st.st_dev==rootdev)return f;
+    if(fstat(f,&st)==0&&S_ISREG(st.st_mode)&&st.st_nlink==1&&st.st_dev==rootdev&&
+       ((flags&O_CREAT)||st.st_ino==before.st_ino))return f;
     close(f);errno=EINVAL;return -1;
 }
 static int resume_checkpoint(int stage,const char *name,unsigned long long total,unsigned long long offset){
