@@ -129,7 +129,7 @@ static void sp_hotspot_open(void){
        sp_marker(SP_NATIVE_AUTO)!=0){
         ui_toast("Stage Hotspot RAM test first");return;
     }
-    if(!wifi_hotspot_begin()){ui_toast("Connect to private Wi-Fi first");return;}
+    if(!wifi_hotspot_begin()){ui_toast("Enable Wi-Fi and wait for it to settle");return;}
     sp_exiting=sh_stopping=sh_active=sh_close=sh_fault=0;sh_pid=0;sh_generation=ipc_generation();sh_since=lv_tick_get();
     sp_timer=lv_timer_create(sh_tick,250,NULL);
     if(!sp_timer){wifi_hotspot_end();ui_toast("Hotspot timer unavailable");return;}

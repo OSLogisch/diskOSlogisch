@@ -22,6 +22,8 @@ def reply(msg="OK"):
 if name == "id":
     print(0)
 elif name == "pidof":
+    if a == ["udhcpc"] and case.startswith("offline"):
+        sys.exit(1)
     print(4243 if a==["wpa_supplicant"] else 4242)
 elif name == "sleep":
     time.sleep(.12 if a == ["1"] else .025)
@@ -42,8 +44,11 @@ elif name == "wpa_cli":
     a = a[2:]
     cmd = a[0]
     if cmd == "status":
-        mode = "AP" if s["selected"] == 7 else "station"
-        print("id=%s\nmode=%s\nwpa_state=COMPLETED\nfreq=2437\nip_address=192.168.1.20" % (s["selected"], mode))
+        if s["selected"] is None:
+            print("wpa_state=" + s["radio_state"])
+        else:
+            mode = "AP" if s["selected"] == 7 else "station"
+            print("id=%s\nmode=%s\nwpa_state=COMPLETED\nfreq=2437\nip_address=192.168.1.20" % (s["selected"], mode))
     elif cmd == "get_capability":
         print("IBSS AP")
     elif cmd == "get":
@@ -63,6 +68,10 @@ elif name == "wpa_cli":
         if n == 0 and case == "restore_fail": reply("FAIL")
         else:
             s["selected"] = n; s["enabled"] = [n]; reply()
+    elif cmd in ("disconnect", "reconnect"):
+        s["selected"] = None
+        s["radio_state"] = "DISCONNECTED" if cmd == "disconnect" else "SCANNING"
+        reply()
     elif cmd == "enable_network":
         s["enabled"].append(int(a[1])); reply()
     elif cmd == "remove_network":
@@ -71,7 +80,7 @@ elif name == "wpa_cli":
         reply()
     else: sys.exit(2)
 elif name == "dnsmasq":
-    if case == "dhcp_fail": sys.exit(1)
+    if case.endswith("dhcp_fail"): sys.exit(1)
     time.sleep(120)
 elif name == "server-preview":
     print("URL http://192.168.4.1:8080/", flush=True)
@@ -98,6 +107,10 @@ def test(case, ui=False):
         (stage/"server-preview").chmod(0o700)
         state = root/"mock.json"
         initial = dict(selected=0, update=1, enabled=[0,1], ip=False, ap=False)
+        offline = case.startswith("offline")
+        success = case in ("success", "offline_scan", "offline_disconnected")
+        if offline:
+            initial.update(selected=None, radio_state="DISCONNECTED" if case == "offline_disconnected" else "SCANNING")
         state.write_text(json.dumps(initial))
         mounts, forwarding = root/"mounts", root/"forward"
         mounts.write_text("tmpfs /tmp tmpfs rw 0 0\ntmpfs %s tmpfs rw 0 0\n" % (stage/"music"))
@@ -150,7 +163,7 @@ kill(){
                 child = subprocess.Popen(["sh",str(script),"ui"],env=env,
                                          stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
                 try:
-                    if case in ("success","restore_fail","owner_lost","forward_changed"):
+                    if success or case in ("restore_fail","owner_lost","forward_changed"):
                         deadline = time.monotonic()+15
                         while time.monotonic()<deadline and child.poll() is None:
                             marker = ui_base/"state"
@@ -159,7 +172,8 @@ kill(){
                             time.sleep(.03)
                         else:
                             raise AssertionError("UI AP readiness not reached")
-                        assert fence.is_dir() and (stock/"stat").read_text().split()[2]=="T"
+                        assert fence.is_dir()
+                        assert (stock/"stat").read_text().split()[2] == ("S" if offline else "T")
                         password = (ui_base/"password").read_text().strip()
                         assert len(password)==24 and (ui_base/"http.private").read_text().startswith("URL http://192.168.4.1:8080/\nCODE ")
                         if case=="owner_lost":
@@ -171,7 +185,7 @@ kill(){
                     else:
                         password = None
                     out, err = child.communicate(timeout=25)
-                    assert (child.returncode==0)==(case=="success"), (case,out,err)
+                    assert (child.returncode==0)==success, (case,out,err)
                     if password: assert password not in out+err
                     assert (stock/"stat").read_text().split()[2]=="S"
                     assert not (ui_base/"password").exists() and not (ui_base/"http.private").exists()
@@ -227,5 +241,6 @@ if __name__ == "__main__":
     subprocess.run(["sh","-n",str(SOURCE)],check=True)
     for case in ("success","config_fail","dhcp_fail","overlap","restore_fail"):
         test(case)
-    for case in ("success","config_fail","dhcp_fail","overlap","restore_fail","bad_ready","owner_lost","forward_changed"):
+    for case in ("success","config_fail","dhcp_fail","overlap","restore_fail","bad_ready","owner_lost","forward_changed",
+                 "offline_scan","offline_disconnected","offline_dhcp_fail"):
         test(case, ui=True)

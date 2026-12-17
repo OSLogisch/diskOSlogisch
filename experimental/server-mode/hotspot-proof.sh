@@ -83,10 +83,19 @@ if [ "$ui" = 1 ]; then
 fi
 status=$(wpa status)
 old=$(field "$status" id)
-case "$old" in ''|*[!0-9]*) die "connected station required";; esac
-[ "$(field "$status" wpa_state)" = COMPLETED ] && [ "$(field "$status" mode)" = station ] || die "connected station required"
-old_ip=$(field "$status" ip_address)
-[ -n "$old_ip" ] || die "station IPv4 required"
+old_state=$(field "$status" wpa_state)
+case "$old_state" in
+COMPLETED)
+    case "$old" in ''|*[!0-9]*) die "invalid station network ID";; esac
+    [ "$(field "$status" mode)" = station ] || die "station mode required"
+    [ -n "$(field "$status" ip_address)" ] || die "station IPv4 required"
+    ;;
+DISCONNECTED|INACTIVE|SCANNING)
+    [ "$ui" = 1 ] && [ -z "$old" ] && [ -z "$(field "$status" ip_address)" ] ||
+        die "no settled station state"
+    ;;
+*) die "no settled station state";;
+esac
 # Fail closed on an overlapping subnet or a pre-existing proof address.
 ip -4 route show > "$base/routes.before"
 if awk '
@@ -104,9 +113,18 @@ if grep -Fq "$addr/" "$base/addresses.before"; then die "hotspot address exists"
 wpa get_capability modes strict | grep -qw AP || die "AP not advertised"
 update=$(wpa get update_config)
 case "$update" in 0|1) ;; *) die "cannot snapshot update_config";; esac
+# An empty list is valid offline, but an empty or failed daemon reply is not.
+enabled_networks(){
+    networks=$(wpa list_networks) || return 1
+    printf '%s\n' "$networks" | awk -F '\t' '
+        NR==1 { if($0!="network id / ssid / bssid / flags") exit 1; next }
+        NF!=4 || $1 !~ /^[0-9]+$/ { exit 1 }
+        $4 !~ /DISABLED|P2P-PERSISTENT/ { print $1 }
+        END { if(NR==0) exit 1 }'
+}
 # Store only numeric IDs; never copy SSIDs, BSSIDs, or passwords.
-wpa list_networks | awk -F '\t' 'NR>1 && $1~/^[0-9]+$/ && $4 !~ /DISABLED|P2P-PERSISTENT/{print $1}' > "$base/enabled"
-grep -qx "$old" "$base/enabled" || die "cannot snapshot enabled station networks"
+enabled_networks > "$base/enabled" || die "cannot snapshot station networks"
+[ -z "$old" ] || grep -qx "$old" "$base/enabled" || die "cannot snapshot enabled station networks"
 ap= added_ip=0 dhcp= http= changed_update=0 selected=0 ap_unknown=0
 client= client_start= client_stopped=0 marker_owned=0
 client_identity(){
@@ -140,10 +158,15 @@ cleanup(){
         ok remove_network "$ap" || { failed=1; removed=0; }
     fi
     if [ "$selected" = 1 ]; then
-        ok select_network "$old" || failed=1
+        if [ -n "$old" ]; then
+            ok select_network "$old" || failed=1
+        else
+            ok disconnect || failed=1
+        fi
         while IFS= read -r id; do
             [ "$id" = "$old" ] || ok enable_network "$id" || failed=1
         done < "$base/enabled"
+        if [ -z "$old" ] && [ "$old_state" != DISCONNECTED ]; then ok reconnect || failed=1; fi
     fi
     # Do not re-enable persistent saves while a temporary AP may remain.
     if [ "$changed_update" = 1 ] && [ "$removed" = 1 ]; then
@@ -152,19 +175,21 @@ cleanup(){
     restored=0
     # Do not wait for, or reconfigure, a replacement supplicant.
     if [ -n "$wpa_pid" ] && !wpa_owner; then failed=1; fi
-    for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-        if [ -n "$wpa_pid" ] && !wpa_owner; then break; fi
+    if [ -n "$old" ]; then
+        for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+            if [ -n "$wpa_pid" ] && !wpa_owner; then break; fi
+            s=$(wpa status)
+            if [ "$(field "$s" id)" = "$old" ] && [ "$(field "$s" mode)" = station ] && [ "$(field "$s" wpa_state)" = COMPLETED ]; then
+                restored=1; break
+            fi
+            sleep 1
+        done
+        [ "$restored" = 1 ] || failed=1
         s=$(wpa status)
-        if [ "$(field "$s" id)" = "$old" ] && [ "$(field "$s" mode)" = station ] && [ "$(field "$s" wpa_state)" = COMPLETED ]; then
-            restored=1; break
-        fi
-        sleep 1
-    done
-    [ "$restored" = 1 ] || failed=1
-    s=$(wpa status)
-    [ -n "$(field "$s" ip_address)" ] || failed=1
+        [ -n "$(field "$s" ip_address)" ] || failed=1
+    fi
     [ "$(wpa get update_config)" = "$update" ] || failed=1
-    wpa list_networks | awk -F '\t' 'NR>1 && $1~/^[0-9]+$/ && $4 !~ /DISABLED|P2P-PERSISTENT/{print $1}' > "$base/enabled.after"
+    enabled_networks > "$base/enabled.after" || failed=1
     cmp -s "$base/enabled" "$base/enabled.after" || failed=1
     if [ "$client_stopped" = 1 ]; then
         if client_identity; then kill -CONT "$client" || failed=1; else failed=1; fi
@@ -182,28 +207,38 @@ trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 if [ "$ui" = 1 ]; then
     trap 'exit 0' TERM
-    # The preview worker grants only with a settled idle stock lease.
+    # The preview worker has parked its own station operations.
     # Fence any replacement UI before touching the stock client or AP.
     mkdir "$marker" || die "hotspot ownership already held"
     marker_owned=1
-    client=$(pidof udhcpc)
-    case "$client" in ''|*[!0-9]*) die "exactly one stock DHCP client required";; esac
-    client_start=$(awk '{print $22}' "/proc/$client/stat")
-    [ -n "$client_start" ] && client_identity || die "stock DHCP identity"
-    [ "$(awk '{print $3}' "/proc/$client/stat")" != T ] || die "stock DHCP already stopped"
-    client_stopped=1
-    kill -STOP "$client" || die "cannot park stock DHCP"
-    # SIGSTOP is asynchronous: require a stopped client and no running lease script.
-    for i in 1 2 3 4 5; do
-        [ "$(awk '{print $3}' "/proc/$client/stat")" = T ] && break
-        sleep 1
-    done
-    client_identity && [ "$(awk '{print $3}' "/proc/$client/stat")" = T ] || die "stock DHCP not parked"
-    for procstat in /proc/[0-9]*/stat; do
-        [ -r "$procstat" ] || continue
-        parent=$(awk '{sub(/^.*\\) /,"");print $2}' "$procstat" 2>/dev/null) || continue
-        [ "$parent" != "$client" ] || die "stock DHCP lease script still running"
-    done
+    client=$(pidof udhcpc || :)
+    if [ -z "$old" ]; then
+        [ -z "$client" ] || die "offline station still has stock DHCP"
+    else
+        case "$client" in ''|*[!0-9]*) die "exactly one stock DHCP client required";; esac
+        client_start=$(awk '{print $22}' "/proc/$client/stat")
+        [ -n "$client_start" ] && client_identity || die "stock DHCP identity"
+        [ "$(awk '{print $3}' "/proc/$client/stat")" != T ] || die "stock DHCP already stopped"
+        client_stopped=1
+        kill -STOP "$client" || die "cannot park stock DHCP"
+        # SIGSTOP is asynchronous: require a stopped client and no running lease script.
+        for i in 1 2 3 4 5; do
+            [ "$(awk '{print $3}' "/proc/$client/stat")" = T ] && break
+            sleep 1
+        done
+        client_identity && [ "$(awk '{print $3}' "/proc/$client/stat")" = T ] || die "stock DHCP not parked"
+        for procstat in /proc/[0-9]*/stat; do
+            [ -r "$procstat" ] || continue
+            parent=$(awk '{sub(/^.*\\) /,"");print $2}' "$procstat" 2>/dev/null) || continue
+            [ "$parent" != "$client" ] || die "stock DHCP lease script still running"
+        done
+    fi
+    # Recheck after fencing and DHCP inspection, before touching the network list.
+    current=$(wpa status)
+    [ "$(field "$current" wpa_state)" = "$old_state" ] &&
+        [ "$(field "$current" id)" = "$old" ] &&
+        [ "$(field "$current" ip_address)" = "$(field "$status" ip_address)" ] ||
+        die "station state changed"
 fi
 state STARTING
 changed_update=1
@@ -260,7 +295,13 @@ state AP_ACTIVE
 echo "Connect iPhone to diskOS-Disc; open http://192.168.4.1:8080/"
 # Finite lifetime, no daemon outside the qualification session.
 while [ "$duration" -gt 0 ]; do
-    if [ "$ui" = 1 ]; then client_identity && [ "$(awk '{print $3}' "/proc/$client/stat")" = T ] || die "stock DHCP ownership lost"; fi
+    if [ "$ui" = 1 ]; then
+        if [ -n "$old" ]; then
+            client_identity && [ "$(awk '{print $3}' "/proc/$client/stat")" = T ] || die "stock DHCP ownership lost"
+        else
+            [ -z "$(pidof udhcpc || :)" ] || die "stock DHCP started during hotspot"
+        fi
+    fi
     [ "$(cat /proc/sys/net/ipv4/ip_forward)" = 0 ] || die "IP forwarding changed"
     ap_ready || die "AP mode lost"
     ip -4 addr show dev "$iface" | grep -Fq "$addr/24" || die "AP address lost"

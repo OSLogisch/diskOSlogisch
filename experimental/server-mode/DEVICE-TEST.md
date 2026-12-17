@@ -76,3 +76,18 @@ Report only the state transitions, count of DHCP acknowledgements and phone/Safa
 31. **Diagnose a wrongly classified release:** with the card mounted locally and no active scan, server session or USB storage session, copy only the matching `release-probe` executable to /tmp and run `chmod 700 /tmp/release-probe; /tmp/release-probe 'Matt Mendo Interlude.flac'`. This one-shot diagnostic opens song.db and both release caches read-only, checks the exact stored path, reads classification directly from the file using the production parser, and prints cache schema, kind and identity match. No tag writes, cache deletion or firmware installation. Kind 1 is Album; a parser result of 1 with stale/missing/different cache or unexpected database rows narrows the failure to catalogue/index handling. A host test reproduces the supplied FLAC block sequence without including the user's audio or artwork.
 
 32. The release-probe now expands a matching track filename to all distinct indexed paths sharing its exact album and owner key. Use the same command for the affected album; compare each parser result, cache row and stored path. This checks conflicts and missing files as well as the supplied track. Limit 100 paths; a limit hit is not a complete album result.
+
+31. **Routerless Hotspot preview (V2.57):** Complete step 30 once on a trusted
+    station, then exit Server Mode. Keep Wi-Fi enabled and power off the
+    saved access point. Wait for the Disc to lose its station IPv4 address
+    and for the stock DHCP client to exit. Start Hotspot (test) from the same
+    menu with only the bounded RAM stage in place. On iPhone, accept the
+    no-internet network, scan the Wi-Fi QR, confirm a DHCP address in
+    `192.168.4.20–49`, and upload and download a small copied file. Compare its
+    checksum. Confirm the Disc offers neither a default gateway nor DNS.
+    Exit, power the access point back on, and check the Disc reconnects
+    and playback resumes normally. Repeat while cancelling during startup
+    and once at session expiry. Verify the AP address and helper children
+    disappear and the boot-scoped fence clears. A remaining stock DHCP client
+    at entry is an expected refusal for the offline path. Record the commit,
+    firmware, station state before/after and each result without credentials.

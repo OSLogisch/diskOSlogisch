@@ -187,3 +187,20 @@ Admission still requires a confirmed existing private station WLAN, V2.57 behavi
 
 ## Release classification and visual refinement
 The normal catalogue now reads explicit MP3 release types as well as FLAC (previously MP3 indexing was preview-only). Explicit RELEASETYPE and MusicBrainz Album Type spelling variants are accepted, case-insensitively; missing/unknown or conflicting primary tags remain Unclassified. The disposable classification cache schema is advanced so old entries are reread once. No guessing by track count. Coverflow uses reserved round-display bands and a compact one-line header without the shared title's downward body translation. The mobile UI retains its existing navigation and functionality, with quieter section surfaces, consistent controls, and light/dark styling.
+
+## Preview 42: Hotspot without an associated router
+
+With Wi-Fi enabled and the V2.57 supplicant already running, the preview UI can
+request a Hotspot while the station is disconnected, inactive, or scanning.
+The helper requires no station IPv4 address, no current station network ID,
+and no stock DHCP client in this path. It restores the saved enabled-network
+set and returns the supplicant to its previous disconnected or auto-connect
+behavior. A station that acquires an address during admission is refused.
+An unexpected stock DHCP client during the session ends the Hotspot. This
+path keeps the RAM-only staging and the existing process and radio fences.
+
+Host tests simulate a station scanning for an unavailable router, an explicitly
+disconnected station, and DHCP startup failure during offline AP startup.
+Starting with Wi-Fi disabled, verified recovery from forced supervisor death,
+and production SD and firmware integration remain open. See
+[DEVICE-TEST.md](DEVICE-TEST.md) for the V2.57 routerless check.
