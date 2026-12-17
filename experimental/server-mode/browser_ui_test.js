@@ -259,6 +259,29 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         assert.deepEqual(verificationOffsets,[0]);
         assert.deepEqual(fs.readFileSync(path.join(root,'partial-retry.txt')),partialBody);
         await page.unroute(partialRoute);
+        const emptyRoute='**/api/upload-resume?path=reconnect-empty.txt';
+        let emptyCreated=0,emptyVerified=0;
+        await page.route(emptyRoute,async route=>{
+            const method=route.request().method();
+            if(method==='PUT'&&!emptyCreated){
+                const response=await route.fetch();
+                emptyCreated=response.status();
+                await route.abort();
+                return;
+            }
+            if(method==='POST')emptyVerified++;
+            await route.continue();
+        });
+        await page.locator('#pick').setInputFiles({name:'reconnect-empty.txt',mimeType:'text/plain',buffer:Buffer.alloc(0)});
+        page.once('dialog',dialog=>dialog.accept());
+        await page.locator('#upload').click();
+        await page.locator('#uploadCancel').waitFor({state:'hidden'});
+        assert.match(await page.locator('#transfer').innerText(),/1 \/ 1 uploaded/);
+        assert.equal(emptyCreated,201);
+        assert.equal(emptyVerified,1);
+        assert.equal(fs.statSync(path.join(root,'reconnect-empty.txt')).size,0);
+        await page.unroute(emptyRoute);
+
 
         await page.locator('#tab-library').click();
         await page.locator('#libraryRefresh:not([aria-busy])').waitFor();
@@ -291,8 +314,7 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         assert(await page.locator('#libraryPages').isHidden());
         await musicRows.first().click();
         await page.locator('#libraryRows .rowMenu').first().click();
-        await page.getByRole('button',{name:'Open folder',exact:true}).click();
-        await page.getByRole('button',{name:'Edit song',exact:true}).first().click();
+        await page.locator('#rowActions').getByRole('button',{name:'Edit song',exact:true}).click();
         await page.locator('#tagClose:enabled').waitFor({state:'visible'});
         const title=page.locator('#tagFields textarea[aria-label="Title"]');
         await title.fill('Updated library title');

@@ -337,7 +337,6 @@ PLAYLIST_DRAG_SCRIPT
 "}\n"
 "async function sendFile(file,target){\n"
 "    const maxChunk=4*1024*1024;\n"
-"    if(!file.size)return uploadRequest('PUT','/api/upload?path='+target,{},file);\n"
 "    const url='/api/upload-resume?path='+target,key='diskos-upload:'+target;\n"
 "    let journal=null,id='',offset=0,retries=0;\n"
 "    if(file instanceof File){try{journal=JSON.parse(localStorage.getItem(key))}catch{}}\n"
@@ -358,14 +357,15 @@ PLAYLIST_DRAG_SCRIPT
 "        const final=saved.status===409;\n"
 "        if(!final&&saved.status!==200)return saved;\n"
 "        const end=final?file.size:Number(saved.detail);\n"
-"        if(!Number.isSafeInteger(end)||end<0||end>file.size)return {status:0,detail:'Invalid saved transfer'};\n"
+"        if(!Number.isSafeInteger(end)||end<0||end>file.size||(!final&&saved.detail.trim()!==String(end)))return {status:0,detail:'Invalid saved transfer'};\n"
 "        el('transfer').textContent=final?'Checking existing destination…':'Verifying saved upload contents…';\n"
-"        for(let at=0;at<end;){\n"
+"        for(let at=0;at<end||(final&&end===0);){\n"
 "            if(uploadStopped)return {status:0,detail:'Upload checkpoint kept'};\n"
 "            const next=Math.min(end,at+maxChunk);\n"
 "            const checked=await uploadRequest('POST',url,{...headers,'X-Upload-Offset':String(at)},file.slice(at,next),at,file.size);\n"
 "            if(checked.status!==200)return checked;\n"
-"            if(Number(checked.detail)!==next)return {status:0,detail:'Invalid verification response'};\n"
+"            if(checked.detail.trim()!==String(next))return {status:0,detail:'Invalid verification response'};\n"
+"            if(next===end)break;\n"
 "            at=next;\n"
 "        }\n"
 "        return final?completed():{status:200,offset:end};\n"
@@ -1804,9 +1804,9 @@ static void handle(int fd,long long end) {
         int append=!strcmp(method,"PUT"),verify=!strcmp(method,"POST");
         char decoded[PATH_LIMIT+1];
         if((!append&&!verify&&strcmp(method,"GET")&&strcmp(method,"DELETE"))||!upload_id_ok(upload_id)||
-           !upload_number(upload_size,&total)||!total||have>length||
+           !upload_number(upload_size,&total)||have>length||
            (append||verify?lengths!=1||!upload_number(upload_at,&offset)||offset>total||length>total-offset||
-                   length>RESUME_CHUNK||(!length&&(verify||offset!=total)):length||upload_at)||
+                   length>RESUME_CHUNK||(!length&&total&&(verify||offset!=total)):length||upload_at)||
            decode_path(path+24,decoded)<0||!*decoded){
             plain(fd,400,"Bad Request","Invalid upload request\n",until);return;
         }

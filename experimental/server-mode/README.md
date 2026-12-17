@@ -271,4 +271,5 @@ local copy with that response.
 
 Upload reconnects also handle temporary 502, 503 and 504 responses. Before
 sending more data, the browser reads the saved checkpoint and checks its bytes
-against the selected file. The reconnect attempt limit still applies.
+against the selected file, including zero-byte files. The reconnect attempt
+limit still applies.

@@ -133,6 +133,29 @@ with tempfile.TemporaryDirectory() as tmp:
         assert verify(0,b"firstbad")[0]==409
         assert verify(0,b"firstend",headers={**resume_headers,"X-Upload-Size":"9"})[0]==409
         assert (root/"resume.flac").read_bytes()==b"firstend"
+        empty_resume="/api/upload-resume?path=empty-resume.flac"
+        empty_headers={**guard,"X-Upload-ID":"e0e0"*8,"X-Upload-Size":"0"}
+        assert req("GET",empty_resume,empty_headers)[0]==404
+        assert chunk(0,b"",empty_resume,empty_headers)[0]==201
+        assert (root/"empty-resume.flac").read_bytes()==b""
+        assert req("GET",empty_resume,empty_headers)[0]==409
+        assert verify(0,b"",empty_resume,empty_headers)==(200,b"0\n")
+        assert chunk(0,b"",empty_resume,empty_headers)[0]==409
+        assert verify(0,b"",resume,empty_headers)[0]==409
+        assert chunk(0,b"x",empty_resume,empty_headers)[0]==400
+        assert verify(0,b"",resume,resume_headers)[0]==400
+        assert not list(root.glob(".diskos-resume-*"))
+        # A persisted empty checkpoint can be resumed after a restart.
+        staged_empty=root/(".diskos-resume-"+empty_headers["X-Upload-ID"])
+        staged_empty.mkdir()
+        (staged_empty/"data").touch()
+        (staged_empty/"checkpoint").write_bytes(b"0 0\nempty-pending.flac\n")
+        pending_empty="/api/upload-resume?path=empty-pending.flac"
+        assert req("GET",pending_empty,empty_headers)==(200,b"0\n")
+        status,records=req("GET","/api/transfers?path=",guard)
+        assert status==200 and b"empty-pending.flac\t0\t0\tpartial" in records
+        assert chunk(0,b"",pending_empty,empty_headers)[0]==201
+        assert (root/"empty-pending.flac").read_bytes()==b"" and not staged_empty.exists()
         wide={**resume_headers,"X-Upload-Size":str((1<<32)+1)}
         discard=resume.replace("resume.flac","discard.flac")
         assert chunk(0,b"a",discard,wide)==(200,b"1\n")

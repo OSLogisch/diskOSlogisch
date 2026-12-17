@@ -100,7 +100,7 @@ static int resume_list_entry(int parent,const char *entry,char out[RESUME_LIST_B
             if(n>0&&fstat(f,&st)==0&&st.st_size==n&&!memchr(rec,0,(size_t)n)){
                 rec[n]=0;
                 const char *p=rec;unsigned long long t=range_number(&p);
-                if(p>rec&&*p==' '&&t>0&&t<=INT64_MAX){
+                if(p>rec&&*p==' '&&t<=INT64_MAX){
                     const char *start=++p;unsigned long long o=range_number(&p);
                     if(p>start&&*p=='\n'&&o<=t){
                         char *name=(char*)p+1,*end=strchr(name,'\n');
@@ -235,7 +235,7 @@ static void upload_resume(int client,char *path,const char *method,const char *i
         }
         if(errno!=ENOENT)goto done;
     }
-    if(append&&offset==0&&length){
+    if(append&&offset==0&&(length||!total)){
         made=mkdirat(parent,partial,0700)==0;
         if(!made&&errno!=EEXIST)goto done;
     }
