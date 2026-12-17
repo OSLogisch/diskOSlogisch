@@ -110,6 +110,71 @@ static FILE *prefixed(unsigned ver,unsigned flags,int malformed){
     for(int ch;(ch=fgetc(src))!=EOF;)assert(fputc(ch,dst)!=EOF);
     fclose(src);rewind(dst);return dst;
 }
+static void be(FILE *f,uint32_t n){for(int i=3;i>=0;i--)assert(fputc((int)((n>>(i*8))&255),f)!=EOF);}
+static void le64(FILE *f,uint64_t n){le(f,(uint32_t)n);le(f,(uint32_t)(n>>32));}
+static void be64(FILE *f,uint64_t n){be(f,(uint32_t)(n>>32));be(f,(uint32_t)n);}
+static long atom(FILE *f,const char *type){long p=ftell(f);assert(p>=0);be(f,0);assert(fwrite(type,1,4,f)==4);return p;}
+static void finish_atom(FILE *f,long p){long e=ftell(f);assert(e>=p+8&&!fseek(f,p,SEEK_SET));be(f,(uint32_t)(e-p));assert(!fseek(f,e,SEEK_SET));}
+static FILE *mp4_fixture(int keyed,int broken){
+    FILE *f=tmpfile();assert(f);
+    long moov=atom(f,"moov"),udta=atom(f,"udta"),meta=atom(f,"meta");be(f,0);
+    if(keyed){
+        long keys=atom(f,"keys");be(f,0);be(f,1);be(f,8+9);assert(fwrite("mdtaALBUMTYPE",1,13,f)==13);finish_atom(f,keys);
+    }
+    long ilst=atom(f,"ilst"),item=atom(f,keyed?"\0\0\0\1":"----");
+    if(!keyed){
+        long mean=atom(f,"mean");be(f,0);assert(fwrite("com.apple.iTunes",1,16,f)==16);finish_atom(f,mean);
+        long name=atom(f,"name");be(f,0);assert(fwrite("MusicBrainz Album Type",1,21,f)==21);finish_atom(f,name);
+    }
+    long data=atom(f,"data");be(f,1);be(f,0);assert(fwrite("Album",1,5,f)==5);
+    finish_atom(f,data);finish_atom(f,item);finish_atom(f,ilst);finish_atom(f,meta);finish_atom(f,udta);finish_atom(f,moov);
+    if(broken){assert(!fseek(f,0,SEEK_SET));be(f,0x7fffffff);}
+    rewind(f);return f;
+}
+static FILE *dsd_fixture(int dsf,int broken){
+    static const unsigned char body[]="\x03" "ALBUMTYPE\0EP";
+    FILE *tagfile=id3fixture(4,body,sizeof body-1,0),*f=tmpfile();assert(f);
+    unsigned n=20+sizeof body-1;
+    if(dsf){
+        assert(fwrite("DSD ",1,4,f)==4);le64(f,28);le64(f,28+n);le64(f,broken?99999:28);
+    }else{
+        assert(fwrite("FRM8",1,4,f)==4);be64(f,4+12+n+(n&1u));
+        assert(fwrite("DSD ID3 ",1,8,f)==8);be64(f,n+(broken?4:0));
+    }
+    for(int c;(c=fgetc(tagfile))!=EOF;)assert(fputc(c,f)!=EOF);
+    if(!dsf&&(n&1u))assert(fputc(0,f)!=EOF);
+    fclose(tagfile);rewind(f);return f;
+}
+static void u16(FILE *f,unsigned n){assert(fputc(n&255,f)!=EOF&&fputc((n>>8)&255,f)!=EOF);}
+static void utf16(FILE *f,const char *s){do{u16(f,(unsigned char)*s);}while(*s++);}
+static FILE *asf_fixture(int broken){
+    static const unsigned char hdr[]={0x30,0x26,0xb2,0x75,0x8e,0x66,0xcf,0x11,0xa6,0xd9,0,0xaa,0,0x62,0xce,0x6c};
+    static const unsigned char desc[]={0x40,0xa4,0xd0,0xd2,0x07,0xe3,0xd2,0x11,0x97,0xf0,0,0xa0,0xc9,0x5e,0xa8,0x50};
+    const char key[]="WM/AlbumType",value[]="Single";
+    uint64_t n=24+2+2+sizeof key*2+4+sizeof value*2;
+    FILE *f=tmpfile();assert(f);
+    assert(fwrite(hdr,1,16,f)==16);le64(f,30+n);le(f,1);assert(fputc(1,f)!=EOF&&fputc(2,f)!=EOF);
+    assert(fwrite(desc,1,16,f)==16);le64(f,n);u16(f,1);
+    u16(f,sizeof key*2);utf16(f,key);u16(f,0);u16(f,sizeof value*2+(broken?2:0));utf16(f,value);
+    rewind(f);return f;
+}
+static void extended_formats(void){
+    enum release_kind k;
+    for(int keyed=0;keyed<2;keyed++){
+        FILE *f=mp4_fixture(keyed,0);assert(release_mp4_read(f,&k)&&k==RELEASE_ALBUM);fclose(f);
+        f=mp4_fixture(keyed,1);assert(!release_mp4_read(f,&k)&&k==RELEASE_UNKNOWN);fclose(f);
+        f=dsd_fixture(keyed,0);assert((keyed?release_dsf_read:release_dff_read)(f,&k)&&k==RELEASE_EP);fclose(f);
+        f=dsd_fixture(keyed,1);assert(!(keyed?release_dsf_read:release_dff_read)(f,&k)&&k==RELEASE_UNKNOWN);fclose(f);
+    }
+    FILE *f=asf_fixture(0);assert(release_asf_read(f,&k)&&k==RELEASE_SINGLE);fclose(f);
+    f=asf_fixture(1);assert(!release_asf_read(f,&k)&&k==RELEASE_UNKNOWN);fclose(f);
+    assert(release_reader_for_path("Example.M4A")==release_mp4_read);
+    assert(release_reader_for_path("Example.wv")==release_ape_read);
+    assert(release_reader_for_path("Example.aac")==release_mp3_read);
+    assert(release_reader_for_path("Example.dsf")==release_dsf_read);
+    assert(release_reader_for_path("Example.wma")==release_asf_read);
+    assert(!release_reader_for_path("Example.m4b"));
+}
 int main(int argc,char **argv){
     /* Also exercise real encoder-produced FLAC files, not only synthetic blocks. */
     if(argc==2){
@@ -211,6 +276,7 @@ int main(int argc,char **argv){
         f=ogg_fixture(opus,0);assert(release_ogg_read(f,&k)&&k==RELEASE_EP);fclose(f);
         f=ogg_fixture(opus,1);assert(!release_ogg_read(f,&k)&&k==RELEASE_UNKNOWN);fclose(f);
     }
+    extended_formats();
     puts("release types: explicit tags, secondary types, conflicting and malformed FLAC/ID3 metadata passed");
     return 0;
 }
