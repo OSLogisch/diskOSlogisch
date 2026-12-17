@@ -172,11 +172,11 @@ static int resume_compare_block(int file,const char *incoming,size_t n,int *equa
     }
     return 1;
 }
-static void upload_verify(int client,char *path,const char *id,unsigned long long total,
+static void upload_verify(int client,char *path,const char *id,const char *match,unsigned long long total,
             unsigned long long offset,unsigned long long length,const char *initial,size_t have,long long until){
     const char *name;int parent=parent_for(path,&name),stage=-1,file=-1,status=503;
     const char *reason="Unavailable",*body="Cannot verify source; transfer unchanged\n";
-    struct stat before,after,st;char partial[64],position[32];
+    struct stat before,after,st;char partial[64],position[32],tag[256];
     unsigned long long saved=0;int equal=1;
     if(parent<0){status=404;reason="Not Found";goto done;}
     if(!mutation_admitted())goto done;
@@ -193,6 +193,10 @@ static void upload_verify(int client,char *path,const char *id,unsigned long lon
         file=resume_file(stage,"data",O_RDONLY);
         if(file<0||fstat(file,&before)<0||before.st_size<(off_t)saved)goto done;
     }
+    if(!download_tag(tag,&before))goto done;
+    if(match&&strcmp(match,tag)){
+        status=412;reason="Precondition Failed";body="Transfer changed during verification\n";goto done;
+    }
     if(offset>saved||length>saved-offset)goto mismatch;
     if(lseek(file,(off_t)offset,SEEK_SET)<0||!resume_compare_block(file,initial,have,&equal))goto done;
     unsigned long long remaining=length-have;
@@ -208,14 +212,25 @@ static void upload_verify(int client,char *path,const char *id,unsigned long lon
     if(fstat(file,&after)<0||!copy_unchanged(&before,&after))goto done;
     if(!equal)goto mismatch;
     snprintf(position,sizeof position,"%llu\n",offset+length);
-    status=200;reason="OK";body=position;goto done;
+    char response[640];
+    int n=snprintf(response,sizeof response,
+        "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n"
+        "Content-Length: %zu\r\nETag: %s\r\nX-Upload-Target: %s\r\n"
+        "Connection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
+        "Referrer-Policy: no-referrer\r\n\r\n%s",
+        strlen(position),tag,stage<0?"final":"partial",position);
+    if(n>0&&(size_t)n<sizeof response){
+        (void)send_all(client,response,(size_t)n,until);
+        status=0;
+    }
+    goto done;
 mismatch:
     status=409;reason="Conflict";body="Selected file does not match the saved transfer or destination\n";
 done:
     if(file>=0)close(file);
     if(stage>=0)close(stage);
     if(parent>=0)close(parent);
-    plain(client,status,reason,body,until);
+    if(status)plain(client,status,reason,body,until);
 }
 static void upload_resume(int client,char *path,const char *method,const char *id,
             unsigned long long total,unsigned long long offset,unsigned long long length,

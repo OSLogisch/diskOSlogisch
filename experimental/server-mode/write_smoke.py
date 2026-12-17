@@ -133,6 +133,24 @@ with tempfile.TemporaryDirectory() as tmp:
         assert verify(0,b"firstbad")[0]==409
         assert verify(0,b"firstend",headers={**resume_headers,"X-Upload-Size":"9"})[0]==409
         assert (root/"resume.flac").read_bytes()==b"firstend"
+        conn=http.client.HTTPConnection("127.0.0.1",port,timeout=10)
+        try:
+            conn.request("POST",resume,body=b"first",headers={**resume_headers,"X-Upload-Offset":"0"})
+            response=conn.getresponse()
+            validator=response.getheader("ETag")
+            assert response.status==200 and validator and response.getheader("X-Upload-Target")=="final"
+            assert response.read()==b"5\n"
+        finally:
+            conn.close()
+        pinned_headers={**resume_headers,"If-Match":validator}
+        assert verify(5,b"end",headers=pinned_headers)==(200,b"8\n")
+        # The second slice alone still matches this replacement.
+        substitute=root/"substitute.flac"
+        substitute.write_bytes(b"otherend")
+        substitute.replace(root/"resume.flac")
+        assert verify(5,b"end",headers=pinned_headers)[0]==412
+        assert (root/"resume.flac").read_bytes()==b"otherend"
+        (root/"resume.flac").write_bytes(b"firstend")
         empty_resume="/api/upload-resume?path=empty-resume.flac"
         empty_headers={**guard,"X-Upload-ID":"e0e0"*8,"X-Upload-Size":"0"}
         assert req("GET",empty_resume,empty_headers)[0]==404

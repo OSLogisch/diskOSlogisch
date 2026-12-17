@@ -224,18 +224,18 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         await page.unroute(reconnectRoute);
         const partialRoute='**/api/upload-resume?path=partial-retry.txt';
         const chunkSize=4*1024*1024;
-        const partialBody=Buffer.alloc(chunkSize+11,0x61);
+        const partialBody=Buffer.alloc(2*chunkSize+11,0x61);
         partialBody.fill(0x62,chunkSize);
         let checkpointStatus=0,unavailable=0;
-        const offsets=[],verificationOffsets=[];
+        const offsets=[],verificationOffsets=[],verificationMatches=[];
         await page.route(partialRoute,async route=>{
             const request=route.request();
             const method=request.method();
             const offset=Number(request.headers()['x-upload-offset']);
             if(method==='PUT'){
                 offsets.push(offset);
-                if(offset===0&&!checkpointStatus){
-                    const reply=await route.fetch({postData:partialBody.subarray(0,chunkSize)});
+                if(offset===chunkSize&&!checkpointStatus){
+                    const reply=await route.fetch({postData:partialBody.subarray(chunkSize,2*chunkSize)});
                     checkpointStatus=reply.status();
                     await route.fulfill({status:503,body:'Transfer unavailable; retry from checkpoint'});
                     return;
@@ -245,7 +245,10 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
                     await route.fulfill({status:503,body:'Transfer unavailable; retry from checkpoint'});
                     return;
                 }
-            }else if(method==='POST')verificationOffsets.push(offset);
+            }else if(method==='POST'){
+                verificationOffsets.push(offset);
+                verificationMatches.push(request.headers()['if-match']);
+            }
             await route.continue();
         });
         await page.locator('#pick').setInputFiles({name:'partial-retry.txt',mimeType:'text/plain',buffer:partialBody});
@@ -255,8 +258,10 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         assert.match(await page.locator('#transfer').innerText(),/1 \/ 1 uploaded/);
         assert.equal(checkpointStatus,200);
         assert.equal(unavailable,2);
-        assert.deepEqual(offsets,[0,chunkSize]);
-        assert.deepEqual(verificationOffsets,[0]);
+        assert.deepEqual(offsets,[0,chunkSize,2*chunkSize]);
+        assert.deepEqual(verificationOffsets,[0,chunkSize]);
+        assert.equal(verificationMatches[0],undefined);
+        assert.match(verificationMatches[1],/^".+"$/);
         assert.deepEqual(fs.readFileSync(path.join(root,'partial-retry.txt')),partialBody);
         await page.unroute(partialRoute);
         const emptyRoute='**/api/upload-resume?path=reconnect-empty.txt';
