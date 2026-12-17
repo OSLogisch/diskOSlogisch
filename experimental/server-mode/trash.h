@@ -140,27 +140,28 @@ static void trash_list(int client,const char *after,long long until){
     DIR *entries=fdopendir(base);
     if(!entries){close(base);mutation_error(client,EIO,until);return;}
     struct stat before,latest;char start[LIST_CURSOR],cursor[LIST_CURSOR];
-    long position=0;
+    off_t position=0,next=0;
     if(fstat(base,&before)<0||page_position(start,&before,0)>=(int)sizeof start){
         closedir(entries);mutation_error(client,EIO,until);return;
     }
     if(after){
-        const char *offset=strrchr(after,'.');char *end=NULL;
-        errno=0;position=offset&&offset[1]?strtol(offset+1,&end,16):-1;
-        if(position<0||errno||!end||*end||strlen(after)>=LIST_CURSOR){
+        position=parse_page_offset(after);
+        if(position<0){
             closedir(entries);plain(client,400,"Bad Request","Invalid Trash cursor\n",until);return;
         }
         if(page_position(cursor,&before,position)>=(int)sizeof cursor||strcmp(after,cursor)){
             closedir(entries);plain(client,409,"Conflict","Trash changed; reload the first page\n",until);return;
         }
-        seekdir(entries,position);
+        if(lseek(base,position,SEEK_SET)!=position){
+            closedir(entries);mutation_error(client,EIO,until);return;
+        }
     }
     char *out=malloc(16*4140+LIST_CURSOR+4);size_t used=0;unsigned scanned=0,count=0;int ok=out!=NULL;
     while(ok&&count<16&&scanned<128){
         if(stop||now_ms()>=until){ok=0;break;}
         errno=0;struct dirent *e=readdir(entries);
         if(!e){ok=!errno;break;}
-        scanned++;
+        scanned++;next=e->d_off;
         if(!upload_id_ok(e->d_name))continue;
         int d=trash_open(base,e->d_name);if(d<0)continue;
         struct stat st;char encoded[4096],path[PATH_LIMIT+1];
@@ -173,7 +174,6 @@ static void trash_list(int client,const char *after,long long until){
         close(d);
     }
     if(ok&&(count==16||scanned==128)){
-        long next=telldir(entries);
         if(next<0||next==position||page_position(cursor,&before,next)>=(int)sizeof cursor)ok=0;
         else used+=(size_t)snprintf(out+used,LIST_CURSOR+4,">\t%s\n",cursor);
     }

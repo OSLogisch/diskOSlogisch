@@ -193,6 +193,36 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         await page.locator('#tab-tags').click();
         await page.locator('#tab-upload').click();await page.locator('#writes details summary').click();assert(await page.locator('#zipImport').isVisible());const folderBox=await page.locator('#folderImport').boundingBox(),zipLabel=await page.locator('label[for=zipPick]').boundingBox();assert(folderBox&&zipLabel&&zipLabel.y>=folderBox.y+folderBox.height+8);await noOverflow(page);await page.screenshot({path:path.join(out,'upload-dark.png')});
         await page.locator('#tab-settings').click();await page.screenshot({path:path.join(out,'settings-dark.png')});await page.locator('#themeChoice').selectOption('light');await page.locator('#tab-library').click();await page.locator('#libraryRows .musicRow').nth(3).waitFor({state:'visible'});await page.locator('#libraryPause').waitFor({state:'hidden'});assert.equal(await page.locator('#trackCount').innerText(),'8');await page.screenshot({path:path.join(out,'library-light.png')});
+        const reconnectRoute='**/api/upload-resume?path=reconnect.txt';
+        const reconnectBody=Buffer.from('The published file must survive a lost response.');
+        let droppedStatus=0,failedChecks=0,verified=0;
+        await page.route(reconnectRoute,async route=>{
+            const method=route.request().method();
+            if(method==='PUT'&&!droppedStatus){
+                const response=await route.fetch();
+                droppedStatus=response.status();
+                await route.abort();
+            }else if(method==='GET'&&failedChecks<2){
+                failedChecks++;
+                await route.abort();
+            }else{
+                if(method==='POST')verified++;
+                await route.continue();
+            }
+        });
+        await page.locator('#tab-upload').click();
+        await page.locator('#pick').setInputFiles({name:'reconnect.txt',mimeType:'text/plain',buffer:reconnectBody});
+        page.once('dialog',dialog=>dialog.accept());
+        await page.locator('#upload').click();
+        await page.locator('#uploadCancel').waitFor({state:'hidden'});
+        assert.match(await page.locator('#transfer').innerText(),/1 \/ 1 uploaded/);
+        assert.equal(droppedStatus,201);
+        assert.equal(failedChecks,2);
+        assert.equal(verified,1);
+        assert.deepEqual(fs.readFileSync(path.join(root,'reconnect.txt')),reconnectBody);
+        await page.unroute(reconnectRoute);
+        await page.locator('#tab-library').click();
+        await page.locator('#libraryRefresh:not([aria-busy])').waitFor();
         const moreMusic=path.join(root,'More music');
         fs.mkdirSync(moreMusic);
         for(let n=1;n<=26;n++){

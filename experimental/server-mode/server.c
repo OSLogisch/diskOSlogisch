@@ -26,7 +26,7 @@
 #define LIMIT 8192
 #define LIST_PAGE 64
 #define LIST_SCAN 1024
-#define LIST_CURSOR 112
+#define LIST_CURSOR 128
 #define PATH_LIMIT 1024
 #define TRANSFER_LIMIT_MS 120000
 #define UPLOAD_LIMIT_MS 600000
@@ -310,8 +310,8 @@ PLAYLIST_DRAG_SCRIPT
 "}\n"
 "/* IMPORT_HELPERS_END */\n"
 "\n"
-"let uploadXHR=null,uploadStopped=false;\n"
-"el('uploadCancel').onclick=()=>{uploadStopped=true;if(uploadXHR)uploadXHR.abort();el('transfer').textContent='Stopping…'};\n"
+"let uploadXHR=null,uploadStopped=false,wakeUpload=null;\n"
+"el('uploadCancel').onclick=()=>{uploadStopped=true;if(uploadXHR)uploadXHR.abort();if(wakeUpload)wakeUpload();el('transfer').textContent='Stopping…'};\n"
 "function uploadRequest(method,url,headers,blob,offset=0,total=0){return new Promise(resolve=>{\n"
 "    const x=new XMLHttpRequest();uploadXHR=x;\n"
 "    x.open(method,url);x.setRequestHeader('X-Server-Preview','1');x.timeout=61000;\n"
@@ -321,6 +321,15 @@ PLAYLIST_DRAG_SCRIPT
 "    x.onload=()=>finish(x.status,x.responseText);x.onerror=x.ontimeout=x.onabort=()=>finish(0);\n"
 "    try{x.send(blob)}catch{finish(0)}\n"
 "})}\n"
+"async function waitForUpload(attempt){\n"
+"    if(uploadStopped)return false;\n"
+"    el('transfer').textContent='Connection lost. Reconnecting…';\n"
+"    await new Promise(resolve=>{\n"
+"        const timer=setTimeout(resolve,Math.min(4000,500*2**attempt));\n"
+"        wakeUpload=()=>{clearTimeout(timer);resolve()};\n"
+"    });\n"
+"    wakeUpload=null;return !uploadStopped;\n"
+"}\n"
 "async function sendFile(file,target){\n"
 "    const maxChunk=4*1024*1024;\n"
 "    if(!file.size)return uploadRequest('PUT','/api/upload?path='+target,{},file);\n"
@@ -356,8 +365,15 @@ PLAYLIST_DRAG_SCRIPT
 "        }\n"
 "        return final?completed():{status:200,offset:end};\n"
 "    }\n"
+"    async function reconnect(saved){\n"
+"        while(saved.status===0&&!saved.detail&&retries<5){\n"
+"            if(!await waitForUpload(retries++))return {status:0,detail:'Upload checkpoint kept'};\n"
+"            saved=await recover();\n"
+"        }\n"
+"        return saved;\n"
+"    }\n"
 "    if(journal&&id===journal.id){\n"
-"        const saved=await recover();if(saved.status!==200)return saved;\n"
+"        const saved=await reconnect(await recover());if(saved.status!==200)return saved;\n"
 "        offset=saved.offset;\n"
 "    }\n"
 "    if(file instanceof File){try{localStorage.setItem(key,JSON.stringify({id,size:file.size,modified:file.lastModified}))}catch{}}\n"
@@ -365,14 +381,13 @@ PLAYLIST_DRAG_SCRIPT
 "        const next=Math.min(file.size,offset+maxChunk);\n"
 "        const r=await uploadRequest('PUT',url,{...headers,'X-Upload-Offset':String(offset)},file.slice(offset,next),offset,file.size);\n"
 "        if(r.status===201){try{localStorage.removeItem(key)}catch{}return r}\n"
-"        if(r.status===0&&!uploadStopped&&retries<2){\n"
-"            retries++;\n"
-"            const saved=await recover();if(saved.status!==200)return saved;\n"
+"        if(r.status===0&&!uploadStopped&&retries<5){\n"
+"            const saved=await reconnect(r);if(saved.status!==200)return saved;\n"
 "            offset=saved.offset;continue;\n"
 "        }\n"
 "        if(r.status!==200){if(r.status===409&&!offset&&!retries&&(!journal||id!==journal.id)){try{localStorage.removeItem(key)}catch{}}return r}\n"
 "        if(Number(r.detail)!==next||next===offset)return {status:0,detail:'Invalid upload checkpoint'};\n"
-"        offset=next;el('progress').value=100*offset/file.size;\n"
+"        offset=next;retries=0;el('progress').value=100*offset/file.size;\n"
 "    }\n"
 "    return {status:0,detail:'Upload checkpoint kept'};\n"
 "}\n"
@@ -1305,10 +1320,20 @@ static int visible(const char *name) {
     for(const unsigned char *p=(const unsigned char*)name;*p;p++)if(!safe_byte(*p))return 0;
     return 1;
 }
-static int page_position(char out[LIST_CURSOR],const struct stat *st,long pos){
-    return snprintf(out,LIST_CURSOR,"%jx.%jx.%jx.%lx.%jx.%lx.%lx",
+static int page_position(char out[LIST_CURSOR],const struct stat *st,off_t pos){
+    return snprintf(out,LIST_CURSOR,"%jx.%jx.%jx.%lx.%jx.%lx.%jx",
         (uintmax_t)st->st_dev,(uintmax_t)st->st_ino,(uintmax_t)st->st_mtim.tv_sec,
-        st->st_mtim.tv_nsec,(uintmax_t)st->st_ctim.tv_sec,st->st_ctim.tv_nsec,(unsigned long)pos);
+        st->st_mtim.tv_nsec,(uintmax_t)st->st_ctim.tv_sec,st->st_ctim.tv_nsec,(uintmax_t)pos);
+}
+/* telldir() returns long, which truncates Linux directory cookies on MIPS32.
+ * readdir() provides the full cookie when built with 64-bit file offsets. */
+static off_t parse_page_offset(const char *cursor){
+    const char *offset=strrchr(cursor,'.');
+    if(!offset||!offset[1]||strlen(cursor)>=LIST_CURSOR)return -1;
+    char *end;
+    errno=0;
+    long long pos=strtoll(offset+1,&end,16);
+    return pos<0||errno||*end?-1:(off_t)pos;
 }
 #define RESUME_LIST_BYTES 896
 static int resume_list_entry(int parent,const char *entry,char out[RESUME_LIST_BYTES]);
@@ -1318,16 +1343,14 @@ static void list_dir(int fd,char *path,const char *after,int transfers,long long
     DIR *dir=fdopendir(d);
     if(!dir){close(d);plain(fd,503,"Unavailable","Library unavailable\n",until);return;}
     char start[LIST_CURSOR],cursor[LIST_CURSOR];struct stat before,latest;
-    char *out=NULL;long pos=0;size_t used=0;
+    char *out=NULL;off_t pos=0,next=0;size_t used=0;
     int status=503;const char *reason="Unavailable",*body="Cannot read folder\n";
     if(fstat(d,&before)<0)goto done;
     if(after){
-        const char *offset=strrchr(after,'.');char *end;
-        errno=0;
-        pos=offset&&offset[1]?strtol(offset+1,&end,16):-1;
-        if(pos<0||errno||*end||strlen(after)>=LIST_CURSOR){status=400;reason="Bad Request";body="Invalid folder cursor\n";goto done;}
+        pos=parse_page_offset(after);
+        if(pos<0){status=400;reason="Bad Request";body="Invalid folder cursor\n";goto done;}
         if(page_position(cursor,&before,pos)>=(int)sizeof cursor||strcmp(after,cursor))goto changed;
-        seekdir(dir,pos);
+        if(lseek(d,pos,SEEK_SET)!=pos)goto done;
     }
     if(page_position(start,&before,0)>=(int)sizeof start)goto done;
     out=malloc(LIST_PAGE*(transfers?RESUME_LIST_BYTES:769)+LIST_CURSOR+4);
@@ -1338,7 +1361,7 @@ static void list_dir(int fd,char *path,const char *after,int transfers,long long
         errno=0;
         struct dirent *e=readdir(dir);
         if(!e){if(errno)goto done;eof=1;break;}
-        scanned++;
+        scanned++;next=e->d_off;
         if(transfers){
             int n=resume_list_entry(d,e->d_name,out+used);
             if(n<0)goto done;
@@ -1356,7 +1379,6 @@ static void list_dir(int fd,char *path,const char *after,int transfers,long long
         count++;
     }
     if(!eof){
-        long next=telldir(dir);
         if(next<0||next==pos||page_position(cursor,&before,next)>=(int)sizeof cursor)goto done;
         out[used++]='>';out[used++]='\t';
         size_t n=strlen(cursor);memcpy(out+used,cursor,n);used+=n;out[used++]='\n';

@@ -99,13 +99,20 @@ jobs:
           ui/tests/release_type_test "$track"
           cc -std=gnu11 -D_GNU_SOURCE -Os -Wall -Wextra -Werror experimental/server-mode/release-probe.c ui/release_type.c -lsqlite3 -o /tmp/release-probe
           rm -rf "$fixture"
-      - name: Cross-compile standalone MIPS ABI experiment (not firmware)
+      - name: Build and smoke-test standalone MIPS server
         run: |
           apt_opts=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
-          sudo apt-get "${apt_opts[@]}" install -y gcc-mipsel-linux-gnu libc6-dev-mipsel-cross
+          sudo apt-get "${apt_opts[@]}" install -y gcc-mipsel-linux-gnu libc6-dev-mipsel-cross qemu-user
           mkdir -p /tmp/server-preview-artifact
           mipsel-linux-gnu-gcc -std=c11 -Os -Wall -Wextra -Werror -static experimental/server-mode/server.c -o /tmp/server-preview-artifact/server-preview-mipsel
           file /tmp/server-preview-artifact/server-preview-mipsel
+          cat > "$RUNNER_TEMP/server-preview-qemu" <<'EOF'
+          #!/bin/sh
+          exec qemu-mipsel /tmp/server-preview-artifact/server-preview-mipsel "$@"
+          EOF
+          chmod +x "$RUNNER_TEMP/server-preview-qemu"
+          python3 experimental/server-mode/smoke.py "$RUNNER_TEMP/server-preview-qemu"
+          python3 experimental/server-mode/write_smoke.py "$RUNNER_TEMP/server-preview-qemu"
       - uses: actions/upload-artifact@v4
         with:
           name: server-preview-standalone-unqualified

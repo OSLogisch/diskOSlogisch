@@ -245,3 +245,11 @@ To recover an interrupted browser upload, select the same source file and
 confirm the saved offset. Check the destination if the final response was
 lost. On RAM sessions, reboot clears saved transfers and Trash. On-card
 durability and radio behavior require the [device tests](DEVICE-TEST.md).
+
+
+Folder, Trash and incomplete-upload cursors preserve the full Linux directory
+position on 32-bit builds. The browser library displays 24 rows per page
+and refreshes its index after tag or cover edits. After a lost connection,
+the browser retries upload recovery with bounded backoff and verifies saved
+bytes against the source before resuming. Cancel interrupts the retry delay
+and retains the server checkpoint.
