@@ -23,6 +23,13 @@ with tempfile.TemporaryDirectory() as tmp:
         sparse.write(b"end")
     (root/"song.flac").write_bytes(b"test")
     (root/"<script>.mp3").write_bytes(b"test")
+    many=root/"many"
+    many.mkdir()
+    entries={f"track{n:04d}.flac" for n in range(4200)}
+    for entry in sorted(entries):
+        (many/entry).touch()
+    for n in range(1100):
+        (many/f".hidden{n}").touch()
     (root/".hidden").write_bytes(b"secret")
     (root/"escape").symlink_to("/etc/passwd")
     (root/"outside").symlink_to("/etc",target_is_directory=True)
@@ -71,6 +78,31 @@ with tempfile.TemporaryDirectory() as tmp:
             assert forbidden not in body
         status,body,_=request("/api/files?path="+folder,cookie)
         assert status==200 and ("F\t"+name).encode() in body and b"escape" not in body
+        route="/api/files?path=many"
+        seen=set()
+        cursors=set()
+        next_page=route
+        while next_page:
+            status,body,_=request(next_page,cookie)
+            assert status==200, (status,body)
+            next_page=None
+            rows=body.decode().splitlines()
+            assert len(rows)<=65
+            for kind,entry in (row.split("\t",1) for row in rows):
+                if kind==">":
+                    assert entry not in cursors
+                    cursors.add(entry)
+                    next_page=route+"&after="+entry
+                else:
+                    assert kind=="F" and entry not in seen
+                    seen.add(entry)
+        assert seen==entries and len(cursors)>60
+        cursor=next(iter(cursors))
+        assert request(route+"&after="+cursor)[0]==401
+        assert request(route+"&after=invalid",cookie)[0]==400
+        assert request("/api/files?path="+folder+"&after="+cursor,cookie)[0]==409
+        (many/"new.flac").touch()
+        assert request(route+"&after="+cursor,cookie)[0]==409
         target="/api/download?path="+folder+"/"+name
         assert request(target)[0]==401
         status,body,h=request(target,cookie)
