@@ -45,7 +45,7 @@ static lv_obj_t *sp_dialog,*sp_status,*sp_choice;
 static char sp_ip[INET_ADDRSTRLEN];
 static uint32_t sp_last_probe;
 static int sp_network_lost;
-static int sp_ready=0,sp_sd=0,sp_exiting=0,sp_sd_error=0,sp_close_requested=0,sp_scan_test=0,sp_native=0,sp_native_ok=0,sp_sd_write=0,sp_sd_clean=0;
+static int sp_ready=0,sp_sd=0,sp_exiting=0,sp_sd_error=0,sp_close_requested=0,sp_scan_test=0,sp_native=0,sp_native_ok=0,sp_sd_write=0,sp_sd_clean=0,sp_sd_return_started=0;
 static int sp_secure_path(const char *path,int dir){
     struct stat s;return lstat(path,&s)==0&&s.st_uid==geteuid()&&!(s.st_mode&022)&&
         (dir?S_ISDIR(s.st_mode):S_ISREG(s.st_mode)&&(s.st_mode&0100));
@@ -144,6 +144,9 @@ static void sp_dialog_deleted(lv_event_t *e){
 }
 static void sp_exit_cb(lv_event_t *e){
     (void)e;
+    /* Repeated Exit taps must not invalidate an already accepted clean exit. */
+    if(!sp_timer){if(sp_dialog)lv_obj_delete(sp_dialog);return;}
+    if(sp_close_requested)return;
     if(sp_native&&(sp_exiting||sp.state!=SP_RUNNING||!sp_context_valid()||!ui_server_native_valid()))sp_native_ok=0;
     if(sp_sd_write&&(sp_exiting||sp.state!=SP_RUNNING||!sp_context_valid()||ui_server_sd_poll()!=1))sp_sd_clean=0;
     sp_close_requested=1;sp_exiting=1;sp_stop(&sp,lv_tick_get());
@@ -176,6 +179,14 @@ static void sp_update(lv_timer_t *t){
     }
     int restoring=0;
     if(sp_sd&&sp_exiting&&sp.pid<=0){
+        if(!sp_sd_return_started){
+            sp_sd_return_started=1;
+            /* Recheck while still in the locked phase, before returning Local.
+             * Do not poll the lock after initiating the return transition. */
+            if(sp_sd_write&&sp.changed&&(!sp_context_valid()||ui_server_sd_poll()!=1)){
+                sp_sd_clean=0;sp_sd_error=1;
+            }
+        }
         int request_scan=sp_sd_write?(sp.changed&&sp_sd_clean?1:0):sp_scan_test;
         int done=ui_server_sd_end(sp_close_requested&&!sp_sd_error&&sp.state==SP_IDLE&&sp.requested_stop?request_scan:0);
         if(done==0)restoring=1;
@@ -195,7 +206,7 @@ static void sp_update(lv_timer_t *t){
         if(before!=SP_RUNNING&&sp.state==SP_RUNNING)mark_selected_mode(mode_row(0x302));
     }
     if(sp.pid<=0&&!sp_sd){
-        if(sp_native){ui_server_native_end(sp_native_ok&&sp_close_requested&&sp.changed&&sp.state==SP_IDLE&&sp.requested_stop);sp_native=sp_native_ok=0;}
+        if(sp_native){ui_server_native_end(sp_native_ok&&sp_close_requested&&sp.changed&&sp.state==SP_IDLE&&sp.requested_stop&&sp_context_valid());sp_native=sp_native_ok=0;}
         lv_timer_del(sp_timer);sp_timer=NULL;power_set_hold(POWER_HOLD_SERVER,0);mark_selected();
         if(sp_close_requested&&!sp_sd_error&&sp.state!=SP_FAILED&&sp_dialog)lv_obj_delete(sp_dialog);
     }
@@ -235,7 +246,7 @@ static void sp_mode_start(int suite_choice){
     uint32_t now=lv_tick_get();
     sp_last_probe=now;sp_timer=lv_timer_create(sp_update,100,NULL);
     if(!sp_timer){ui_toast("Server timer unavailable");return;}
-    sp_sd_write=sd_write>0;sp_sd_clean=sp_sd_write;
+    sp_sd_write=sd_write>0;sp_sd_clean=sp_sd_write;sp_sd_return_started=0;
     sp_network_lost=0;sp_exiting=sp_sd_error=sp_close_requested=0;sp_scan_test=opt>0&&scan>0?(playlist>0?(cover>0?3:2):1):0;sp_init(&sp);
     if(opt){
         if(ui_server_sd_begin()<0){lv_timer_del(sp_timer);sp_timer=NULL;ui_toast("SD proof unavailable; reselect Local and pause");return;}

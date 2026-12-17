@@ -95,7 +95,7 @@ static void upload_resume(int client,char *path,const char *method,const char *i
     if(parent<0){plain(client,404,"Not Found","Parent unavailable\n",until);return;}
     char partial[64];snprintf(partial,sizeof partial,".diskos-resume-%s",id);
     int append=!strcmp(method,"PUT"),abort=!strcmp(method,"DELETE"),stage=-1,file=-1;
-    int made=0,initialized=0,cleanup=0,status=503;
+    int made=0,initialized=0,status=503;
     const char *reason="Unavailable",*body="Transfer unavailable; retry from checkpoint\n";
     char position[32];struct stat st;
     if(!mutation_admitted())goto done;
@@ -148,8 +148,11 @@ static void upload_resume(int client,char *path,const char *method,const char *i
                 plain(client,201,"Created","Created; directory sync not confirmed\n",until);
                 /* Keep the recovery record if either side is uncertain. */
             }else{
-                plain(client,201,"Created","Created\n",until);
-                cleanup=1;
+                /* Acknowledgement follows cleanup: the next request/client
+                 * must never see a successful upload with a live checkpoint. */
+                int removed=resume_cleanup(parent,stage,partial);
+                if(!removed)fprintf(stderr,"warning: completed upload recovery record retained\n");
+                plain(client,201,"Created",removed?"Created\n":"Created; recovery record retained\n",until);
             }
             status=0;goto done;
         }
@@ -159,7 +162,7 @@ static void upload_resume(int client,char *path,const char *method,const char *i
 done:
     if(file>=0)close(file);
     if(stage>=0){
-        if((cleanup||(made&&!initialized))&&!resume_cleanup(parent,stage,partial))
+        if(made&&!initialized&&!resume_cleanup(parent,stage,partial))
             fprintf(stderr,"warning: incomplete upload recovery record retained\n");
         close(stage);
     }
