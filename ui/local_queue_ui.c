@@ -20,6 +20,7 @@
 #include "sdio.h"
 #include "playback.h"
 #include "ui_wake.h"
+#include "system.h"
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
