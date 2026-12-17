@@ -16,6 +16,8 @@
 #include "ui_wake.h"
 #include "albumwall_round.h"
 #include <pthread.h>
+#include <fcntl.h>
+#include <errno.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -53,6 +55,8 @@ typedef struct {
     ap_card cards[AP_CARDS];
     int pressed;
     lv_point_t start;
+    int last_x,velocity,slide;
+    uint32_t last_tick;
 } ap_row;
 static ap_row rows[AP_ROWS];
 /* Page-local bounded cache of previously rendered size variants.
@@ -81,6 +85,8 @@ static void sprite_save(int row,int idx,int w,uint8_t *p){
 }
 static void strip_slide(void *var,int32_t x){
     ap_row *r=var;
+    if(x==r->slide)return;
+    r->slide=x;
     for(int i=0;i<AP_CARDS;i++){
         if(r->cards[i].im)lv_obj_set_style_translate_x(r->cards[i].im,x,0);
         if(r->cards[i].blank)lv_obj_set_style_translate_x(r->cards[i].blank,x,0);
@@ -101,6 +107,10 @@ static int busy;
 /* Online search is user-initiated, independent of normal cover decoding.
  * A single cancellable worker holds no card lease during network I/O. */
 static lv_obj_t *online_panel;
+static lv_obj_t *online_image;
+static lv_image_dsc_t online_desc;
+static unsigned char *online_bytes,*online_pixels;
+static size_t online_size;
 static ao_candidate online_choices[AO_RESULTS];
 static int online_n,online_selected=-1,online_active;
 static pthread_t online_thread;
@@ -112,6 +122,8 @@ static struct {
     int action,result;
     char name[MDB_STR];
     ao_candidate selected,results[AO_RESULTS];
+    unsigned char *bytes,*pixels;
+    size_t size;
 } online_job;
 extern int sd_write_begin(void);
 extern void sd_write_end(void);
@@ -219,18 +231,49 @@ static int portrait_file(char *out,size_t cap,const char *name){
     }
     return 0;
 }
+static uint8_t *decode_portrait(const unsigned char *data,size_t size,int radius,int *retry){
+    char dir[]="/tmp/.diskos-portrait-XXXXXX";
+    if(!mkdtemp(dir))return NULL;
+    char input[96],cover[96],thumb[96],bg[96];
+    snprintf(input,sizeof input,"%s/input",dir);snprintf(cover,sizeof cover,"%s/cover.bmp",dir);
+    snprintf(thumb,sizeof thumb,"%s/thumb.bmp",dir);snprintf(bg,sizeof bg,"%s/bg.bmp",dir);
+    int fd=open(input,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0600);
+    uint8_t *pixels=NULL;
+    if(fd>=0){
+        size_t at=0;
+        while(at<size){
+            ssize_t n=write(fd,data+at,size-at);
+            if(n<0&&errno==EINTR)continue;
+            if(n<=0)break;
+            at+=(size_t)n;
+        }
+        if(close(fd)==0&&at==size){
+            ui_decode_lock();unsigned token;
+            int rc=ui_decode_speculative(&token)?art_make_image_exact(input,cover,thumb,bg,3,token):-2;
+            ui_decode_unlock();
+            if(rc==0)pixels=read_sprite(cover,AP_PORTRAIT,1,radius);
+            if(rc==-2&&retry)*retry=1;
+        }
+    }
+    unlink(input);unlink(cover);unlink(thumb);unlink(bg);rmdir(dir);
+    return pixels;
+}
 static void *load(void *unused){
     (void)unused;
     if(job_current() && sd_io_begin()){
         if(job.portrait){
             char path[TRACK_PATH_MAX];
-            if(portrait_file(path,sizeof path,job.name) && job_current()){
+            unsigned char *managed=NULL;size_t size=0;
+            int state=ao_managed_read("/tmp/sdcard",job.name,&managed,&size);
+            if(state==1&&job_current())job.pixels=decode_portrait(managed,size,job.radius,&job.retry);
+            if(state==0&&portrait_file(path,sizeof path,job.name) && job_current()){
                 ui_decode_lock();unsigned token;
                 int rc=ui_decode_speculative(&token) && job_current()?art_make_image_exact(path,AP_COV,AP_THUMB,AP_BG,3,token):-2;
                 ui_decode_unlock();
                 if(rc==0 && job_current())job.pixels=read_sprite(AP_COV,job.w,1,job.radius);
                 if(rc==-2)job.retry=1;
             }
+            free(managed);
         }else for(int i=0;i<job.n && !job.pixels && job_current();i++){
             if(!job.paths[i][0])continue;
             art_resolution proof;
@@ -248,9 +291,9 @@ static void *load(void *unused){
     atomic_store_explicit(&done,1,memory_order_release);ui_notify(UI_WAKE_ART);return NULL;
 }
 static void online_stop(void){
-    if(online_active){
-        atomic_store(&online_cancel,1);
+    if(online_active&&!atomic_exchange(&online_cancel,1)){
         unsigned h=atomic_load(&online_handle);if(h)proc_cancel(h);
+        if(online_job.action==2)art_spec_cancel();
     }
 }
 static int online_current(void){
@@ -258,37 +301,43 @@ static int online_current(void){
         online_job.media==sd_io_media_generation()&&online_job.lib==ipc_library_epoch()&&sd_io_allowed();
 }
 static void *online_work(void *unused){
-    (void)unused;online_job.result=-1;
+    (void)unused;online_job.result=online_job.action==1?-1:0;
     if(online_current()){
         if(online_job.action==1)
             online_job.result=ao_search(online_job.name,online_job.results,&online_handle,&online_cancel);
-        else{
-            unsigned char *data=NULL;size_t n=0;
-            if(ao_download(&online_job.selected,&data,&n,&online_handle,&online_cancel)){
-                if(online_current()&&sd_io_begin()){
-                    if(online_current()&&sd_write_begin()){
-                        if(online_current())online_job.result=ao_store("/tmp/sdcard",online_job.name,&online_job.selected,data,n)?1:0;
-                        sd_write_end();
-                    }
-                    sd_io_end();
-                }
-                free(data);
+        else if(online_job.action==2){
+            if(ao_download(&online_job.selected,&online_job.bytes,&online_job.size,&online_handle,&online_cancel)&&online_current())
+                online_job.pixels=decode_portrait(online_job.bytes,online_job.size,AP_PORTRAIT/2,NULL);
+            online_job.result=online_job.pixels!=NULL;
+        }else if(sd_io_begin()){
+            if(online_current()&&sd_write_begin()){
+                if(online_current())online_job.result=ao_managed_store("/tmp/sdcard",online_job.name,
+                    online_job.action==3?&online_job.selected:NULL,online_job.bytes,online_job.size);
+                sd_write_end();
             }
+            sd_io_end();
         }
     }
     atomic_store_explicit(&online_done,1,memory_order_release);ui_notify(UI_WAKE_ART);return NULL;
 }
+static void online_release_preview(void){
+    if(online_image){lv_obj_delete(online_image);online_image=NULL;}
+    if(online_pixels)lv_image_cache_drop(&online_desc);
+    free(online_bytes);free(online_pixels);online_bytes=online_pixels=NULL;online_size=0;
+}
 static void online_message(const char *msg){
     if(!online_panel)return;
     lv_obj_clean(online_panel);
+    online_image=NULL;
     lv_obj_t *l=text(online_panel,msg,250,14,1);
     lv_label_set_long_mode(l,LV_LABEL_LONG_WRAP);lv_obj_set_height(l,LV_SIZE_CONTENT);
     lv_obj_clear_flag(online_panel,LV_OBJ_FLAG_HIDDEN);
 }
 static void online_draw(void);
+static void online_start(int op);
 static void online_choose(lv_event_t *e){
     int i=(int)(intptr_t)lv_event_get_user_data(e);
-    if(!online_active&&i>=0&&i<online_n){online_selected=i;online_draw();}
+    if(!online_active&&i>=0&&i<online_n){online_selected=i;online_start(2);}
 }
 static void online_action(lv_event_t *e);
 static void online_draw(void){
@@ -303,11 +352,16 @@ static void online_draw(void){
     }else{
         ao_candidate *c=&online_choices[online_selected];
         online_message(c->title+5);
+        if(online_pixels){
+            online_desc=(lv_image_dsc_t){.header={.magic=LV_IMAGE_HEADER_MAGIC,.cf=LV_COLOR_FORMAT_ARGB8888,
+                .w=AP_PORTRAIT,.h=AP_PORTRAIT,.stride=AP_PORTRAIT*4},.data_size=AP_PORTRAIT*AP_PORTRAIT*4,.data=online_pixels};
+            online_image=lv_image_create(online_panel);lv_image_set_src(online_image,&online_desc);kit_keep(online_image);
+        }
         char credit[380];snprintf(credit,sizeof credit,"%s / %s",c->author,c->license);
         lv_obj_t *l=text(online_panel,credit,250,14,1);
         lv_label_set_long_mode(l,LV_LABEL_LONG_WRAP);lv_obj_set_height(l,LV_SIZE_CONTENT);
-        ui_menu_list_row(online_panel,"Save this portrait","Credit saved on SD",">",THEME_CLR_TEXT_PRIMARY,
-                         online_action,(void*)(intptr_t)4,"artist.online.save");
+        if(online_pixels)ui_menu_list_row(online_panel,portrait.pixels?"Replace portrait":"Save this portrait","Credit saved on SD",">",THEME_CLR_TEXT_PRIMARY,
+                                        online_action,(void*)(intptr_t)4,"artist.online.save");
         ui_menu_list_row(online_panel,"Back to results",NULL,">",THEME_CLR_TEXT_PRIMARY,
                          online_action,(void*)(intptr_t)6,"artist.online.back");
     }
@@ -317,45 +371,56 @@ static void online_draw(void){
 }
 static void online_start(int op){
     if(online_active){ui_toast("Portrait request busy");return;}
-    if(wifi_connectivity()!=1){ui_toast("Connect to Wi-Fi first");return;}
-    if(!ao_name_valid(artist)||!sd_io_allowed()){ui_toast("Portrait unavailable");return;}
-    if(op==1&&portrait.pixels){ui_toast("Local portrait already exists");return;}
+    if(op<=2&&wifi_connectivity()!=1){ui_toast("Connect to Wi-Fi first");return;}
+    if(!artist[0]||!sd_io_allowed()){ui_toast("Portrait unavailable");return;}
     memset(&online_job,0,sizeof online_job);
     online_job.gen=atomic_load(&generation);online_job.media=sd_io_media_generation();online_job.lib=ipc_library_epoch();
     online_job.action=op;snprintf(online_job.name,sizeof online_job.name,"%s",artist);
-    if(op==2){
+    if(op==2||op==3){
         if(online_selected<0||online_selected>=online_n)return;
         online_job.selected=online_choices[online_selected];
     }
+    if(op==3){if(!online_bytes)return;online_job.bytes=online_bytes;online_job.size=online_size;}
     atomic_store(&online_cancel,0);atomic_store(&online_done,0);atomic_store(&online_handle,0);
-    if(pthread_create(&online_thread,NULL,online_work,NULL)!=0){online_message("Portrait worker unavailable");return;}
+    if(pthread_create(&online_thread,NULL,online_work,NULL)!=0){ui_toast("Portrait worker unavailable");return;}
+    if(op==3){online_bytes=NULL;online_size=0;}
+    online_release_preview();
     online_active=1;
-    online_message(op==1?"Searching Wikimedia Commons...":"Downloading selected portrait...");
-    ui_menu_list_row(online_panel,"Cancel",NULL,NULL,THEME_CLR_TEXT_PRIMARY,
-                     online_action,(void*)(intptr_t)5,"artist.online.cancel");
+    online_message(op==1?"Searching Wikimedia Commons...":op==2?"Loading image preview...":op==3?"Saving portrait...":"Removing portrait...");
+    if(op<=2)ui_menu_list_row(online_panel,"Cancel",NULL,NULL,THEME_CLR_TEXT_PRIMARY,
+                            online_action,(void*)(intptr_t)5,"artist.online.cancel");
     kit_pass(lv_obj_get_parent(parent));
 }
 static void online_action(lv_event_t *e){
     int op=(int)(intptr_t)lv_event_get_user_data(e);
     if(op==3)online_start(1);
-    else if(op==4)online_start(2);
-    else if(op==5){online_stop();online_selected=-1;online_n=0;lv_obj_add_flag(online_panel,LV_OBJ_FLAG_HIDDEN);}
-    else if(op==6){online_selected=-1;online_draw();}
+    else if(op==4)online_start(3);
+    else if(op==5){online_stop();online_release_preview();online_selected=-1;online_n=0;lv_obj_add_flag(online_panel,LV_OBJ_FLAG_HIDDEN);}
+    else if(op==6){online_release_preview();online_selected=-1;online_draw();}
+    else if(op==8)online_start(4);
 }
 static void online_poll(int visible_page){
     if(!online_active)return;
     if(!visible_page)online_stop();
     if(!atomic_load_explicit(&online_done,memory_order_acquire))return;
     pthread_join(online_thread,NULL);online_active=0;
-    if(!visible_page||!online_panel||!online_current())return;
+    if(!visible_page||!online_panel||!online_current())goto end;
     if(online_job.action==1){
         online_n=online_job.result>0?online_job.result:0;online_selected=-1;
         if(online_n){memcpy(online_choices,online_job.results,(size_t)online_n*sizeof *online_choices);online_draw();}
         else online_message(online_job.result<0?"Online search unavailable":"No licensed portraits found");
-    }else if(online_job.result==1){
+    }else if(online_job.action==2){
+        if(online_job.result==1){
+            online_pixels=online_job.pixels;online_job.pixels=NULL;
+            online_bytes=online_job.bytes;online_job.bytes=NULL;online_size=online_job.size;
+            online_draw();
+        }else{online_selected=-1;ui_toast("Image preview unavailable");online_draw();}
+    }else if(online_job.result!=0){
         online_n=0;online_selected=-1;drop(&portrait);
-        online_message("Portrait saved");
-    }else online_message(online_job.result==0?"Could not save (existing image or SD error)":"Download unavailable");
+        online_message(online_job.result==-1?"Check portrait after SD error":online_job.action==3?"Portrait saved":"Portrait removed");
+    }else online_message("Could not update portrait");
+end:
+    free(online_job.bytes);free(online_job.pixels);online_job.bytes=online_job.pixels=NULL;
 }
 static void remember(void){
     if(!page)return;
@@ -367,7 +432,7 @@ static void remember(void){
 }
 void artist_page_clear(void){
     if(!page)return;
-    remember();online_stop();online_panel=NULL;online_n=0;online_selected=-1;
+    remember();online_stop();online_release_preview();online_panel=NULL;online_n=0;online_selected=-1;
     atomic_fetch_add_explicit(&generation,1,memory_order_release);
     if(busy && !atomic_exchange_explicit(&job_cancel,1,memory_order_acq_rel))art_spec_cancel();
     drop(&portrait);sprites_clear();
@@ -408,42 +473,76 @@ static void row_render(int row){
     lv_label_set_text(r->label,r->keys[r->cur].album);
     char b[40];snprintf(b,sizeof b,"%d / %d",r->cur+1,r->n);lv_label_set_text(r->counter,b);
 }
+static void strip_settle(ap_row *r,int from){
+    lv_anim_delete(r,strip_slide);
+    if(!from){strip_slide(r,0);return;}
+    strip_slide(r,from);
+    lv_anim_t a;lv_anim_init(&a);lv_anim_set_var(&a,r);lv_anim_set_exec_cb(&a,strip_slide);
+    lv_anim_set_values(&a,from,0);lv_anim_set_duration(&a,from>32||from<-32?220:150);
+    lv_anim_set_path_cb(&a,lv_anim_path_ease_out);lv_anim_start(&a);
+}
 static void move(int row,int delta){
     ap_row *r=&rows[row];int next=ap_step(r->cur,r->n,delta);
-    if(next==r->cur)return;
+    if(next==r->cur){strip_settle(r,r->slide);return;}
+    int from=r->slide+(next>r->cur?68:-68);
     r->cur=next;row_render(row);
-    /* Short settle animation on existing sprites; no decode on animation frames. */
-    lv_anim_delete(r,strip_slide);
-    lv_anim_t a;lv_anim_init(&a);lv_anim_set_var(&a,r);lv_anim_set_exec_cb(&a,strip_slide);
-    lv_anim_set_values(&a,delta>0?22:-22,0);lv_anim_set_duration(&a,150);
-    lv_anim_set_path_cb(&a,lv_anim_path_ease_out);lv_anim_start(&a);
+    strip_settle(r,from);
 }
 static void strip_event(lv_event_t *e){
     int row=(int)(intptr_t)lv_event_get_user_data(e);
     ap_row *r=&rows[row];lv_event_code_t code=lv_event_get_code(e);
     lv_indev_t *in=lv_indev_active();lv_point_t p;
-    if(code==LV_EVENT_PRESS_LOST){r->pressed=0;return;}
+    if(code==LV_EVENT_PRESS_LOST){if(r->pressed)strip_settle(r,r->slide);r->pressed=0;return;}
     if(!in)return;
     lv_indev_get_point(in,&p);
-    if(code==LV_EVENT_PRESSED){r->start=p;r->pressed=1;return;}
-    if(code==LV_EVENT_GESTURE){
-        lv_dir_t d=lv_indev_get_gesture_dir(in);
-        if(r->pressed && (d==LV_DIR_LEFT || d==LV_DIR_RIGHT)){r->pressed=0;move(row,d==LV_DIR_LEFT?1:-1);}
+    uint32_t now=lv_tick_get();
+    if(code==LV_EVENT_PRESSED){
+        lv_anim_delete(r,strip_slide);strip_slide(r,0);
+        r->start=p;r->pressed=1;r->last_x=p.x;r->last_tick=now;r->velocity=0;return;
+    }
+    int dx=p.x-r->start.x,dy=p.y-r->start.y;
+    if(code==LV_EVENT_PRESSING&&r->pressed){
+        int horizontal=abs(dx)>12&&abs(dx)>2*abs(dy);
+        if(horizontal)r->pressed=2;
+        if(r->pressed==2){
+            uint32_t elapsed=now-r->last_tick;
+            if(elapsed>=16&&p.x!=r->last_x){
+                r->velocity=elapsed<=100?(p.x-r->last_x)*100/(int)elapsed:0;
+                r->last_x=p.x;r->last_tick=now;
+            }
+            int offset=dx<-68?-68:dx>68?68:dx;
+            if((offset>0&&r->cur==0)||(offset<0&&r->cur==r->n-1))offset/=4;
+            strip_slide(r,offset);
+        }
         return;
     }
     if(code!=LV_EVENT_RELEASED || !r->pressed)return;
     r->pressed=0;
-    if(p.x<0 || p.x>=360 || p.y<0 || p.y>=360 || !r->n)return;
+    if(p.x<0 || p.x>=360 || p.y<0 || p.y>=360 || !r->n){strip_settle(r,r->slide);return;}
     lv_area_t a;lv_obj_get_coords(r->body,&a);
-    int op=ap_release_action(p.x-r->start.x,p.y-r->start.y,p.x-a.x1);
-    if(op==AP_BACK)move(row,-1);else if(op==AP_FORWARD)move(row,1);
+    int op=ap_release_action(dx,dy,p.x-a.x1);
+    if((op==AP_BACK||op==AP_FORWARD)&&abs(dx)>30){
+        move(row,-ap_fling_steps(dx,now-r->last_tick<=100?r->velocity:0));
+    }else if(op==AP_BACK)move(row,-1);else if(op==AP_FORWARD)move(row,1);
     else if(op==AP_OPEN){mdb_album_key_t key=r->keys[r->cur];library_artist_page_release(&key);}
+    else strip_settle(r,r->slide);
 }
 static void action(lv_event_t *e){
     if(lv_event_get_code(e)!=LV_EVENT_CLICKED)return;
     int op=(int)(intptr_t)lv_event_get_user_data(e);
     if(op==2){library_artist_page_all();return;}
-    if(op==3){online_start(1);return;}
+    if(op==3){
+        if(online_active){ui_toast("Portrait request busy");return;}
+        online_release_preview();online_n=0;online_selected=-1;
+        online_message("Artist portrait");
+        ui_menu_list_row(online_panel,"Search Wikimedia Commons",NULL,">",THEME_CLR_TEXT_PRIMARY,
+                         online_action,(void*)(intptr_t)3,"artist.online.search");
+        if(portrait.pixels)ui_menu_list_row(online_panel,"Remove current portrait",NULL,NULL,THEME_CLR_TEXT_PRIMARY,
+                                         online_action,(void*)(intptr_t)8,"artist.online.remove");
+        ui_menu_list_row(online_panel,"Close",NULL,NULL,THEME_CLR_TEXT_PRIMARY,
+                         online_action,(void*)(intptr_t)5,"artist.online.close");
+        kit_pass(lv_obj_get_parent(parent));return;
+    }
     mdb_plan_t plan;if(!mdb_artist_view_plan(artist,&plan)){ui_toast("Couldn't play artist");return;}
     ui_set_workmode(op);
     int ok=ui_play_plan(&plan,plan.ids[op?rand()%plan.count:0]);mdb_plan_free(&plan);
@@ -494,9 +593,9 @@ static void build_rows(const rc_release *all,int n){
         r->label=text(r->body,"",246,16,0);lv_obj_align(r->label,LV_ALIGN_TOP_MID,0,AP_H+2);
         r->counter=text(r->body,"",246,14,1);lv_obj_align(r->counter,LV_ALIGN_TOP_MID,0,AP_H+25);
         lv_obj_add_event_cb(r->body,strip_event,LV_EVENT_PRESSED,(void*)(intptr_t)i);
+        lv_obj_add_event_cb(r->body,strip_event,LV_EVENT_PRESSING,(void*)(intptr_t)i);
         lv_obj_add_event_cb(r->body,strip_event,LV_EVENT_RELEASED,(void*)(intptr_t)i);
         lv_obj_add_event_cb(r->body,strip_event,LV_EVENT_PRESS_LOST,(void*)(intptr_t)i);
-        lv_obj_add_event_cb(r->body,strip_event,LV_EVENT_GESTURE,(void*)(intptr_t)i);
         row_render(i);
     }
     free(matches);waiting=0;indexed=1;
@@ -529,7 +628,7 @@ void artist_page_build(lv_obj_t *list,const char *name){
     lv_obj_t *actions=panel(page,286,140);
     btn(actions,17,0,122,"Play All",0);btn(actions,147,0,122,"Shuffle",1);
     btn(actions,17,48,252,"All Songs",2);
-    btn(actions,17,96,252,"Find online portrait",3);
+    btn(actions,17,96,252,"Artist portrait",3);
     online_panel=panel(page,266,LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(online_panel,LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(online_panel,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);

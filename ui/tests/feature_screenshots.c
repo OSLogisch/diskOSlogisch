@@ -144,6 +144,10 @@ int release_catalog_get(const rc_release **r){*r=demo;return 7;}
 void release_catalog_retry(void){}
 unsigned artcache_gen(void){return 1;}
 void art_spec_cancel(void){}
+void ui_decode_lock(void){}
+void ui_decode_unlock(void){}
+int ui_decode_speculative(unsigned *token){*token=0;return 1;}
+int art_make_image_exact(const char *path,const char *cover,const char *thumb,const char *bg,int owner,unsigned gen){(void)path;(void)cover;(void)thumb;(void)bg;(void)owner;(void)gen;return -1;}
 uint64_t ipc_library_epoch(void){return 1;}
 uint64_t sd_io_media_generation(void){return 1;}
 uint64_t sd_io_generation(void){return 1;}
@@ -156,6 +160,8 @@ int ao_name_valid(const char *s){return s&&*s;}
 int ao_search(const char *s,ao_candidate out[AO_RESULTS],atomic_uint *handle,const atomic_int *cancel){(void)s;(void)out;(void)handle;(void)cancel;return -1;}
 int ao_download(const ao_candidate *c,unsigned char **data,size_t *n,atomic_uint *handle,const atomic_int *cancel){(void)c;(void)data;(void)n;(void)handle;(void)cancel;return 0;}
 int ao_store(const char *root,const char *artist_name,const ao_candidate *c,const unsigned char *data,size_t n){(void)root;(void)artist_name;(void)c;(void)data;(void)n;return 0;}
+int ao_managed_read(const char *root,const char *artist_name,unsigned char **data,size_t *n){(void)root;(void)artist_name;*data=NULL;*n=0;return 0;}
+int ao_managed_store(const char *root,const char *artist_name,const ao_candidate *c,const unsigned char *data,size_t n){(void)root;(void)artist_name;(void)c;(void)data;(void)n;return 0;}
 void library_artist_page_all(void){}
 void library_artist_page_release(const mdb_album_key_t *k){(void)k;}
 /* Real sprite install/render path, using generated test artwork instead of
@@ -489,7 +495,9 @@ static void render_features(void){
     snprintf(online_choices[0].author,sizeof online_choices[0].author,"Example photographer");
     snprintf(online_choices[0].license,sizeof online_choices[0].license,"CC BY 4.0");
     online_draw();lv_obj_scroll_to_view_recursive(online_panel,LV_ANIM_OFF);capture("artist-online-results");
-    online_selected=0;online_draw();lv_obj_scroll_to_view_recursive(online_panel,LV_ANIM_OFF);capture("artist-online-confirm");
+    online_pixels=malloc(AP_PORTRAIT*AP_PORTRAIT*4);assert(online_pixels);
+    memcpy(online_pixels,portrait.pixels,AP_PORTRAIT*AP_PORTRAIT*4);
+    online_selected=0;online_draw();assert(online_image);lv_obj_scroll_to_view_recursive(online_panel,LV_ANIM_OFF);capture("artist-online-confirm");
     lv_obj_delete(page); /* implicit teardown (e.g. UI rebuild) */
     assert(!page && !parent && !portrait.pixels);
     for(int i=0;i<AP_ROWS;i++)assert(!rows[i].keys && !rows[i].cards[1].pixels);

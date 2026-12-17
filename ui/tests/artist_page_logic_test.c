@@ -8,6 +8,9 @@ int main(void){
     assert(ap_step(0,1,1)==0 && ap_step(0,1,-1)==0);
     assert(ap_step(0,3,-1)==0 && ap_step(0,3,1)==1);
     assert(ap_step(2,3,1)==2 && ap_step(2,3,-1)==1);
+    assert(ap_step(2,4,3)==3 && ap_step(2,4,-3)==0);
+    assert(ap_fling_steps(-40,0)==-1 && ap_fling_steps(-40,-50)==-2);
+    assert(ap_fling_steps(100,400)==3 && ap_fling_steps(40,-50)==1);
     int positions[4]={0,1,2,0};
     positions[1]=ap_step(positions[1],5,1);
     assert(positions[0]==0 && positions[1]==2 && positions[2]==2 && positions[3]==0);

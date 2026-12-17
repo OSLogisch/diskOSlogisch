@@ -2,6 +2,7 @@
 #include "../artist_online.h"
 #include "../procrun.h"
 #include <assert.h>
+#include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,7 +26,10 @@ int main(void){
     assert(!strcmp(out[0].author,"Example \xc3\xa9"));
     assert(!strcmp(out[0].license,"CC BY 4.0"));
     char cmd[512];assert(ao_search_cmd("A' B",cmd,sizeof cmd)&&strstr(cmd,"A%27%20B"));
-    assert(!ao_search_cmd("../escape",cmd,sizeof cmd));
+    assert(ao_search_cmd("AC/DC",cmd,sizeof cmd)&&strstr(cmd,"AC%2FDC"));
+    assert(!ao_search_cmd("bad\nname",cmd,sizeof cmd));
+    char long_name[256],long_cmd[1200];memset(long_name,'&',255);long_name[255]=0;
+    assert(ao_search_cmd(long_name,long_cmd,sizeof long_cmd)&&strstr(long_cmd,"%26%26"));
     assert(!ao_name_valid("COM1.txt")&&!ao_name_valid("A\\B"));
     assert(ao_image_cmd(&out[0],cmd,sizeof cmd)&&strstr(cmd,"--max-redirect=0"));
     ao_candidate bad=out[0];strcpy(bad.url,"https://upload.wikimedia.org.evil.test/a");
@@ -45,9 +49,22 @@ int main(void){
     FILE *f=fopen(file,"rb");assert(f);unsigned char got[128];
     assert(fread(got,1,128,f)==128&&!memcmp(got,data,128));fclose(f);
     assert(access(credit,F_OK)==0);
+    unsigned char *managed=NULL;size_t size=0;
+    assert(ao_managed_read(dir,long_name,&managed,&size)==0);
+    assert(ao_managed_store(dir,long_name,&out[0],data,sizeof data)==1);
+    assert(ao_managed_read(dir,long_name,&managed,&size)==1&&size==sizeof data&&!memcmp(managed,data,size));
+    free(managed);data[90]=1;
+    assert(ao_managed_store(dir,long_name,&out[0],data,sizeof data)==1);
+    assert(ao_managed_read(dir,long_name,&managed,&size)==1&&managed[90]==1);free(managed);
+    assert(ao_managed_store(dir,long_name,NULL,NULL,0)==1);
+    assert(ao_managed_read(dir,long_name,&managed,&size)==-1&&!managed&&!size);
+    DIR *d=opendir(artists);assert(d);struct dirent *entry;
+    while((entry=readdir(d)))if(!strncmp(entry->d_name,".portrait-",10))assert(unlinkat(dirfd(d),entry->d_name,0)==0);
+    closedir(d);
     data[9]=255;assert(!ao_store(dir,"Oversize",&out[0],data,sizeof data));
     unlink(file);unlink(credit);rmdir(artists);rmdir(dot);
     assert(symlink("/tmp",dot)==0);put_jpeg(data);
+    assert(!ao_managed_store(dir,long_name,&out[0],data,sizeof data));
     assert(!ao_store(dir,"Souly",&out[0],data,sizeof data));unlink(dot);rmdir(dir);
     unsigned h=proc_start("printf 'A\\000B'",15000,8);assert(h);
     int bytes=-1;char buf[8];

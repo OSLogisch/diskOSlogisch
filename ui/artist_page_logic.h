@@ -23,9 +23,19 @@ static inline int ap_key_cmp(const void *a,const void *b){
 }
 static inline int ap_step(int cur,int count,int delta){
     if(count<=0 || cur<0 || cur>=count)return 0;
-    if(delta<0 && cur>0)return cur-1;
-    if(delta>0 && cur<count-1)return cur+1;
-    return cur;
+    if(delta>count-1-cur)return count-1;
+    if(delta<-cur)return 0;
+    return cur+delta;
+}
+/* Project a short glide from the latest drag velocity in pixels per 100 ms.
+ * Touch input can skip at most three releases in one gesture. */
+static inline int ap_fling_steps(int dx,int velocity){
+    int direction=dx<0?-1:1;
+    int distance=dx*direction;
+    int glide=velocity*direction;
+    if(glide>0)distance+=glide*2;
+    int steps=1+distance/110;
+    return direction*(steps>3?3:steps);
 }
 enum { AP_NO_ACTION, AP_BACK, AP_FORWARD, AP_OPEN };
 static inline int ap_release_action(int dx,int dy,int x){

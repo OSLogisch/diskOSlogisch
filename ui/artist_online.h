@@ -21,4 +21,9 @@ int ao_download(const ao_candidate *c,unsigned char **data,size_t *n,atomic_uint
 /* Caller holds the SD write admission and verified media epoch. Does not
  * overwrite any existing portrait or attribution, and never writes music. */
 int ao_store(const char *root,const char *artist,const ao_candidate *c,const unsigned char *data,size_t n);
+/* Managed records commit image and attribution together. A zero-length
+ * image hides a prior portrait, including a manually installed legacy file.
+ * read returns 1 for a portrait, 0 for absent and -1 for hidden/invalid. */
+int ao_managed_read(const char *root,const char *artist,unsigned char **data,size_t *n);
+int ao_managed_store(const char *root,const char *artist,const ao_candidate *c,const unsigned char *data,size_t n);
 #endif

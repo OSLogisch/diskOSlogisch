@@ -141,11 +141,11 @@ int ao_name_valid(const char *s){
     return !(base==4&&(!strncasecmp(s,"COM",3)||!strncasecmp(s,"LPT",3))&&s[3]>='1'&&s[3]<='9');
 }
 int ao_search_cmd(const char *artist,char *cmd,size_t cap){
-    if(!ao_name_valid(artist))return 0;
-    char q[544];size_t w=0;const char *hex="0123456789ABCDEF";
+    if(!artist||!*artist||strlen(artist)>255)return 0;
+    char q[766];size_t w=0;const char *hex="0123456789ABCDEF";
     for(const unsigned char *p=(const unsigned char*)artist;*p;p++){
         unsigned c=*p;
-        if(w+3>=sizeof q)return 0;
+        if(c<32||c==127||w+3>=sizeof q)return 0;
         if((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='-'||c=='_'||c=='.')q[w++]=c;
         else{q[w++]='%';q[w++]=hex[c>>4];q[w++]=hex[c&15];}
     }
@@ -167,7 +167,7 @@ static int fetch(const char *cmd,char *out,int cap,int *n,atomic_uint *handle,co
     return rc==PROC_COMPLETE&&!atomic_load(cancel);
 }
 int ao_search(const char *artist,ao_candidate out[AO_RESULTS],atomic_uint *handle,const atomic_int *cancel){
-    char cmd[512];if(!ao_search_cmd(artist,cmd,sizeof cmd))return -1;
+    char cmd[1200];if(!ao_search_cmd(artist,cmd,sizeof cmd))return -1;
     char *body=malloc(AO_JSON_CAP);if(!body)return -1;
     int n=0,r=fetch(cmd,body,AO_JSON_CAP,&n,handle,cancel)?ao_parse(body,(size_t)n,out):-1;
     free(body);return r;
@@ -210,7 +210,7 @@ static int child_dir(int parent,const char *name){
     if(mkdirat(parent,name,0755)&&errno!=EEXIST)return -1;
     return openat(parent,name,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
 }
-static int write_all(int fd,const void *buf,size_t n){
+static int write_bytes(int fd,const void *buf,size_t n){
     const char *p=buf;
     while(n){
         ssize_t r=write(fd,p,n);
@@ -218,8 +218,9 @@ static int write_all(int fd,const void *buf,size_t n){
         if(r<=0)return 0;
         p+=r;n-=(size_t)r;
     }
-    return fsync(fd)==0;
+    return 1;
 }
+static int write_all(int fd,const void *buf,size_t n){return write_bytes(fd,buf,n)&&fsync(fd)==0;}
 int ao_store(const char *root,const char *artist,const ao_candidate *c,const unsigned char *data,size_t n){
     const char *ext=image_ext(data,n);
     if(!ext||!ao_name_valid(artist)||!c||!accepted_license(c)||!c->author[0]||
@@ -251,4 +252,98 @@ end:
     if(a>=0)close(a);
     if(d>=0)close(d);
     close(r);return ok;
+}
+
+static int managed_dir(const char *root,int create){
+    int flags=O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC;
+    int r=open(root,flags);
+    if(r<0)return -1;
+    int d=create?child_dir(r,".diskos"):openat(r,".diskos",flags);
+    int err=errno;close(r);errno=err;
+    if(d<0)return -1;
+    int a=create?child_dir(d,"artists"):openat(d,"artists",flags);
+    err=errno;close(d);errno=err;
+    return a;
+}
+static void managed_name(char out[32],const char *artist){
+    uint64_t hash=UINT64_C(14695981039346656037);
+    for(const unsigned char *p=(const unsigned char*)artist;*p;p++)hash=(hash^*p)*UINT64_C(1099511628211);
+    snprintf(out,32,".portrait-%016llx",(unsigned long long)hash);
+}
+static int read_exact(int fd,void *data,size_t n){
+    unsigned char *out=data;
+    while(n){
+        ssize_t got=read(fd,out,n);
+        if(got<0&&errno==EINTR)continue;
+        if(got<=0)return 0;
+        out+=got;n-=(size_t)got;
+    }
+    return 1;
+}
+/* The complete artist key is checked even when the filename hash matches. */
+static int managed_header(int fd,const char *artist,size_t *bytes){
+    struct stat st;unsigned char header[7];char name[256];
+    size_t len=strlen(artist);
+    if(fstat(fd,&st)<0||!S_ISREG(st.st_mode)||st.st_nlink!=1||
+       !read_exact(fd,header,sizeof header)||memcmp(header,"DPA1",4)||header[4]!=len||
+       !read_exact(fd,name,len)||memcmp(name,artist,len))return 0;
+    unsigned note=be16(header+5);
+    off_t left=st.st_size-(off_t)(sizeof header+len+note);
+    if(note>1200||left<0||left>=AO_IMAGE_CAP||(note==0)!=(left==0)||lseek(fd,note,SEEK_CUR)<0)return 0;
+    *bytes=(size_t)left;return 1;
+}
+int ao_managed_read(const char *root,const char *artist,unsigned char **data,size_t *n){
+    *data=NULL;*n=0;
+    if(!artist||!*artist||strlen(artist)>255)return 0;
+    int dir=managed_dir(root,0);
+    if(dir<0)return errno==ENOENT?0:-1;
+    char file[32];managed_name(file,artist);
+    int fd=openat(dir,file,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
+    int err=errno;close(dir);
+    if(fd<0)return err==ENOENT?0:-1;
+    size_t len=0;unsigned char *out=NULL;
+    if(managed_header(fd,artist,&len)&&len){
+        out=malloc(len);
+        if(out&&(!read_exact(fd,out,len)||!image_ext(out,len))){free(out);out=NULL;}
+    }
+    close(fd);
+    if(!out)return -1;
+    *data=out;*n=len;return 1;
+}
+int ao_managed_store(const char *root,const char *artist,const ao_candidate *c,const unsigned char *data,size_t n){
+    if(!artist||!*artist||strlen(artist)>255||(!n&&c))return 0;
+    char note[1200];int len=0;
+    if(n){
+        if(!image_ext(data,n)||!c||!accepted_license(c)||!c->author[0]||
+           !safe_url(c->source,"https://commons.wikimedia.org/wiki/File:"))return 0;
+        len=snprintf(note,sizeof note,"File: %s\nAuthor: %s\nLicense: %s\nLicense URL: %s\nSource: %s\n",
+                     c->title,c->author,c->license,c->license_url,c->source);
+        if(len<=0||(size_t)len>=sizeof note)return 0;
+    }
+    unsigned char header[7]={'D','P','A','1',(unsigned char)strlen(artist),(unsigned char)(len>>8),(unsigned char)len};
+    int dir=managed_dir(root,1);
+    if(dir<0)return 0;
+    char file[32];managed_name(file,artist);
+    int prior=openat(dir,file,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC),fd=-1,ok=0;
+    if(prior>=0){
+        size_t bytes;
+        int same=managed_header(prior,artist,&bytes);close(prior);
+        if(!same)goto done;
+    }else if(errno!=ENOENT)goto done;
+    char tmp[64];
+    for(unsigned i=0;i<32;i++){
+        snprintf(tmp,sizeof tmp,"%s-%ld-%u.tmp",file,(long)getpid(),i);
+        fd=openat(dir,tmp,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0644);
+        if(fd>=0||errno!=EEXIST)break;
+    }
+    if(fd<0)goto done;
+    /* A single fsync followed by rename leaves either complete record. */
+    ok=write_bytes(fd,header,sizeof header)&&write_bytes(fd,artist,header[4])&&
+       (!n||(write_bytes(fd,note,(size_t)len)&&write_bytes(fd,data,n)))&&fsync(fd)==0;
+    if(close(fd)<0)ok=0;
+    if(ok&&renameat(dir,tmp,dir,file)==0){
+        if(fsync(dir)<0)ok=-1; /* committed, durability uncertain */
+    }else{ok=0;unlinkat(dir,tmp,0);}
+done:
+    close(dir);return ok;
 }
