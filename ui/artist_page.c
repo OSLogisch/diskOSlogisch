@@ -104,6 +104,7 @@ static atomic_uint generation;
 static atomic_int done,job_cancel;
 static pthread_t worker;
 static int busy;
+static unsigned portrait_revision;
 /* Online search is user-initiated, independent of normal cover decoding.
  * A single cancellable worker holds no card lease during network I/O. */
 static lv_obj_t *online_panel;
@@ -128,7 +129,7 @@ static struct {
 extern int sd_write_begin(void);
 extern void sd_write_end(void);
 static struct {
-    unsigned gen;
+    unsigned gen,portrait_revision;
     uint64_t lib,media;
     int row,slot,idx,w,radius,portrait,n;
     char paths[6][TRACK_PATH_MAX];
@@ -416,6 +417,8 @@ static void online_poll(int visible_page){
             online_draw();
         }else{online_selected=-1;ui_toast("Image preview unavailable");online_draw();}
     }else if(online_job.result!=0){
+        /* An earlier decode can still finish after the portrait was saved or removed. */
+        portrait_revision++;
         online_n=0;online_selected=-1;drop(&portrait);
         online_message(online_job.result==-1?"Check portrait after SD error":online_job.action==3?"Portrait saved":"Portrait removed");
     }else online_message("Could not update portrait");
@@ -651,6 +654,7 @@ static void submit(int row,int slot,ap_card *card){
     memset(&job,0,sizeof job);
     job.gen=atomic_load_explicit(&generation,memory_order_acquire);job.lib=page_lib;job.media=sd_io_generation();
     job.row=row;job.slot=slot;job.idx=card->idx;job.portrait=row<0;
+    job.portrait_revision=portrait_revision;
     job.w=row<0?AP_PORTRAIT:slot==1?AP_W:42;
     job.radius=row<0?AP_PORTRAIT/2:theme_coverflow_radius()*AP_W/AP_SRC;
     if(job.radius<0)job.radius=0;
@@ -681,7 +685,8 @@ void artist_page_poll(int lit){
     if(busy && !visible_page && !atomic_exchange_explicit(&job_cancel,1,memory_order_acq_rel))art_spec_cancel();
     if(busy && atomic_load_explicit(&done,memory_order_acquire)){
         pthread_join(worker,NULL);busy=0;
-        if(page && job.gen==atomic_load_explicit(&generation,memory_order_acquire)){
+        if(page && job.gen==atomic_load_explicit(&generation,memory_order_acquire) &&
+           (!job.portrait || job.portrait_revision==portrait_revision)){
             ap_card *c=job.row<0?&portrait:&rows[job.row].cards[job.slot];
             if(c->idx==job.idx && c->im){
                 int valid=job_current();

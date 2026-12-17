@@ -126,6 +126,12 @@ and soft-blocked WLAN with no remaining supplicant or DHCP server. Verify
 the Wi-Fi preference still reads Off, saved profiles are intact and the
 next manual Wi-Fi enable reconnects normally. Repeat with Bluetooth on.
 
+Select Until Exit and start local playback through a paired Bluetooth output
+before opening the hotspot. After 20 minutes, verify that the original iPhone
+session can still browse and transfer music while playback continues. Compare
+audio interruptions and transfer times with a run using wired output. After
+Exit, verify the original WLAN state and continued Bluetooth playback.
+
 For Queue qualification, use the
 [V2.57 device checklist](../../docs/queue-device-qualification.md). A copy
 into `LIST_SONG_*` can be identified in the pinned player, but separate
