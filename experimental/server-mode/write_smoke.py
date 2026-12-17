@@ -145,7 +145,17 @@ with tempfile.TemporaryDirectory() as tmp:
         assert op("copy",folder+"/"+quote(song.name,safe=""),"copy.flac")==201
         assert (root/"copy.flac").read_bytes()==data
         assert op("copy","copy.flac","existing.flac")==409
-        assert op("copy",folder,"foldercopy")==404
+        (song.parent/"Disc 2").mkdir()
+        (song.parent/"Disc 2"/"next.flac").write_bytes(b"nested")
+        assert op("copy",folder,folder+"/self")==409
+        assert op("copy",folder,"foldercopy")==201
+        assert (root/"foldercopy"/"Disc 2"/"next.flac").read_bytes()==b"nested"
+        assert (root/"foldercopy"/song.name).read_bytes()==data
+        assert op("copy",folder,"foldercopy")==409
+        (song.parent/"unsafe").symlink_to(tmp,target_is_directory=True)
+        assert op("copy",folder,"unsafe-copy")==409
+        (song.parent/"unsafe").unlink()
+        assert not (root/"unsafe-copy").exists() and not list(root.rglob(".diskos-copy-*"))
         assert op("move","copy.flac",folder+"/copy.flac")==200
         assert not (root/"copy.flac").exists()
         assert op("move",folder,"Moved")==200

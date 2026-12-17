@@ -194,7 +194,7 @@ PLAYLIST_DRAG_SCRIPT
 "fileNext=cursor;parts=next;el('path').textContent='/'+parts.map(nameOf).join('/');el('uploadDest').textContent='Destination: /'+parts.map(nameOf).join('/');listed=true;controls();let count=0,limited=false;\n"
 "for(const line of body.split('\\n')){if(line==='!'){limited=true;continue}if(!/^[DF]\\t/.test(line))continue;const type=line[0],encoded=line.slice(2),label=nameOf(encoded),li=document.createElement('li');\n"
 "if(type==='D'){const b=document.createElement('button');b.textContent='Folder: '+label;b.onclick=()=>browse([...parts,encoded]);li.append(b)}\n"
-"else{const s=document.createElement('span');s.textContent=label;const a=document.createElement('a');a.textContent='Download';a.className='download';a.href='/api/download?path='+[...parts,encoded].join('/');a.download='';li.append(s,a)}if(writeEnabled){const editable=type==='F'&&/\\.(flac|mp3)$/i.test(label);if(editable){const edit=document.createElement('button');edit.textContent='Edit song';edit.onclick=()=>openTags([[...parts,encoded]]);li.append(edit);const add=document.createElement('button');add.textContent='+ Playlist';add.onclick=()=>addPlaylistTracks([[...parts,encoded]]);li.append(add)}else if(type==='D'){const edit=document.createElement('button');edit.textContent='Edit album';edit.onclick=()=>openAlbum([...parts,encoded]);li.append(edit)}const menu=document.createElement('select');menu.setAttribute('aria-label','Actions for '+label);for(const [v,t] of [['','Actions'],['rename','Rename'],['move','Move'],...(type==='F'?[['copy','Copy']]:[]),['delete','Move to Trash']]){const o=document.createElement('option');o.value=v;o.textContent=t;menu.append(o)}menu.onchange=()=>{const action=menu.value;menu.value='';entryAction(action,[...parts,encoded],type)};li.append(menu)}files.append(li);count++}\n"
+"else{const s=document.createElement('span');s.textContent=label;const a=document.createElement('a');a.textContent='Download';a.className='download';a.href='/api/download?path='+[...parts,encoded].join('/');a.download='';li.append(s,a)}if(writeEnabled){const editable=type==='F'&&/\\.(flac|mp3)$/i.test(label);if(editable){const edit=document.createElement('button');edit.textContent='Edit song';edit.onclick=()=>openTags([[...parts,encoded]]);li.append(edit);const add=document.createElement('button');add.textContent='+ Playlist';add.onclick=()=>addPlaylistTracks([[...parts,encoded]]);li.append(add)}else if(type==='D'){const edit=document.createElement('button');edit.textContent='Edit album';edit.onclick=()=>openAlbum([...parts,encoded]);li.append(edit)}const menu=document.createElement('select');menu.setAttribute('aria-label','Actions for '+label);for(const [v,t] of [['','Actions'],['rename','Rename'],['move','Move'],['copy','Copy'],['delete','Move to Trash']]){const o=document.createElement('option');o.value=v;o.textContent=t;menu.append(o)}menu.onchange=()=>{const action=menu.value;menu.value='';entryAction(action,[...parts,encoded],type)};li.append(menu)}files.append(li);count++}\n"
 "status.textContent=count+' items'+(limited?' (listing limited)':'');}\n"
 "catch(e){if(g===generation){if(e.status===401)reset('Session expired');else status.textContent=e.message;}}}\n"
 "el('open').onclick=async()=>{if(busy)return;busy=true;const g=++generation;status.textContent='Connecting...';\n"
@@ -1462,42 +1462,48 @@ static void delete_test(int client,char *path,long long until){
     }
     close(dir);
 }
+#include "copy_tree.h"
 static void copy_test(int client,char *src,char *dst,long long until){
-    int f=open_path(src,0);const char *name;int dir=parent_for(dst,&name);struct stat st;
-    int out=-1,committed=0,owns_temp=0;char temp[96];
-    if(f<0||dir<0||fstat(f,&st)<0||st.st_size<0||(unsigned long long)st.st_size>UPLOAD_MAX){
-        plain(client,404,"Not Found","Source unavailable or exceeds copy limit\n",until);goto done;
-    }
-    struct stat existing;
-    if(fstatat(dir,name,&existing,AT_SYMLINK_NOFOLLOW)==0){plain(client,409,"Conflict","Already exists\n",until);goto done;}
-    if(errno!=ENOENT){mutation_error(client,errno,until);goto done;}
+    int f=open_path(src,0),folder=f<0;
+    if(folder)f=open_path(src,1);
+    const char *name;int dir=parent_for(dst,&name);
+    int out=-1,committed=0,owns_temp=0,err=ENOENT;
+    char temp[96];struct stat st;
+    if(f<0||dir<0)goto done;
+    size_t n=strlen(src);
+    if(!strcmp(src,dst)||(folder&&!strncmp(src,dst,n)&&dst[n]=='/')){err=EINVAL;goto done;}
+    if(fstatat(dir,name,&st,AT_SYMLINK_NOFOLLOW)==0){err=EEXIST;goto done;}
+    err=errno;if(err!=ENOENT)goto done;
+    err=EIO;
+    if(!mutation_admitted())goto done;
     for(unsigned i=0;i<32;i++){
-        snprintf(temp,sizeof temp,".diskos-upload-%ld-%u",(long)getpid(),++temp_sequence);
-        out=openat(dir,temp,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
-        if(out>=0||errno!=EEXIST)break;
+        snprintf(temp,sizeof temp,".diskos-copy-%ld-%u",(long)getpid(),++temp_sequence);
+        if(folder){
+            if(mkdirat(dir,temp,0700)==0){
+                owns_temp=1;
+                out=openat(dir,temp,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);break;
+            }
+        }else{
+            out=openat(dir,temp,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
+            if(out>=0){owns_temp=1;break;}
+        }
+        if(errno!=EEXIST)break;
     }
-    if(out<0){mutation_error(client,errno,until);goto done;}
-    owns_temp=1;
-    char block[16384];long long left=(long long)st.st_size;int ok=1;
-    while(left>0){
-        if(stop||now_ms()>=until){ok=0;break;}
-        size_t want=left<(long long)sizeof block?(size_t)left:sizeof block;
-        ssize_t k=read(f,block,want);
-        if(k<0&&errno==EINTR)continue;
-        if(k<=0||write_all_file(out,block,(size_t)k)<0){ok=0;break;}
-        left-=k;
-    }
-    if(ok&&fsync(out)<0)ok=0;
+    if(out<0){err=errno;goto done;}
+    char block[16384];
+    int ok=copy_tree(f,out,block,0,until);
+    if(!ok&&errno==EINVAL)err=EINVAL;
     if(close(out)<0)ok=0;
     out=-1;
-    if(!ok||!mutation_admitted()||now_ms()>=until){plain(client,503,"Unavailable","Copy not committed\n",until);goto done;}
-    if(rename_between(dir,temp,dir,name)<0){mutation_error(client,errno,until);goto done;}
+    if(!ok||!mutation_admitted()||now_ms()>=until)goto done;
+    if(rename_between(dir,temp,dir,name)<0){err=errno;goto done;}
     committed=1;created(client,dir,until);
 done:
     if(out>=0)close(out);
-    if(owns_temp&&!committed&&unlinkat(dir,temp,0)<0)perror("remove incomplete copy");
+    if(owns_temp&&!committed)copy_tree_remove(dir,temp,0);
     if(f>=0)close(f);
     if(dir>=0)close(dir);
+    if(!committed)mutation_error(client,err,until);
 }
 static int parse_length(const char *v,unsigned long long *out){
     if(!*v)return -1;
