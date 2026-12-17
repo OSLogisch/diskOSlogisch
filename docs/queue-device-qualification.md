@@ -77,7 +77,8 @@ Select **Settings > Library > Browsing > Queue Playback (test) > Copy first (tes
 For a developer hot-deploy, writing `copy` to `/tmp/diskos-queue-live.enable`
 before the UI starts selects the same adapter. Choose **Editable (test)** or
 write `editable` to exercise single-row playback directly. The selection is
-session-only. Remove the marker and reboot to return to the normal UI.
+saved when changed in Settings. Remove the marker and select Off for
+saved-only operation.
 
 Copy first follows the approach in
 [Disco's `play_copy` and `queue_tick`](https://github.com/zmd22/diskos-disco/blob/464b343a16dab9cb44ee2bef92d2c0736d5af016/ui/queue.c).
@@ -87,7 +88,9 @@ progress before removing a saved occurrence. On an edit, it applies the
 latest order at the next checkpoint and uses another native copy when the
 entire suffix fits. A repeated occurrence that the playlist schema cannot
 represent uses identified single-row playback. Those windows require a new
-player load at each transition.
+player load at each transition. CUE and ISO playback through either adapter
+requires a positive `song_track` in stock IPC that agrees with the exact
+SQLite row. Absent or inconsistent evidence cannot consume a queue entry.
 
 V2.57's dispatch tables at `0x6db9b0` and `0x6dba00` and setters at
 `0x4f1a9c`, `0x4f1b30` and `0x4f1bc4` identify the configured action

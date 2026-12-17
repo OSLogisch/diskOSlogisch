@@ -19,7 +19,7 @@ static inline void lqw_fence(lqw *w,unsigned generation,unsigned transport){
                       w->pending_current.transport!=transport))w->pending=0;
 }
 static inline int lqw_valid(const lql_anchor *a){
-    return a && a->playing && a->mode>=0 && a->mode<=1 && a->row_id>0 &&
+    return a && lql_track_known(a) && a->playing && a->mode>=0 && a->mode<=1 && a->row_id>0 &&
         a->path[0] && memchr(a->path,0,sizeof a->path) && a->duration_ms>0 &&
         a->position_ms>=0 && a->position_ms<=a->duration_ms &&
         lql_position_fresh(a->pos_seq,a->path_seq);
@@ -28,7 +28,7 @@ static inline int lqw_valid(const lql_anchor *a){
  * key. Require the same epoch and a new early identity. The controller
  * must still independently verify exact adjacency in stock order. */
 static inline int lqw_key_next_candidate(const lql_anchor *a,const lql_anchor *b){
-    return lqw_valid(a) && lqw_valid(b) && !a->flags && !b->flags &&
+    return lqw_valid(a) && lqw_valid(b) &&
         a->generation==b->generation && a->transport==b->transport &&
         a->library==b->library && a->media==b->media && a->mode==b->mode &&
         a->token!=b->token && a->row_id!=b->row_id &&
@@ -39,7 +39,7 @@ static inline int lqw_key_next_candidate(const lql_anchor *a,const lql_anchor *b
  * Never prove EOF from this. The controller needs its independent oracle
  * AND the exact captured last row. Explicit pause/seek changes the epoch. */
 static inline int lqw_end_candidate(const lqw *w,const lql_anchor *a,unsigned now){
-    return w && w->valid && a && !a->playing && !a->flags &&
+    return w && w->valid && a && !a->playing && lql_track_known(a) &&
         now-w->at<=LQ_BOUNDARY_AGE_MS && lqw_valid(&w->last) &&
         lql_same(&w->last,a) && a->path_seq==w->last.path_seq &&
         (lql_position_fresh(a->pos_seq,w->last.pos_seq) ||

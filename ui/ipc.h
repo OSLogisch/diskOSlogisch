@@ -54,6 +54,7 @@ typedef struct {
      * boundaries even between main-loop polls. Title/seek/pause never change it. */
     uint64_t song_id_raw, pos_id_raw, playback_token;
     unsigned song_id_valid, pos_id_valid, is_cue_valid, is_sacd_valid;
+    int song_subtrack; /* positive stock song_track for CUE/ISO, 0 when unavailable */
     int is_cue, is_sacd, player_confirmed, provisional, title_ready; /* seed is presentation only */
     unsigned player_generation;
     unsigned seq;

@@ -2325,7 +2325,7 @@ static int queue_live_anchor(lql_anchor *out,int passive){
     out->generation=st.player_generation;out->transport=tx;out->token=st.playback_token;
     out->soft_epoch=soft;out->soft_valid=1;
     out->library=library;out->media=media;out->mode=mode;out->row_id=st.pos_id;
-    out->flags=(st.is_cue?1:0)|(st.is_sacd?2:0);out->playing=st.state!=2 && ui_is_playing();
+    out->flags=(st.is_cue?1:0)|(st.is_sacd?2:0);out->track=st.song_subtrack;out->playing=st.state!=2 && ui_is_playing();
     out->pos_seq=st.pos_seq;out->path_seq=st.path_seq;
     out->position_ms=st.position_ms;out->duration_ms=st.duration_ms;
     memcpy(out->path,st.path,strlen(st.path)+1);
@@ -2352,17 +2352,16 @@ int ui_queue_follow_sample(lqc_sample *out){
         lql_gap(&a,out);return 1;
     }
     if(st.path_unavailable || !st.path[0] || mdb_is_book_path(st.path) ||
-       st.is_cue || st.is_sacd || strlen(st.path)>=sizeof a.path)return 0;
+       strlen(st.path)>=sizeof a.path)return 0;
     a.row_id=st.pos_id;a.pos_seq=st.pos_seq;a.path_seq=st.path_seq;
+    a.flags=(st.is_cue?1:0)|(st.is_sacd?2:0);a.track=st.song_subtrack;
     a.position_ms=st.position_ms;a.duration_ms=st.duration_ms;a.playing=st.state!=2 && ui_is_playing();
     memcpy(a.path,st.path,strlen(st.path)+1);
     return lql_sample(&a,out);
 }
 
-/* Disco's player-copy assumption is practical for an explicitly
- * selected device experiment, not a production reader-lifetime proof.
- * A volatile marker is sampled once per UI process; no periodic I/O,
- * no automatic upgrade from the saved-only preview. Reboot disables it. */
+/* Persist the explicit queue selection. The volatile marker still lets a
+ * developer choose an adapter for one UI lifetime. */
 static int queue_test_mode=-1;
 int ui_queue_experiment_mode(void){
     if(queue_test_mode>=0)return queue_test_mode;
@@ -2370,13 +2369,16 @@ int ui_queue_experiment_mode(void){
     if(mode<0){
         mode=LQL_EXPERIMENT_OFF;
         if(fw_os_ver()!=257)return queue_test_mode=mode;
+        int saved=cfg_get_int("queue_live_session",LQL_EXPERIMENT_OFF);
+        if(saved>=LQL_EXPERIMENT_OFF&&saved<=LQL_EXPERIMENT_EDITABLE)mode=saved;
         int fd=open("/tmp/diskos-queue-live.enable",O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_NOFOLLOW);
         if(fd>=0){
             struct stat st;char b[16];ssize_t n=-1;
-            if(fstat(fd,&st)==0 && S_ISREG(st.st_mode) && st.st_size>0 &&
+            if(fstat(fd,&st)==0 && S_ISREG(st.st_mode) && st.st_uid==geteuid() &&
+               !(st.st_mode&022) && st.st_nlink==1 && st.st_size>0 &&
                st.st_size<(off_t)sizeof b)n=read(fd,b,sizeof b);
             close(fd);
-            if(n>0)mode=lql_experiment_parse(b,(size_t)n);
+            if(n>0){int probe=lql_experiment_parse(b,(size_t)n);if(probe)mode=probe;}
         }
         if(mode)fprintf(stderr,"queue experiment: %s (unqualified stock copy assumption)\n",
                         mode==LQL_EXPERIMENT_COPY?"copy":"editable");
@@ -2385,8 +2387,9 @@ int ui_queue_experiment_mode(void){
 }
 int ui_queue_set_experiment_mode(int mode){
     if(fw_os_ver()!=257 || mode<LQL_EXPERIMENT_OFF || mode>LQL_EXPERIMENT_EDITABLE)return 0;
+    int saved=cfg_set_int("queue_live_session",mode);
+    if(saved!=0){ui_toast("Could not save queue mode");return 0;}
     queue_test_mode=mode;
-    fprintf(stderr,"queue experiment selected for this UI session: %d\n",mode);
     return 1;
 }
 int ui_queue_slot_qualified(void){return ui_queue_experiment_mode()!=LQL_EXPERIMENT_OFF;}
@@ -2397,7 +2400,7 @@ int ui_queue_dynamic_qualified(void){return ui_queue_experiment_mode()==LQL_EXPE
 int ui_queue_window_qualified(unsigned ticket,uint64_t attempt,const lqc_sample *s,int intent){
     (void)attempt; /* initial last-track EOF is valid before first send */
     if(!ui_queue_slot_qualified() || !mdb_reserved_slot_held(ticket) || !s ||
-       !s->e.local || !s->e.confirmed || s->e.provisional || s->e.flags ||
+       !s->e.local || !s->e.confirmed || s->e.provisional || (s->e.flags&&s->e.track<=0) ||
        !s->path[0] || s->e.row_id<=0 || s->e.transport!=ipc_queue_epoch() ||
        s->e.library!=ipc_library_epoch() || s->e.media!=sd_io_media_generation())return 0;
     track_state_t raw;unsigned serial,toggle,after;
@@ -2405,6 +2408,7 @@ int ui_queue_window_qualified(unsigned ticket,uint64_t attempt,const lqc_sample 
        !raw.have_track || !raw.player_confirmed || raw.provisional ||
        !raw.pos_id_valid || raw.pos_id!=s->e.row_id ||
        raw.player_generation!=s->e.generation || raw.playback_token!=s->e.token ||
+       (s->e.flags&&raw.song_subtrack!=s->e.track) ||
        strcmp(raw.path,s->path) || s->e.transport!=ipc_queue_epoch())return 0;
     if(intent==LQC_INTENT_NEXT)return raw.state==0 && s->e.playing;
     /* No unloaded/paused report or guess based only on position. The
@@ -2424,7 +2428,7 @@ int ui_queue_restore_mode_end(const lqc_sample *guard,unsigned ticket,uint64_t a
        !mdb_reserved_slot_held(ticket) || !ui_queue_follow_sample(&fresh) ||
        !fresh.e.confirmed || fresh.e.provisional || fresh.e.playing || guard->e.playing ||
        fresh.mode!=0 || guard->mode!=0 || fresh.e.token!=guard->e.token ||
-       fresh.e.row_id!=guard->e.row_id || fresh.e.generation!=guard->e.generation ||
+       fresh.e.row_id!=guard->e.row_id || fresh.e.track!=guard->e.track || fresh.e.flags!=guard->e.flags || fresh.e.generation!=guard->e.generation ||
        fresh.e.transport!=guard->e.transport || fresh.e.library!=guard->e.library ||
        fresh.e.media!=guard->e.media || fresh.e.path_seq!=guard->e.path_seq ||
        strcmp(fresh.path,guard->path) ||

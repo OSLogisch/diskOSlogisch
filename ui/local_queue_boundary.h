@@ -14,9 +14,8 @@ static inline int lq_boundary_early(const lqc_sample *s){
         s->duration_ms>s->e.position_ms && s->duration_ms-s->e.position_ms>LQ_BOUNDARY_REMAIN_MS &&
         lq_boundary_fresh(s->e.pos_seq,s->e.path_seq);
 }
-/* Ordinary files are identified by the confirmed row/path/flags. IPC does
- * not carry the metadata track number. -1 represents that absence, never
- * a wildcard for CUE or ISO subtracks. The DB still proves the exact row. */
+/* Ordinary files use row/path/flags. A CUE/ISO row additionally needs an
+ * exact positive IPC subtrack number. The DB still proves the exact row. */
 static inline int lq_boundary_track_matches(const lqc_sample *s,const lqb_row *r){
     return s->e.flags==r->flags && (s->e.track==r->track || (s->e.track==-1 && !s->e.flags));
 }

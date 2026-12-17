@@ -222,13 +222,6 @@ static int stage_one(lqc *c,const lq_view *q,const lqb_stock *o,const lqb_plan *
     *staged=0;
     if(first>=p->n)return LQ_INVALID;
     if(c->require_source_id){
-        /* The production IPC adapter cannot identify CUE/ISO subtracks
-         * independently. Never send a track that it cannot acknowledge.
-         * Keep the durable occurrence rather than skipping it. */
-        const lqb_ref *r=&p->rows[first];
-        if(r->manual ? r->index>=q->n : r->index>=o->n)return LQ_INVALID;
-        if(r->manual ? q->items[r->index].song.flags : o->base[r->index].flags)
-            return LQS_UNSUPPORTED;
         int source=0;
         int rc=lqs_stage_one_identified(c->db,q,o,p,guard,shuffle,first,1,&source,stage_permitted,c);
         if(rc==LQ_OK){c->source_id=source;*staged=1;}
@@ -238,11 +231,6 @@ static int stage_one(lqc *c,const lq_view *q,const lqb_stock *o,const lqb_plan *
     return lqs_stage_segment_fenced(c->db,q,o,&prefix,guard,shuffle,first,0,1,staged,stage_permitted,c);
 }
 static int stage_copy(lqc *c,const lq_view *q,const lqb_plan *plan,const lqb_stock *guard,int shuffle){
-    for(size_t i=0;i<plan->n;i++){
-        const lqb_ref *ref=&plan->rows[i];
-        if(ref->manual ? q->items[ref->index].song.flags : c->original.base[ref->index].flags)
-            return LQS_UNSUPPORTED;
-    }
     int source=0;
     int rc=lqs_stage_identified(c->db,q,&c->original,plan,guard,shuffle,0,plan->n,1,
                                 &source,stage_permitted,c);

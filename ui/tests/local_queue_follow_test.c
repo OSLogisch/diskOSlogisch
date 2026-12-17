@@ -838,9 +838,7 @@ int main(void){
     f.s.e.playing=0;f.ended=1;assert(lqr_continue(&r));complete(&r,&sched,5000);
     assert(c.status==LQC_REFUSED && c.error==LQ_STALE && !f.held && count(q)==1 && f.sends==sends+2);
     lqc_destroy(&c);
-    /* An unsupported subtrack must never reach IPC: both an initial
-     * head and a later entry are kept intact. Ordinary FLACs continue
-     * using the same strict source acknowledgement. */
+    /* A subtrack missing from SONG never reaches IPC. */
     for(int flags=1;flags<=2;flags++){
         for(int later=0;later<=1;later++){
             reset(&f,q);sends=f.sends;
@@ -861,11 +859,33 @@ int main(void){
                 f.s.e.playing=0;f.ended=1;
                 assert(lqr_continue(&r));complete(&r,&sched,3000);
             }else assert(lqc_start_full(&c,0,1000)==LQC_REFUSED);
-            assert(c.status==LQC_REFUSED && c.error==LQS_UNSUPPORTED &&
+            assert(c.status==LQC_REFUSED && c.error==LQ_STALE &&
                    !f.held && count(q)==1 && f.sends==sends+later);
             assert(lq_snapshot(q,&edit)==LQ_OK && edit.items[0].song.flags==flags);
             lq_view_free(&edit);lqc_destroy(&c);
         }
+    }
+    /* Several tracks can share the same path. The stock row, type and
+     * exact reported subtrack must all agree before consuming the head. */
+    sql(f.db,"INSERT INTO SONG(ID,PATH,TRACK,IS_CUE,IS_ISO,DURATION) VALUES"
+        "(6,'/image',1,1,0,5000),(7,'/image',2,1,0,5000),(8,'/image',2,0,1,5000)");
+    for(int flags=1;flags<=2;flags++){
+        reset(&f,q);
+        sql(f.db,"UPDATE LIST_SONG_0 SET POS_ID=ID,SONG_TYPE=1");
+        assert(lq_snapshot(q,&edit)==LQ_OK);
+        assert(lq_clear(q,edit.revision)==LQ_OK);lq_view_free(&edit);
+        lq_song image={.path="/image",.track=2,.flags=flags};
+        assert(lq_snapshot(q,&edit)==LQ_OK);
+        assert(lq_add(q,edit.revision,&image,1,0)==LQ_OK);lq_view_free(&edit);
+        assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK && lqc_enable_segments(&c)==LQ_OK &&
+               lqc_set_window_end(&c,ended)==LQ_OK && lqc_enable_dynamic(&c)==LQ_OK &&
+               lqc_enable_tail_end(&c)==LQ_OK && lqc_enable_editable_tail(&c)==LQ_OK &&
+               lqc_require_source_id(&c)==LQ_OK);
+        assert(lqc_start_full(&c,0,1000)==LQC_PENDING);
+        f.s.e.flags=flags;f.s.e.track=2;
+        confirmed(&c,&f,1500,1,"/image",LQC_WINDOW_WAIT);
+        assert(!count(q));
+        lqc_destroy(&c);
     }
     /* Copy-first chooses one dispatch for distinct tracks and automatically
      * switches to editable identified windows for the UNIQUE constraint. */

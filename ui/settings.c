@@ -840,7 +840,7 @@ static void set_val(const setting_t *s, int v){
     if(s->cfg_key && !strcmp(s->cfg_key, "queue_live_session")){
         if(lqui_select_experiment(v))ui_toast(v?"Experimental queue enabled":"Experimental queue disabled");
         lv_async_call(detail_refresh_async,NULL);
-        return; /* deliberately never write a persistent preference */
+        return;
     }
     if(s->cfg_key && !strcmp(s->cfg_key, "work_mode") && ui_receiver_in_use()){
         ui_toast("Return to Local first");

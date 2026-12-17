@@ -362,7 +362,7 @@ static void *worker(void *unused){
                 else job.result=lqb_capture(SONG_DB,job.anchor.mode==1,job.anchor.row_id,job.anchor.path,&stock);
                 if(job.result==LQ_OK){
                     const lqb_row *r=&stock.base[stock.order[stock.current]];
-                    if(r->flags!=job.anchor.flags || job.anchor.library!=ipc_library_epoch() ||
+                    if(r->flags!=job.anchor.flags || (job.anchor.track>0 && r->track!=job.anchor.track) || job.anchor.library!=ipc_library_epoch() ||
                        job.anchor.media!=sd_io_media_generation())job.result=LQ_STALE;
                     else{
                         job.result=lqb_make_plan(&v,&stock,0,&plan);
@@ -562,7 +562,7 @@ static void finish_shadow(void){
 static int begin_shadow(const lql_anchor *current){
     if(shadow || live || busy || !cache_ok || !cache.n)return 0;
     lqc_sample request;
-    if(!current || current->flags || !lql_sample(current,&request))return 0;
+    if(!current || !lql_sample(current,&request))return 0;
     shadow=calloc(1,sizeof *shadow);if(!shadow)return 0;
     shadow_anchor=*current;shadow_started=lv_tick_get();
     const lqc_ops ops={shadow_acquire,shadow_release,shadow_observe,shadow_send};
@@ -680,7 +680,7 @@ static int live_send_intent(void *ctx,const lqc_sample *s,int intent,unsigned *a
     if(live_attempt && live && live->dynamic && live->replanned && !live_window_next(NULL,s))return 0;
     a=(lql_anchor){.generation=s->e.generation,.transport=s->e.transport,.token=s->e.token,
         .library=s->e.library,.media=s->e.media,.mode=s->mode,.row_id=s->e.row_id,
-        .flags=s->e.flags,.playing=s->e.playing,.pos_seq=s->e.pos_seq,.path_seq=s->e.path_seq,
+        .flags=s->e.flags,.track=s->e.track,.playing=s->e.playing,.pos_seq=s->e.pos_seq,.path_seq=s->e.path_seq,
         .position_ms=s->e.position_ms,.duration_ms=s->duration_ms};
     memcpy(a.path,s->path,sizeof a.path);
     ++live_attempt;
@@ -747,13 +747,6 @@ static void live_complete(void){
        (phase==LQR_PREPARE && live->status==LQC_PREPARED &&
         (!cache_ok || !lqp_view_equal(&cache,&live->view))))
         lqr_cancel(&live_runner);
-    /* Copy mode cannot acknowledge image subtracks with the current
-     * live IPC adapter. Refuse before sending any such manual target. */
-    if(phase==LQR_PREPARE && !live->dynamic && live->status==LQC_PREPARED)
-        for(size_t i=0;i<live->view.n;i++)if(live->view.items[i].song.flags){
-            ui_toast("Queue CUE/ISO subtracks unsupported");
-            lqr_cancel(&live_runner);break;
-        }
     lqr_complete(&live_runner,phase,serial,lv_tick_get());
     if(phase==LQR_CONTINUE)live_key.direction=0;
     if(phase==LQR_SAVE && save_key.direction){
@@ -789,7 +782,7 @@ static void live_complete(void){
 }
 static int begin_live(const lql_anchor *previous,const lql_anchor *current,int end,int physical_next){
     if(!ui_queue_slot_qualified() || live || shadow || busy || live_ticket ||
-       !cache_ok || !cache.n || !current || current->flags)return 0;
+       !cache_ok || !cache.n || !current || !lql_track_known(current))return 0;
     lqc_sample request;
     if(!lql_sample(previous?previous:current,&request))return 0;
     live=calloc(1,sizeof *live);if(!live)return 0;
@@ -855,7 +848,7 @@ void lqui_external_navigation(unsigned after,int track_direction,uint64_t presse
                 initial_key.anchor.transport=after;
                 initial_key.valid=1;
             }else if(ui_queue_watch_anchor(&initial_key.anchor) && initial_key.anchor.transport==after &&
-                     lqw_valid(&initial_key.anchor) && !initial_key.anchor.flags)initial_key.valid=1;
+                     lqw_valid(&initial_key.anchor))initial_key.valid=1;
             if(initial_key.valid){
                 track_state_t raw;uint64_t received_ms;
                 initial_key.at=now;initial_key.pressed_ms=pressed_ms;
@@ -1064,7 +1057,7 @@ void lqui_watch_tick(unsigned now,const track_state_t *report,int playing){
     lqw_fence(&boundary_watch,report->player_generation,epoch);
     lql_anchor current,previous;
     if(!ui_queue_watch_anchor(&current)){lqw_feed(&boundary_watch,NULL,now,NULL);return;}
-    if(changed && lqw_valid(&current) && !current.flags){
+    if(changed && lqw_valid(&current)){
         key_anchor=current;key_anchor_at=now;key_anchor_valid=1;
     }
     /* Next at the original list's final row can yield a retained STOP
@@ -1109,7 +1102,7 @@ void lqui_watch_tick(unsigned now,const track_state_t *report,int playing){
             }else hit=deferred==1;
         }
     }
-    if(hit && !current.flags && !previous.flags){
+    if(hit){
         if(drag.row)drag_reset(1);
         if(begin_live(&previous,&current,0,0))lqw_reset(&boundary_watch);
     }
@@ -1230,11 +1223,10 @@ static void probe_cb(lv_event_t *e){
     if(!cache_ok || !cache.n || !ui_queue_live_anchor(&anchor) || !anchor.playing){
         ui_toast("Play local music in order or shuffle first");return;
     }
-    /* Ordinary files use the real explicit-Next coordinator. CUE/ISO
-     * retain the legacy order-only test until subtrack IPC is qualified. */
-    int started=anchor.flags?submit(J_PROBE,1):begin_shadow(&anchor);
+    int supported=lql_track_known(&anchor);
+    int started=supported?begin_shadow(&anchor):submit(J_PROBE,1);
     if(started)lqui_close();
-    else if(!anchor.flags)ui_toast("Player or library changed - try again");
+    else if(supported)ui_toast("Player or library changed - try again");
 }
 static void page_cb(lv_event_t *e){
     if(busy || drag.row || !local() || !cache_ok)return;
@@ -1242,12 +1234,17 @@ static void page_cb(lv_event_t *e){
     if(dir<0 && page)page--;else if(dir>0 && (page+1)*PAGE<cache.n)page++;
     editor();
 }
+static void play_queue_cb(lv_event_t *e){
+    (void)e;
+    if(lqui_transport_next()>0)lqui_close();
+}
 static void editor_options(lv_event_t *e){
     (void)e;if(busy || !local() || !cache_ok || !cache.n)return;
     ui_dialog_t d=dialog("Queue Options");modal_kind=2;
     subtitle(&d,"Drag ::: to reorder");
     subtitle(&d,"Drop on < or > to move page");
-    button(d.content,"Check Player",probe_cb,NULL);
+    if(ui_queue_slot_qualified()&&!live)button(d.content,"Play Queue",play_queue_cb,NULL);
+    else if(!live)button(d.content,"Check Player",probe_cb,NULL);
     danger(d.content,"Clear Queue",clear_cb,NULL);
     footer(&d,"Back",back_editor);ui_dialog_finalize(&d);
 }

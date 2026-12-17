@@ -8,7 +8,7 @@ typedef struct {
     unsigned generation,transport,pos_seq,path_seq,soft_epoch;
     int soft_valid;
     uint64_t token,library,media;
-    int mode,row_id,flags,playing;
+    int mode,row_id,flags,playing,track;
     long position_ms,duration_ms;
     char path[LQ_PATH];
 } lql_anchor;
@@ -49,17 +49,20 @@ int ui_queue_live_send_mode(const lql_anchor *guard,unsigned slot_ticket,unsigne
 static inline int lql_position_fresh(unsigned pos,unsigned path){
     return pos!=0 && pos!=path && (unsigned)(pos-path)<0x80000000u;
 }
-/* Convert the real IPC anchor, not a guessed TRACK=0. CUE/ISO are
- * deliberately unsupported until an independent subtrack proof exists. */
+/* Ordinary files use row/path identity. Image subtracks additionally
+ * require a positive stock track field, verified against the copied row. */
+static inline int lql_track_known(const lql_anchor *a){
+    return !a->flags||a->track>0;
+}
 static inline int lql_sample(const lql_anchor *a,lqc_sample *out){
     if(!out)return 0;
     memset(out,0,sizeof *out);
-    if(!a || a->flags || a->mode<0 || a->mode>1 || a->row_id<=0 ||
+    if(!a || !lql_track_known(a) || a->mode<0 || a->mode>1 || a->row_id<=0 ||
        !a->path[0] || !memchr(a->path,0,sizeof a->path) ||
        !lql_position_fresh(a->pos_seq,a->path_seq))return 0;
     out->e=(lqb_observation){.generation=a->generation,.transport=a->transport,
         .pos_seq=a->pos_seq,.path_seq=a->path_seq,.token=a->token,.library=a->library,.media=a->media,
-        .local=1,.confirmed=1,.playing=a->playing,.row_id=a->row_id,.track=-1,.position_ms=a->position_ms};
+        .local=1,.confirmed=1,.playing=a->playing,.row_id=a->row_id,.track=a->flags?a->track:-1,.flags=a->flags,.position_ms=a->position_ms};
     memcpy(out->path,a->path,strlen(a->path)+1);out->e.path=out->path;
     out->mode=a->mode;out->duration_ms=a->duration_ms;
     out->soft_epoch=a->soft_epoch;out->soft_valid=a->soft_valid;return 1;
@@ -78,14 +81,14 @@ static inline int lql_same(const lql_anchor *a,const lql_anchor *b){
        !memchr(a->path,0,sizeof a->path) || !memchr(b->path,0,sizeof b->path))return 0;
     return a->generation==b->generation && a->transport==b->transport &&
        a->token==b->token && a->library==b->library && a->media==b->media &&
-       a->mode==b->mode && a->row_id==b->row_id && a->flags==b->flags &&
+       a->mode==b->mode && a->row_id==b->row_id && a->flags==b->flags && (!a->flags||a->track==b->track) &&
        !strcmp(a->path,b->path);
 }
 /* Owner-side revalidation of an explicit Next anchor before entering the
- * atomic IPC boundary. Ordinary-file support only, as in lql_sample. */
+ * atomic IPC boundary. Image subtrack identity must still match. */
 static inline int lql_dispatch_current(const lql_anchor *requested,const lql_anchor *fresh,int explicit_next){
     return lql_same(requested,fresh) && requested->playing && fresh->playing &&
-        !requested->flags && (requested->mode==0 || requested->mode==1) &&
+        lql_track_known(requested) && (requested->mode==0 || requested->mode==1) &&
         lql_position_fresh(requested->pos_seq,requested->path_seq) &&
         lql_position_fresh(fresh->pos_seq,fresh->path_seq) &&
         requested->path_seq==fresh->path_seq &&

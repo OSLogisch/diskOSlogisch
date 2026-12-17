@@ -12,6 +12,7 @@
 #include <string.h>
 #include <strings.h>
 #include <stdint.h>
+#include <limits.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <errno.h>
@@ -178,6 +179,7 @@ static void clear_track(void){
     g_state.player_confirmed=0; g_state.provisional=0; g_state.title_ready=0;
     g_state.song_id_valid=g_state.pos_id_valid=0;
     g_state.is_cue_valid=g_state.is_sacd_valid=0;
+    g_state.song_subtrack=0;
     g_state.song_id_raw=g_state.pos_id_raw=0;
     g_title_frozen=g_title_stock=0; g_stock_title[0]=0;
     g_state.have_track=0; g_state.path_unavailable=0;
@@ -667,6 +669,8 @@ static int parse_a2(const char*payload,int len){
         state_val>=0 && tk[state_val].type==JSMN_PRIMITIVE &&
         stock_a2_scalar(payload+tk[state_val].start,tk[state_val].end-tk[state_val].start,0);
     pthread_mutex_lock(&g_mu);
+    uint64_t oldtoken=g_state.playback_token;
+    int old_subtrack=g_state.song_subtrack;
     char oldpath[sizeof g_state.path]; snprintf(oldpath, sizeof oldpath, "%s", g_state.path);   /* detect a track-identity change */
     v=find_val(payload,tk,nt,"state");        if(v>=0) g_state.state=(int)tok_long(payload,&tk[v]);
     v=find_val(payload,tk,nt,"playing_num");  if(v>=0) copy_tok(payload,&tk[v],g_state.playing_num,sizeof g_state.playing_num);
@@ -683,11 +687,13 @@ static int parse_a2(const char*payload,int len){
             char t_title[sizeof g_state.title]={0}, t_artist[sizeof g_state.artist]={0};
             char t_album[sizeof g_state.album]={0}, t_path[sizeof g_state.path + 4]={0};
             long t_dur=-1; int t_sr=-1, t_dsd=-1, have_path=0, path_long=0, sv;
-            uint64_t song_id=0, pos_id=0; int sid_ok=0, pid_ok=0, cue=0, sacd=0, cue_ok=0, sacd_ok=0;
+            uint64_t song_id=0, pos_id=0, track_num=0; int sid_ok=0, pid_ok=0, cue=0, sacd=0, cue_ok=0, sacd_ok=0;
             sv=find_val(song,st,n2,"id"); if(sv>=0) sid_ok=raw_id(song,&st[sv],&song_id);
             sv=find_val(song,st,n2,"pos_id"); if(sv>=0) pid_ok=raw_id(song,&st[sv],&pos_id);
             sv=find_val(song,st,n2,"is_cue"); if(sv>=0) cue_ok=kind_bool(song,&st[sv],&cue);
             sv=find_val(song,st,n2,"is_sacd"); if(sv>=0) sacd_ok=kind_bool(song,&st[sv],&sacd);
+            sv=find_val(song,st,n2,"song_track");
+            int subtrack=(cue||sacd)&&sv>=0&&raw_id(song,&st[sv],&track_num)&&track_num<=INT_MAX?(int)track_num:0;
             sv=find_val(song,st,n2,"song_name");          if(sv>=0) unescape(song+st[sv].start, st[sv].end-st[sv].start, t_title, sizeof t_title);
             sv=find_val(song,st,n2,"song_artist_name");   if(sv>=0) unescape(song+st[sv].start, st[sv].end-st[sv].start, t_artist, sizeof t_artist);
             sv=find_val(song,st,n2,"song_album_name");    if(sv>=0) unescape(song+st[sv].start, st[sv].end-st[sv].start, t_album,  sizeof t_album);
@@ -706,7 +712,9 @@ static int parse_a2(const char*payload,int len){
             if(have_path){                 /* complete identity -> publish the whole track atomically */
                 int changed=!g_state.player_confirmed || strcmp(g_state.path,t_path) ||
                     g_state.song_id_valid!=(unsigned)sid_ok || g_state.pos_id_valid!=(unsigned)pid_ok ||
-                    g_state.song_id_raw!=song_id || g_state.pos_id_raw!=pos_id;
+                    g_state.song_id_raw!=song_id || g_state.pos_id_raw!=pos_id ||
+                    g_state.song_subtrack!=subtrack ||
+                    (subtrack&&(g_state.is_cue!=cue||g_state.is_sacd!=sacd));
                 if(changed){
                     g_state.playback_token++; g_title_frozen=g_title_stock=0;
                     /* Previous timing does not belong to this identity. An omitted
@@ -719,7 +727,7 @@ static int parse_a2(const char*payload,int len){
                 if(strcmp(g_stock_title,t_title) || g_state.is_cue!=cue || g_state.is_sacd!=sacd ||
                    g_state.is_cue_valid!=(unsigned)cue_ok || g_state.is_sacd_valid!=(unsigned)sacd_ok)
                     g_title_revision++;
-                g_state.is_cue=cue; g_state.is_sacd=sacd;
+                g_state.is_cue=cue; g_state.is_sacd=sacd;g_state.song_subtrack=subtrack;
                 g_state.is_cue_valid=cue_ok; g_state.is_sacd_valid=sacd_ok;
                 strcpy(g_stock_title,t_title);
                 snprintf(g_state.path, sizeof g_state.path, "%.*s", TRACK_PATH_MAX - 1, t_path);   /* t_path already proven shorter */
@@ -762,7 +770,8 @@ static int parse_a2(const char*payload,int len){
         clear_track();
     }
     g_state.seq++;
-    if(strcmp(oldpath, g_state.path) != 0) g_state.path_seq = g_state.seq;   /* track changed -> new identity epoch */
+    if(strcmp(oldpath, g_state.path) != 0 ||
+       ((old_subtrack||g_state.song_subtrack)&&oldtoken!=g_state.playback_token)) g_state.path_seq = g_state.seq;   /* track changed -> new identity epoch */
     int song_val=find_val(payload,tk,nt,"song");
     g_a2_candidate_unloaded = song_val>=0 && tk[song_val].type==JSMN_STRING &&
                              tk[song_val].end-tk[song_val].start<=2;
@@ -1845,6 +1854,7 @@ int ipc_queue_restore_mode_guarded(const track_state_t *before,unsigned transpor
        s->playback_token==before->playback_token && before->path[0] && !strcmp(s->path,before->path) &&
        s->is_cue_valid && before->is_cue_valid && s->is_cue==before->is_cue &&
        s->is_sacd_valid && before->is_sacd_valid && s->is_sacd==before->is_sacd &&
+       s->song_subtrack==before->song_subtrack && (!(s->is_sacd||s->is_cue)||s->song_subtrack>0) &&
        s->path_seq==before->path_seq && s->pos_seq && s->pos_seq!=s->path_seq &&
        (unsigned)(s->pos_seq-s->path_seq)<0x80000000u &&
        (s->pos_seq==before->pos_seq || (unsigned)(s->pos_seq-before->pos_seq)<0x80000000u) &&
@@ -1871,6 +1881,7 @@ static int queue_start_guarded(const track_state_t *before,unsigned transport,un
        s->pos_id_valid && s->pos_id==before->pos_id && s->playback_token==before->playback_token &&
        s->is_cue_valid && before->is_cue_valid && s->is_cue==before->is_cue &&
        s->is_sacd_valid && before->is_sacd_valid && s->is_sacd==before->is_sacd &&
+       s->song_subtrack==before->song_subtrack && (!(s->is_sacd||s->is_cue)||s->song_subtrack>0) &&
        !strcmp(s->path,before->path) && s->pos_seq && s->pos_seq!=s->path_seq &&
        (unsigned)(s->pos_seq-s->path_seq)<0x80000000u &&
        (intent==2 ? queue_end_report_locked(before,s) :
