@@ -367,3 +367,16 @@ the phone. The Disc scans incrementally and pages the list; selecting a
 file validates it under a card lease and publishes a UID-keyed cover.
 Known retired playlist UIDs are cleaned after a committed deletion or
 registry sync, including recycled PID retirement. Unknown files are kept.
+
+### Automatic browser download recovery
+
+Download opens a progress dialog with authenticated HEAD, Range and If-Range
+requests. Validated 4 MiB ranges are retained on the phone, with bounded
+exponential retries and a Resume button after repeated connection failures.
+A changed ETag/session or unexpected range is rejected; no partial file is
+presented as complete. A final explicit Save file link supports mobile
+browsers. To bound phone memory, the managed recovery path accepts files up
+to 128 MiB; Standard download remains available for files of any size and
+uses the browser's native download manager. Resume state is held only in the
+open page; no cross-session or reload persistence is claimed. The Disc uses
+its existing streaming sender without additional whole-file buffering.

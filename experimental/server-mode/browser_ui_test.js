@@ -32,6 +32,8 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
             const folder=path.join(root,artist,album);fs.mkdirSync(folder,{recursive:true});
             for(let n=1;n<=2;n++)execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','sine=frequency=440:duration=0.2','-c:a','libmp3lame','-metadata','album='+album,'-metadata','artist='+artist,'-metadata','album_artist='+artist,'-metadata','title=Track '+n,'-metadata','track='+n,path.join(folder,'0'+n+'.mp3')]);
         }
+        const downloadFixture=Buffer.alloc(4*1024*1024+133);for(let i=0;i<downloadFixture.length;i++)downloadFixture[i]=(i*17+Math.floor(i/257))&255;
+        fs.writeFileSync(path.join(root,'resume-test.bin'),downloadFixture);
         const many=path.join(root,'Many files');fs.mkdirSync(many);
         for(let i=0;i<75;i++)fs.writeFileSync(path.join(many,'notes-'+i+'.txt'),'');
         const port=await new Promise((resolve,reject)=>{const s=net.createServer();s.on('error',reject);s.listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(()=>resolve(p))})});
@@ -143,6 +145,30 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         await page.screenshot({path:path.join(out,'album-tags-dark.png')});
         await page.locator('#tagClose').click();
         await page.locator('#up').click();await page.locator('#up').click();
+        const downloadRoute='**/api/download?path=resume-test.bin';
+        const ranges=[];let interrupted=false;
+        await page.route(downloadRoute,async route=>{
+            const r=route.request(),range=r.headers()['range'];
+            if(range){ranges.push(range);if(range.startsWith('bytes=4194304-')&&!interrupted){interrupted=true;await route.abort();return}}
+            await route.continue();
+        });
+        const link=page.locator('#files li').filter({hasText:'resume-test.bin'}).getByRole('link',{name:'Download',exact:true});
+        await link.click();await page.locator('#downloadSave').waitFor({state:'visible'});
+        assert(interrupted);assert.deepEqual(ranges,['bytes=0-4194303','bytes=4194304-4194436','bytes=4194304-4194436']);
+        const saved=await page.evaluate(async()=>{const bytes=await downloadJob.blob.arrayBuffer();const digest=await crypto.subtle.digest('SHA-256',bytes);return {size:bytes.byteLength,hash:Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,'0')).join('')}});
+        assert.equal(saved.size,downloadFixture.length);assert.equal(saved.hash,require('node:crypto').createHash('sha256').update(downloadFixture).digest('hex'));
+        assert.equal(await page.locator('#downloadSave').getAttribute('download'),'resume-test.bin');
+        await page.locator('#downloadClose').click();await page.unroute(downloadRoute);
+        let changed=false;
+        await page.route(downloadRoute,async route=>{
+            if(route.request().headers()['range']?.startsWith('bytes=4194304-')&&!changed){
+                changed=true;await route.fulfill({status:200,headers:{'ETag':'"changed"','Content-Length':'0'},body:''});return;
+            }
+            await route.continue();
+        });
+        await link.click();await page.locator('#downloadStatus').filter({hasText:'The file or Disc session changed'}).waitFor({state:'visible'});
+        assert(changed&&await page.locator('#downloadSave').isHidden()&&await page.locator('#downloadResume').isHidden());
+        await page.locator('#downloadClose').click();await page.unroute(downloadRoute);
         await page.getByRole('button',{name:'Folder: Many files',exact:true}).click();
         await page.locator('#fileNext:enabled').waitFor({state:'visible'});
         assert.equal(await page.locator('#files li').count(),64);
