@@ -8,7 +8,7 @@ import tempfile
 
 SOURCE = Path(__file__).with_name("hotspot-proof.sh")
 MOCK = r'''#!/usr/bin/env python3
-import json, os, pathlib, sys, time
+import json, os, pathlib, sys, time, signal
 p = pathlib.Path(os.environ["MOCK_STATE"])
 s = json.loads(p.read_text())
 a = sys.argv[1:]
@@ -123,7 +123,14 @@ elif name == "wpa_supplicant":
     child_pid.write_text(pid)
     time.sleep(120)
 elif name == "server-preview":
+    if "--sd-recover-only" in a:
+        assert case in ("sd_write", "sd_crash")
+        (p.parent/"sd-recovered").touch()
+        sys.exit(0)
     assert ("--hotspot-until-exit" in a) == (case == "until_exit")
+    if case in ("sd_write", "sd_crash"):
+        assert a[-1] == "--sd-library-write" and a[-2] == "/tmp/sdcard"
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(10))
     print("URL http://192.168.4.1:8080/", flush=True)
     print("CODE " + ("bad" if case=="bad_ready" else "a"*32), flush=True)
     time.sleep(120)
@@ -151,7 +158,9 @@ def test(case, ui=False):
         cold = case.startswith("cold_")
         offline = case.startswith("offline") or cold
         parks_dhcp = not offline or case == "offline_dhcp_running"
-        success = case in ("success", "configured_expiry", "until_exit", "offline_scan", "offline_disconnected", "offline_inactive", "offline_dhcp_running", "router_lost", "cold_success")
+        crashed = case in ("supervisor_killed", "sd_crash")
+        sd_session = case in ("sd_write", "sd_crash")
+        success = case in ("sd_write", "success", "configured_expiry", "until_exit", "offline_scan", "offline_disconnected", "offline_inactive", "offline_dhcp_running", "router_lost", "cold_success")
         if offline:
             initial.update(selected=None, radio_state="SCANNING")
             if case == "offline_disconnected":
@@ -205,6 +214,11 @@ def test(case, ui=False):
             # Redirect only test fixture paths; intercept only the fake stock PID.
             source = source.replace("/tmp/diskos-hotspot-ui", str(ui_base))
             source = source.replace("/tmp/.diskos_hotspot_active", str(fence))
+            if sd_session:
+                source = source.replace("/tmp/diskos-server-bundled",str(stage))
+                handoff = root/"handoff"
+                handoff.write_text("S 0\n")
+                source = source.replace("/tmp/.diskos_sd_export_intent",str(handoff))
             source = source.replace("/proc/$client/", str(proc)+"/$client/")
             source = source.replace("/proc/$wpa_pid/", str(proc)+"/$wpa_pid/")
             source = source.replace("/proc/[0-9]*/stat", str(proc)+"/[0-9]*/stat")
@@ -236,10 +250,12 @@ kill(){
                     args.append("120")
                 if case == "until_exit":
                     args.append("until-exit")
+                if sd_session:
+                    args.extend(("600","sd-write"))
                 child = subprocess.Popen(["sh",str(script),*args],env=env,
                                          stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
                 try:
-                    if success or case in ("restore_fail","owner_lost","fence_release_fail","forward_changed","v6_forward_changed"):
+                    if success or crashed or case in ("restore_fail","owner_lost","fence_release_fail","forward_changed","v6_forward_changed"):
                         deadline = time.monotonic()+15
                         while time.monotonic()<deadline and child.poll() is None:
                             marker = ui_base/"state"
@@ -276,11 +292,23 @@ kill(){
                                     raise AssertionError("Until Exit did not keep supervising the hotspot")
                             if case == "fence_release_fail":
                                 (fence/"unexpected").touch()
-                            child.terminate()
+                            if crashed:
+                                child.kill()
+                            else:
+                                child.terminate()
                     else:
                         password = None
                     out, err = child.communicate(timeout=25)
-                    assert (child.returncode==0)==success, (case,out,err)
+                    assert (child.returncode in (0,10))==success, (case,out,err)
+                    if case == "sd_write":
+                        assert child.returncode == 10
+                    if crashed:
+                        deadline = time.monotonic()+15
+                        while time.monotonic()<deadline and (fence.exists() or ui_base.exists()):
+                            time.sleep(.03)
+                        assert not fence.exists() and not ui_base.exists(), (case,"watchdog recovery failed")
+                        if sd_session:
+                            assert (root/"sd-recovered").exists()
                     if password: assert password not in out+err
                     assert (stock/"stat").read_text().split()[2]=="S"
                     assert not (ui_base/"password").exists() and not (ui_base/"http.private").exists()
@@ -350,7 +378,7 @@ if __name__ == "__main__":
     subprocess.run(["sh","-n",str(SOURCE)],check=True)
     for case in ("success","config_fail","dhcp_fail","overlap","restore_fail"):
         test(case)
-    for case in ("success","configured_expiry","until_exit","config_fail","dhcp_fail","overlap","restore_fail","bad_ready","owner_lost","fence_release_fail","forward_changed","v6_forward_changed",
+    for case in ("success","configured_expiry","until_exit","sd_write","supervisor_killed","sd_crash","config_fail","dhcp_fail","overlap","restore_fail","bad_ready","owner_lost","fence_release_fail","forward_changed","v6_forward_changed",
                  "offline_scan","offline_disconnected","offline_inactive","offline_dhcp_running",
                  "offline_dhcp_fail","offline_bad_snapshot","router_lost","wrong_interface",
                  "cold_success","cold_dhcp_fail","cold_hard_blocked","cold_link_fail","cold_supplicant_fail"):

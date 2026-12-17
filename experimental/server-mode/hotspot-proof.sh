@@ -125,7 +125,9 @@ stop_orphan(){
     kill "$pid" 2>/dev/null || :
     # Give an SD writer time to finish rollback; keep ownership fenced if
     # it cannot drain. Other daemons have no writable SD handles.
-    for i in $(seq 1 120); do
+    i=0
+    while [ "$i" -lt 120 ]; do
+        i=$((i+1))
         [ "$(proc_stamp "$pid")" = "$stamp" ] || return 0
         if [ "$1:$storage" != http:sd-write ] && [ "$i" -ge 4 ]; then
             kill -KILL "$pid" 2>/dev/null || :
@@ -188,6 +190,7 @@ recover_radio(){
     # A valid private owner record prevents a stale watchdog from touching
     # a later session. No WLAN changes occur before fence-owned is created.
     [ "$(cat "$base/recovery-owner" 2>/dev/null)" = "$owner_pid $owner_stamp" ] || return 1
+    if [ ! -d "$marker" ]; then rm -rf "$base";return 0;fi
     [ -f "$base/fence-owned" ] || return 1
     set +e
     state RESTORING >/dev/null
@@ -267,11 +270,13 @@ early_cleanup(){
     trap - EXIT
     trap '' HUP INT TERM
     rm -f "$base/password"
-    state ERROR
+    state RESTORING
     if [ "$cold" = 1 ]; then
-        restore_cold || exit 1
-        if [ "$marker_owned" = 1 ]; then rmdir "$marker" || exit 1; fi
+        if [ -z "$cold_pid" ]; then stop_orphan cold || { state ERROR;exit 1; }; fi
+        restore_cold || { state ERROR;exit 1; }
+        if [ "$marker_owned" = 1 ]; then rmdir "$marker" || { state ERROR;exit 1; }; fi
     fi
+    state ERROR
     if [ "$ui" = 1 ]; then rm -rf "$base"; fi
     exit 1
 }
@@ -411,7 +416,14 @@ cleanup(){
     if [ -n "$dhcp" ]; then wait "$dhcp" 2>/dev/null; fi
     state RESTORING
     failed=0
-    if [ "$storage" = sd-write ]; then
+    # TERM can arrive between publishing a child record and copying its
+    # PID into the caller's local lifecycle variables.
+    if [ -z "$http" ]; then
+        stop_orphan http || failed=1
+        if [ -f "$base/http.proc" ]; then http_result=1; fi
+    fi
+    if [ -z "$dhcp" ]; then stop_orphan dhcp || failed=1; fi
+    if [ "$storage" = sd-write ] && [ "$failed" = 0 ]; then
         case "$http_result" in 0|10) ;; *)
             # The server may have died during album publication. Recover the
             # journal under the same storage handoff before returning Local.
@@ -421,6 +433,7 @@ cleanup(){
     fi
     [ "$added_ip" = 0 ] || ip addr del "$addr/24" dev "$iface" || failed=1
     if [ "$cold" = 1 ]; then
+        if [ -z "$cold_pid" ]; then stop_orphan cold || failed=1; fi
         restore_cold || failed=1
     else
     removed=1
@@ -574,12 +587,23 @@ start_tracked http "$stage/server-preview" "$addr" 8080 "$http_root" "$@" > "$ba
 http=$launched
 http_stamp=$launched_stamp
 [ "$started" = 1 ] || die "HTTP startup failed"
-sleep 1
-child_alive "$dhcp" "$dhcp_stamp" && child_alive "$http" "$http_stamp" || die "DHCP or HTTP startup failed"
-awk -v url="URL http://$addr:8080/" '
-NR==1 { if($0!=url) bad=1 }
-NR==2 { if($1!="CODE" || length($2)!=32 || $2~/[^0-9a-f]/ || NF!=2) bad=1 }
-END { exit (bad || NR!=2) }' "$base/http.private" || die "HTTP readiness missing or malformed"
+http_ready(){
+    awk -v url="URL http://$addr:8080/" '
+    NR==1 { if($0!=url) bad=1 }
+    NR==2 { if($1!="CODE" || length($2)!=32 || $2~/[^0-9a-f]/ || NF!=2) bad=1 }
+    END { exit (bad || NR!=2) }' "$base/http.private"
+}
+ready=0
+i=0
+# SD album recovery may have to finish before the listener is ready.
+startup_limit=10
+[ "$storage" != sd-write ] || startup_limit=120
+while [ "$i" -lt "$startup_limit" ]; do
+    child_alive "$dhcp" "$dhcp_stamp" && child_alive "$http" "$http_stamp" || die "DHCP or HTTP startup failed"
+    if http_ready; then ready=1;break;fi
+    i=$((i+1));sleep 1
+done
+[ "$ready" = 1 ] || die "HTTP readiness missing or malformed"
 state AP_ACTIVE
 [ "$ui" = 1 ] || rm -f "$base/password"
 echo "Connect iPhone to diskOS-Disc; open http://192.168.4.1:8080/"
