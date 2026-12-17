@@ -13,7 +13,12 @@
 #include <net/if.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
+#ifdef DISKOS_SERVER_BUNDLED
+#include <sys/mount.h>
+#define SP_BASE "/tmp/diskos-server-bundled"
+#else
 #define SP_BASE "/tmp/diskos-server-preview"
+#endif
 #define SP_BINARY SP_BASE "/server-preview"
 #define SP_ROOT SP_BASE "/music"
 #define SP_SD_ROOT "/tmp/sdcard/diskos-server-test"
@@ -52,6 +57,51 @@ static int sp_scratch_ready(void){
         statfs(SP_BASE,&a)==0&&statfs(SP_ROOT,&b)==0&&a.f_type==SP_TMPFS_MAGIC&&b.f_type==SP_TMPFS_MAGIC&&
         b.f_bsize>0&&(uint64_t)b.f_blocks<= (32u*1024u*1024u)/(uint64_t)b.f_bsize;
 }
+#ifdef DISKOS_SERVER_BUNDLED
+extern const unsigned char diskos_server_begin[],diskos_server_end[];
+extern const unsigned char diskos_hotspot_begin[],diskos_hotspot_end[];
+static int sp_payload(const char *path,const unsigned char *data,size_t size,int create){
+    int flags=O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK;
+    int fd=open(path,flags|(create?O_WRONLY|O_CREAT|O_EXCL:O_RDONLY),0700);
+    if(fd<0)return 0;
+    struct stat st;
+    int ok=fstat(fd,&st)==0&&S_ISREG(st.st_mode)&&st.st_uid==geteuid()&&
+        (st.st_mode&0777)==0700&&st.st_nlink==1&&(create||st.st_size==(off_t)size);
+    unsigned char buf[4096];
+    while(ok&&size){
+        size_t wanted=size<sizeof buf?size:sizeof buf;
+        ssize_t n=create?write(fd,data,wanted):read(fd,buf,wanted);
+        if(n<0&&errno==EINTR)continue;
+        if(n<=0||(!create&&memcmp(buf,data,(size_t)n))){ok=0;break;}
+        data+=n;size-=(size_t)n;
+    }
+    if(close(fd)<0)ok=0;
+    return ok;
+}
+static int sp_prepare_bundled(void){
+    struct statfs fs;
+    if(statfs("/tmp",&fs)<0||fs.f_type!=SP_TMPFS_MAGIC)return 0;
+    size_t server_size=(uintptr_t)diskos_server_end-(uintptr_t)diskos_server_begin;
+    size_t hotspot_size=(uintptr_t)diskos_hotspot_end-(uintptr_t)diskos_hotspot_begin;
+    if(mkdir(SP_BASE,0700)<0){
+        struct stat st;
+        return errno==EEXIST&&lstat(SP_BASE,&st)==0&&S_ISDIR(st.st_mode)&&
+            st.st_uid==geteuid()&&(st.st_mode&0777)==0700&&sp_scratch_ready()&&
+            sp_payload(SP_BINARY,diskos_server_begin,server_size,0)&&
+            sp_payload(SP_BASE "/hotspot-proof.sh",diskos_hotspot_begin,hotspot_size,0);
+    }
+    int mounted=0;
+    if(sp_payload(SP_BINARY,diskos_server_begin,server_size,1)&&
+       sp_payload(SP_BASE "/hotspot-proof.sh",diskos_hotspot_begin,hotspot_size,1)&&
+       mkdir(SP_ROOT,0700)==0&&mount("tmpfs",SP_ROOT,"tmpfs",MS_NOSUID|MS_NODEV|MS_NOEXEC,"size=16m,mode=0700")==0){
+        mounted=1;
+        if(sp_scratch_ready())return 1;
+    }
+    if(mounted&&umount(SP_ROOT)<0)return 0;
+    rmdir(SP_ROOT);unlink(SP_BINARY);unlink(SP_BASE "/hotspot-proof.sh");rmdir(SP_BASE);
+    return 0;
+}
+#endif
 static int sp_marker(const char *path){
     struct stat s;
     if(lstat(path,&s)<0)return errno==ENOENT?0:-1;
@@ -226,6 +276,9 @@ static void sp_mode_open(void){
     if(sp_choice||sp_dialog||sp_timer){ui_toast("Close the server preview first");return;}
     if(!ui_server_preview_can_start()){ui_toast("UI or shutdown transition pending");return;}
     if(!sp_connection_supported(cfg_get_int(SP_CONNECTION_KEY,SP_CONNECTION_WIFI))){ui_toast("Select Wi-Fi in Server Connection");return;}
+#ifdef DISKOS_SERVER_BUNDLED
+    if(!sp_prepare_bundled()){ui_toast("Server storage unavailable");return;}
+#endif
     if(cfg_get_int(SP_CONNECTION_KEY,SP_CONNECTION_WIFI)==SP_CONNECTION_HOTSPOT){sp_hotspot_open();return;}
     int suite=sp_marker(SP_SUITE);
     if(suite<=0){sp_mode_start(0);return;}

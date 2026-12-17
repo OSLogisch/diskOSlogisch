@@ -171,9 +171,11 @@ AUDIODEC_RAW := $(APP)/audio_stock_image.raw
 AUDIODEC_OBJ := $(APP)/audio_stock_image.o
 ARTDEC_RAW := $(APP)/artdec_image.raw
 ARTDEC_OBJ := $(APP)/artdec_image.o
+SERVER_OBJ := $(APP)/out/server-bundled/payload.o
+SERVER_HOTSPOT := $(APP)/out/server-bundled/hotspot-proof.sh
 
-# Experimental UI: only modes.c has a different object. Ordinary objects
-# stay production-compatible; output is not consumed by packaging.
+# The isolated image keeps the manual qualification modes. The normal UI
+# uses the same guarded server lifecycle with the signed, bundled RAM setup.
 ifneq ($(filter server-preview-ui,$(MAKECMDGOALS)),)
 ifneq ($(strip $(OBJECT_OUT)),)
 $(error server-preview-ui requires the standard object layout)
@@ -187,6 +189,10 @@ SV_DB := $(SV_OUT)/musicdb.o
 SV_SETTINGS := $(SV_OUT)/settings.o
 SV_WIFI := $(SV_OUT)/wifi.o
 SV_SHARED := $(filter-out $(APP)/modes.o $(APP)/main.o $(APP)/release_catalog.o $(APP)/musicdb.o $(APP)/settings.o $(APP)/wifi.o,$(OBJS))
+SERVER_FEATURE_NAMES := modes.o main.o musicdb.o settings.o wifi.o
+SERVER_FEATURE_OBJS := $(filter $(addprefix %/,$(SERVER_FEATURE_NAMES)),$(OBJS))
+$(SERVER_FEATURE_OBJS): private CFLAGS += -DDISKOS_SERVER_PREVIEW -DDISKOS_SERVER_BUNDLED
+$(SERVER_FEATURE_OBJS): $(APP)/Makefile
 .PHONY: server-preview-ui check-server-preview-syntax
 server-preview-ui: check-theme $(SV_OUT)/mq_ui.server-preview $(SV_OUT)/server-preview $(SV_OUT)/release-probe
 $(SV_OUT)/release-probe: $(APP)/../experimental/server-mode/release-probe.c $(APP)/release_type.c $(APP)/release_type.h $(APP)/sqlite3.o
@@ -218,12 +224,19 @@ $(SV_OUT)/mq_ui.server-preview: $(SENDER_LIBS) $(SV_SHARED) $(SV_MODE) $(SV_MAIN
 $(SV_OUT)/server-preview: $(APP)/../experimental/server-mode/server.c $(APP)/../experimental/server-mode/flac_tags.h $(APP)/../experimental/server-mode/flac_cover.h $(APP)/../experimental/server-mode/lrc_editor.h $(APP)/../experimental/server-mode/mp3_tags.h $(APP)/../experimental/server-mode/playlist_editor.h $(APP)/../experimental/server-mode/native_playlist_page.h $(APP)/server_png.h $(APP)/server_preview_limits.h
 	mkdir -p $(dir $@)
 	$(CC) -std=c11 -Os -Wall -Wextra -Werror -static $< -o $@
+$(SERVER_HOTSPOT): $(APP)/../experimental/server-mode/hotspot-proof.sh
+	mkdir -p $(dir $@)
+	sed 's|/tmp/diskos-server-preview|/tmp/diskos-server-bundled|g' $< > $@.tmp
+	mv $@.tmp $@
+$(SERVER_OBJ): $(APP)/server_bundled.S $(SV_OUT)/server-preview $(SERVER_HOTSPOT)
+	$(CC) -c -DSERVER_IMAGE='"$(SV_OUT)/server-preview"' -DHOTSPOT_SCRIPT='"$(SERVER_HOTSPOT)"' $< -o $@
 check-server-preview-syntax:
 	cc $(filter-out -MMD -MP -static,$(CFLAGS)) -DDISKOS_SERVER_PREVIEW -fsyntax-only $(APP)/albumwall.c $(APP)/ui.c $(APP)/wifi.c $(APP)/settings.c $(APP)/modes.c $(APP)/main.c $(APP)/release_catalog.c $(APP)/release_type.c $(APP)/sdio.c $(APP)/musicdb.c
+	cc $(filter-out -MMD -MP -static,$(CFLAGS)) -DDISKOS_SERVER_PREVIEW -DDISKOS_SERVER_BUNDLED -fsyntax-only $(APP)/modes.c $(APP)/main.c $(APP)/wifi.c $(APP)/settings.c $(APP)/musicdb.c
 
-mq_ui: $(SENDER_LIBS) $(OBJS) $(AUDIODEC_OBJ) $(ARTDEC_OBJ) $(HB_LIB) $(DEP_OUT)/mipsel/libfreetype.a $(TLS_LIBS) $(SB_LIB)
+mq_ui: $(SENDER_LIBS) $(OBJS) $(AUDIODEC_OBJ) $(ARTDEC_OBJ) $(SERVER_OBJ) $(HB_LIB) $(DEP_OUT)/mipsel/libfreetype.a $(TLS_LIBS) $(SB_LIB)
 	@$(MAKE) --no-print-directory check-theme
-	$(CC) $(LDFLAGS) -o $@ $(OBJS) $(AUDIODEC_OBJ) $(ARTDEC_OBJ) $(LDLIBS)
+	$(CC) $(LDFLAGS) -o $@ $(OBJS) $(AUDIODEC_OBJ) $(ARTDEC_OBJ) $(SERVER_OBJ) $(LDLIBS)
 	cp -f $@ $@.debug                 # unstripped twin for crash symbolication (not shipped)
 	$(CROSS)strip $@ || true
 	python3 -I -B $(AUDIODEC_TOOL) verify $@ diskos-audiodec $(AUDIODEC_RAW) || { rm -f $@; exit 1; }
@@ -306,7 +319,7 @@ $(DEP_OUT)/$(TLS_ARCH)/objects/%.o: $(TLS_DIR)/%.c
 	$(CC) $(CFLAGS) -c $< -o $@
 
 clean:
-	rm -rf $(AP_OUT) $(BT_OUT)
+	rm -rf $(AP_OUT) $(BT_OUT) $(dir $(SERVER_OBJ))
 	rm -f $(OBJS) $(OBJS:.o=.d) mq_ui mq_ui.debug mq_ui.manifest ipodos-ui diskos-bootprobe diskos-artdec diskos-audiodec
 	rm -f $(AUDIODEC_RAW) $(AUDIODEC_RAW).part $(AUDIODEC_OBJ) $(ARTDEC_RAW) $(ARTDEC_RAW).part $(ARTDEC_OBJ)
 -include $(OBJS:.o=.d)

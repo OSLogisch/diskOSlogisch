@@ -118,7 +118,7 @@ static void sh_tick(lv_timer_t *t){
     }
 }
 static void sp_hotspot_open(void){
-    if(fw_os_ver()!=257){ui_toast("Hotspot test requires V2.57");return;}
+    if(fw_os_ver()!=257){ui_toast("Hotspot requires V2.57");return;}
     if(!ui_server_preview_can_start()||ui_get_source_mode()!=0||ui_detect_source_mode()!=0||
        ui_source_switch_pending()||ui_source_switch_failed()||ui_is_playing()||
        modes_output_busy()||modes_output_route()!=OUT_INTERNAL){ui_toast("Pause and return to Local first");return;}
@@ -127,7 +127,7 @@ static void sp_hotspot_open(void){
        sp_marker(SP_PLAYLIST_OPT)!=0||sp_marker(SP_COVER_OPT)!=0||sp_marker(SP_SUITE)!=0||
        sp_marker(SP_NATIVE_OPT)!=0||sp_marker(SP_NATIVE_ART)!=0||sp_marker(SP_NATIVE_LIFE)!=0||
        sp_marker(SP_NATIVE_AUTO)!=0){
-        ui_toast("Stage Hotspot RAM test first");return;
+        ui_toast("Hotspot storage unavailable");return;
     }
     if(!wifi_hotspot_begin()){ui_toast("Wi-Fi is busy. Try again shortly");return;}
     sp_exiting=sh_stopping=sh_active=sh_close=sh_fault=0;sh_pid=0;sh_generation=ipc_generation();sh_since=lv_tick_get();
