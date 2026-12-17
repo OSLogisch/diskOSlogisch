@@ -1,4 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+#define _POSIX_C_SOURCE 200809L
+#ifndef _FILE_OFFSET_BITS
+#define _FILE_OFFSET_BITS 64
+#endif
 #include "release_type.h"
 #include <stdint.h>
 #include <string.h>
@@ -181,18 +185,19 @@ static int rel_txxx(const unsigned char *b,size_t n,unsigned ver,enum release_ki
     if(z<0||(size_t)z>=sizeof tag)return 0;
     *kind=release_merge(*kind,release_tag(tag,(size_t)z));return 1;
 }
-int release_mp3_read(FILE *fp,enum release_kind *out){
+static int id3_release(FILE *fp,uint32_t extent,int optional,enum release_kind *out){
     if(!out)return 0;
     *out=RELEASE_UNKNOWN;
-    unsigned char h[10];if(!fp)return 0;
+    unsigned char h[10];if(!fp||extent<sizeof h)return 0;
     size_t got=fread(h,1,10,fp);
     if(got<3)return 0;
-    if(memcmp(h,"ID3",3))return !ferror(fp);
+    if(memcmp(h,"ID3",3))return optional&&!ferror(fp);
     uint32_t left;
-    if(got!=10||(h[3]!=3&&h[3]!=4)||h[4]||h[5]||!rel_sync(h+6,&left)||left>REL_ID3_MAX)return 0;
-    unsigned ver=h[3];long end=10L+(long)left;
+    if(got!=10||(h[3]!=3&&h[3]!=4)||h[4]||h[5]||!rel_sync(h+6,&left)||
+       left>REL_ID3_MAX||left>extent-10)return 0;
+    unsigned ver=h[3];
     /* A seek alone may succeed past EOF. Verify the last metadata byte. */
-    if(left&&(fseek(fp,end-1,SEEK_SET)||fgetc(fp)==EOF||fseek(fp,10,SEEK_SET)))return 0;
+    if(left&&(fseek(fp,(long)left-1,SEEK_CUR)||fgetc(fp)==EOF||fseek(fp,-(long)left,SEEK_CUR)))return 0;
     enum release_kind kind=RELEASE_UNKNOWN;
     for(unsigned count=0;left;count++){
         if(count>4096)return 0;
@@ -215,4 +220,45 @@ int release_mp3_read(FILE *fp,enum release_kind *out){
         }else if(!skip(fp,&left,size))return 0;
     }
     *out=kind;return 1;
+}
+
+int release_mp3_read(FILE *fp,enum release_kind *out){
+    return id3_release(fp,UINT32_MAX,1,out);
+}
+
+static uint32_t riff_size(const unsigned char *p){
+    return (uint32_t)p[0]|(uint32_t)p[1]<<8|(uint32_t)p[2]<<16|(uint32_t)p[3]<<24;
+}
+
+int release_chunked_id3_read(FILE *fp,enum release_kind *out){
+    if(!out)return 0;
+    *out=RELEASE_UNKNOWN;
+    unsigned char header[12];
+    if(!fp||fread(header,1,sizeof header,fp)!=sizeof header)return 0;
+    int wave=!memcmp(header,"RIFF",4)&&!memcmp(header+8,"WAVE",4);
+    if(!wave&&(memcmp(header,"FORM",4)||
+       (memcmp(header+8,"AIFF",4)&&memcmp(header+8,"AIFC",4))))return 0;
+    uint32_t extent=wave?riff_size(header+4):rel_be(header+4);
+    if(extent<4||fseeko(fp,0,SEEK_END))return 0;
+    off_t size=ftello(fp);
+    if(size<0||(uint64_t)size<8u+(uint64_t)extent||fseeko(fp,12,SEEK_SET))return 0;
+    enum release_kind kind=RELEASE_UNKNOWN;
+    uint32_t left=extent-4;
+    for(unsigned count=0;left;count++){
+        unsigned char chunk[8];
+        if(count>=4096||!read_bytes(fp,&left,chunk,sizeof chunk))return 0;
+        uint32_t len=wave?riff_size(chunk+4):rel_be(chunk+4);
+        uint64_t padded=(uint64_t)len+(len&1u);
+        if(padded>left)return 0;
+        if(!memcmp(chunk,"ID3 ",4)||(wave&&!memcmp(chunk,"id3 ",4))){
+            off_t start=ftello(fp);
+            enum release_kind next;
+            if(start<0||len<10||!id3_release(fp,len,0,&next)||
+               fseeko(fp,start+(off_t)padded,SEEK_SET))return 0;
+            kind=release_merge(kind,next);
+        }else if(fseeko(fp,(off_t)padded,SEEK_CUR))return 0;
+        left-=(uint32_t)padded;
+    }
+    *out=kind;
+    return 1;
 }

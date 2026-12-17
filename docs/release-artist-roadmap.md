@@ -11,8 +11,9 @@ Flow entries. All Releases retains the original unfiltered browser.
   identity, media/library generation checks, and conflict merging across tracks.
   The current release list is in RAM; a separate persistent SQLite index caches
   per-file tags by path, device/inode, size, mtime and ctime. Unchanged files
-  require only stat; malformed/unreadable files are never persisted. Other audio
-  formats and optional user overrides remain open.
+  require only stat, and malformed or unreadable files are never persisted.
+  The index reads MP3 ID3 and embedded ID3 chunks in standard WAV and AIFF/AIFC.
+  Additional formats and optional user overrides remain open.
 - Implemented: filtered categories, unknown/conflicting releases, native exact
   album play plans, and exact track lists with existing queue actions. Entries
   without a usable album key remain in the unfiltered Songs/All Releases views.

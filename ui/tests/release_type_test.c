@@ -25,6 +25,28 @@ static FILE *id3fixture(unsigned ver,const unsigned char *body,unsigned n,int br
     if(ver==4)sync4(frame+4,n);else for(unsigned i=0;i<4;i++)frame[4+i]=(unsigned char)(n>>(24-8*i));
     assert(fwrite(tag,1,10,f)==10&&fwrite(frame,1,10,f)==10&&fwrite(body,1,n,f)==n);rewind(f);return f;
 }
+static void chunk_size(FILE *f,int wave,uint32_t n){
+    if(wave)le(f,n);
+    else for(int i=3;i>=0;i--)assert(fputc((int)((n>>(8*i))&255),f)!=EOF);
+}
+static FILE *chunked_fixture(int wave,int malformed){
+    static const unsigned char body[]="\x03" "RELEASETYPE\0ep";
+    FILE *tagfile=id3fixture(4,body,sizeof body-1,0),*f=tmpfile();
+    assert(f);
+    uint32_t tag_size=20+sizeof body-1;
+    assert(fwrite(wave?"RIFF":"FORM",1,4,f)==4);
+    chunk_size(f,wave,4+10+8+tag_size+(tag_size&1u));
+    assert(fwrite(wave?"WAVE":"AIFF",1,4,f)==4);
+    assert(fwrite(wave?"data":"SSND",1,4,f)==4);
+    chunk_size(f,wave,1);
+    assert(fputc(1,f)!=EOF&&fputc(0,f)!=EOF);
+    assert(fwrite(wave?"id3 ":"ID3 ",1,4,f)==4);
+    chunk_size(f,wave,tag_size-(malformed==1?2:0));
+    for(int c;(c=fgetc(tagfile))!=EOF;)assert(fputc(c,f)!=EOF);
+    if((tag_size&1u)&&malformed!=2)assert(fputc(0,f)!=EOF);
+    fclose(tagfile);rewind(f);
+    return f;
+}
 static FILE *prefixed(unsigned ver,unsigned flags,int malformed){
     FILE *src=fixture("TITLE=Example","RELEASETYPE=album",0),*dst=tmpfile();assert(dst);
     unsigned char h[10]={'I','D','3',(unsigned char)ver,0,(unsigned char)flags,0,0,0,0};
@@ -119,6 +141,14 @@ int main(int argc,char **argv){
     f=id3fixture(4,picard,sizeof picard-1,0);assert(release_mp3_read(f,&k)&&k==RELEASE_ALBUM);fclose(f);
     static const unsigned char other[]="\x03" "OTHER\0ep";
     f=id3fixture(4,other,sizeof other-1,0);assert(release_mp3_read(f,&k)&&k==RELEASE_UNKNOWN);fclose(f);
+    for(int wave=0;wave<=1;wave++){
+        f=chunked_fixture(wave,0);assert(release_chunked_id3_read(f,&k)&&k==RELEASE_EP);fclose(f);
+        for(int bad=1;bad<=2;bad++){
+            f=chunked_fixture(wave,bad);
+            assert(!release_chunked_id3_read(f,&k)&&k==RELEASE_UNKNOWN);
+            fclose(f);
+        }
+    }
     puts("release types: explicit tags, secondary types, conflicting and malformed FLAC/ID3 metadata passed");
     return 0;
 }

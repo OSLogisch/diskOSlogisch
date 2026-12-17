@@ -15,7 +15,7 @@
 #include <sys/stat.h>
 
 /* Snapshot paths quickly, release the SQLite read transaction, then read
- * FLAC/MP3 metadata on a one-shot worker. Never hold a card lease between files.
+ * release metadata on a one-shot worker. Never hold a card lease between files.
  * Keep the result in RAM for the current media/library generation and
  * persist only stable per-file tag reads in a separate, disposable index. */
 #ifndef RC_DB_PATH
@@ -121,10 +121,14 @@ extern void rc_test_parsed(void);
 #endif
 static int read_type(rc_store *store,const char *path,enum release_kind *kind,int *incomplete){
     *kind=RELEASE_UNKNOWN;
-    size_t n=strlen(path);
-    int flac=n>=5&&!strcasecmp(path+n-5,".flac");
-    int mp3=n>=4&&!strcasecmp(path+n-4,".mp3");
-    if(!flac&&!mp3)return 1;
+    const char *ext=strrchr(path,'.');
+    if(!ext)return 1;
+    int (*read_release)(FILE *,enum release_kind *);
+    if(!strcasecmp(ext,".flac"))read_release=release_flac_read;
+    else if(!strcasecmp(ext,".mp3"))read_release=release_mp3_read;
+    else if(!strcasecmp(ext,".wav")||!strcasecmp(ext,".aif")||!strcasecmp(ext,".aiff"))
+        read_release=release_chunked_id3_read;
+    else return 1;
     if(!sd_io_begin())return 0;
     if(!current()){sd_io_end();return 0;}
     struct stat before,opened,after;int save=0,valid=0;
@@ -140,7 +144,7 @@ static int read_type(rc_store *store,const char *path,enum release_kind *kind,in
 #ifdef RC_TEST
                     rc_test_parsed();
 #endif
-                    int parsed=mp3?release_mp3_read(f,kind):release_flac_read(f,kind);
+                    int parsed=read_release(f,kind);
                     int stable=parsed && fstat(fd,&after)==0 && same_file(&opened,&after);
                     fclose(f);
                     if(stable && current())save=valid=1;
