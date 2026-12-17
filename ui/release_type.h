@@ -20,4 +20,10 @@ int release_chunked_id3_read(FILE *fp,enum release_kind *out);
 /* APEv2 footer and text items, with optional trailing ID3v1. */
 int release_ape_read(FILE *fp,enum release_kind *out);
 int release_ogg_read(FILE *fp,enum release_kind *out);
+int release_mp4_read(FILE *fp,enum release_kind *out);
+int release_dsf_read(FILE *fp,enum release_kind *out);
+int release_dff_read(FILE *fp,enum release_kind *out);
+int release_asf_read(FILE *fp,enum release_kind *out);
+typedef int (*release_reader)(FILE *,enum release_kind *);
+release_reader release_reader_for_path(const char *path);
 #endif

@@ -35,12 +35,13 @@ typedef struct { char *path; size_t release; } rc_track;
 static rc_release *cache,*result;
 static int cache_n=-1,result_n=-1,known,running,cache_incomplete,result_incomplete;
 static uint64_t cache_library,cache_media,job_library,job_media;
-static unsigned override_revision,job_override_revision;
+static unsigned override_revision,job_override_revision,force_revision,job_force_revision,completed_force_revision;
+static uint64_t cache_sd_generation,job_sd_generation;
 static pthread_t worker;
 static atomic_int done;
 
 static int current(void){
-    return job_library==ipc_library_epoch() && job_media==sd_io_media_generation() && sd_io_allowed();
+    return job_library==ipc_library_epoch() && job_media==sd_io_media_generation() && job_sd_generation==sd_io_generation() && sd_io_allowed();
 }
 static int cmp(const void *a,const void *b){
     const rc_release *x=a,*y=b;
@@ -88,7 +89,7 @@ int release_catalog_set_override(const mdb_album_key_t *key,int kind){
     if(ok)ok=sqlite3_step(stmt)==SQLITE_DONE;
     sqlite3_finalize(stmt);
     if(db)sqlite3_close(db);
-    if(ok){override_revision++;known=0;}
+    if(ok){override_revision++;if(kind==RC_RELEASE_AUTOMATIC)force_revision++;known=0;}
     return ok;
 }
 
@@ -137,9 +138,9 @@ static void store_open(rc_store *s){
     if(sqlite3_prepare_v2(s->db,"PRAGMA user_version",-1,&version,NULL)==SQLITE_OK &&
        sqlite3_step(version)==SQLITE_ROW)v=sqlite3_column_int(version,0);
     sqlite3_finalize(version);
-    if(v<0 || v>4){store_close(s,0);return;}
-    if(v!=4 && sqlite3_exec(s->db,"BEGIN IMMEDIATE; DROP TABLE IF EXISTS TAGS; "
-        "PRAGMA user_version=4; COMMIT;",NULL,NULL,NULL)!=SQLITE_OK){
+    if(v<0 || v>5){store_close(s,0);return;}
+    if(v!=5 && sqlite3_exec(s->db,"BEGIN IMMEDIATE; DROP TABLE IF EXISTS TAGS; "
+        "PRAGMA user_version=5; COMMIT;",NULL,NULL,NULL)!=SQLITE_OK){
         sqlite3_exec(s->db,"ROLLBACK",NULL,NULL,NULL);store_close(s,0);return;
     }
     if(sqlite3_exec(s->db,"CREATE TABLE IF NOT EXISTS TAGS(PATH TEXT PRIMARY KEY,DEV INTEGER,INO INTEGER,SIZE INTEGER,"
@@ -187,22 +188,13 @@ extern void rc_test_parsed(void);
 #endif
 static int read_type(rc_store *store,const char *path,enum release_kind *kind,int *incomplete){
     *kind=RELEASE_UNKNOWN;
-    const char *ext=strrchr(path,'.');
-    if(!ext)return 1;
-    int (*read_release)(FILE *,enum release_kind *);
-    if(!strcasecmp(ext,".flac"))read_release=release_flac_read;
-    else if(!strcasecmp(ext,".mp3"))read_release=release_mp3_read;
-    else if(!strcasecmp(ext,".wav")||!strcasecmp(ext,".aif")||!strcasecmp(ext,".aiff"))
-        read_release=release_chunked_id3_read;
-    else if(!strcasecmp(ext,".ape"))read_release=release_ape_read;
-    else if(!strcasecmp(ext,".ogg")||!strcasecmp(ext,".oga")||!strcasecmp(ext,".opus"))
-        read_release=release_ogg_read;
-    else return 1;
+    release_reader read_release=release_reader_for_path(path);
+    if(!read_release)return 1;
     if(!sd_io_begin())return 0;
     if(!current()){sd_io_end();return 0;}
     struct stat before,opened,after;int save=0,valid=0;
     if(stat(path,&before)==0 && S_ISREG(before.st_mode)){
-        if(store_get(store,path,&before,kind))valid=1;
+        if(job_force_revision==completed_force_revision&&store_get(store,path,&before,kind))valid=1;
         else{
             int fd=open(path,O_RDONLY|O_NONBLOCK|O_CLOEXEC);
             if(fd>=0){
@@ -301,8 +293,9 @@ int release_catalog_poll(void){
     if(!running || !atomic_load_explicit(&done,memory_order_acquire))return 0;
     pthread_join(worker,NULL);running=0;
     free(cache);cache=NULL;cache_n=-1;known=0;
-    if(job_library==ipc_library_epoch() && job_media==sd_io_media_generation() && job_override_revision==override_revision){
-        cache=result;cache_n=result_n;cache_library=job_library;cache_media=job_media;cache_incomplete=result_incomplete;known=1;
+    if(job_library==ipc_library_epoch() && job_media==sd_io_media_generation() && job_sd_generation==sd_io_generation() && job_override_revision==override_revision){
+        cache=result;cache_n=result_n;cache_library=job_library;cache_media=job_media;cache_sd_generation=job_sd_generation;cache_incomplete=result_incomplete;known=1;
+        if(result_n>=0&&!result_incomplete)completed_force_revision=job_force_revision;
     }else free(result);
     result=NULL;return 1;
 }
@@ -312,13 +305,13 @@ int release_catalog_poll(void){
 void release_catalog_retry(void){if(known && (cache_n<0 || cache_incomplete))known=0;}
 int release_catalog_get(const rc_release **rows){
     *rows=NULL;release_catalog_poll();
-    if(known && cache_library==ipc_library_epoch() && cache_media==sd_io_media_generation()){
+    if(known && cache_library==ipc_library_epoch() && cache_media==sd_io_media_generation() && cache_sd_generation==sd_io_generation() && sd_io_allowed()){
         *rows=cache;return cache_n;
     }
     if(running)return -2;
     if(!sd_io_allowed())return -1;
     free(cache);cache=NULL;known=0;
-    job_library=ipc_library_epoch();job_media=sd_io_media_generation();job_override_revision=override_revision;
+    job_library=ipc_library_epoch();job_media=sd_io_media_generation();job_override_revision=override_revision;job_sd_generation=sd_io_generation();job_force_revision=force_revision;
     atomic_store_explicit(&done,0,memory_order_relaxed);
     if(pthread_create(&worker,NULL,build,NULL)!=0)return -1;
     running=1;return -2;

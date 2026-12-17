@@ -46,3 +46,17 @@ to set Album, EP, Single or Unclassified. **Automatic (from tags)** clears
 the override. The Disc stores this preference separately from the disposable
 tag cache, keyed by the exact album and album owner. It applies to that key
 across library refreshes and SD card changes, without rewriting the music.
+
+## Extended release readers and refresh
+
+Native classification also reads MP4/M4A/ALAC freeform and mdta text tags,
+DSF and DFF ID3, ASF/WMA extended string descriptors, AAC/TTA leading ID3,
+and WavPack/Musepack APEv2. ALBUMTYPE aliases and NUL-separated values are
+recognized. Large unrelated ID3 artwork or custom text does not require a
+whole-tag allocation. The same reader dispatcher powers release-probe.
+Cache schema 5 rebuilds older classifications. RAM classifications are also
+invalidated on SD access generation changes, not only mount/library changes.
+Selecting Automatic (from tags) explicitly bypasses cached tag results for
+one complete indexing pass; manual overrides remain separate. The original
+Souly file was previously parsed as Album; the on-device cause remains to
+be confirmed rather than assuming a parser failure.

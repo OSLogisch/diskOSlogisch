@@ -8,11 +8,12 @@
 #include <stdlib.h>
 #include <unistd.h>
 
-static atomic_uint_fast64_t library=1,media=1;
+static atomic_uint_fast64_t library=1,media=1,sd_generation=1;
 static atomic_int allowed=1,leases=0,parsed=0;
 void rc_test_parsed(void){atomic_fetch_add(&parsed,1);}
 uint64_t ipc_library_epoch(void){return atomic_load(&library);}
 uint64_t sd_io_media_generation(void){return atomic_load(&media);}
+uint64_t sd_io_generation(void){return atomic_load(&sd_generation);}
 int sd_io_allowed(void){return atomic_load(&allowed);}
 int sd_io_begin(void){if(!sd_io_allowed())return 0;atomic_fetch_add(&leases,1);return 1;}
 void sd_io_end(void){assert(atomic_fetch_sub(&leases,1)==1);}
@@ -96,6 +97,9 @@ int main(void){
     assert(release_catalog_get(&r)==-2);n=ready(&r);
     assert(n==7 && find(r,n,"Artist B","Shared")->kind==RELEASE_ALBUM);
     assert(atomic_load(&parsed)==9+2*extra); /* only edited file opened */
+    tags(p[1],"RELEASETYPE=ep");atomic_fetch_add(&sd_generation,1);
+    assert(release_catalog_get(&r)==-2);n=ready(&r);
+    assert(find(r,n,"Artist B","Shared")->kind==RELEASE_EP);
     /* A temporary file read failure must be recoverable without a rescan
      * or reboot; reopening the category retries incomplete reads only. */
     assert(unlink(p[0])==0);

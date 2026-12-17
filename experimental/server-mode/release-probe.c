@@ -54,12 +54,12 @@ int main(int argc,char **argv){
         struct stat st;int stat_ok=stat(p,&st)==0;
         if(!stat_ok)printf("stat: %s\n",strerror(errno));
         else printf("stat: size=%" PRIdMAX " inode=%" PRIuMAX "\n",(intmax_t)st.st_size,(uintmax_t)st.st_ino);
-        size_t n=strlen(p);
         if(stat_ok&&S_ISREG(st.st_mode)){
             FILE *f=fopen(p,"rb");enum release_kind kind=RELEASE_UNKNOWN;
             if(!f)printf("open: %s\n",strerror(errno));
             else{
-                int ok=n>=5&&!strcasecmp(p+n-5,".flac")?release_flac_read(f,&kind):n>=4&&!strcasecmp(p+n-4,".mp3")?release_mp3_read(f,&kind):0;
+                release_reader reader=release_reader_for_path(p);
+                int ok=reader?reader(f,&kind):0;
                 printf("parser_ok=%d kind=%d (0=unknown,1=album,2=ep,3=single,4=conflict)\n",ok,(int)kind);fclose(f);
             }
         }

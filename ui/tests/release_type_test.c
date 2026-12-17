@@ -124,6 +124,9 @@ int main(int argc,char **argv){
     assert(tag("RELEASETYPE=compilation;remix")==RELEASE_UNKNOWN);
     assert(tag("TITLE=Single")==RELEASE_UNKNOWN);
     assert(tag("RELEASETYPE=Album")==RELEASE_ALBUM);
+    assert(tag("ALBUMTYPE=album")==RELEASE_ALBUM);
+    static const char multi[]="RELEASETYPE=album\0live";
+    assert(release_tag(multi,sizeof multi-1)==RELEASE_ALBUM);
     assert(tag("MusicBrainz Album Type=Album")==RELEASE_ALBUM);
     assert(tag("RELEASE_TYPE= Album ")==RELEASE_ALBUM);
     assert(tag("RELEASE TYPE=Album")==RELEASE_ALBUM);
