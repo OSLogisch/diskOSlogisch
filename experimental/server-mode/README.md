@@ -253,3 +253,7 @@ and refreshes its index after tag or cover edits. After a lost connection,
 the browser retries upload recovery with bounded backoff and verifies saved
 bytes against the source before resuming. Cancel interrupts the retry delay
 and retains the server checkpoint.
+
+Settings > Network > Server Mode > Hotspot Duration offers 2, 5 and 10 minutes.
+The selected duration applies to the next hotspot session, including startup
+with Wi-Fi off. The default remains 10 minutes.

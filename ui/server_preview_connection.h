@@ -7,4 +7,11 @@ enum { SP_CONNECTION_WIFI=0, SP_CONNECTION_HOTSPOT=1, SP_CONNECTION_COUNT=2 };
 static inline int sp_connection_supported(int mode){
     return mode==SP_CONNECTION_WIFI||mode==SP_CONNECTION_HOTSPOT;
 }
+#define SP_HOTSPOT_DURATION_KEY "server_hotspot_duration"
+enum { SP_HOTSPOT_DURATION_COUNT=3, SP_HOTSPOT_DURATION_DEFAULT=2 };
+static inline const char *sp_hotspot_duration_seconds(int choice){
+    static const char *const seconds[SP_HOTSPOT_DURATION_COUNT]={"120","300","600"};
+    if(choice<0||choice>=SP_HOTSPOT_DURATION_COUNT)choice=SP_HOTSPOT_DURATION_DEFAULT;
+    return seconds[choice];
+}
 #endif

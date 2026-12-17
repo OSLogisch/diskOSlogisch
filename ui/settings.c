@@ -701,6 +701,7 @@ static const char *const OPT_SERVER_CONNECTION[] = { "Wi-Fi", "Hotspot" };
 #else
 static const char *const OPT_SERVER_CONNECTION[] = { "Wi-Fi", "Hotspot (test)" };
 #endif
+static const char *const OPT_HOTSPOT_DURATION[SP_HOTSPOT_DURATION_COUNT] = { "2 min", "5 min", "10 min" };
 #endif
 static const char *const OPT_QUEUE_TEST[] = { "Off", "Copy first (test)", "Editable (test)" };
 static const char *const OPT_SAVERSTYLE[] = { "Cover", "Analog", "Minimal", "Digital", "Vinyl", "Custom" };
@@ -756,6 +757,8 @@ static const setting_t TABLE[] = {
 #ifdef DISKOS_SERVER_PREVIEW
     { "Network", "Server Mode", "Server Connection", ST_CHOICE, SP_CONNECTION_KEY, 0,0,0,
       OPT_SERVER_CONNECTION, SP_CONNECTION_COUNT, NULL, NULL, SP_CONNECTION_WIFI },
+    { "Network", "Server Mode", "Hotspot Duration", ST_CHOICE, SP_HOTSPOT_DURATION_KEY, 0,0,0,
+      OPT_HOTSPOT_DURATION, SP_HOTSPOT_DURATION_COUNT, NULL, NULL, SP_HOTSPOT_DURATION_DEFAULT },
 #endif
     /* ---- Display ---- */
     { "Display", "Screen", "Brightness",  ST_SLIDER, "brightness", 4,40,2, NULL,0, NULL, apply_brightness_row, 16 },

@@ -36,6 +36,9 @@ elif name == "pidof":
         sys.exit(1)
     print(4243 if a==["wpa_supplicant"] else 4242)
 elif name == "sleep":
+    if case == "configured_expiry" and a == ["2"]:
+        with (p.parent/"ap-ticks").open("a") as ticks:
+            ticks.write("tick\n")
     time.sleep(.3 if a == ["1"] else .025)
 elif name == "ip":
     if "route" in a:
@@ -147,7 +150,7 @@ def test(case, ui=False):
         cold = case.startswith("cold_")
         offline = case.startswith("offline") or cold
         parks_dhcp = not offline or case == "offline_dhcp_running"
-        success = case in ("success", "offline_scan", "offline_disconnected", "offline_inactive", "offline_dhcp_running", "router_lost", "cold_success")
+        success = case in ("success", "configured_expiry", "offline_scan", "offline_disconnected", "offline_inactive", "offline_dhcp_running", "router_lost", "cold_success")
         if offline:
             initial.update(selected=None, radio_state="SCANNING")
             if case == "offline_disconnected":
@@ -227,7 +230,10 @@ kill(){
                                   capture_output=True,text=True,timeout=25)
         if ui:
             def session():
-                child = subprocess.Popen(["sh",str(script),"ui-off" if cold else "ui"],env=env,
+                args = ["ui-off" if cold else "ui"]
+                if case == "configured_expiry":
+                    args.append("120")
+                child = subprocess.Popen(["sh",str(script),*args],env=env,
                                          stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
                 try:
                     if success or case in ("restore_fail","owner_lost","forward_changed","v6_forward_changed"):
@@ -255,7 +261,7 @@ kill(){
                             forwarding.write_text("1\n")
                         elif case=="v6_forward_changed":
                             forward6_iface.write_text("1\n")
-                        else:
+                        elif case != "configured_expiry":
                             child.terminate()
                     else:
                         password = None
@@ -287,7 +293,14 @@ kill(){
                     if child.poll() is None:
                         child.terminate()
                         child.communicate(timeout=25)
+            if case == "configured_expiry":
+                for invalid in ("", "no", "29", "601"):
+                    refused = run("ui",invalid)
+                    assert refused.returncode != 0 and "duration" in refused.stderr
+                    assert not ui_base.exists() and not fence.exists()
             first=session()
+            if case == "configured_expiry":
+                assert len((root/"ap-ticks").read_text().splitlines()) == 60
             if case=="success":
                 assert first != session()  # repeated start, new random credential
             print("ui",case,"passed")
@@ -322,7 +335,7 @@ if __name__ == "__main__":
     subprocess.run(["sh","-n",str(SOURCE)],check=True)
     for case in ("success","config_fail","dhcp_fail","overlap","restore_fail"):
         test(case)
-    for case in ("success","config_fail","dhcp_fail","overlap","restore_fail","bad_ready","owner_lost","forward_changed","v6_forward_changed",
+    for case in ("success","configured_expiry","config_fail","dhcp_fail","overlap","restore_fail","bad_ready","owner_lost","forward_changed","v6_forward_changed",
                  "offline_scan","offline_disconnected","offline_inactive","offline_dhcp_running",
                  "offline_dhcp_fail","offline_bad_snapshot","router_lost","wrong_interface",
                  "cold_success","cold_dhcp_fail","cold_hard_blocked","cold_link_fail","cold_supplicant_fail"):

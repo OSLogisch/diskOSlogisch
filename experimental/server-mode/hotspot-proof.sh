@@ -33,11 +33,17 @@ wpa(){
 ok(){ [ "$(wpa "$@")" = OK ]; }
 field(){ printf '%s\n' "$1" | awk -F= -v k="$2" '$1==k{print substr($0,length(k)+2);exit}'; }
 state(){ printf '%s\n' "$1" > "$base/state.new" && mv -f "$base/state.new" "$base/state"; printf '%s\n' "$1"; }
+check_duration(){
+    case "$1" in ''|*[!0-9]*) die "invalid duration";; esac
+    [ "$1" -ge 30 ] && [ "$1" -le 600 ] || die "duration must be 30-600 seconds"
+}
 ui=0 cold=0
 marker=/tmp/.diskos_hotspot_active
 case "${1:-}" in
 ui|ui-off)
-    [ "$#" = 1 ] || die "usage: $0 ui | ui-off"
+    [ "$#" -le 2 ] || die "usage: $0 ui|ui-off [seconds]"
+    ui_duration=${2-600}
+    check_duration "$ui_duration"
     [ "$1" = ui ] || cold=1
     ui=1
     base=/tmp/diskos-hotspot-ui
@@ -47,7 +53,7 @@ ui|ui-off)
     [ "${#password}" = 24 ] || die "random generation failed"
     printf '%s\n' "$password" > "$base/password"
     state OFF
-    set -- run 600
+    set -- run "$ui_duration"
     ;;
 esac
 case "${1:-}" in
@@ -65,8 +71,7 @@ run) ;;
 esac
 [ "$#" -le 2 ] || die "too many arguments"
 duration=${2:-180}
-case "$duration" in ''|*[!0-9]*) die "invalid duration";; esac
-[ "$duration" -ge 30 ] && [ "$duration" -le 600 ] || die "duration must be 30-600 seconds"
+check_duration "$duration"
 [ -d "$base" ] && [ ! -L "$base" ] && [ -f "$base/password" ] && [ ! -L "$base/password" ] || die "prepare first"
 [ "$(cat "$base/state")" = OFF ] || die "proof already used"
 mkdir "$base/run.lock" || die "proof already running"

@@ -44,6 +44,8 @@ static void sh_label(const char *text){
     if(sp_status&&strcmp(lv_label_get_text(sp_status),text))lv_label_set_text(sp_status,text);
 }
 static int sh_launch(int cold){
+    const char *duration=sp_hotspot_duration_seconds(
+        cfg_get_int(SP_HOTSPOT_DURATION_KEY,SP_HOTSPOT_DURATION_DEFAULT));
     long maxfd=sysconf(_SC_OPEN_MAX);if(maxfd<0||maxfd>1048576)return 0;
     pid_t parent=getpid(),child=fork();if(child<0)return 0;
     if(!child){
@@ -58,7 +60,7 @@ static int sh_launch(int cold){
         closed=syscall(SYS_close_range,3u,~0u,0u)==0;
 #endif
         if(!closed)for(int fd=3;fd<maxfd;fd++)close(fd);
-        execl("/bin/sh","sh",SH_HELPER,cold?"ui-off":"ui",(char*)NULL);_exit(127);
+        execl("/bin/sh","sh",SH_HELPER,cold?"ui-off":"ui",duration,(char*)NULL);_exit(127);
     }
     sh_pid=child;return 1;
 }
