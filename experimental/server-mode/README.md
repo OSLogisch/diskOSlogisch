@@ -221,3 +221,7 @@ For a Hotspot started from a connected station, rollback verifies the original
 supplicant and network configuration, then releases the stock DHCP client.
 The worker can reacquire the lease when the router returns. Router loss alone
 does not retain the boot-scoped fence. The mock suite covers that transition.
+
+The AP helper checks IPv4 and, when available, IPv6 forwarding both globally
+and on `wlan0`. It refuses startup or stops the preview if a forwarding
+control is enabled or unreadable. It does not modify these controls.

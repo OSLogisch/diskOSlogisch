@@ -107,7 +107,15 @@ $1 ~ /^[0-9]+\./ {
     if(first<=target+255 && first+size-1>=target) overlap=1
 }
 END{exit !overlap}' "$base/routes.before"; then die "hotspot subnet overlaps existing route"; fi
-[ "$(cat /proc/sys/net/ipv4/ip_forward)" = 0 ] || die "IP forwarding active"
+local_only(){
+    [ "$(cat /proc/sys/net/ipv4/ip_forward)" = 0 ] &&
+    [ "$(cat "/proc/sys/net/ipv4/conf/$iface/forwarding")" = 0 ] || return 1
+    # IPv6 can be absent from the kernel. When present, check both controls.
+    [ ! -d /proc/sys/net/ipv6 ] ||
+        { [ "$(cat /proc/sys/net/ipv6/conf/all/forwarding)" = 0 ] &&
+          [ "$(cat "/proc/sys/net/ipv6/conf/$iface/forwarding")" = 0 ]; }
+}
+local_only || die "IP forwarding active or unknown"
 ip -4 addr show dev "$iface" > "$base/addresses.before"
 if grep -Fq "$addr/" "$base/addresses.before"; then die "hotspot address exists"; fi
 wpa get_capability modes strict | grep -qw AP || die "AP not advertised"
@@ -130,7 +138,11 @@ client= client_start= client_stopped=0 marker_owned=0
 client_identity(){
     [ -n "$client" ] && [ "$(pidof udhcpc)" = "$client" ] && [ -r "/proc/$client/stat" ] &&
     [ "$(awk '{print $22}' "/proc/$client/stat")" = "$client_start" ] &&
-    [ "$(cat "/proc/$client/comm")" = udhcpc ]
+    [ "$(cat "/proc/$client/comm")" = udhcpc ] &&
+    tr '\000' '\n' < "/proc/$client/cmdline" | awk -v iface="$iface" '
+        $0=="-i"iface || (prev=="-i" && $0==iface) { found=1 }
+        { prev=$0 }
+        END { exit !found }'
 }
 cleanup(){
     rc=$?
@@ -261,6 +273,7 @@ for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
     sleep 1
 done
 [ "$ready" = 1 ] || die "AP did not become active"
+local_only || die "IP forwarding changed during startup"
 # Add only our secondary address, never flush stock IP or routes.
 ip addr add "$addr/24" dev "$iface" || die "AP address"
 added_ip=1
@@ -294,7 +307,7 @@ while [ "$duration" -gt 0 ]; do
             [ -z "$(pidof udhcpc || :)" ] || die "stock DHCP started during hotspot"
         fi
     fi
-    [ "$(cat /proc/sys/net/ipv4/ip_forward)" = 0 ] || die "IP forwarding changed"
+    local_only || die "IP forwarding changed"
     ap_ready || die "AP mode lost"
     ip -4 addr show dev "$iface" | grep -Fq "$addr/24" || die "AP address lost"
     kill -0 "$dhcp" && kill -0 "$http" || die "DHCP or HTTP exited"

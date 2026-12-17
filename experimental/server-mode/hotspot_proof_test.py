@@ -22,11 +22,11 @@ def reply(msg="OK"):
 if name == "id":
     print(0)
 elif name == "pidof":
-    if a == ["udhcpc"] and case.startswith("offline"):
+    if a == ["udhcpc"] and case.startswith("offline") and case != "offline_busy":
         sys.exit(1)
     print(4243 if a==["wpa_supplicant"] else 4242)
 elif name == "sleep":
-    time.sleep(.12 if a == ["1"] else .025)
+    time.sleep(.3 if a == ["1"] else .025)
 elif name == "ip":
     if "route" in a:
         print("192.168.0.0/16 dev wlan0" if case == "overlap" else "192.168.1.0/24 dev wlan0")
@@ -56,6 +56,9 @@ elif name == "wpa_cli":
     elif cmd == "set":
         s["update"] = int(a[2]); reply()
     elif cmd == "list_networks":
+        if case == "offline_bad_snapshot":
+            print("FAIL")
+            sys.exit(0)
         print("network id / ssid / bssid / flags")
         for i in ([0, 1, 2, 7] if s["ap"] else [0, 1, 2]):
             print("%s\tmock\tany\t%s" % (i, "[CURRENT]" if i == s["selected"] else "" if i in s["enabled"] else "[DISABLED]"))
@@ -73,7 +76,10 @@ elif name == "wpa_cli":
             reply()
     elif cmd in ("disconnect", "reconnect"):
         s["selected"] = None
-        s["radio_state"] = "DISCONNECTED" if cmd == "disconnect" else "SCANNING"
+        if cmd == "disconnect":
+            s["radio_state"] = "DISCONNECTED"
+        else:
+            s["radio_state"] = "SCANNING" if s["enabled"] else "INACTIVE"
         reply()
     elif cmd == "enable_network":
         s["enabled"].append(int(a[1])); reply()
@@ -111,24 +117,41 @@ def test(case, ui=False):
         state = root/"mock.json"
         initial = dict(selected=0, update=1, enabled=[0,1], ip=False, ap=False)
         offline = case.startswith("offline")
-        success = case in ("success", "offline_scan", "offline_disconnected", "router_lost")
+        success = case in ("success", "offline_scan", "offline_disconnected", "offline_inactive", "router_lost")
         if offline:
-            initial.update(selected=None, radio_state="DISCONNECTED" if case == "offline_disconnected" else "SCANNING")
+            initial.update(selected=None, radio_state="SCANNING")
+            if case == "offline_disconnected":
+                initial.update(radio_state="DISCONNECTED")
+            if case == "offline_inactive":
+                initial.update(radio_state="INACTIVE", enabled=[])
         state.write_text(json.dumps(initial))
         mounts, forwarding = root/"mounts", root/"forward"
         mounts.write_text("tmpfs /tmp tmpfs rw 0 0\ntmpfs %s tmpfs rw 0 0\n" % (stage/"music"))
         forwarding.write_text("0\n")
+        forwarding4 = root/"forward4"
+        forwarding4.write_text("0\n")
+        ipv6 = root/"ipv6"
+        forward6_all = ipv6/"conf/all/forwarding"
+        forward6_iface = ipv6/"conf/wlan0/forwarding"
+        for control in (forward6_all, forward6_iface):
+            control.parent.mkdir(parents=True)
+            control.write_text("0\n")
         source = SOURCE.read_text()
         for old, new in (("/tmp/diskos-hotspot-proof",base),
                          ("/tmp/diskos-server-preview",stage),
                          ("/proc/mounts",mounts),
-                         ("/proc/sys/net/ipv4/ip_forward",forwarding)):
+                         ("/proc/sys/net/ipv4/ip_forward",forwarding),
+                         ("/proc/sys/net/ipv4/conf/$iface/forwarding",forwarding4),
+                         ("/proc/sys/net/ipv6/conf/$iface/forwarding",forward6_iface),
+                         ("/proc/sys/net/ipv6",ipv6)):
             assert old in source
             source = source.replace(old, str(new))
         ui_base, fence, proc = root/"ui", root/"fence", root/"proc"
         stock = proc/"4242"
         stock.mkdir(parents=True)
         (stock/"comm").write_text("udhcpc\n")
+        iface = b"eth0" if case == "wrong_interface" else b"wlan0"
+        (stock/"cmdline").write_bytes(b"udhcpc\0-i\0" + iface + b"\0")
         def proc_stat(state):
             return "4242 (udhcpc) " + state + " " + " ".join(["1"]*18) + " 777\n"
         (stock/"stat").write_text(proc_stat("S"))
@@ -166,7 +189,7 @@ kill(){
                 child = subprocess.Popen(["sh",str(script),"ui"],env=env,
                                          stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
                 try:
-                    if success or case in ("restore_fail","owner_lost","forward_changed"):
+                    if success or case in ("restore_fail","owner_lost","forward_changed","v6_forward_changed"):
                         deadline = time.monotonic()+15
                         while time.monotonic()<deadline and child.poll() is None:
                             marker = ui_base/"state"
@@ -174,7 +197,10 @@ kill(){
                                 break
                             time.sleep(.03)
                         else:
-                            raise AssertionError("UI AP readiness not reached")
+                            if child.poll() is not None:
+                                out, err = child.communicate(timeout=5)
+                                raise AssertionError((case,"UI AP exited before readiness",out,err))
+                            raise AssertionError((case,"UI AP readiness timed out"))
                         assert fence.is_dir()
                         assert (stock/"stat").read_text().split()[2] == ("S" if offline else "T")
                         password = (ui_base/"password").read_text().strip()
@@ -183,6 +209,8 @@ kill(){
                             (supp/"stat").write_text((supp/"stat").read_text().replace("777","888"))
                         elif case=="forward_changed":
                             forwarding.write_text("1\n")
+                        elif case=="v6_forward_changed":
+                            forward6_iface.write_text("1\n")
                         else:
                             child.terminate()
                     else:
@@ -245,6 +273,7 @@ if __name__ == "__main__":
     subprocess.run(["sh","-n",str(SOURCE)],check=True)
     for case in ("success","config_fail","dhcp_fail","overlap","restore_fail"):
         test(case)
-    for case in ("success","config_fail","dhcp_fail","overlap","restore_fail","bad_ready","owner_lost","forward_changed",
-                 "offline_scan","offline_disconnected","offline_dhcp_fail","router_lost"):
+    for case in ("success","config_fail","dhcp_fail","overlap","restore_fail","bad_ready","owner_lost","forward_changed","v6_forward_changed",
+                 "offline_scan","offline_disconnected","offline_inactive","offline_busy",
+                 "offline_dhcp_fail","offline_bad_snapshot","router_lost","wrong_interface"):
         test(case, ui=True)
