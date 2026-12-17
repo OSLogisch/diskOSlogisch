@@ -17,6 +17,10 @@ with tempfile.TemporaryDirectory() as tmp:
     content=bytes(range(256))*16385
     track.write_bytes(content)
     (root/"empty").touch()
+    large_offset=(1<<32)+37
+    with (root/"large.bin").open("wb") as sparse:
+        sparse.seek(large_offset)
+        sparse.write(b"end")
     (root/"song.flac").write_bytes(b"test")
     (root/"<script>.mp3").write_bytes(b"test")
     (root/".hidden").write_bytes(b"secret")
@@ -92,6 +96,9 @@ with tempfile.TemporaryDirectory() as tmp:
             assert status==200 and body==content and "Content-Range" not in h
         assert request(target,{**cookie,"Range":"bytes=1-2","If-Range":'"unknown"'})[:2]==(200,content)
         assert request(target,{"Range":"bytes=1-2"})[0]==401
+        status,body,h=request("/api/download?path=large.bin",{**cookie,"Range":f"bytes={large_offset}-"})
+        assert status==206 and body==b"end"
+        assert h["Content-Range"]==f"bytes {large_offset}-{large_offset+2}/{large_offset+3}"
         assert request("/api/download?path=escape",{**cookie,"Range":"bytes=1-2"})[0]==404
 
         for invalid in ("../etc/passwd","%2e%2e/etc/passwd","/etc/passwd","%2Fetc","album//file","%00","%ZZ",".hidden","a%5Cb"):
