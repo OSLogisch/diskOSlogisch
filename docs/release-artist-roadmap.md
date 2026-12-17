@@ -13,7 +13,7 @@ Flow entries. All Releases retains the original unfiltered browser.
   per-file tags by path, device/inode, size, mtime and ctime. Unchanged files
   require only stat, and malformed or unreadable files are never persisted.
   The index reads MP3 ID3 and embedded ID3 chunks in standard WAV and AIFF/AIFC.
-  Additional formats and optional user overrides remain open.
+  Additional audio formats remain open.
 - Implemented: filtered categories, unknown/conflicting releases, native exact
   album play plans, and exact track lists with existing queue actions. Entries
   without a usable album key remain in the unfiltered Songs/All Releases views.
@@ -38,3 +38,10 @@ On a computer with the mounted SD card, run `python tools/artist-portrait.py "Ar
 
 ### On-device online portrait search (explicit)
 Artist pages now have Find online portrait. Connected Wi-Fi is required. Only a tap sends the artist name to Wikimedia Commons; select a named file and review the attribution before saving. Up to five results, 64 KiB JSON and 512 KiB image, a 15-second request deadline, no automatic lookup, redirects disabled and no certificate-check bypass. A cancellable worker uses the existing bounded process runner. Existing portraits and credit files are never overwritten. Writes use existing SD ownership guards and store only under .diskos/artists; failure removes files created by that attempt. An abrupt power loss during a new portrait write may leave an incomplete new file/credit; no music is modified. No artwork previews before selection yet; results can be ambiguous and require manual identity review. Native HTTPS capability and actual SD behavior are still device tests.
+
+
+Open an album from a release category or artist page, then choose **Category**
+to set Album, EP, Single or Unclassified. **Automatic (from tags)** clears
+the override. The Disc stores this preference separately from the disposable
+tag cache, keyed by the exact album and album owner. It applies to that key
+across library refreshes and SD card changes, without rewriting the music.

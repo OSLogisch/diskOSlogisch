@@ -16,4 +16,8 @@ static inline int rc_matches(const rc_release *r,int kind){
 int release_catalog_get(const rc_release **rows);
 int release_catalog_poll(void);
 void release_catalog_retry(void);
+/* Persistent preference scoped to the exact release key. Automatic restores tag classification. */
+enum { RC_RELEASE_AUTOMATIC=-1 };
+int release_catalog_override(const mdb_album_key_t *key);
+int release_catalog_set_override(const mdb_album_key_t *key,int kind);
 #endif

@@ -28,12 +28,14 @@
 #define RC_CACHE_PATH "/usr/data/diskos_release_tags_v1.db"
 #endif
 #endif
+#define RC_OVERRIDE_PATH RC_CACHE_PATH ".overrides"
 #define RC_PATH_BYTES (12u*1024u*1024u)
 #define RC_MAX_TRACKS 100000u
 typedef struct { char *path; size_t release; } rc_track;
 static rc_release *cache,*result;
 static int cache_n=-1,result_n=-1,known,running,cache_incomplete,result_incomplete;
 static uint64_t cache_library,cache_media,job_library,job_media;
+static unsigned override_revision,job_override_revision;
 static pthread_t worker;
 static atomic_int done;
 
@@ -47,6 +49,70 @@ static int cmp(const void *a,const void *b){
     if(!c)c=strcasecmp(x->key.owner,y->key.owner);
     if(!c)c=strcmp(x->key.owner,y->key.owner);
     return c?c:x->key.owner_null-y->key.owner_null;
+}
+static int override_bind(sqlite3_stmt *stmt,const mdb_album_key_t *key){
+    return sqlite3_bind_text(stmt,1,key->owner,-1,SQLITE_TRANSIENT)==SQLITE_OK &&
+        sqlite3_bind_text(stmt,2,key->album,-1,SQLITE_TRANSIENT)==SQLITE_OK &&
+        sqlite3_bind_int(stmt,3,key->owner_null)==SQLITE_OK;
+}
+
+int release_catalog_override(const mdb_album_key_t *key){
+    if(!key)return RC_RELEASE_AUTOMATIC;
+    sqlite3 *db=NULL;
+    sqlite3_stmt *stmt=NULL;
+    int kind=RC_RELEASE_AUTOMATIC;
+    if(sqlite3_open_v2(RC_OVERRIDE_PATH,&db,SQLITE_OPEN_READONLY|SQLITE_OPEN_NOMUTEX,NULL)==SQLITE_OK &&
+       sqlite3_prepare_v2(db,"SELECT KIND FROM RELEASE_OVERRIDES WHERE OWNER=? AND ALBUM=? AND OWNER_NULL=?",
+                          -1,&stmt,NULL)==SQLITE_OK && override_bind(stmt,key) && sqlite3_step(stmt)==SQLITE_ROW){
+        int saved=sqlite3_column_int(stmt,0);
+        if(saved>=RELEASE_UNKNOWN&&saved<=RELEASE_SINGLE)kind=saved;
+    }
+    sqlite3_finalize(stmt);
+    if(db)sqlite3_close(db);
+    return kind;
+}
+
+int release_catalog_set_override(const mdb_album_key_t *key,int kind){
+    if(!key||!key->album[0]||!sd_io_allowed()||kind<RC_RELEASE_AUTOMATIC||kind>RELEASE_SINGLE)return 0;
+    sqlite3 *db=NULL;
+    sqlite3_stmt *stmt=NULL;
+    int ok=sqlite3_open_v2(RC_OVERRIDE_PATH,&db,SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE|SQLITE_OPEN_NOMUTEX,NULL)==SQLITE_OK;
+    if(ok)ok=sqlite3_exec(db,"CREATE TABLE IF NOT EXISTS RELEASE_OVERRIDES("
+        "OWNER TEXT NOT NULL, ALBUM TEXT NOT NULL, OWNER_NULL INTEGER NOT NULL, KIND INTEGER NOT NULL,"
+        "PRIMARY KEY(OWNER,ALBUM,OWNER_NULL)) WITHOUT ROWID",NULL,NULL,NULL)==SQLITE_OK;
+    const char *sql=kind==RC_RELEASE_AUTOMATIC?
+        "DELETE FROM RELEASE_OVERRIDES WHERE OWNER=? AND ALBUM=? AND OWNER_NULL=?":
+        "INSERT OR REPLACE INTO RELEASE_OVERRIDES VALUES(?,?,?,?)";
+    if(ok)ok=sqlite3_prepare_v2(db,sql,-1,&stmt,NULL)==SQLITE_OK&&override_bind(stmt,key);
+    if(ok&&kind!=RC_RELEASE_AUTOMATIC)ok=sqlite3_bind_int(stmt,4,kind)==SQLITE_OK;
+    if(ok)ok=sqlite3_step(stmt)==SQLITE_DONE;
+    sqlite3_finalize(stmt);
+    if(db)sqlite3_close(db);
+    if(ok){override_revision++;known=0;}
+    return ok;
+}
+
+static void apply_overrides(rc_release *rows,size_t count){
+    sqlite3 *db=NULL;
+    sqlite3_stmt *stmt=NULL;
+    if(count&&sqlite3_open_v2(RC_OVERRIDE_PATH,&db,SQLITE_OPEN_READONLY|SQLITE_OPEN_NOMUTEX,NULL)==SQLITE_OK &&
+       sqlite3_prepare_v2(db,"SELECT OWNER,ALBUM,OWNER_NULL,KIND FROM RELEASE_OVERRIDES",-1,&stmt,NULL)==SQLITE_OK){
+        while(sqlite3_step(stmt)==SQLITE_ROW){
+            rc_release key={0};
+            const char *owner=(const char*)sqlite3_column_text(stmt,0);
+            const char *album=(const char*)sqlite3_column_text(stmt,1);
+            key.key.owner_null=sqlite3_column_int(stmt,2);
+            int kind=sqlite3_column_int(stmt,3);
+            if(!owner||!album||strlen(owner)>=sizeof key.key.owner||strlen(album)>=sizeof key.key.album||
+               kind<RELEASE_UNKNOWN||kind>RELEASE_SINGLE)continue;
+            snprintf(key.key.owner,sizeof key.key.owner,"%s",owner);
+            snprintf(key.key.album,sizeof key.key.album,"%s",album);
+            rc_release *row=bsearch(&key,rows,count,sizeof *rows,cmp);
+            if(row)row->kind=(enum release_kind)kind;
+        }
+    }
+    sqlite3_finalize(stmt);
+    if(db)sqlite3_close(db);
 }
 typedef struct {
     sqlite3 *db;sqlite3_stmt *get,*put;int writing;
@@ -222,6 +288,7 @@ static void *build(void *unused){
     free(tracks);
     if(ok && current()){
         if(nr>1)qsort(rows,nr,sizeof *rows,cmp);
+        apply_overrides(rows,nr);
         if(nr && nr<rcap){rc_release *p=realloc(rows,nr*sizeof *rows);if(p)rows=p;}
         result=rows;result_n=(int)nr;result_incomplete=incomplete;
     }else{free(rows);result=NULL;result_n=-1;}
@@ -231,7 +298,7 @@ int release_catalog_poll(void){
     if(!running || !atomic_load_explicit(&done,memory_order_acquire))return 0;
     pthread_join(worker,NULL);running=0;
     free(cache);cache=NULL;cache_n=-1;known=0;
-    if(job_library==ipc_library_epoch() && job_media==sd_io_media_generation()){
+    if(job_library==ipc_library_epoch() && job_media==sd_io_media_generation() && job_override_revision==override_revision){
         cache=result;cache_n=result_n;cache_library=job_library;cache_media=job_media;cache_incomplete=result_incomplete;known=1;
     }else free(result);
     result=NULL;return 1;
@@ -248,7 +315,7 @@ int release_catalog_get(const rc_release **rows){
     if(running)return -2;
     if(!sd_io_allowed())return -1;
     free(cache);cache=NULL;known=0;
-    job_library=ipc_library_epoch();job_media=sd_io_media_generation();
+    job_library=ipc_library_epoch();job_media=sd_io_media_generation();job_override_revision=override_revision;
     atomic_store_explicit(&done,0,memory_order_relaxed);
     if(pthread_create(&worker,NULL,build,NULL)!=0)return -1;
     running=1;return -2;

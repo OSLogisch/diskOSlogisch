@@ -9,6 +9,9 @@
 #include "books.h"
 #include "musicdb.h"
 #include "release_catalog.h"
+#include "ipc.h"
+#include "sdio.h"
+#include "ui_dialog.h"
 #include "artist_page.h"
 #include "artist_page_logic.h"
 #include "local_queue_ui.h"
@@ -57,6 +60,8 @@ static int g_hdr_extra_px = 0; /* extra leading height above the rows (the album
 static char g_drill[MDB_STR];
 static int g_keyed;
 static mdb_album_key_t g_release_key;
+static lv_obj_t *g_category_dialog;
+static uint64_t g_category_library,g_category_media;
 static library_song_click_cb_t g_song_cb;
 
 /* Scratch grows on entry, independently for songs, copied rows, groups and A-Z. */
@@ -333,6 +338,7 @@ static void menu_cb(lv_event_t *e){
  * category menu). Returns 1 if it handled an internal step, 0 if already at the
  * top menu (so the caller should leave the Library screen). */
 int library_back(void){
+    if(g_category_dialog){lv_obj_delete(g_category_dialog);return 1;}
     if(g_view==VIEW_GROUP){
         if(g_drill_kind!=1 && g_scope_lvl==2){ g_keyed=0;g_scope_lvl=1; library_reload(); return 1; }   /* album songs -> that scope's albums */
         if(g_drill_kind!=1 && g_scope_lvl==0 && g_scope_from_albums){ g_scope_from_albums=0; g_scope_lvl=1; library_reload(); return 1; }   /* All Songs -> albums */
@@ -801,12 +807,60 @@ static void add_plist_row(int centered){
     g_has_header = 2;                            /* Play All / Shuffle + this row */
 }
 
+static void release_category_deleted(lv_event_t *e){
+    (void)e;
+    g_category_dialog=NULL;
+}
+static void release_category_close(lv_event_t *e){
+    if(lv_event_get_code(e)==LV_EVENT_CLICKED&&g_category_dialog)lv_obj_delete(g_category_dialog);
+}
+static void release_category_select(lv_event_t *e){
+    if(lv_event_get_code(e)!=LV_EVENT_CLICKED||!g_category_dialog)return;
+    int kind=(int)(intptr_t)lv_event_get_user_data(e);
+    lv_obj_delete(g_category_dialog);
+    if(g_view!=VIEW_GROUP||!g_keyed||g_category_library!=ipc_library_epoch()||
+       g_category_media!=sd_io_media_generation()){
+        ui_toast("Release changed - reopen");
+        return;
+    }
+    if(release_catalog_set_override(&g_release_key,kind))
+        ui_toast(kind==RC_RELEASE_AUTOMATIC?"Using release tags":"Release category saved");
+    else ui_toast("Could not save release category");
+}
+static void release_category_open(lv_event_t *e){
+    if(lv_event_get_code(e)!=LV_EVENT_CLICKED||g_view!=VIEW_GROUP||!g_keyed||g_category_dialog)return;
+    g_category_library=ipc_library_epoch();g_category_media=sd_io_media_generation();
+    ui_dialog_t dialog=ui_dialog_menu_create(lv_layer_top());g_category_dialog=dialog.scrim;
+    lv_obj_add_event_cb(g_category_dialog,release_category_deleted,LV_EVENT_DELETE,NULL);
+    lv_obj_t *title=ui_dialog_label(&dialog,"Release category");
+    lv_obj_set_style_text_font(title,TF(UI_18),0);
+    static const char *const labels[]={"Automatic (from tags)","Unclassified","Album","EP","Single"};
+    int current=release_catalog_override(&g_release_key);
+    for(int i=0;i<(int)(sizeof labels/sizeof labels[0]);i++){
+        int kind=i+RC_RELEASE_AUTOMATIC;
+        ui_menu_list_row(dialog.content,labels[i],NULL,kind==current?LV_SYMBOL_OK:NULL,
+                        THEME_CLR_TEXT_PRIMARY,release_category_select,(void*)(intptr_t)kind,
+                        "library.release_category.select");
+    }
+    ui_dialog_menu_button(&dialog,"Cancel",THEME_CLR_TEXT_SECONDARY,release_category_close,"library.release_category.cancel");
+    ui_dialog_finalize(&dialog);
+}
+static void add_release_category_row(void){
+    lv_obj_t *row=lv_obj_create(g_list);
+    lv_obj_remove_style_all(row);
+    lv_obj_set_size(row,286,ROW_H);
+    lv_obj_clear_flag(row,LV_OBJ_FLAG_SCROLLABLE);
+    hdr_btn(row,86,"Category",release_category_open);
+    g_has_header++;
+}
+
 static const char *VIEW_TITLE[] = { "Library","Songs","All Releases","Artists","Playlists","Favourites","Genres","","Most Played","Recently Played","History" };
 /* keep VIEW_TITLE[] in lockstep with the view enum so VIEW_TITLE[g_view] can't read out of bounds */
 _Static_assert(sizeof(VIEW_TITLE)/sizeof(VIEW_TITLE[0]) == VIEW_COUNT, "VIEW_TITLE must have one entry per view");
 
 static void library_reload_read(void){
     if(!g_list) return;
+    if(g_category_dialog)lv_obj_delete(g_category_dialog);
     if(g_lhint){ lv_obj_add_flag(g_lhint, LV_OBJ_FLAG_HIDDEN); g_lhint_ch = 0; if(g_lhint_timer) lv_timer_pause(g_lhint_timer); }  /* don't leave a stale A-Z hint across views */
     artist_page_clear();
     fill_stop();              /* cancel any in-flight stream before wiping rows */
@@ -919,6 +973,7 @@ static void library_reload_read(void){
         if(is_album) add_album_cover_header(g_scope_lvl==2 && g_drill_kind!=1 ? g_scope_album : g_drill, n>0 ? g_buf[0]->artist : NULL);  /* album drill: cover on top */
         add_play_header(is_album);                                       /* centre the pair under the album cover */
         if(g_view==VIEW_GROUP) add_plist_row(is_album);                  /* album / artist / genre: add these songs to a playlist */
+        if(g_view==VIEW_GROUP&&g_keyed)add_release_category_row();
         for(int i=0;i<n;i++) g_first[i]=first_letter(g_buf[i]->title);
         g_count=n; fill_start(n);
         if(g_view==VIEW_SONGS) az_show(1);
