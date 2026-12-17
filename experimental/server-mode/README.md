@@ -257,3 +257,8 @@ and retains the server checkpoint.
 Settings > Network > Server Mode > Hotspot Duration offers 2, 5 and 10 minutes.
 The selected duration applies to the next hotspot session, including startup
 with Wi-Fi off. The default remains 10 minutes.
+
+Large downloads use Linux `sendfile` where supported. The final block stays
+buffered for the existing file-identity check, and filesystems that refuse
+`sendfile` use buffered streaming. Full and ranged responses keep their
+existing deadlines and validators.

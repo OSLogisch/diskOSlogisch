@@ -15,6 +15,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/socket.h>
+#include <sys/sendfile.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <stdint.h>
@@ -1464,6 +1465,22 @@ static void download_file(int fd,char *path,const char *range,const char *if_ran
        partial?"206 Partial Content":"200 OK",left,tag,content_range,encoded);
     if(n<=0||(size_t)n>=sizeof header||send_all(fd,header,(size_t)n,until)<0){close(f);return;}
     char block[16384];
+    /* Keep a final buffered block for the identity check before completion.
+     * The nonblocking socket lets the fast path use the same deadline. */
+    if(left>(long long)sizeof block){
+        int flags=fcntl(fd,F_GETFL);
+        if(flags>=0&&fcntl(fd,F_SETFL,flags|O_NONBLOCK)==0){
+            while(left>(long long)sizeof block&&wait_fd(fd,POLLOUT,until)){
+                long long prefix=left-(long long)sizeof block;
+                size_t want=prefix<262144?(size_t)prefix:262144;
+                ssize_t sent=sendfile(fd,f,NULL,want);
+                if(sent>0){left-=sent;continue;}
+                if(sent<0&&(errno==EINTR||errno==EAGAIN))continue;
+                if(sent<0&&(errno==ENOSYS||errno==EINVAL||errno==EOPNOTSUPP))break;
+                close(f);return;
+            }
+        }
+    }
     while(left>0&&!stop&&now_ms()<until){
         size_t want=left<(long long)sizeof block?(size_t)left:sizeof block;
         ssize_t k=read(f,block,want);
