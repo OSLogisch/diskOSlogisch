@@ -67,7 +67,10 @@ elif name == "wpa_cli":
         n = int(a[1])
         if n == 0 and case == "restore_fail": reply("FAIL")
         else:
-            s["selected"] = n; s["enabled"] = [n]; reply()
+            s["selected"] = n; s["enabled"] = [n]
+            if n == 0 and case == "router_lost":
+                s.update(selected=None, radio_state="SCANNING")
+            reply()
     elif cmd in ("disconnect", "reconnect"):
         s["selected"] = None
         s["radio_state"] = "DISCONNECTED" if cmd == "disconnect" else "SCANNING"
@@ -108,7 +111,7 @@ def test(case, ui=False):
         state = root/"mock.json"
         initial = dict(selected=0, update=1, enabled=[0,1], ip=False, ap=False)
         offline = case.startswith("offline")
-        success = case in ("success", "offline_scan", "offline_disconnected")
+        success = case in ("success", "offline_scan", "offline_disconnected", "router_lost")
         if offline:
             initial.update(selected=None, radio_state="DISCONNECTED" if case == "offline_disconnected" else "SCANNING")
         state.write_text(json.dumps(initial))
@@ -200,7 +203,8 @@ kill(){
                         assert fence.exists() and (ui_base/"state").read_text().strip()=="ERROR"
                     else:
                         assert not fence.exists() and not ui_base.exists()
-                        assert final==initial, final
+                        expected = dict(initial, selected=None, radio_state="SCANNING") if case=="router_lost" else initial
+                        assert final==expected, final
                     return password
                 finally:
                     if child.poll() is None:
@@ -231,7 +235,7 @@ kill(){
             assert final == initial, (case,final,result)
             assert (base/"state").read_text().strip() == "OFF", result
         if expected:
-            assert "AP_ACTIVE" in result.stdout and "Station restored" in result.stdout
+            assert "AP_ACTIVE" in result.stdout and "Station settings restored" in result.stdout
         if case == "config_fail":
             assert "AP_ACTIVE" not in result.stdout
         assert run("run","30").returncode != 0  # one-shot lock
@@ -242,5 +246,5 @@ if __name__ == "__main__":
     for case in ("success","config_fail","dhcp_fail","overlap","restore_fail"):
         test(case)
     for case in ("success","config_fail","dhcp_fail","overlap","restore_fail","bad_ready","owner_lost","forward_changed",
-                 "offline_scan","offline_disconnected","offline_dhcp_fail"):
+                 "offline_scan","offline_disconnected","offline_dhcp_fail","router_lost"):
         test(case, ui=True)

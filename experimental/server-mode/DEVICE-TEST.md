@@ -69,7 +69,7 @@ cat /tmp/diskos-hotspot-run.log
 cat /tmp/diskos-hotspot-proof/state
 grep -c DHCPACK /tmp/diskos-hotspot-proof/dhcp.log
 ```
-Report only the state transitions, count of DHCP acknowledgements and phone/Safari outcome; DHCP logs and leases may contain client identifiers. Expected clean final state OFF with Station restored. ERROR, lack of SSH recovery, or any surviving service is a blocker; reboot physically if needed. The proof is single-use per boot; reboot before another run. Do not force-kill the supervising shell (SIGKILL cannot execute rollback). Normal TERM/INT triggers rollback. The script does not kill or reload stock WLAN processes, does not save supplicant configuration, does not modify kernel/driver/firmware, and does not write SD. Only its own DHCP/HTTP children and its added address are removed. The stock reconciliation worker is not coordinated yet; if it interferes, stop qualification rather than weakening safeguards. Original saved networks and enabled-state checks are required, but station lease/address recovery and long-term coexistence still need device evidence.
+Report only the state transitions, count of DHCP acknowledgements and phone/Safari outcome; DHCP logs and leases may contain client identifiers. Expected clean final state OFF with Station settings restored. ERROR, lack of SSH recovery, or any surviving service is a blocker; reboot physically if needed. The proof is single-use per boot; reboot before another run. Do not force-kill the supervising shell (SIGKILL cannot execute rollback). Normal TERM/INT triggers rollback. The script does not kill or reload stock WLAN processes, does not save supplicant configuration, does not modify kernel/driver/firmware, and does not write SD. Only its own DHCP/HTTP children and its added address are removed. The stock reconciliation worker is not coordinated yet; if it interferes, stop qualification rather than weakening safeguards. Original saved networks and enabled-state checks are required, but station lease/address recovery and long-term coexistence still need device evidence.
 
 30. **Preview 41 native hotspot test (after step 29):** install only the matching isolated preview UI using the existing verified debug deployment process. Place stage-preview.sh, hotspot-proof.sh and verified server-preview together; stage `sh stage-preview.sh /path/to/server-preview hotspot`. Pause playback, return Local and connect to the existing trusted station WLAN; choose Settings > Network > Server Mode > Server Connection > Hotspot (test), then Source > Server Mode. Wait for the credentials; on iPhone scan the Wi-Fi QR or enter the two password lines concatenated, join without Internet, open the URL and enter the concatenated access-code lines. Upload/download a small copied file into RAM, then Exit and confirm station Wi-Fi, DHCP and normal playback return. Test two clean consecutive sessions (fresh password/token), cancel during worker acquisition, exit during AP startup, timeout, and a controlled UI restart only with physical recovery available. Check that the QR is entirely visible when scrolled and scans on the round screen. The boot-scoped fence must be absent after clean restore; if it remains, reboot rather than deleting it. Do not test the actual SD library or routerless start with this build. Capture resource-probe data before/during/after without credentials. No device result is implied by a successful host test.
 
@@ -77,7 +77,7 @@ Report only the state transitions, count of DHCP acknowledgements and phone/Safa
 
 32. The release-probe now expands a matching track filename to all distinct indexed paths sharing its exact album and owner key. Use the same command for the affected album; compare each parser result, cache row and stored path. This checks conflicts and missing files as well as the supplied track. Limit 100 paths; a limit hit is not a complete album result.
 
-31. **Routerless Hotspot preview (V2.57):** Complete step 30 once on a trusted
+33. **Routerless Hotspot preview (V2.57):** Complete step 30 once on a trusted
     station, then exit Server Mode. Keep Wi-Fi enabled and power off the
     saved access point. Wait for the Disc to lose its station IPv4 address
     and for the stock DHCP client to exit. Start Hotspot (test) from the same
@@ -85,7 +85,11 @@ Report only the state transitions, count of DHCP acknowledgements and phone/Safa
     no-internet network, scan the Wi-Fi QR, confirm a DHCP address in
     `192.168.4.20–49`, and upload and download a small copied file. Compare its
     checksum. Confirm the Disc offers neither a default gateway nor DNS.
-    Exit, power the access point back on, and check the Disc reconnects
+    For rollback after router loss, start a second test while connected,
+    turn off the access point after Hotspot starts, then exit while the
+    router is still off. The fence should clear with the station settings
+    restored even though the router is unavailable.
+    Power the access point back on, and check the Disc reconnects
     and playback resumes normally. Repeat while cancelling during startup
     and once at session expiry. Verify the AP address and helper children
     disappear and the boot-scoped fence clears. A remaining stock DHCP client

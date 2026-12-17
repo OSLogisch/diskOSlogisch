@@ -193,7 +193,9 @@ The normal catalogue now reads explicit MP3 release types as well as FLAC (previ
 With Wi-Fi enabled and the V2.57 supplicant already running, the preview UI can
 request a Hotspot while the station is disconnected, inactive, or scanning.
 The helper requires no station IPv4 address, no current station network ID,
-and no stock DHCP client in this path. It restores the saved enabled-network
+and no stock DHCP client in this path. The extracted V2.57 stock
+`wifi_up.sh` starts `udhcpc` alongside the supplicant, so a normal disconnected
+boot can still be refused while that client is running. It restores the saved enabled-network
 set and returns the supplicant to its previous disconnected or auto-connect
 behavior. A station that acquires an address during admission is refused.
 An unexpected stock DHCP client during the session ends the Hotspot. This
@@ -214,3 +216,8 @@ file size. Unsupported multi-range requests and `If-Range` fall back to a full
 response. The preview has no strong file validator, so clients must only
 combine ranges from an unchanged file. Transfer deadlines, storage ownership
 checks and the fixed streaming buffer still apply. Upload resume is separate.
+
+For a Hotspot started from a connected station, rollback verifies the original
+supplicant and network configuration, then releases the stock DHCP client.
+The worker can reacquire the lease when the router returns. Router loss alone
+does not retain the boot-scoped fence. The mock suite covers that transition.

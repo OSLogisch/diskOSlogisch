@@ -172,22 +172,14 @@ cleanup(){
     if [ "$changed_update" = 1 ] && [ "$removed" = 1 ]; then
         ok set update_config "$update" || failed=1
     fi
-    restored=0
-    # Do not wait for, or reconfigure, a replacement supplicant.
-    if [ -n "$wpa_pid" ] && !wpa_owner; then failed=1; fi
-    if [ -n "$old" ]; then
-        for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-            if [ -n "$wpa_pid" ] && !wpa_owner; then break; fi
-            s=$(wpa status)
-            if [ "$(field "$s" id)" = "$old" ] && [ "$(field "$s" mode)" = station ] && [ "$(field "$s" wpa_state)" = COMPLETED ]; then
-                restored=1; break
-            fi
-            sleep 1
-        done
-        [ "$restored" = 1 ] || failed=1
-        s=$(wpa status)
-        [ -n "$(field "$s" ip_address)" ] || failed=1
-    fi
+    # A vanished router must not leave the worker fenced. Verify radio
+    # ownership and configuration; the station worker will reacquire DHCP.
+    s=$(wpa status) || failed=1
+    case "$(field "$s" wpa_state)" in
+        DISCONNECTED|INACTIVE|SCANNING|ASSOCIATING|ASSOCIATED|4WAY_HANDSHAKE|GROUP_HANDSHAKE|COMPLETED) ;;
+        *) failed=1;;
+    esac
+    [ "$(field "$s" mode)" != AP ] || failed=1
     [ "$(wpa get update_config)" = "$update" ] || failed=1
     enabled_networks > "$base/enabled.after" || failed=1
     cmp -s "$base/enabled" "$base/enabled.after" || failed=1
@@ -196,7 +188,7 @@ cleanup(){
     fi
     rm -f "$base/password" "$base/http.private"
     if [ "$failed" = 0 ]; then
-        state OFF; echo "Station restored"
+        state OFF; echo "Station settings restored"
         if [ "$marker_owned" = 1 ]; then rmdir "$marker" || { failed=1; rc=1; }; fi
     fi
     if [ "$failed" != 0 ]; then state ERROR; echo "Restoration uncertain; reboot the Disc before further tests"; rc=1; fi

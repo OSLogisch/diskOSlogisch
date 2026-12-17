@@ -1825,9 +1825,11 @@ static void *wifi_worker(void *unused){
             int eligible=wifi_want()&&wifi_current()&&!g_reco_hold&&!g_conn_active&&
                 !g_conn_dirty&&!g_save_pending&&!g_initial_reload&&!g_scanning&&
                 g_wifi_launch<=0&&wifi_proc_find("wpa_supplicant",&supplicant);
-            if(eligible&&wifi_proc_find("udhcpc",&client)){
-                eligible=g_lease.phase==LEASE_READY&&wifi_proc_eq(client,g_lease.net.dhcp)&&
-                    wifi_dhcp_idle(client,&sockets)&&!sockets;
+            if(eligible){
+                if(wifi_proc_find("udhcpc",&client)){
+                    eligible=g_lease.phase==LEASE_READY&&wifi_proc_eq(client,g_lease.net.dhcp)&&
+                        wifi_dhcp_idle(client,&sockets)&&!sockets;
+                }else eligible=wifi_dhcp_absent()==1;
             }
             pthread_mutex_lock(&wifi_mu);
             if(atomic_load(&wifi_hotspot_lease)==1){
