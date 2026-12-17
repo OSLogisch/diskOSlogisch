@@ -167,6 +167,8 @@ with tempfile.TemporaryDirectory() as tmp:
         assert op("delete","Moved")==409
         assert op("delete","Moved/copy.flac")==200
         assert op("delete","Moved/"+quote(song.name,safe=""))==200
+        assert op("delete","Moved/Disc%202/next.flac")==200
+        assert op("delete","Moved/Disc%202")==200
         assert op("delete","Moved")==200
         assert op("delete","renamed.mp3",headers=auth)==403
         assert op("delete","renamed.mp3")==200

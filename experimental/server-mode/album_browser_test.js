@@ -51,6 +51,14 @@ const {folderEntries,collectAlbum,parseTagValues,mergeAlbumValues,tagPatch,tagVa
     const big=Array.from({length:1500},(_,i)=>({type:'F',encoded:i+'.flac',label:i+'.flac'}));
     const large=await collect(root,async()=>big,async()=>new Map(),()=>true);
     assert.equal(large.tracks.length,1500);assert(!large.partial&&large.done);
+    const pages=[];
+    const paged=await collect(root,async(p,after)=>{
+        pages.push(after);
+        if(!after)return {entries:[],next:'first'};
+        if(after==='first')return {entries:big.slice(0,40),next:'second'};
+        return {entries:big.slice(40,60),next:''};
+    },async()=>new Map(),()=>true,{folders:1});
+    assert.deepEqual(pages,['','first','second']);assert.equal(paged.tracks.length,60);assert(!paged.partial);
     const capped=await collect(root,async()=>big,async()=>new Map(),()=>true,{tracks:700});
     assert.equal(capped.tracks.length,700);assert(capped.partial);
     let alive=true,calls=0;
