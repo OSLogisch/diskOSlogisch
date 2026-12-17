@@ -170,7 +170,7 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         await page.getByRole('button',{name:'Delete permanently',exact:true}).waitFor({state:'visible'});
         page.once('dialog',d=>d.accept());
         await page.getByRole('button',{name:'Delete permanently',exact:true}).click();
-        await page.waitForFunction(()=>document.getElementById('trashStatus').textContent==='Permanently deleted');
+        await page.locator('#trashStatus').filter({hasText:/^Permanently deleted$/}).waitFor({state:'visible'});
         await page.locator('#trashClose:enabled').click();
         assert(!fs.existsSync(path.join(many,permanent)));
         await moveToTrash();await moveToTrash();
@@ -185,7 +185,7 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         await page.locator('#transfersOpen:enabled').click();
         await page.getByRole('button',{name:'Discard transfer',exact:true}).waitFor({state:'visible'});
         page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'Discard transfer',exact:true}).click();
-        await page.waitForFunction(()=>document.getElementById('transfersStatus').textContent==='Transfer discarded');
+        await page.locator('#transfersStatus').filter({hasText:/^Transfer discarded$/}).waitFor({state:'visible'});
         await page.locator('#transfersClose:enabled').click();assert(!fs.existsSync(orphan));
         await page.locator('#up').click();
         await page.locator('#tab-library').click();
