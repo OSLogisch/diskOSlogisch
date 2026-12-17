@@ -515,7 +515,7 @@ static void render_features(void){
 static void test_stats_checkpoints(void){
     sqlite3 *db=open_db(1);assert(db);
     assert(sqlite3_exec(db,"DELETE FROM LISTEN_LOG",NULL,NULL,NULL)==SQLITE_OK);sqlite3_close(db);
-    ls_event first={.path="test",.title="Checkpoint",.at=ls_period_start(time(NULL),1),.ms=100,.session=17};
+    ls_event first={.path="test",.title="Checkpoint",.at=ls_period_start(time(NULL),1),.ms=100};
     pending[pending_n++]=first;persist(1000);assert(!pending_n);
     first.ms=200;first.play=1;pending[pending_n++]=first;persist(2000);assert(!pending_n);
     first.at=ls_period_start(time(NULL),2);first.ms=50;first.play=0;
