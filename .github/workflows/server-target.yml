@@ -68,4 +68,4 @@ jobs:
           name: server-preview-v257-unqualified-${{ github.sha }}
           path: ${{ runner.temp }}/server-target/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 30

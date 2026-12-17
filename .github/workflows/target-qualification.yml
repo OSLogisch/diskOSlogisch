@@ -1,7 +1,7 @@
 name: V2.57 target qualification
 on:
   push:
-    branches: [feature/immersive-mode]
+    branches: [main]
     paths:
       - '.github/workflows/target-qualification.yml'
       - 'ui/tools/prepare-target-inputs.py'
@@ -122,4 +122,4 @@ jobs:
           name: v257-queue-preview-${{ github.sha }}
           path: ${{ runner.temp }}/queue-target/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 30

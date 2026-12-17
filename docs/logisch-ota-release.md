@@ -6,7 +6,7 @@ private key in Git. The release process is disabled by default.
 
 ## One-time enrollment (trusted local computer, Linux/WSL)
 
-Use a checkout of `feature/immersive-mode`, with openssl, python3, git and the
+Use a checkout of `experimental/server-mode`, with openssl, python3, git and the
 authenticated GitHub CLI (`gh auth login`). Create a GitHub Actions environment
 named `diskoslogisch-release` in repository Settings > Environments. Restrict
 deployment to reviewed version tags, and require an independent approval where
@@ -23,7 +23,7 @@ done
 git add release-keys/root.pub.pem release-keys/leafpub.pem \
   release-keys/keyauthz release-keys/keyauthz.sig
 git commit -m "Enroll diskOSlogisch public OTA trust"
-git push origin feature/immersive-mode
+git push origin experimental/server-mode
 gh secret set DISKOS_OTA_LEAF_PRIVATE --repo OSLogisch/diskOSlogisch \
   --env diskoslogisch-release < "$HOME/diskoslogisch-ota/leaf.private.pem"
 gh variable set DISKOS_OTA_ROOT_SHA256 --repo OSLogisch/diskOSlogisch \
@@ -66,7 +66,7 @@ trust are distinct from this fork.
 2. Bump DISKOS_VERSION in ui/version.h to a strictly newer canonical N.N.N
    (components 0..999); the signed anti-rollback epoch is
    major * 1000000 + minor * 1000 + patch. Start above the installed version.
-3. Commit and push to the feature branch; inspect the native and target tests.
+3. Commit and push to the integration branch with the draft PR open; inspect the native and target tests. After hardware qualification, merge the reviewed integration history into `main` (preserve ancestry; no squash). Only tag that reviewed main commit.
    The initial bootstrap is 1.2.3; the first OTA must be strictly newer.
    The release gate compares read-only payloads, boot sources, image builder
    and enrolled root key with the qualified bootstrap commit. Any difference

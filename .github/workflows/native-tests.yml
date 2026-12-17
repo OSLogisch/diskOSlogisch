@@ -1,22 +1,19 @@
 name: Native regression tests
 on:
+  # Active integration is tested once, on the merge candidate in its draft PR.
+  # main is checked after merge; historical branches use manual dispatch.
   push:
-    branches: [feature/immersive-mode, experimental/server-mode]
+    branches: [main]
   pull_request:
-    paths:
-      - 'ui/**'
-      - 'tools/logisch-ota-*'
-      - 'tools/logisch-install-test.py'
-      - 'payload/S96diskos_select'
-      - 'payload/diskos-selected'
-      - 'diskos_installer/**'
-      - 'payload/diskos-verify.sh'
-      - '.gitignore'
-      - '.github/workflows/native-tests.yml'
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
   workflow_call:
 permissions:
   contents: read
+concurrency:
+  group: native-tests-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
 jobs:
   native:
     runs-on: ubuntu-24.04
