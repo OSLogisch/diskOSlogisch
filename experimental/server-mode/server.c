@@ -32,7 +32,8 @@
 #define UPLOAD_LIMIT_MS 600000
 #define UPLOAD_MAX (1024ULL*1024*1024)
 static volatile sig_atomic_t stop;
-static char token[33], authority[64];
+static char token[33], authority[64], download_nonce[33];
+static uint64_t download_generation;
 static int rootfd;
 static dev_t rootdev;
 static int write_test,session_dirty,native_test,native_sync_failed,sd_write_test,sd_sync_failed;
@@ -1401,16 +1402,29 @@ static int download_range(const char *p,long long size,long long *first,long lon
     }
     return 1;
 }
-static void download_file(int fd,char *path,const char *range,long long until) {
+/* Strong within this exclusively owned server session. Never reuse a
+ * validator across a restart or an admitted write (even on coarse FAT
+ * timestamps). No extra full-file pass or secret token in HTTP headers. */
+static int download_tag(char tag[256],const struct stat *st){
+    int n=snprintf(tag,256,"\"%s-%jx-%jx-%jx-%jx-%jx-%lx-%jx-%lx\"",
+        download_nonce,(uintmax_t)download_generation,(uintmax_t)st->st_dev,
+        (uintmax_t)st->st_ino,(uintmax_t)st->st_size,
+        (uintmax_t)st->st_mtim.tv_sec,st->st_mtim.tv_nsec,
+        (uintmax_t)st->st_ctim.tv_sec,st->st_ctim.tv_nsec);
+    return n>0&&n<256;
+}
+static void download_file(int fd,char *path,const char *range,const char *if_range,long long until) {
     int f=open_path(path,0);struct stat st;
     if(f<0||fstat(f,&st)<0||st.st_size<0){if(f>=0)close(f);plain(fd,404,"Not Found","File unavailable\n",until);return;}
+    char tag[256];
+    if(!download_tag(tag,&st)){close(f);plain(fd,503,"Unavailable","Cannot identify file\n",until);return;}
     long long size=(long long)st.st_size,first=0,last=size-1;
-    int partial=download_range(range,size,&first,&last);
-    char header[1400];
+    int partial=download_range(if_range&&strcmp(if_range,tag)?NULL:range,size,&first,&last);
+    char header[1700];
     if(partial<0){
         int n=snprintf(header,sizeof header,"HTTP/1.1 416 Range Not Satisfiable\r\n"
-           "Content-Range: bytes */%lld\r\nContent-Length: 0\r\n"
-           "Connection: close\r\nCache-Control: no-store\r\n\r\n",size);
+           "Content-Range: bytes */%lld\r\nContent-Length: 0\r\nETag: %s\r\n"
+           "Connection: close\r\nCache-Control: no-store\r\n\r\n",size,tag);
         if(n>0&&(size_t)n<sizeof header)(void)send_all(fd,header,(size_t)n,until);
         close(f);return;
     }
@@ -1423,17 +1437,25 @@ static void download_file(int fd,char *path,const char *range,long long until) {
     if(partial)snprintf(content_range,sizeof content_range,"Content-Range: bytes %lld-%lld/%lld\r\n",first,last,size);
     long long left=last-first+1;
     int n=snprintf(header,sizeof header,"HTTP/1.1 %s\r\nContent-Type: application/octet-stream\r\n"
-       "Content-Length: %lld\r\nAccept-Ranges: bytes\r\n%s"
+       "Content-Length: %lld\r\nAccept-Ranges: bytes\r\nETag: %s\r\n%s"
        "Content-Disposition: attachment; filename=\"download\"; filename*=UTF-8''%s\r\n"
        "Connection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n\r\n",
-       partial?"206 Partial Content":"200 OK",left,content_range,encoded);
+       partial?"206 Partial Content":"200 OK",left,tag,content_range,encoded);
     if(n<=0||(size_t)n>=sizeof header||send_all(fd,header,(size_t)n,until)<0){close(f);return;}
     char block[16384];
     while(left>0&&!stop&&now_ms()<until){
         size_t want=left<(long long)sizeof block?(size_t)left:sizeof block;
         ssize_t k=read(f,block,want);
         if(k<0&&errno==EINTR)continue;
-        if(k<=0||send_all(fd,block,(size_t)k,until)<0)break;
+        if(k<=0)break;
+        /* A concurrent change violates the server ownership contract.
+         * Withhold the final bytes so a client cannot accept a short,
+         * changed representation as a successful full/range response. */
+        if(k==left){
+            struct stat current;char latest[256];
+            if(fstat(f,&current)<0||!download_tag(latest,&current)||strcmp(tag,latest))break;
+        }
+        if(send_all(fd,block,(size_t)k,until)<0)break;
         left-=k;
     }
     close(f);
@@ -1688,7 +1710,7 @@ static void handle(int fd,long long end) {
         plain(fd,400,"Bad Request","Invalid request\n",until);return;}
     int hosts=0,auths=0,hostok=0,authok=0,cookies=0,session=0,preview=0,previews=0,lengths=0;
     unsigned long long length=0;
-    const char *range=NULL;
+    const char *range=NULL,*if_range_value=NULL;
     int ranges=0,if_range=0;
     const char *upload_id=NULL,*upload_size=NULL,*upload_at=NULL;
     for(char *p=line+2;p<endhdr;){
@@ -1700,7 +1722,7 @@ static void handle(int fd,long long end) {
         if(!strcasecmp(p,"Cookie")){cookies++;session=cookie_ok(v);}
         if(!strcasecmp(p,"X-Server-Preview")){previews++;preview=!strcmp(v,"1");}
         if(!strcasecmp(p,"Range")){ranges++;range=v;}
-        if(!strcasecmp(p,"If-Range"))if_range++;
+        if(!strcasecmp(p,"If-Range")){if_range++;if_range_value=v;}
         if(!strcasecmp(p,"X-Upload-ID")){if(upload_id)goto invalid_headers;upload_id=v;}
         if(!strcasecmp(p,"X-Upload-Size")){if(upload_size)goto invalid_headers;upload_size=v;}
         if(!strcasecmp(p,"X-Upload-Offset")){if(upload_at)goto invalid_headers;upload_at=v;}
@@ -1709,6 +1731,11 @@ static void handle(int fd,long long end) {
         p=next+2;
     }
     if(hosts!=1||!hostok||auths>1||cookies>1||lengths>1||previews>1||ranges>1||if_range>1)goto invalid_headers;
+    /* All admitted modifying requests invalidate previous download
+     * validators, not just successful responses: mutations can be partial. */
+    if(write_test&&preview&&(auths?authok:session)&&strcmp(method,"GET")&&
+       strcmp(path,"/api/session")&&strcmp(path,"/api/logout")&&
+       (strcmp(method,"POST")||strncmp(path,"/api/upload-resume?path=",24)))download_generation++;
     /* Dedicated native proof serves fixed RAM drafts, never generic files. */
     if(native_test&&strcmp(path,"/")&&strcmp(path,"/api/session")&&strcmp(path,"/api/logout")&&
        !native_slot_route(path)&&
@@ -1867,7 +1894,7 @@ native_invalid:
     else if(!strncmp(path,"/api/playlist-art?path=",23)){arg=path+23;plart=1;}
     if(!arg){plain(fd,404,"Not Found","Not found\n",until);return;}
     if(decode_path(arg,decoded)<0||((download||tags||cover||art||lrc||pl||plart)&&!*decoded)){plain(fd,400,"Bad Request","Invalid path\n",until);return;}
-    if(download){until=now_ms()+TRANSFER_LIMIT_MS;if(until>end)until=end;download_file(fd,decoded,if_range?NULL:range,until);}
+    if(download){until=now_ms()+TRANSFER_LIMIT_MS;if(until>end)until=end;download_file(fd,decoded,range,if_range_value,until);}
     else if(tags){if(mp_ext(decoded))mp_get(fd,decoded,until,summary);else ft_get(fd,decoded,until,summary);}
     else if(cover){if(mp_ext(decoded))mp_art_get(fd,decoded,until,0);else fc_get(fd,decoded,until);}
     else if(art){if(mp_ext(decoded))mp_art_get(fd,decoded,until,1);else fc_preview(fd,decoded,until);}
@@ -1912,7 +1939,7 @@ int main(int argc,char **argv) {
     snprintf(authority,sizeof authority,"%s:%ld",argv[1],port);
     rootfd=open(argv[3],O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     struct stat rootst;
-    if(rootfd<0||fstat(rootfd,&rootst)<0||random_hex(token)<0){perror("initialization");if(rootfd>=0)close(rootfd);return 1;}
+    if(rootfd<0||fstat(rootfd,&rootst)<0||random_hex(token)<0||random_hex(download_nonce)<0){perror("initialization");if(rootfd>=0)close(rootfd);return 1;}
     rootdev=rootst.st_dev;
     if(sd_write_test&&!sd_test_root_current()){fprintf(stderr,"SD write proof refused: root/ownership marker mismatch\n");close(rootfd);return 1;}
     if(write_test)fprintf(stderr,"WRITE TEST ENABLED: disposable directory only; no concurrent writers\n");

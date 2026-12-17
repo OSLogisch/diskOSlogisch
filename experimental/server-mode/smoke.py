@@ -126,7 +126,18 @@ with tempfile.TemporaryDirectory() as tmp:
         for value in ("bytes=2-1","bytes=1-2,4-5","bytes=-","items=1-2"):
             status,body,h=request(target,{**cookie,"Range":value})
             assert status==200 and body==content and "Content-Range" not in h
+        tag=request(target,cookie)[2]["ETag"]
+        assert tag.startswith('"') and tag.endswith('"') and code not in tag
+        assert request(target,{**cookie,"Range":"bytes=1-2","If-Range":tag})[:2]==(206,content[1:3])
         assert request(target,{**cookie,"Range":"bytes=1-2","If-Range":'"unknown"'})[:2]==(200,content)
+        # A same-length external replacement changes the validator even
+        # though external writes are outside the ownership contract.
+        before=track.stat()
+        track.write_bytes(b"x"+content[1:])
+        os.utime(track,ns=(before.st_atime_ns,before.st_mtime_ns))
+        status,body,new_headers=request(target,{**cookie,"Range":"bytes=1-2","If-Range":tag})
+        assert status==200 and body==b"x"+content[1:] and new_headers["ETag"]!=tag
+        track.write_bytes(content)
         assert request(target,{"Range":"bytes=1-2"})[0]==401
         status,body,h=request("/api/download?path=large.bin",{**cookie,"Range":f"bytes={large_offset}-"})
         assert status==206 and body==b"end"
