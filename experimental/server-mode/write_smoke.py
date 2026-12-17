@@ -129,6 +129,28 @@ with tempfile.TemporaryDirectory() as tmp:
         (staged/"checkpoint.new").rmdir()
         assert req("DELETE",discard,wide)[0]==204
         assert req("GET",discard,wide)[0]==404
+        inventory="/api/transfers?path="
+        assert req("GET",inventory,auth)[0]==403
+        assert req("GET",inventory,{"X-Server-Preview":"1"})[0]==401
+        assert req("GET",inventory,guard)==(200,b"")
+        assert chunk(0,b"a",discard,wide)==(200,b"1\n")
+        assert req("GET",inventory,guard)==(200,(resume_id+"\tdiscard.flac\t1\t"+str((1<<32)+1)+"\tpartial\n").encode())
+        (staged/"foreign").write_bytes(b"untouched")
+        assert b"\tblocked\n" in req("GET",inventory,guard)[1]
+        discard_inventory=inventory+"&discard="+resume_id
+        assert req("POST",discard_inventory,guard)[0]==409
+        assert (staged/"foreign").read_bytes()==b"untouched"
+        (staged/"foreign").unlink()
+        assert req("POST",inventory+"&discard=../bad",guard)[0]==400
+        assert req("POST",discard_inventory,guard,b"x")[0]==400
+        assert req("POST",discard_inventory,guard)[0]==204
+        assert not staged.exists()
+        # Invalid checkpoints can be discarded by ID without knowing the source.
+        staged.mkdir();(staged/"data").write_bytes(b"stale")
+        (staged/"checkpoint").write_bytes(b"bad checkpoint")
+        assert b"\tincomplete\n" in req("GET",inventory,guard)[1]
+        assert req("POST",discard_inventory,guard)[0]==204
+        assert (root/"resume.flac").read_bytes()==b"firstend"
         # A durable last checkpoint can be committed after the previous
         # response or final rename was interrupted, without sending bytes again.
         recover=resume.replace("resume.flac","recover.flac")

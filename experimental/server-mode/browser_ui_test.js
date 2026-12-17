@@ -180,6 +180,13 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         await page.locator('#trashRows li').first().waitFor({state:'detached'});
         await page.locator('#trashClose:enabled').click();
         assert.equal(fs.readdirSync(path.join(path.dirname(many),'.diskos-trash')).length,0);
+        const orphan=path.join(many,'.diskos-resume-'+'e'.repeat(32));
+        fs.mkdirSync(orphan);fs.writeFileSync(path.join(orphan,'data'),'partial');
+        await page.locator('#transfersOpen:enabled').click();
+        await page.getByRole('button',{name:'Discard transfer',exact:true}).waitFor({state:'visible'});
+        page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'Discard transfer',exact:true}).click();
+        await page.waitForFunction(()=>document.getElementById('transfersStatus').textContent==='Transfer discarded');
+        await page.locator('#transfersClose:enabled').click();assert(!fs.existsSync(orphan));
         await page.locator('#up').click();
         await page.locator('#tab-library').click();
         await page.locator('#libraryGroup').selectOption('artists');await page.locator('#libraryGroup').selectOption('albums');

@@ -173,12 +173,12 @@ static const char page[] =
 PLAYLIST_DRAG_STYLE
 "</style><header class=\"brand\"><h1>diskOSlogisch</h1><small><span class=\"dot\"></span>Server Mode · Preview</small></header>\n"
 "<section id=\"login\"><h2>Connect to your Disc</h2><p>Enter the access code shown on the player. Use a trusted private network only (HTTP).</p><input id=\"code\" type=\"password\" autocomplete=\"off\" autocapitalize=\"none\" spellcheck=\"false\" aria-label=\"Access code\"><button id=\"open\">Open library</button></section>\n"
-"<main id=\"browser\" hidden><section id=\"libraryDialog\" hidden><div class=\"dashboard\"><div class=\"stat\"><span>Tracks</span><strong id=\"trackCount\">—</strong></div><div class=\"stat\"><span>Albums</span><strong id=\"albumCountStat\">—</strong></div></div><div class=\"storage\"><div><span id=\"storageLabel\">Test storage</span><b id=\"storageValue\">—</b></div><progress id=\"storageBar\" max=\"100\" value=\"0\"></progress></div><div class=\"libraryHead\"><h2>Music Library</h2><button id=\"libraryRefresh\" aria-label=\"Refresh library\" title=\"Refresh library\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M20 10a8 8 0 1 0-1.9 7.2M20 4v6h-6\"/></svg></button></div><input id=\"librarySearch\" type=\"search\" placeholder=\"Search your music…\" aria-label=\"Search library\"><div class=\"libControls\"><select id=\"libraryGroup\" aria-label=\"Group library\"><option value=\"albums\">Albums</option><option value=\"artists\">Artists</option><option value=\"tracks\">Songs</option></select><button id=\"libraryPause\" hidden>Pause scan</button><button id=\"libraryOpen\" hidden>Scan library</button></div><p id=\"libraryStatus\" aria-live=\"polite\"></p><ul id=\"libraryRows\"></ul><button id=\"libraryMore\" hidden>Show more results</button><button id=\"libraryClose\" hidden>Close scan</button></section><section id=\"filePane\" hidden><h2>Tags &amp; files</h2><small>Browse folders or edit individual tracks and albums.</small><nav aria-label=\"File navigation\"><button id=\"up\">Up</button> <button id=\"reload\">Refresh</button></nav><p id=\"path\"></p><div id=\"fileWrites\" hidden><button id=\"playlistOpen\">Playlist draft</button><button id=\"mkdir\">New folder</button> <button id=\"trashOpen\">Trash</button> <button id=\"albumEdit\" disabled>Edit this album</button> <button id=\"paste\" hidden>Paste here</button> <button id=\"cancelPaste\" hidden>Cancel selection</button><p id=\"clipboard\" aria-live=\"polite\"></p></div><ul id=\"files\"></ul><nav id=\"filePages\" aria-label=\"Folder pages\" hidden><button id=\"filePrevious\">Previous page</button> <button id=\"fileNext\">Next page</button></nav></section><section id=\"uploadPane\" hidden><h2>Upload music</h2><p id=\"uploadDest\"></p><button id=\"chooseDestination\">Choose destination folder</button><section id=\"writes\" hidden><label for=\"pick\">Select music files</label><input id=\"pick\" type=\"file\" multiple><button id=\"upload\">Upload selected files</button><details><summary>Import albums or folders</summary><label for=\"folderPick\">Choose folders (if supported by browser)</label><input id=\"folderPick\" type=\"file\" webkitdirectory multiple><button id=\"folderImport\">Import folders</button><label for=\"zipPick\">Choose ZIP archive</label><input id=\"zipPick\" type=\"file\" accept=\".zip,application/zip\"><button id=\"zipImport\">Import ZIP</button><small>Folder structure retained. Existing files never overwritten. ZIP extracts on your phone.</small></details><button id=\"uploadCancel\" hidden>Cancel upload</button><progress id=\"progress\" value=\"0\" max=\"100\" hidden></progress><p id=\"transfer\" aria-live=\"polite\"></p></section><p id=\"uploadReadOnly\" hidden>Uploads are unavailable in this read-only session.</p></section><section id=\"settingsPane\" hidden><h2>Settings</h2><p id=\"sessionInfo\"></p><label for=\"themeChoice\">Appearance</label><select id=\"themeChoice\"><option value=\"dark\">Dark</option><option value=\"light\">Light</option><option value=\"system\">System</option></select><p>Server Mode uses a trusted private network. This is an experimental test session, not a production music library.</p><button id=\"lock\">Lock session</button></section><nav id=\"bottomNav\" aria-label=\"Main navigation\"><button id=\"tab-library\" aria-current=\"page\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M4 4v16M8 4v16M13 4v16M17 5l4 14\"/></svg><span>Library</span></button><button id=\"tab-upload\" aria-current=\"false\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M7 17H5a4 4 0 0 1-.8-7.9A7 7 0 0 1 17.7 8a4.5 4.5 0 0 1 1.8 8.7H17M12 21V11m-4 4 4-4 4 4\"/></svg><span>Upload</span></button><button id=\"tab-tags\" aria-current=\"false\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M3 4h8l10 10-7 7L3 10z\"/><circle cx=\"7.5\" cy=\"8\" r=\"1\"/><path d=\"M15 4l7 7\"/></svg><span>Tags</span></button><button id=\"tab-settings\" aria-current=\"false\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"3\"/><path d=\"m10 3 4 0 .7 2.8 2 .9 2.5-1.4 2 3.5-2 2.1v2.2l2 2.1-2 3.5-2.5-1.4-2 .9L14 21h-4l-.7-2.8-2-.9-2.5 1.4-2-3.5 2-2.1v-2.2l-2-2.1 2-3.5 2.5 1.4 2-.9z\"/></svg><span>Settings</span></button></nav></main><p id=\"status\" aria-live=\"polite\">Locked</p><dialog id=\"trashDialog\"><h2>Trash</h2><ul id=\"trashRows\"></ul><p id=\"trashStatus\" aria-live=\"polite\"></p><button id=\"trashFirst\" hidden>First page</button> <button id=\"trashNext\" hidden>Next page</button> <button id=\"trashEmpty\">Empty Trash</button> <button id=\"trashClose\">Close</button></dialog><dialog id=\"rowActions\"><h2 id=\"rowActionTitle\">Actions</h2><div id=\"rowActionButtons\"></div><button id=\"rowActionClose\">Close</button></dialog><dialog id=\"playlistDialog\"><h2>Playlists</h2><small>Open saved root M3U8 drafts, edit tracks or save a new copy. Native playlists are not edited here.</small><label for=\"playlistExisting\">Saved playlists</label><select id=\"playlistExisting\"><option value=\"\">Choose a playlist</option></select><button id=\"playlistLoad\">Open saved playlist</button><p id=\"playlistSource\"></p><label for=\"playlistName\">Playlist name</label><input id=\"playlistName\" maxlength=\"100\" placeholder=\"New playlist\"><section class=\"playlistArt\"><img id=\"playlistCoverImage\" alt=\"Playlist cover preview\" hidden><div><h3>Playlist cover</h3><small>Optional JPEG or PNG, converted on your phone.</small><label for=\"playlistCoverPick\">Choose image</label><input id=\"playlistCoverPick\" type=\"file\" accept=\"image/jpeg,image/png\"><button id=\"playlistCoverRemove\" hidden>Remove cover</button></div></section><p id=\"playlistNotice\"></p><ul id=\"playlistRows\"></ul><button id=\"playlistUpdate\" hidden>Save track changes</button> <button id=\"playlistArtUpdate\" hidden>Save cover change</button> <button id=\"playlistSave\">Save new M3U8</button> <button id=\"playlistClear\">Clear draft</button> <button id=\"playlistClose\">Back to music</button><p id=\"playlistStatus\" aria-live=\"polite\"></p></dialog><dialog id=\"tagDialog\"><h2 id=\"tagTitle\">Music tags</h2><small id=\"tagHint\">Check only fields you want to replace; checked empty fields are cleared.</small><details id=\"albumScope\" hidden><summary id=\"albumCount\">Album tracks</summary><ul id=\"albumTracks\"></ul></details><div id=\"tagFields\"></div><section id=\"coverSection\"><h3>Front cover</h3><p id=\"coverInfo\"></p><img id=\"coverImage\" alt=\"Embedded front cover\" hidden style=\"max-width:160px;max-height:160px;border-radius:8px;object-fit:contain\"><p id=\"artHint\"></p><label for=\"coverPick\">Select JPEG or PNG (converted on phone)</label><input id=\"coverPick\" type=\"file\" accept=\"image/jpeg,image/png\"><button id=\"coverSave\">Replace front cover</button> <button id=\"coverRemove\">Remove front cover</button></section><section id=\"lrcSection\" hidden><h3>External LRC</h3><small>Sibling .lrc file; takes priority over embedded lyrics on diskOS.</small><textarea id=\"lrcText\" rows=\"7\" aria-label=\"External LRC\"></textarea><button id=\"lrcSave\">Save LRC file</button><p id=\"lrcInfo\" aria-live=\"polite\"></p></section><p id=\"tagStatus\" aria-live=\"polite\"></p><button id=\"tagSave\">Save changes</button> <button id=\"tagClose\">Close</button></dialog><script>\n"
+"<main id=\"browser\" hidden><section id=\"libraryDialog\" hidden><div class=\"dashboard\"><div class=\"stat\"><span>Tracks</span><strong id=\"trackCount\">—</strong></div><div class=\"stat\"><span>Albums</span><strong id=\"albumCountStat\">—</strong></div></div><div class=\"storage\"><div><span id=\"storageLabel\">Test storage</span><b id=\"storageValue\">—</b></div><progress id=\"storageBar\" max=\"100\" value=\"0\"></progress></div><div class=\"libraryHead\"><h2>Music Library</h2><button id=\"libraryRefresh\" aria-label=\"Refresh library\" title=\"Refresh library\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M20 10a8 8 0 1 0-1.9 7.2M20 4v6h-6\"/></svg></button></div><input id=\"librarySearch\" type=\"search\" placeholder=\"Search your music…\" aria-label=\"Search library\"><div class=\"libControls\"><select id=\"libraryGroup\" aria-label=\"Group library\"><option value=\"albums\">Albums</option><option value=\"artists\">Artists</option><option value=\"tracks\">Songs</option></select><button id=\"libraryPause\" hidden>Pause scan</button><button id=\"libraryOpen\" hidden>Scan library</button></div><p id=\"libraryStatus\" aria-live=\"polite\"></p><ul id=\"libraryRows\"></ul><button id=\"libraryMore\" hidden>Show more results</button><button id=\"libraryClose\" hidden>Close scan</button></section><section id=\"filePane\" hidden><h2>Tags &amp; files</h2><small>Browse folders or edit individual tracks and albums.</small><nav aria-label=\"File navigation\"><button id=\"up\">Up</button> <button id=\"reload\">Refresh</button></nav><p id=\"path\"></p><div id=\"fileWrites\" hidden><button id=\"playlistOpen\">Playlist draft</button><button id=\"mkdir\">New folder</button> <button id=\"trashOpen\">Trash</button> <button id=\"transfersOpen\">Incomplete uploads</button> <button id=\"albumEdit\" disabled>Edit this album</button> <button id=\"paste\" hidden>Paste here</button> <button id=\"cancelPaste\" hidden>Cancel selection</button><p id=\"clipboard\" aria-live=\"polite\"></p></div><ul id=\"files\"></ul><nav id=\"filePages\" aria-label=\"Folder pages\" hidden><button id=\"filePrevious\">Previous page</button> <button id=\"fileNext\">Next page</button></nav></section><section id=\"uploadPane\" hidden><h2>Upload music</h2><p id=\"uploadDest\"></p><button id=\"chooseDestination\">Choose destination folder</button><section id=\"writes\" hidden><label for=\"pick\">Select music files</label><input id=\"pick\" type=\"file\" multiple><button id=\"upload\">Upload selected files</button><details><summary>Import albums or folders</summary><label for=\"folderPick\">Choose folders (if supported by browser)</label><input id=\"folderPick\" type=\"file\" webkitdirectory multiple><button id=\"folderImport\">Import folders</button><label for=\"zipPick\">Choose ZIP archive</label><input id=\"zipPick\" type=\"file\" accept=\".zip,application/zip\"><button id=\"zipImport\">Import ZIP</button><small>Folder structure retained. Existing files never overwritten. ZIP extracts on your phone.</small></details><button id=\"uploadCancel\" hidden>Cancel upload</button><progress id=\"progress\" value=\"0\" max=\"100\" hidden></progress><p id=\"transfer\" aria-live=\"polite\"></p></section><p id=\"uploadReadOnly\" hidden>Uploads are unavailable in this read-only session.</p></section><section id=\"settingsPane\" hidden><h2>Settings</h2><p id=\"sessionInfo\"></p><label for=\"themeChoice\">Appearance</label><select id=\"themeChoice\"><option value=\"dark\">Dark</option><option value=\"light\">Light</option><option value=\"system\">System</option></select><p>Server Mode uses a trusted private network. This is an experimental test session, not a production music library.</p><button id=\"lock\">Lock session</button></section><nav id=\"bottomNav\" aria-label=\"Main navigation\"><button id=\"tab-library\" aria-current=\"page\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M4 4v16M8 4v16M13 4v16M17 5l4 14\"/></svg><span>Library</span></button><button id=\"tab-upload\" aria-current=\"false\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M7 17H5a4 4 0 0 1-.8-7.9A7 7 0 0 1 17.7 8a4.5 4.5 0 0 1 1.8 8.7H17M12 21V11m-4 4 4-4 4 4\"/></svg><span>Upload</span></button><button id=\"tab-tags\" aria-current=\"false\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M3 4h8l10 10-7 7L3 10z\"/><circle cx=\"7.5\" cy=\"8\" r=\"1\"/><path d=\"M15 4l7 7\"/></svg><span>Tags</span></button><button id=\"tab-settings\" aria-current=\"false\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"3\"/><path d=\"m10 3 4 0 .7 2.8 2 .9 2.5-1.4 2 3.5-2 2.1v2.2l2 2.1-2 3.5-2.5-1.4-2 .9L14 21h-4l-.7-2.8-2-.9-2.5 1.4-2-3.5 2-2.1v-2.2l-2-2.1 2-3.5 2.5 1.4 2-.9z\"/></svg><span>Settings</span></button></nav></main><p id=\"status\" aria-live=\"polite\">Locked</p><dialog id=\"trashDialog\"><h2>Trash</h2><ul id=\"trashRows\"></ul><p id=\"trashStatus\" aria-live=\"polite\"></p><button id=\"trashFirst\" hidden>First page</button> <button id=\"trashNext\" hidden>Next page</button> <button id=\"trashEmpty\">Empty Trash</button> <button id=\"trashClose\">Close</button></dialog><dialog id=\"transfersDialog\"><h2>Incomplete uploads</h2><small id=\"transfersFolder\"></small><p>Only recovery records in this folder. Discarding a record never removes the final music file.</p><ul id=\"transferRows\"></ul><p id=\"transfersStatus\" aria-live=\"polite\"></p><button id=\"transfersFirst\" hidden>First page</button> <button id=\"transfersNext\" hidden>Next page</button> <button id=\"transfersClose\">Close</button></dialog><dialog id=\"rowActions\"><h2 id=\"rowActionTitle\">Actions</h2><div id=\"rowActionButtons\"></div><button id=\"rowActionClose\">Close</button></dialog><dialog id=\"playlistDialog\"><h2>Playlists</h2><small>Open saved root M3U8 drafts, edit tracks or save a new copy. Native playlists are not edited here.</small><label for=\"playlistExisting\">Saved playlists</label><select id=\"playlistExisting\"><option value=\"\">Choose a playlist</option></select><button id=\"playlistLoad\">Open saved playlist</button><p id=\"playlistSource\"></p><label for=\"playlistName\">Playlist name</label><input id=\"playlistName\" maxlength=\"100\" placeholder=\"New playlist\"><section class=\"playlistArt\"><img id=\"playlistCoverImage\" alt=\"Playlist cover preview\" hidden><div><h3>Playlist cover</h3><small>Optional JPEG or PNG, converted on your phone.</small><label for=\"playlistCoverPick\">Choose image</label><input id=\"playlistCoverPick\" type=\"file\" accept=\"image/jpeg,image/png\"><button id=\"playlistCoverRemove\" hidden>Remove cover</button></div></section><p id=\"playlistNotice\"></p><ul id=\"playlistRows\"></ul><button id=\"playlistUpdate\" hidden>Save track changes</button> <button id=\"playlistArtUpdate\" hidden>Save cover change</button> <button id=\"playlistSave\">Save new M3U8</button> <button id=\"playlistClear\">Clear draft</button> <button id=\"playlistClose\">Back to music</button><p id=\"playlistStatus\" aria-live=\"polite\"></p></dialog><dialog id=\"tagDialog\"><h2 id=\"tagTitle\">Music tags</h2><small id=\"tagHint\">Check only fields you want to replace; checked empty fields are cleared.</small><details id=\"albumScope\" hidden><summary id=\"albumCount\">Album tracks</summary><ul id=\"albumTracks\"></ul></details><div id=\"tagFields\"></div><section id=\"coverSection\"><h3>Front cover</h3><p id=\"coverInfo\"></p><img id=\"coverImage\" alt=\"Embedded front cover\" hidden style=\"max-width:160px;max-height:160px;border-radius:8px;object-fit:contain\"><p id=\"artHint\"></p><label for=\"coverPick\">Select JPEG or PNG (converted on phone)</label><input id=\"coverPick\" type=\"file\" accept=\"image/jpeg,image/png\"><button id=\"coverSave\">Replace front cover</button> <button id=\"coverRemove\">Remove front cover</button></section><section id=\"lrcSection\" hidden><h3>External LRC</h3><small>Sibling .lrc file; takes priority over embedded lyrics on diskOS.</small><textarea id=\"lrcText\" rows=\"7\" aria-label=\"External LRC\"></textarea><button id=\"lrcSave\">Save LRC file</button><p id=\"lrcInfo\" aria-live=\"polite\"></p></section><p id=\"tagStatus\" aria-live=\"polite\"></p><button id=\"tagSave\">Save changes</button> <button id=\"tagClose\">Close</button></dialog><script>\n"
 "const el=id=>document.getElementById(id), code=el('code'), status=el('status'), files=el('files');\n"
 PLAYLIST_DRAG_SCRIPT
 "let activeTab='library';let parts=[],generation=0,busy=false,mutating=false,writeEnabled=false,sdWrite=false,listed=false,clipboard=null,tagTargets=[],tagBusy=false,tagAlbum=false;\n"
 "function enc(s){return encodeURIComponent(s).replace(/[!'()*]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase())}\n"
-"function controls(){for(const id of ['up','reload','lock','mkdir','upload','pick','folderPick','folderImport','zipPick','zipImport'])el(id).disabled=mutating||((['mkdir','upload','pick','folderPick','folderImport','zipPick','zipImport'].includes(id))&&!listed)||(id==='up'&&!parts.length);el('libraryOpen').disabled=mutating||!listed;el('playlistOpen').hidden=!writeEnabled;el('playlistOpen').disabled=mutating||!listed;el('trashOpen').disabled=mutating||!listed;el('writes').hidden=!writeEnabled;el('fileWrites').hidden=!writeEnabled;el('uploadReadOnly').hidden=writeEnabled;for(const k of ['library','upload','tags','settings'])el('tab-'+k).disabled=mutating;el('sessionInfo').textContent=sdWrite?'Writable disposable SD test session':writeEnabled?'Writable RAM test session':'Read-only SD test session';el('albumEdit').disabled=mutating||!listed||!parts.length;el('paste').hidden=!clipboard;el('cancelPaste').hidden=!clipboard;el('paste').disabled=mutating||!listed;el('cancelPaste').disabled=mutating;el('clipboard').textContent=clipboard?(clipboard.op==='move'?'Move: ':'Copy: ')+clipboard.parts.map(nameOf).join('/'):'';for(const x of files.querySelectorAll('button,select'))x.disabled=mutating;for(const x of files.querySelectorAll('a')){x.style.pointerEvents=mutating?'none':'';x.tabIndex=mutating?-1:0}pageControls()}\n"
+"function controls(){for(const id of ['up','reload','lock','mkdir','upload','pick','folderPick','folderImport','zipPick','zipImport'])el(id).disabled=mutating||((['mkdir','upload','pick','folderPick','folderImport','zipPick','zipImport'].includes(id))&&!listed)||(id==='up'&&!parts.length);el('libraryOpen').disabled=mutating||!listed;el('playlistOpen').hidden=!writeEnabled;el('playlistOpen').disabled=mutating||!listed;el('trashOpen').disabled=mutating||!listed;el('transfersOpen').disabled=mutating||!listed;el('writes').hidden=!writeEnabled;el('fileWrites').hidden=!writeEnabled;el('uploadReadOnly').hidden=writeEnabled;for(const k of ['library','upload','tags','settings'])el('tab-'+k).disabled=mutating;el('sessionInfo').textContent=sdWrite?'Writable disposable SD test session':writeEnabled?'Writable RAM test session':'Read-only SD test session';el('albumEdit').disabled=mutating||!listed||!parts.length;el('paste').hidden=!clipboard;el('cancelPaste').hidden=!clipboard;el('paste').disabled=mutating||!listed;el('cancelPaste').disabled=mutating;el('clipboard').textContent=clipboard?(clipboard.op==='move'?'Move: ':'Copy: ')+clipboard.parts.map(nameOf).join('/'):'';for(const x of files.querySelectorAll('button,select'))x.disabled=mutating;for(const x of files.querySelectorAll('a')){x.style.pointerEvents=mutating?'none':'';x.tabIndex=mutating?-1:0}pageControls()}\n"
 "let filePages=[],fileNext='';\n"
 "function pageControls(){el('filePages').hidden=!filePages.length&&!fileNext;el('filePrevious').disabled=mutating||!listed||!filePages.length;el('fileNext').disabled=mutating||!listed||!fileNext}\n"
 "async function folderPage(path,after='',signal){\n"
@@ -369,7 +369,7 @@ PLAYLIST_DRAG_SCRIPT
 "            const saved=await recover();if(saved.status!==200)return saved;\n"
 "            offset=saved.offset;continue;\n"
 "        }\n"
-"        if(r.status!==200)return r;\n"
+"        if(r.status!==200){if(r.status===409&&!offset&&!retries&&(!journal||id!==journal.id)){try{localStorage.removeItem(key)}catch{}}return r}\n"
 "        if(Number(r.detail)!==next||next===offset)return {status:0,detail:'Invalid upload checkpoint'};\n"
 "        offset=next;el('progress').value=100*offset/file.size;\n"
 "    }\n"
@@ -509,6 +509,55 @@ PLAYLIST_DRAG_SCRIPT
 "};\n"
 "el('trashOpen').onclick=()=>{if(writeEnabled&&!mutating&&listed){trashDialog.showModal();showTrash()}};\n"
 "el('trashFirst').onclick=()=>{if(!trashBusy)showTrash()};el('trashClose').onclick=()=>{if(!trashBusy)trashDialog.close()};\n"
+"const transfersDialog=el('transfersDialog');let transfersBusy=false,transfersEpoch=0,transfersPath=[];\n"
+"function transfersControls(){for(const b of transfersDialog.querySelectorAll('button'))b.disabled=transfersBusy}\n"
+"transfersDialog.addEventListener('cancel',e=>{if(transfersBusy)e.preventDefault()});\n"
+"async function showTransfers(after=''){\n"
+"    const epoch=++transfersEpoch,rows=el('transferRows'),notice=el('transfersStatus'),next=el('transfersNext');\n"
+"    const target=transfersPath.join('/');\n"
+"    rows.replaceChildren();next.hidden=true;el('transfersFirst').hidden=!after;notice.textContent='Loading…';\n"
+"    try{\n"
+"        const r=await fetch('/api/transfers?path='+target+(after?'&after='+after:''),{headers:trashGuard,cache:'no-store',redirect:'error'});\n"
+"        if(epoch!==transfersEpoch)return;\n"
+"        if(r.status===409&&after)return showTransfers();\n"
+"        if(!r.ok)throw Error('Transfers unavailable ('+r.status+')');\n"
+"        const body=await r.text();if(epoch!==transfersEpoch)return;\n"
+"        for(const line of body.split('\\n')){\n"
+"            const [id,name,offset,total,state]=line.split('\\t');if(!name)continue;\n"
+"            if(id==='>'){next.hidden=false;next.onclick=()=>{if(!transfersBusy)showTransfers(name)};continue}\n"
+"            const row=document.createElement('li'),label=document.createElement('span');\n"
+"            const title=name==='-'&&total==='0'?'Unidentified transfer':nameOf(name);\n"
+"            const description=state==='partial'?offset+' / '+total+' bytes':state==='record-only'?'Recovery record only':state==='blocked'?'Unsafe record · discard blocked':'Incomplete recovery record';\n"
+"            label.textContent=title+' · '+description+' · '+id.slice(0,8);row.append(label);\n"
+"            if(state!=='blocked'){\n"
+"                const discard=document.createElement('button');discard.textContent='Discard transfer';row.append(discard);\n"
+"                discard.onclick=async()=>{\n"
+"                    if(transfersBusy||!confirm('Discard saved upload data for '+title+'? The final file, if present, is not deleted.')||!beginWrite())return;\n"
+"                    transfersBusy=true;transfersControls();let message='';\n"
+"                    try{\n"
+"                        const res=await fetch('/api/transfers?path='+target+'&discard='+id,{method:'POST',headers:trashGuard,redirect:'error'});\n"
+"                        if(res.status!==204)throw Error('Cannot discard ('+res.status+'): '+(await res.text()).trim());\n"
+"                        if(name!=='-'||total!=='0'){\n"
+"                            const key='diskos-upload:'+[...transfersPath,name].join('/');\n"
+"                            try{if(JSON.parse(localStorage.getItem(key))?.id===id)localStorage.removeItem(key)}catch{}\n"
+"                        }\n"
+"                        message='Transfer discarded';\n"
+"                    }catch(e){message=e.message+'; refresh before retrying'}\n"
+"                    finally{\n"
+"                        try{await showTransfers();notice.textContent=message}\n"
+"                        finally{transfersBusy=false;endWrite();transfersControls();await browse(parts)}\n"
+"                    }\n"
+"                };\n"
+"            }\n"
+"            rows.append(row);\n"
+"        }\n"
+"        notice.textContent=rows.children.length?'':next.hidden?'No incomplete uploads in this folder':'No records on this page';\n"
+"    }catch(e){if(epoch===transfersEpoch)notice.textContent=e.message}\n"
+"    finally{if(epoch===transfersEpoch)transfersControls()}\n"
+"}\n"
+"el('transfersOpen').onclick=()=>{if(writeEnabled&&listed&&!mutating){transfersPath=parts.slice();el('transfersFolder').textContent='/'+parts.map(nameOf).join('/');transfersDialog.showModal();showTransfers()}};\n"
+"el('transfersFirst').onclick=()=>{if(!transfersBusy)showTransfers()};\n"
+"el('transfersClose').onclick=()=>{if(!transfersBusy){transfersEpoch++;transfersDialog.close()}};\n"
 "async function entryAction(action,source,type){\n"
 "    if(mutating||!listed||!writeEnabled)return;\n"
 "    const label=nameOf(source[source.length-1]);\n"
@@ -1261,7 +1310,9 @@ static int page_position(char out[LIST_CURSOR],const struct stat *st,long pos){
         (uintmax_t)st->st_dev,(uintmax_t)st->st_ino,(uintmax_t)st->st_mtim.tv_sec,
         st->st_mtim.tv_nsec,(uintmax_t)st->st_ctim.tv_sec,st->st_ctim.tv_nsec,(unsigned long)pos);
 }
-static void list_dir(int fd,char *path,const char *after,long long until) {
+#define RESUME_LIST_BYTES 896
+static int resume_list_entry(int parent,const char *entry,char out[RESUME_LIST_BYTES]);
+static void list_dir(int fd,char *path,const char *after,int transfers,long long until) {
     int d=open_path(path,1);
     if(d<0){plain(fd,404,"Not Found","Folder unavailable\n",until);return;}
     DIR *dir=fdopendir(d);
@@ -1279,7 +1330,7 @@ static void list_dir(int fd,char *path,const char *after,long long until) {
         seekdir(dir,pos);
     }
     if(page_position(start,&before,0)>=(int)sizeof start)goto done;
-    out=malloc(LIST_PAGE*769+LIST_CURSOR+4);
+    out=malloc(LIST_PAGE*(transfers?RESUME_LIST_BYTES:769)+LIST_CURSOR+4);
     if(!out)goto done;
     unsigned count=0,scanned=0;int eof=0;
     while(count<LIST_PAGE&&scanned<LIST_SCAN){
@@ -1288,6 +1339,12 @@ static void list_dir(int fd,char *path,const char *after,long long until) {
         struct dirent *e=readdir(dir);
         if(!e){if(errno)goto done;eof=1;break;}
         scanned++;
+        if(transfers){
+            int n=resume_list_entry(d,e->d_name,out+used);
+            if(n<0)goto done;
+            if(n){used+=(size_t)n;count++;}
+            continue;
+        }
         if(!visible(e->d_name))continue;
         struct stat st;
         if(fstatat(d,e->d_name,&st,AT_SYMLINK_NOFOLLOW)<0){if(errno==ENOENT)goto changed;goto done;}
@@ -1676,6 +1733,27 @@ static void handle(int fd,long long end) {
         else upload_resume(fd,decoded,method,upload_id,total,offset,length,initial,have,until);
         return;
     }
+    if(!strncmp(path,"/api/transfers?path=",20)){
+        if(!(auths?authok:session)){plain(fd,401,"Unauthorized","Access code required\n",until);return;}
+        if(!write_test||!preview){plain(fd,403,"Forbidden","Write guard required\n",until);return;}
+        char decoded[PATH_LIMIT+1],*arg=path+20,*extra=strchr(arg,'&');
+        const char *after=NULL,*discard=NULL;
+        if(extra){
+            *extra++=0;
+            if(!strncmp(extra,"after=",6))after=extra+6;
+            else if(!strncmp(extra,"discard=",8))discard=extra+8;
+            else goto invalid_transfer;
+        }
+        if(have||length||decode_path(arg,decoded)<0)goto invalid_transfer;
+        if(!strcmp(method,"GET")&&!discard){
+            list_dir(fd,decoded,after,1,until);return;
+        }
+        if(!strcmp(method,"POST")&&!after&&upload_id_ok(discard)){
+            resume_discard(fd,decoded,discard,until);return;
+        }
+invalid_transfer:
+        plain(fd,400,"Bad Request","Invalid transfer inventory request\n",until);return;
+    }
     if(!strncmp(path,"/api/trash",10)){
         if(!(auths?authok:session)){plain(fd,401,"Unauthorized","Access code required\n",until);return;}
         if(!write_test||!preview){plain(fd,403,"Forbidden","Write guard required\n",until);return;}
@@ -1795,7 +1873,7 @@ native_invalid:
     else if(art){if(mp_ext(decoded))mp_art_get(fd,decoded,until,1);else fc_preview(fd,decoded,until);}
     else if(lrc)lr_get(fd,decoded,until);
     else if(pl||plart)pl_get(fd,decoded,until,plart);
-    else list_dir(fd,decoded,after,until);
+    else list_dir(fd,decoded,after,0,until);
     return;
 invalid_headers:
     plain(fd,400,"Bad Request","Invalid host or headers\n",until);

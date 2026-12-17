@@ -54,7 +54,7 @@ static int resume_offset(int stage,const char *name,unsigned long long total,uns
 }
 /* Only remove records owned by this transfer. Refuse unknown entries before
  * deleting anything, and never acknowledge a failed discard as successful. */
-static int resume_cleanup(int parent,int stage,const char *id){
+static int resume_owned(int stage){
     int scan=openat(stage,".",O_RDONLY|O_DIRECTORY|O_CLOEXEC);
     DIR *dir=scan>=0?fdopendir(scan):NULL;
     if(!dir){if(scan>=0)close(scan);return 0;}
@@ -69,12 +69,79 @@ static int resume_cleanup(int parent,int stage,const char *id){
            !S_ISREG(st.st_mode)||st.st_nlink!=1||st.st_dev!=rootdev){ok=0;break;}
     }
     closedir(dir);
-    if(!ok)return 0;
+    return ok;
+}
+static int resume_cleanup(int parent,int stage,const char *id){
+    if(!resume_owned(stage))return 0;
     const char *names[]={"checkpoint.new","data","checkpoint"};
-    for(unsigned i=0;i<sizeof names/sizeof names[0];i++)
+    for(unsigned i=0;i<sizeof names/sizeof names[0];i++){
+        if(!mutation_admitted())return 0;
         if(unlinkat(stage,names[i],0)<0&&errno!=ENOENT)return 0;
-    if(fsync(stage)<0||unlinkat(parent,id,AT_REMOVEDIR)<0)return 0;
-    return fsync(parent)==0;
+    }
+    if(fsync(stage)<0){if(sd_write_test)sd_sync_failed=1;return 0;}
+    if(!mutation_admitted()||unlinkat(parent,id,AT_REMOVEDIR)<0)return 0;
+    if(fsync(parent)<0){if(sd_write_test)sd_sync_failed=1;return 0;}
+    return 1;
+}
+/* Transfer inventory shares the ordinary directory cursor and never
+ * follows or removes unexpected entries. No recursive scan is necessary. */
+static int resume_list_entry(int parent,const char *entry,char out[RESUME_LIST_BYTES]){
+    static const char prefix[]=".diskos-resume-";
+    if(strncmp(entry,prefix,sizeof prefix-1)||!upload_id_ok(entry+sizeof prefix-1))return 0;
+    const char *id=entry+sizeof prefix-1,*state="blocked";
+    char encoded[766]="-";unsigned long long total=0,saved=0;
+    struct stat st;int stage=openat(parent,entry,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    if(stage>=0&&fstat(stage,&st)==0&&st.st_dev==rootdev&&resume_owned(stage)){
+        state="incomplete";
+        int f=resume_file(stage,"checkpoint",O_RDONLY);
+        if(f>=0){
+            char rec[321];
+            ssize_t n=read(f,rec,sizeof rec-1);
+            if(n>0&&fstat(f,&st)==0&&st.st_size==n&&!memchr(rec,0,(size_t)n)){
+                rec[n]=0;
+                const char *p=rec;unsigned long long t=range_number(&p);
+                if(p>rec&&*p==' '&&t>0&&t<=INT64_MAX){
+                    const char *start=++p;unsigned long long o=range_number(&p);
+                    if(p>start&&*p=='\n'&&o<=t){
+                        char *name=(char*)p+1,*end=strchr(name,'\n');
+                        if(end&&end[1]==0&&end>name){
+                            *end=0;
+                            if(visible(name)&&!strchr(name,'/')&&resume_offset(stage,name,t,&saved)){
+                                total=t;encode_name(encoded,name);
+                                struct stat data;
+                                if(fstatat(stage,"data",&data,AT_SYMLINK_NOFOLLOW)==0&&
+                                   S_ISREG(data.st_mode)&&data.st_nlink==1&&data.st_dev==rootdev&&
+                                   data.st_size>=0&&(unsigned long long)data.st_size>=saved)state="partial";
+                                else if(saved==total)state="record-only";
+                            }
+                        }
+                    }
+                }
+            }
+            close(f);
+        }
+    }
+    if(stage>=0)close(stage);
+    int n=snprintf(out,RESUME_LIST_BYTES,"%s\t%s\t%llu\t%llu\t%s\n",id,encoded,saved,total,state);
+    return n>0&&n<RESUME_LIST_BYTES?n:-1;
+}
+static void resume_discard(int client,char *path,const char *id,long long until){
+    int parent=open_path(path,1),stage=-1;
+    struct stat st;char name[64];
+    int status=503;const char *reason="Unavailable",*body="Cannot discard transfer; inspect before retrying\n";
+    if(parent<0){status=404;reason="Not Found";goto done;}
+    snprintf(name,sizeof name,".diskos-resume-%s",id);
+    stage=openat(parent,name,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    if(stage<0){if(errno==ENOENT){status=404;reason="Not Found";}else if(errno==ELOOP||errno==ENOTDIR){status=409;reason="Conflict";}goto done;}
+    if(fstat(stage,&st)<0||st.st_dev!=rootdev||!resume_owned(stage)){
+        status=409;reason="Conflict";body="Unsafe transfer record; no files removed\n";goto done;
+    }
+    if(!mutation_admitted()||now_ms()>=until||!resume_cleanup(parent,stage,name))goto done;
+    status=204;reason="No Content";body="";
+done:
+    if(stage>=0)close(stage);
+    if(parent>=0)close(parent);
+    plain(client,status,reason,body,until);
 }
 static int resume_body(int client,int file,const char *initial,size_t have,unsigned long long length,long long until){
     if(write_all_file(file,initial,have)<0)return 0;
