@@ -38,6 +38,7 @@ static uint64_t download_generation;
 static int rootfd;
 static dev_t rootdev;
 static int write_test,session_dirty,native_test,native_sync_failed,sd_write_test,sd_sync_failed;
+static int hotspot_until_exit;
 static unsigned temp_sequence;
 /* Extra admission for the on-device disposable SD proof. The UI owns the
  * stock-player lock; the helper independently pins the exact SD test root
@@ -83,6 +84,21 @@ static int wait_fd(int fd, short event, long long until) {
         if(r<0 && errno!=EINTR) return 0;
     }
     return 0;
+}
+static int wait_listener(int fd,long long until){
+    if(!hotspot_until_exit)return wait_fd(fd,POLLIN,until);
+    sigset_t signals,previous,waiting;
+    sigemptyset(&signals);sigaddset(&signals,SIGINT);sigaddset(&signals,SIGTERM);
+    if(sigprocmask(SIG_BLOCK,&signals,&previous)<0)return 0;
+    waiting=previous;sigdelset(&waiting,SIGINT);sigdelset(&waiting,SIGTERM);
+    struct pollfd p={fd,POLLIN,0};
+    int rc=0;
+    while(!stop){
+        rc=ppoll(&p,1,NULL,&waiting);
+        if(rc>=0||errno!=EINTR)break;
+    }
+    if(sigprocmask(SIG_SETMASK,&previous,NULL)<0)return 0;
+    return !stop&&rc>0&&(p.revents&POLLIN);
 }
 static int send_all(int fd,const char *s,size_t n,long long until) {
     while(n && wait_fd(fd,POLLOUT,until)) {
@@ -1544,8 +1560,8 @@ static int cookie_ok(const char *v) {
 }
 static void session_reply(int fd,int login,long long until){
     char h[512];int n=snprintf(h,sizeof h,"HTTP/1.1 204 No Content\r\nConnection: close\r\nCache-Control: no-store\r\n"
-        "Set-Cookie: diskos_preview=%s; Path=/api; HttpOnly; SameSite=Strict; Max-Age=%d\r\n\r\n",
-        login?token:"",login?900:0);
+        "Set-Cookie: diskos_preview=%s; Path=/api; HttpOnly; SameSite=Strict%s\r\n\r\n",
+        login?token:"",!login?"; Max-Age=0":hotspot_until_exit?"":"; Max-Age=900");
     if(n>0&&(size_t)n<sizeof h)(void)send_all(fd,h,(size_t)n,until);
 }
 /* Only for a disposable, exclusively owned test directory. Never replace a destination.
@@ -2041,8 +2057,11 @@ static int random_hex(char out[33]) {
     close(fd);for(size_t i=0;i<sizeof bytes;i++)snprintf(out+i*2,3,"%02x",(unsigned)bytes[i]);return 0;
 }
 int main(int argc,char **argv) {
-    if(argc!=4&&(argc!=5||(strcmp(argv[4],"--write-test")&&strcmp(argv[4],"--native-playlist-test")&&strcmp(argv[4],"--sd-write-test")))){fprintf(stderr,"usage: %s PRIVATE_IPV4 PORT TEST_MUSIC_DIRECTORY [--write-test]\n",argv[0]);return 2;}
-    write_test=argc==5;native_test=argc==5&&!strcmp(argv[4],"--native-playlist-test");
+    hotspot_until_exit=argc==6&&!strcmp(argv[4],"--write-test")&&!strcmp(argv[5],"--hotspot-until-exit");
+    if(!hotspot_until_exit&&argc!=4&&(argc!=5||(strcmp(argv[4],"--write-test")&&strcmp(argv[4],"--native-playlist-test")&&strcmp(argv[4],"--sd-write-test")))){
+        fprintf(stderr,"usage: %s PRIVATE_IPV4 PORT TEST_MUSIC_DIRECTORY [--write-test [--hotspot-until-exit]]\n",argv[0]);return 2;
+    }
+    write_test=argc>=5;native_test=argc==5&&!strcmp(argv[4],"--native-playlist-test");
     sd_write_test=argc==5&&!strcmp(argv[4],"--sd-write-test");
     if(sd_write_test&&strcmp(argv[3],"/tmp/sdcard/diskos-server-test"))return 2;
     struct sockaddr_in addr={0};addr.sin_family=AF_INET;
@@ -2067,9 +2086,9 @@ int main(int argc,char **argv) {
     if(bind(server,(struct sockaddr*)&addr,sizeof addr)<0||listen(server,4)<0){perror("listen");close(server);close(rootfd);return 1;}
     signal(SIGPIPE,SIG_IGN);signal(SIGINT,stopped);signal(SIGTERM,stopped);
     long long start=now_ms();if(start<0){close(server);close(rootfd);return 1;}
-    long long end=start+15*60*1000LL;
+    long long end=hotspot_until_exit?LLONG_MAX:start+15*60*1000LL;
     printf("URL http://%s/\nCODE %s\n",authority,token);fflush(stdout);
-    while(!stop&&wait_fd(server,POLLIN,end)){
+    while(!stop&&wait_listener(server,end)){
         int fd=accept(server,NULL,NULL);
         if(fd<0){if(errno==EINTR)continue;close(server);close(rootfd);return 1;}
         handle(fd,end);finish_connection(fd,end);close(fd);

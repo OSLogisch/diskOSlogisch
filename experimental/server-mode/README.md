@@ -254,9 +254,14 @@ the browser retries upload recovery with bounded backoff and verifies saved
 bytes against the source before resuming. Cancel interrupts the retry delay
 and retains the server checkpoint.
 
-Settings > Network > Server Mode > Hotspot Duration offers 2, 5 and 10 minutes.
-The selected duration applies to the next hotspot session, including startup
-with Wi-Fi off. The default remains 10 minutes.
+Settings > Network > Server Mode > Hotspot Duration offers 2, 5 and 10 minutes
+or Until Exit. The selected duration applies to the next hotspot session,
+including startup with Wi-Fi off. Until Exit keeps the HTTP worker and its
+browser session active until the supervisor stops them. Exiting still runs
+the WLAN restoration checks. The default remains 10 minutes.
+The RAM-only hotspot allows existing local playback to continue, including an
+already connected Bluetooth audio output. Radio coexistence still requires an
+on-device playback and transfer test.
 
 Large downloads use Linux `sendfile` where supported. The final block stays
 buffered for the existing file-identity check, and filesystems that refuse

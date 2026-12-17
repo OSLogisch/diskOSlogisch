@@ -8,7 +8,7 @@
 static pid_t sh_pid;
 static unsigned sh_generation;
 static uint32_t sh_since;
-static int sh_stopping,sh_active,sh_close,sh_fault;
+static int sh_session,sh_stopping,sh_active,sh_close,sh_fault;
 static lv_obj_t *sh_content,*sh_qr;
 static char sh_password[25],sh_code[33];
 static int sh_read(const char *path,char *buf,size_t cap){
@@ -66,7 +66,7 @@ static int sh_launch(int cold){
 }
 static void sh_finish(int failed){
     sh_clear();wifi_hotspot_end();
-    lv_timer_del(sp_timer);sp_timer=NULL;power_set_hold(POWER_HOLD_SERVER,0);mark_selected();
+    lv_timer_del(sp_timer);sp_timer=NULL;sh_session=0;power_set_hold(POWER_HOLD_SERVER,0);mark_selected();
     if(sh_close&&!failed&&sp_dialog){lv_obj_delete(sp_dialog);return;}
     sh_label(failed?"Hotspot stopped / failed\nIf WLAN does not recover, reboot":"Hotspot stopped\nWi-Fi restoring");
 }
@@ -81,7 +81,7 @@ static void sh_exit(lv_event_t *e){
 static void sh_tick(lv_timer_t *t){
     (void)t;uint32_t now=lv_tick_get();
     if(power_shutdown_phase()!=PW_OFF||ui_get_source_mode()!=0||ui_detect_source_mode()!=0||
-       ui_source_switch_pending()||ui_is_playing()||screen_current()!=SCR_WORKMODE||
+       ui_source_switch_pending()||screen_current()!=SCR_WORKMODE||
        ipc_generation()!=sh_generation||cfg_get_int(SP_CONNECTION_KEY,SP_CONNECTION_WIFI)!=SP_CONNECTION_HOTSPOT)sp_exiting=1;
     if(!sh_pid){
         if(sp_exiting){sh_finish(0);return;}
@@ -125,8 +125,8 @@ static void sh_tick(lv_timer_t *t){
 static void sp_hotspot_open(void){
     if(fw_os_ver()!=257){ui_toast("Hotspot requires V2.57");return;}
     if(!ui_server_preview_can_start()||ui_get_source_mode()!=0||ui_detect_source_mode()!=0||
-       ui_source_switch_pending()||ui_source_switch_failed()||ui_is_playing()||
-       modes_output_busy()||modes_output_route()!=OUT_INTERNAL){ui_toast("Pause and return to Local first");return;}
+       ui_source_switch_pending()||ui_source_switch_failed()||
+       modes_output_busy()||modes_output_route()!=OUT_INTERNAL){ui_toast("Return to Local first");return;}
     if(!sp_scratch_ready()||!sp_secure_path(SH_HELPER,0)||
        sp_marker(SP_SD_OPT)!=0||sp_marker(SP_SD_WRITE)!=0||sp_marker(SP_SCAN_OPT)!=0||
        sp_marker(SP_PLAYLIST_OPT)!=0||sp_marker(SP_COVER_OPT)!=0||sp_marker(SP_SUITE)!=0||
@@ -138,6 +138,7 @@ static void sp_hotspot_open(void){
     sp_exiting=sh_stopping=sh_active=sh_close=sh_fault=0;sh_pid=0;sh_generation=ipc_generation();sh_since=lv_tick_get();
     sp_timer=lv_timer_create(sh_tick,250,NULL);
     if(!sp_timer){wifi_hotspot_end();ui_toast("Hotspot timer unavailable");return;}
+    sh_session=1;
     power_set_hold(POWER_HOLD_SERVER,1);
     const ui_dialog_cfg_t cfg={.width=248,.margin=6,.scrim=1,.actions=1,.fit_width=0};
     ui_dialog_t d=ui_dialog_create(lv_layer_top(),&cfg);sp_dialog=d.scrim;sh_content=d.content;

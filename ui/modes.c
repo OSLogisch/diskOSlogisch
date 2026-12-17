@@ -325,7 +325,12 @@ static void settle_cb(lv_timer_t *t){
 #include "ipc.h"
 #include "server_preview_ui.h"
 int modes_server_active(void){return sp_timer!=NULL;}
-void modes_server_stop(void){if(sp_timer){sp_exiting=1;sp_stop(&sp,lv_tick_get());}}
+void modes_server_stop(void){
+    if(!sp_timer)return;
+    sp_exiting=1;
+    if(sh_session)lv_timer_ready(sp_timer);
+    else sp_stop(&sp,lv_tick_get());
+}
 #endif
 
 static void row_cb(lv_event_t *e){
@@ -333,7 +338,7 @@ static void row_cb(lv_event_t *e){
     int m = (int)(uintptr_t)lv_event_get_user_data(e);
 #ifdef DISKOS_SERVER_PREVIEW
     if(m == 0x302){ sp_mode_open(); return; }
-    if(sp_timer){ sp_exiting=1; sp_stop(&sp,lv_tick_get()); ui_toast("Stopping server; retry mode switch"); return; }
+    if(sp_timer){ modes_server_stop(); ui_toast("Stopping server; retry mode switch"); return; }
 #endif
     /* Serialise: ignore taps while the previous switch is still applying (the player's gadget
      * state-machine is asynchronous). NB we do NOT early-return on "same mode" - re-issuing must

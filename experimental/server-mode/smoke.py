@@ -182,3 +182,16 @@ with tempfile.TemporaryDirectory() as tmp:
     finally:
         p.terminate()
         p.wait(timeout=6)
+
+    p=subprocess.Popen([sys.argv[1],"127.0.0.1",str(port),str(root),"--write-test","--hotspot-until-exit"],
+                       stdout=subprocess.PIPE,text=True)
+    try:
+        assert p.stdout.readline().startswith("URL ")
+        code=p.stdout.readline().strip().split()[1]
+        status,_,headers=request("/api/session",{"Authorization":"Bearer "+code},"POST")
+        assert status==204 and "Max-Age=" not in headers["Set-Cookie"]
+        cookie={"Cookie":headers["Set-Cookie"].split(";")[0]}
+        assert request("/api/files",cookie)[0]==200
+    finally:
+        p.terminate()
+        assert p.wait(timeout=6)==0

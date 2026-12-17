@@ -41,9 +41,9 @@ ui=0 cold=0
 marker=/tmp/.diskos_hotspot_active
 case "${1:-}" in
 ui|ui-off)
-    [ "$#" -le 2 ] || die "usage: $0 ui|ui-off [seconds]"
+    [ "$#" -le 2 ] || die "usage: $0 ui|ui-off [seconds|until-exit]"
     ui_duration=${2-600}
-    check_duration "$ui_duration"
+    [ "$ui_duration" = until-exit ] || check_duration "$ui_duration"
     [ "$1" = ui ] || cold=1
     ui=1
     base=/tmp/diskos-hotspot-ui
@@ -71,7 +71,7 @@ run) ;;
 esac
 [ "$#" -le 2 ] || die "too many arguments"
 duration=${2:-180}
-check_duration "$duration"
+[ "$ui:$duration" = 1:until-exit ] || check_duration "$duration"
 [ -d "$base" ] && [ ! -L "$base" ] && [ -f "$base/password" ] && [ ! -L "$base/password" ] || die "prepare first"
 [ "$(cat "$base/state")" = OFF ] || die "proof already used"
 mkdir "$base/run.lock" || die "proof already running"
@@ -354,9 +354,13 @@ unset password
 selected=1
 ok select_network "$ap" || die "select AP"
 ap_ready(){
-    s=$(wpa status)
-    [ "$(field "$s" id)" = "$ap" ] && [ "$(field "$s" mode)" = AP ] &&
-    [ "$(field "$s" wpa_state)" = COMPLETED ] && [ "$(field "$s" freq)" = 2437 ]
+    s=$(wpa status) || return 1
+    printf '%s\n' "$s" | awk -F= -v id="$ap" '
+        $0=="id="id { found=1 }
+        $0=="mode=AP" { mode=1 }
+        $0=="wpa_state=COMPLETED" { ready=1 }
+        $0=="freq=2437" { channel=1 }
+        END { exit !(found && mode && ready && channel) }'
 }
 ready=0
 for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
@@ -369,13 +373,17 @@ local_only || die "IP forwarding changed during startup"
 ip addr add "$addr/24" dev "$iface" || die "AP address"
 added_ip=1
 # Ignore global dnsmasq config; no DNS, gateway or internet advertisement.
+dhcp_logging=--log-dhcp
+[ "$duration" != until-exit ] || dhcp_logging=--quiet-dhcp
 dnsmasq --no-daemon --conf-file=/dev/null --port=0 --interface="$iface" \
     --bind-interfaces --listen-address="$addr" --dhcp-range=192.168.4.20,192.168.4.49,255.255.255.0,5m \
     --dhcp-option=3 --dhcp-option=6 --dhcp-leasefile="$base/leases" \
-    --pid-file="$base/dnsmasq.pid" --log-dhcp > "$base/dhcp.log" 2>&1 &
+    --pid-file="$base/dnsmasq.pid" "$dhcp_logging" > "$base/dhcp.log" 2>&1 &
 dhcp=$!
 dhcp_stamp=$(child_stamp "$dhcp" || :)
-if [ "$ui" = 1 ]; then
+if [ "$duration" = until-exit ]; then
+    "$stage/server-preview" "$addr" 8080 "$stage/music" --write-test --hotspot-until-exit > "$base/http.private" 2>"$base/http.log" &
+elif [ "$ui" = 1 ]; then
     "$stage/server-preview" "$addr" 8080 "$stage/music" --write-test > "$base/http.private" 2>"$base/http.log" &
 else
     "$stage/server-preview" "$addr" 8080 "$stage/music" > "$base/http.private" 2>"$base/http.log" &
@@ -391,8 +399,8 @@ END { exit (bad || NR!=2) }' "$base/http.private" || die "HTTP readiness missing
 state AP_ACTIVE
 [ "$ui" = 1 ] || rm -f "$base/password"
 echo "Connect iPhone to diskOS-Disc; open http://192.168.4.1:8080/"
-# Finite lifetime, no daemon outside the qualification session.
-while [ "$duration" -gt 0 ]; do
+# Both modes are supervised and use the same restoration path.
+while [ "$duration" = until-exit ] || [ "$duration" -gt 0 ]; do
     if [ "$ui" = 1 ]; then
         if [ -n "$client" ]; then
             client_identity && [ "$(awk '{print $3}' "/proc/$client/stat")" = T ] || die "stock DHCP ownership lost"
@@ -405,5 +413,5 @@ while [ "$duration" -gt 0 ]; do
     ip -4 addr show dev "$iface" | grep -Fq "$addr/24" || die "AP address lost"
     child_alive "$dhcp" "$dhcp_stamp" && child_alive "$http" "$http_stamp" || die "DHCP or HTTP exited"
     sleep 2
-    duration=$((duration-2))
+    [ "$duration" = until-exit ] || duration=$((duration-2))
 done

@@ -36,7 +36,7 @@ elif name == "pidof":
         sys.exit(1)
     print(4243 if a==["wpa_supplicant"] else 4242)
 elif name == "sleep":
-    if case == "configured_expiry" and a == ["2"]:
+    if case in ("configured_expiry", "until_exit") and a == ["2"]:
         with (p.parent/"ap-ticks").open("a") as ticks:
             ticks.write("tick\n")
     time.sleep(.3 if a == ["1"] else .025)
@@ -123,6 +123,7 @@ elif name == "wpa_supplicant":
     child_pid.write_text(pid)
     time.sleep(120)
 elif name == "server-preview":
+    assert ("--hotspot-until-exit" in a) == (case == "until_exit")
     print("URL http://192.168.4.1:8080/", flush=True)
     print("CODE " + ("bad" if case=="bad_ready" else "a"*32), flush=True)
     time.sleep(120)
@@ -150,7 +151,7 @@ def test(case, ui=False):
         cold = case.startswith("cold_")
         offline = case.startswith("offline") or cold
         parks_dhcp = not offline or case == "offline_dhcp_running"
-        success = case in ("success", "configured_expiry", "offline_scan", "offline_disconnected", "offline_inactive", "offline_dhcp_running", "router_lost", "cold_success")
+        success = case in ("success", "configured_expiry", "until_exit", "offline_scan", "offline_disconnected", "offline_inactive", "offline_dhcp_running", "router_lost", "cold_success")
         if offline:
             initial.update(selected=None, radio_state="SCANNING")
             if case == "offline_disconnected":
@@ -233,6 +234,8 @@ kill(){
                 args = ["ui-off" if cold else "ui"]
                 if case == "configured_expiry":
                     args.append("120")
+                if case == "until_exit":
+                    args.append("until-exit")
                 child = subprocess.Popen(["sh",str(script),*args],env=env,
                                          stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
                 try:
@@ -262,6 +265,15 @@ kill(){
                         elif case=="v6_forward_changed":
                             forward6_iface.write_text("1\n")
                         elif case != "configured_expiry":
+                            if case == "until_exit":
+                                ticks = root/"ap-ticks"
+                                deadline = time.monotonic()+10
+                                while time.monotonic()<deadline and child.poll() is None:
+                                    if ticks.exists() and len(ticks.read_text().splitlines())>=3:
+                                        break
+                                    time.sleep(.03)
+                                else:
+                                    raise AssertionError("Until Exit did not keep supervising the hotspot")
                             if case == "fence_release_fail":
                                 (fence/"unexpected").touch()
                             child.terminate()
@@ -338,7 +350,7 @@ if __name__ == "__main__":
     subprocess.run(["sh","-n",str(SOURCE)],check=True)
     for case in ("success","config_fail","dhcp_fail","overlap","restore_fail"):
         test(case)
-    for case in ("success","configured_expiry","config_fail","dhcp_fail","overlap","restore_fail","bad_ready","owner_lost","fence_release_fail","forward_changed","v6_forward_changed",
+    for case in ("success","configured_expiry","until_exit","config_fail","dhcp_fail","overlap","restore_fail","bad_ready","owner_lost","fence_release_fail","forward_changed","v6_forward_changed",
                  "offline_scan","offline_disconnected","offline_inactive","offline_dhcp_running",
                  "offline_dhcp_fail","offline_bad_snapshot","router_lost","wrong_interface",
                  "cold_success","cold_dhcp_fail","cold_hard_blocked","cold_link_fail","cold_supplicant_fail"):
