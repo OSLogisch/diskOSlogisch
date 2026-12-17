@@ -199,7 +199,8 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         await page.route(reconnectRoute,async route=>{
             const method=route.request().method();
             if(method==='PUT'&&!droppedStatus){
-                const response=await route.fetch();
+                // WebKit interception can omit the XHR Blob body when replaying a request.
+                const response=await route.fetch({postData:reconnectBody});
                 droppedStatus=response.status();
                 await route.abort();
             }else if(method==='GET'&&failedChecks<2){
@@ -251,7 +252,10 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         assert.equal(await musicRows.count(),1);
         assert(await page.locator('#libraryPages').isHidden());
         await musicRows.first().click();
-        await musicRows.first().click();
+        await page.locator('#libraryRows .rowMenu').first().click();
+        await page.getByRole('button',{name:'Open folder',exact:true}).click();
+        await page.getByRole('button',{name:'Edit song',exact:true}).first().click();
+        await page.locator('#tagClose:enabled').waitFor({state:'visible'});
         const title=page.locator('#tagFields textarea[aria-label="Title"]');
         await title.fill('Updated library title');
         await page.locator('#tagSave').click();
