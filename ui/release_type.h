@@ -19,4 +19,5 @@ int release_mp3_read(FILE *fp,enum release_kind *out);
 int release_chunked_id3_read(FILE *fp,enum release_kind *out);
 /* APEv2 footer and text items, with optional trailing ID3v1. */
 int release_ape_read(FILE *fp,enum release_kind *out);
+int release_ogg_read(FILE *fp,enum release_kind *out);
 #endif

@@ -4,6 +4,7 @@
 #define _FILE_OFFSET_BITS 64
 #endif
 #include "release_type.h"
+#include "audiodur.h"
 #include <stdint.h>
 #include <string.h>
 static int eq(const char *s,size_t n,const char *word){
@@ -316,4 +317,73 @@ int release_ape_read(FILE *fp,enum release_kind *out){
     if(left)return 0;
     *out=kind;
     return 1;
+}
+
+static unsigned ogg_release_field(const unsigned char *p,unsigned n){
+    const unsigned char *sep=memchr(p,'=',n);
+    return sep&&release_key((const char *)p,(size_t)(sep-p));
+}
+
+static int ogg_release_comments(const unsigned char *p,const ad_comment_stream *stream,
+                                enum release_kind *out){
+    enum release_kind kind=RELEASE_UNKNOWN;
+    uint32_t at=stream->prefix+8;
+    for(uint32_t i=0;i<stream->kept;i++){
+        uint32_t n=ad_le32(p+at);
+        at+=4;
+        if(n>256)return 0;
+        kind=release_merge(kind,release_tag((const char *)p+at,n));
+        at+=n;
+    }
+    *out=kind;
+    return 1;
+}
+
+int release_ogg_read(FILE *fp,enum release_kind *out){
+    if(!out)return 0;
+    *out=RELEASE_UNKNOWN;
+    if(!fp||fseeko(fp,0,SEEK_SET))return 0;
+    unsigned char *page=malloc(27+255+65025);
+    if(!page)return 0;
+    /* Keep only classification fields, and stop before audio packets. */
+    unsigned char compact[8192];
+    ad_comment_stream stream={.select_field=ogg_release_field,.out_cap=sizeof compact};
+    uint32_t serial=0,sequence=0,budget=8u*1024*1024;
+    int identified=0,pending=0,result=0;
+    while(budget>=27){
+        if(fread(page,1,27,fp)!=27||memcmp(page,"OggS",4)||page[4]||(page[5]&~7u))break;
+        unsigned segments=page[26];
+        if(27+segments>budget||fread(page+27,1,segments,fp)!=segments)break;
+        unsigned data=27+segments,length=0;
+        for(unsigned i=0;i<segments;i++)length+=page[27+i];
+        if(data+length>budget||fread(page+data,1,length,fp)!=length||
+           ad_ogg_crc(page,data+length)!=ad_le32(page+22))break;
+        budget-=data+length;
+        uint32_t page_serial=ad_le32(page+14);
+        unsigned flags=page[5];
+        if(!identified){
+            if(flags!=2||ad_le32(page+18)||!segments||page[27+segments-1]==255)break;
+            for(unsigned i=0;i+1<segments;i++)if(page[27+i]!=255)goto done;
+            if(ad_opus_head(page+data,length))stream.opus=1;
+            else if(length!=30||memcmp(page+data,"\001vorbis",7))break;
+            serial=page_serial;sequence=1;identified=1;
+            continue;
+        }
+        if(page_serial!=serial)continue;
+        if((flags&2)||ad_le32(page+18)!=sequence++||!!(flags&1)!=pending)break;
+        for(unsigned i=0;i<segments;i++){
+            unsigned n=page[27+i];
+            if(ad_comment_feed(&stream,compact,page+data,n)!=1)goto done;
+            pending=n==255;
+            if(!pending){
+                if(ad_comment_finish(&stream,compact))result=ogg_release_comments(compact,&stream,out);
+                goto done;
+            }
+            data+=n;
+        }
+        if(flags&4)break;
+    }
+done:
+    free(page);
+    return result;
 }

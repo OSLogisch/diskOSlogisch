@@ -371,6 +371,8 @@ typedef struct {
     unsigned stage, have, prefix, opus, selected;
     uint32_t left, count, entries, used, kept, size;
     unsigned char word[8], field[32];
+    unsigned (*select_field)(const unsigned char *,unsigned);
+    uint32_t out_cap;
 } ad_comment_stream;
 static void ad_put_le32(unsigned char *p, uint32_t v){
     for(unsigned i=0;i<4;i++) p[i]=(unsigned char)(v>>(8*i));
@@ -387,7 +389,7 @@ static int ad_comment_wanted(const unsigned char *p, unsigned n){
     return 0;
 }
 /* Feed packet fragments; return 1, or AD_DEFERRED on resource/work limits,
- * or 0 on malformed data. `out` has 1 MiB capacity. */
+ * or 0 on malformed data. A zero output capacity denotes the legacy 1 MiB buffer. */
 static int ad_comment_feed(ad_comment_stream *c, unsigned char *out,
                             const unsigned char *p, unsigned n){
     while(n){
@@ -397,6 +399,7 @@ static int ad_comment_feed(ad_comment_stream *c, unsigned char *out,
             memcpy(c->word+c->have,p,take); c->have+=take; p+=take; n-=take;
             if(c->have<need) continue;
             if(memcmp(c->word,c->opus ? "OpusTags" : "\003vorbis",need)) return 0;
+            if(c->out_cap && c->out_cap<need+8) return AD_DEFERRED;
             memcpy(out,c->word,need); memset(out+need,0,8);
             c->prefix=need; c->used=need+8; c->stage=1; c->have=0;
         } else if(c->stage==1 || c->stage==3 || c->stage==4){
@@ -420,11 +423,12 @@ static int ad_comment_feed(ad_comment_stream *c, unsigned char *out,
                 memcpy(c->field+c->have,p,copy); c->have+=copy;
                 c->left-=copy; p+=copy; n-=copy;
                 if(c->left && c->have<sizeof c->field) continue;
-                unsigned wanted=ad_comment_wanted(c->field,c->have);
+                unsigned wanted=c->select_field ? c->select_field(c->field,c->have) : (unsigned)ad_comment_wanted(c->field,c->have);
                 /* Validate the full stream, but never retain an oversized sort scalar. */
                 c->selected=wanted && !(wanted==2 && c->size>1024) ? 2 : 1;
                 if(c->selected==2){
-                    if(c->used>1024*1024-4 || c->size>1024*1024-c->used-4) return AD_DEFERRED;
+                    uint32_t cap=c->out_cap?c->out_cap:1024*1024;
+                    if(c->used>cap || cap-c->used<4 || c->size>cap-c->used-4) return AD_DEFERRED;
                     ad_put_le32(out+c->used,c->size); c->used+=4;
                     memcpy(out+c->used,c->field,c->have); c->used+=c->have; c->kept++;
                 }

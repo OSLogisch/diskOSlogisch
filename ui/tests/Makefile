@@ -78,10 +78,10 @@ blackjack_test: blackjack_test.c ../blackjack_game.h
 listening_stats_test: listening_stats_test.c ../listening_stats_logic.h ../listening_stats_store.h
 	$(CC) $(CFLAGS) -Werror $< -lsqlite3 -o $@
 
-release_type_test: release_type_test.c ../release_type.c ../release_type.h
+release_type_test: release_type_test.c ../release_type.c ../release_type.h ../audiodur.h
 	$(CC) $(CFLAGS) -Werror ../release_type.c $< -o $@
 
-release_catalog_test: release_catalog_test.c ../release_catalog.c ../release_catalog.h ../release_type.c ../release_type.h
+release_catalog_test: release_catalog_test.c ../release_catalog.c ../release_catalog.h ../release_type.c ../release_type.h ../audiodur.h
 	$(CC) $(CFLAGS) -Werror -D_GNU_SOURCE -DRC_TEST -DRC_CACHE_PATH='"/tmp/diskos-release-catalog-cache-test.db"' -DRC_DB_PATH='"/tmp/diskos-release-catalog-test.db"' ../release_catalog.c ../release_type.c $< -pthread -lsqlite3 -o $@
 
 artist_online_test: artist_online_test.c ../artist_online.c ../artist_online.h ../procrun.c ../procrun.h ../jsmn.h

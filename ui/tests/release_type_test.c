@@ -7,6 +7,42 @@
 static enum release_kind tag(const char *s){return release_tag(s,strlen(s));}
 static void le(FILE *f,uint32_t n){for(int i=0;i<4;i++)fputc((int)((n>>(8*i))&255),f);}
 static void header(FILE *f,unsigned type,unsigned n){fputc((int)type,f);fputc((int)(n>>16),f);fputc((int)((n>>8)&255),f);fputc((int)(n&255),f);}
+static void ogg_page(FILE *f,unsigned flags,unsigned seq,const unsigned char *data,unsigned n,int corrupt){
+    assert(n<=255);
+    unsigned char page[28+255]={ 'O','g','g','S',0 };
+    page[5]=(unsigned char)flags;page[14]=1;page[18]=(unsigned char)seq;
+    page[26]=1;page[27]=(unsigned char)n;
+    memcpy(page+28,data,n);
+    uint32_t crc=0;
+    for(unsigned i=0;i<28+n;i++){
+        crc^=(uint32_t)page[i]<<24;
+        for(int bit=0;bit<8;bit++)crc=(crc<<1)^((crc>>31)?0x04c11db7u:0);
+    }
+    if(corrupt)crc^=1;
+    for(unsigned i=0;i<4;i++)page[22+i]=(unsigned char)(crc>>(8*i));
+    assert(fwrite(page,1,28+n,f)==28+n);
+}
+static FILE *ogg_fixture(int opus,int corrupt){
+    FILE *f=tmpfile();assert(f);
+    const unsigned char vorbis[30]={1,'v','o','r','b','i','s'};
+    const unsigned char head[19]={'O','p','u','s','H','e','a','d',1,2};
+    ogg_page(f,2,0,opus?head:vorbis,opus?sizeof head:sizeof vorbis,0);
+    unsigned char packet[512]={0};
+    size_t prefix=opus?8:7;
+    memcpy(packet,opus?"OpusTags":"\003vorbis",prefix);
+    packet[prefix]=250;                     /* padding in the vendor spans pages */
+    size_t count=prefix+4+250;
+    packet[count]=1;
+    static const char tag[]="RELEASETYPE=ep";
+    packet[count+4]=sizeof tag-1;
+    memcpy(packet+count+8,tag,sizeof tag-1);
+    unsigned end=(unsigned)(count+8+sizeof tag-1);
+    if(!opus)packet[end++]=1;
+    ogg_page(f,0,1,packet,255,0);
+    ogg_page(f,1,2,packet+255,end-255,corrupt);
+    rewind(f);
+    return f;
+}
 static FILE *ape_fixture(const char *value,unsigned n,int trailing,unsigned flags,int malformed){
     FILE *f=tmpfile();assert(f);
     static const char key[]="MUSICBRAINZ_ALBUMTYPE";
@@ -168,6 +204,10 @@ int main(int argc,char **argv){
     f=ape_fixture("ep\0single",9,1,0,0);assert(release_ape_read(f,&k)&&k==RELEASE_CONFLICT);fclose(f);
     f=ape_fixture("album",5,0,2,0);assert(release_ape_read(f,&k)&&k==RELEASE_UNKNOWN);fclose(f);
     f=ape_fixture("album",5,1,0,1);assert(!release_ape_read(f,&k)&&k==RELEASE_UNKNOWN);fclose(f);
+    for(int opus=0;opus<=1;opus++){
+        f=ogg_fixture(opus,0);assert(release_ogg_read(f,&k)&&k==RELEASE_EP);fclose(f);
+        f=ogg_fixture(opus,1);assert(!release_ogg_read(f,&k)&&k==RELEASE_UNKNOWN);fclose(f);
+    }
     puts("release types: explicit tags, secondary types, conflicting and malformed FLAC/ID3 metadata passed");
     return 0;
 }

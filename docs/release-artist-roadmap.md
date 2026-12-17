@@ -12,7 +12,8 @@ Flow entries. All Releases retains the original unfiltered browser.
   The current release list is in RAM; a separate persistent SQLite index caches
   per-file tags by path, device/inode, size, mtime and ctime. Unchanged files
   require only stat, and malformed or unreadable files are never persisted.
-  The index reads MP3 ID3, embedded ID3 chunks in WAV and AIFF/AIFC, and APEv2 text tags in Monkey's Audio files.
+  The index reads MP3 ID3, embedded ID3 chunks in WAV and AIFF/AIFC, APEv2
+  text tags in Monkey's Audio, and Vorbis comments in Ogg Vorbis and Opus.
   Additional audio formats remain open.
 - Implemented: filtered categories, unknown/conflicting releases, native exact
   album play plans, and exact track lists with existing queue actions. Entries
