@@ -166,14 +166,14 @@ static void *build(void *unused){
     if(ok){
         sqlite3_busy_timeout(d,150);
         ok=sqlite3_prepare_v2(d,"SELECT COALESCE(ALBUM_ARTIST,ARTIST) O,ALBUM,PATH FROM SONG "
-          "WHERE ALBUM IS NOT NULL AND ALBUM<>'' AND PATH IS NOT NULL AND lower(PATH) NOT LIKE '%.m4b' "
+          "WHERE ALBUM IS NOT NULL AND ALBUM<>'' AND (PATH IS NULL OR lower(PATH) NOT LIKE '%.m4b') "
           "ORDER BY O COLLATE BINARY,ALBUM COLLATE BINARY,PATH COLLATE BINARY",-1,&s,NULL)==SQLITE_OK;
     }
     int step=SQLITE_DONE;
     while(ok && (step=sqlite3_step(s))==SQLITE_ROW){
         if(!current()){ok=0;break;}
         const char *owner=(const char*)sqlite3_column_text(s,0),*album=(const char*)sqlite3_column_text(s,1),*path=(const char*)sqlite3_column_text(s,2);
-        if(!album || !path)continue;
+        if(!album)continue;
         mdb_album_key_t k={0};k.owner_null=!owner;
         if(!owner)owner="";
         if(strlen(owner)>=sizeof k.owner || strlen(album)>=sizeof k.album)continue; /* exact key not representable; original view remains */
@@ -186,6 +186,9 @@ static void *build(void *unused){
             rows[nr++]=(rc_release){.key=k};
         }
         rows[nr-1].count++;
+        if(!path||!*path||strlen(path)!=(size_t)sqlite3_column_bytes(s,2)){
+            rows[nr-1].unreadable++;incomplete=1;continue;
+        }
         /* CUE rows or repeated physical paths need only one tag read. */
         if(nt && tracks[nt-1].release==nr-1 && !strcmp(tracks[nt-1].path,path))continue;
         size_t n=strlen(path)+1;

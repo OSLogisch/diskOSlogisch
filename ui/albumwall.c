@@ -341,15 +341,14 @@ static void aw_labels(void){
         }else in[0]='?';
         lv_label_set_text(g_initial, in); lv_obj_clear_flag(g_initial, LV_OBJ_FLAG_HIDDEN);
     }else lv_obj_add_flag(g_initial, LV_OBJ_FLAG_HIDDEN);
-    lv_label_set_text(g_name, g_names[g_cur]);
+    const char *artist_text;
+    char count[48];
     if(g_playlist_mode){
-        char count[48]; snprintf(count,sizeof count,"%d %s",g_counts[g_cur],g_counts[g_cur]==1?"song":"songs");
-        lv_label_set_text(g_artist,count);
-    }else lv_label_set_text(g_artist, mdb_artist_missing(g_artists[g_cur]) ? "Unknown artist" : g_artists[g_cur]);
-    /* Fixed round-screen geometry: shared stack fitting can push the
-     * artist below its safe band for Indic or large fallback fonts. */
+        snprintf(count,sizeof count,"%d %s",g_counts[g_cur],g_counts[g_cur]==1?"song":"songs");
+        artist_text=count;
+    }else artist_text=mdb_artist_missing(g_artists[g_cur])?"Unknown artist":g_artists[g_cur];
     aw_fit_caption(g_name,g_names[g_cur],AW_NAME_H,THEME_FONT_USER_18,THEME_FONT_USER_16);
-    aw_fit_caption(g_artist,lv_label_get_text(g_artist),AW_ARTIST_H,THEME_FONT_USER_16,THEME_FONT_USER_14);
+    aw_fit_caption(g_artist,artist_text,AW_ARTIST_H,THEME_FONT_USER_16,THEME_FONT_USER_14);
     char cc[24]; snprintf(cc,sizeof cc,"%d / %d", g_cur+1, g_nalb); lv_label_set_text(g_counter, cc);
 }
 static void aw_render_all(void){ for(int c=0;c<AW_CARDS;c++) aw_render_card(c); }
