@@ -337,3 +337,14 @@ radio restoration, and recovers interrupted album journals before returning
 Local. A write session requests a scan on return (also on uncertain exit when
 ownership and the journal are clean). Native playlist editing still requires
 station Wi-Fi. Physical SD and radio acceptance remains outstanding.
+
+The UI Hotspot supervisor launches an independent volatile watchdog before
+radio changes. HTTP, DHCP and the temporary supplicant cannot exec until
+recorded with exact PID and start time. If the supervisor dies abruptly,
+the watchdog stops those recorded processes, repairs the SD album journal
+under the handoff, restores station configuration and the original DHCP
+client (or the WLAN-off state), and removes the radio fence only on verified
+success. The UI waits for recovery before returning storage ownership.
+An ambiguous process/radio identity or failed rollback retains the relevant
+fence rather than permitting another writer. Reboot remains the last-resort
+recovery for simultaneous watchdog/UI loss or unresolved stock ownership.

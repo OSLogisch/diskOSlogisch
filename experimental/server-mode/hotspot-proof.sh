@@ -87,6 +87,156 @@ child_stamp(){
 child_alive(){
     [ -n "$1" ] && [ -n "$2" ] && [ "$(child_stamp "$1")" = "$2" ]
 }
+# Independent watchdog identities must survive reparenting. Never signal a
+# PID just because a saved numeric value happens to match.
+proc_stamp(){
+    awk '{sub(/^.*\) /, ""); if($1!="Z") print $20}' "/proc/$1/stat" 2>/dev/null
+}
+owner_pid=$
+owner_stamp=$(proc_stamp "$owner_pid")
+[ -n "$owner_stamp" ] || die "cannot identify Hotspot supervisor"
+owner_alive(){ [ "$(proc_stamp "$owner_pid")" = "$owner_stamp" ]; }
+# A child waits until its exact PID/starttime is published before exec.
+# If the supervisor dies before publishing it, it never starts the daemon.
+start_tracked(){
+    name=$1; shift
+    (
+        trap - HUP INT TERM
+        while [ ! -f "$base/$name.proc" ]; do
+            owner_alive || exit 1
+            sleep 1
+        done
+        owner_alive || exit 1
+        exec "$@"
+    ) &
+    launched=$!
+    launched_stamp=$(child_stamp "$launched" || :)
+    [ -n "$launched_stamp" ] || return 1
+    printf '%s %s\n' "$launched" "$launched_stamp" > "$base/$name.proc.new" &&
+        mv "$base/$name.proc.new" "$base/$name.proc"
+}
+stop_orphan(){
+    # A missing record means the gated child was never allowed to exec.
+    [ -f "$base/$1.proc" ] || return 0
+    read -r pid stamp rest < "$base/$1.proc" || return 1
+    case "$pid:$stamp" in *[!0-9:]*|:*|*:) return 1;; esac
+    [ -z "$rest" ] && [ "$pid" -gt 1 ] || return 1
+    [ "$(proc_stamp "$pid")" = "$stamp" ] || return 0
+    kill "$pid" 2>/dev/null || :
+    # Give an SD writer time to finish rollback; keep ownership fenced if
+    # it cannot drain. Other daemons have no writable SD handles.
+    for i in $(seq 1 120); do
+        [ "$(proc_stamp "$pid")" = "$stamp" ] || return 0
+        if [ "$1:$storage" != http:sd-write ] && [ "$i" -ge 4 ]; then
+            kill -KILL "$pid" 2>/dev/null || :
+        fi
+        sleep 1
+    done
+    [ "$(proc_stamp "$pid")" != "$stamp" ]
+}
+network_ids(){
+    wpa list_networks | awk -F '\t' '
+        NR==1 {if($0!="network id / ssid / bssid / flags")exit 1;next}
+        NF!=4 || $1 !~ /^[0-9]+$/ {exit 1}
+        {print $1}
+        END {if(NR==0)exit 1}'
+}
+recover_station(){
+    wpa_owner || return 1
+    # The parked station worker cannot allocate IDs. Only the single
+    # additional temporary network may be removed, even if death occurred
+    # between add_network and recording its returned ID.
+    network_ids > "$base/ids.live" || return 1
+    extra=$(awk 'NR==FNR{a[$1]=1;next}!($1 in a){print $1}' "$base/ids.before" "$base/ids.live")
+    # A zero-network station is valid; handle the empty first input too.
+    if [ ! -s "$base/ids.before" ]; then extra=$(cat "$base/ids.live"); fi
+    while IFS= read -r id; do grep -qx "$id" "$base/ids.live" || return 1; done < "$base/ids.before"
+    case "$extra" in ''|*[!0-9]*) [ -z "$extra" ] || return 1;; esac
+    if [ -f "$base/ap.id" ] && [ -n "$extra" ]; then
+        [ "$(cat "$base/ap.id")" = "$extra" ] || return 1
+    fi
+    [ -z "$extra" ] || ok remove_network "$extra" || return 1
+    if [ -n "$old" ]; then ok select_network "$old" || return 1
+    else ok disconnect || return 1
+    fi
+    enabled_networks > "$base/enabled.live" || return 1
+    while IFS= read -r id; do
+        grep -qx "$id" "$base/enabled" || ok disable_network "$id" || return 1
+    done < "$base/enabled.live"
+    while IFS= read -r id; do
+        grep -qx "$id" "$base/enabled.live" || ok enable_network "$id" || return 1
+    done < "$base/enabled"
+    if [ -z "$old" ] && [ "$old_state" != DISCONNECTED ]; then ok reconnect || return 1; fi
+    ok set update_config "$update" || return 1
+    [ "$(wpa get update_config)" = "$update" ] || return 1
+    network_ids > "$base/ids.after" || return 1
+    cmp -s "$base/ids.before" "$base/ids.after" || return 1
+    enabled_networks > "$base/enabled.after" || return 1
+    cmp -s "$base/enabled" "$base/enabled.after" || return 1
+    s=$(wpa status) || return 1
+    [ "$(field "$s" mode)" != AP ]
+}
+recover_client(){
+    [ -f "$base/client.proc" ] || return 0
+    read -r client client_start rest < "$base/client.proc" || return 1
+    case "$client:$client_start" in *[!0-9:]*|:*|*:) return 1;; esac
+    [ -z "$rest" ] || return 1
+    client_identity || return 1
+    kill -CONT "$client"
+}
+recover_radio(){
+    # A valid private owner record prevents a stale watchdog from touching
+    # a later session. No WLAN changes occur before fence-owned is created.
+    [ "$(cat "$base/recovery-owner" 2>/dev/null)" = "$owner_pid $owner_stamp" ] || return 1
+    [ -f "$base/fence-owned" ] || return 1
+    set +e
+    state RESTORING >/dev/null
+    failed=0
+    stop_orphan http || failed=1
+    stop_orphan dhcp || failed=1
+    if [ "$storage" = sd-write ] && [ "$failed" = 0 ]; then
+        "$stage/server-preview" "$addr" 8080 /tmp/sdcard --sd-recover-only >/dev/null 2>&1 || failed=1
+    fi
+    ip -4 addr show dev "$iface" > "$base/recovery-addresses" || failed=1
+    if grep -Fq "$addr/" "$base/recovery-addresses"; then
+        ip addr del "$addr/24" dev "$iface" || failed=1
+    fi
+    if [ "$cold" = 1 ]; then
+        stop_orphan cold || failed=1
+        if [ -z "$(pidof wpa_supplicant || :)$(pidof udhcpc || :)" ]; then
+            ip link set dev "$iface" down || failed=1
+            rfkill block wifi || failed=1
+            [ "$(cat "$radio/soft")" = 1 ] && [ "$(radio_flags)" = 0 ] || failed=1
+        else failed=1
+        fi
+    else
+        recover_station || failed=1
+        recover_client || failed=1
+    fi
+    rm -f "$base/password" "$base/http.private"
+    if [ "$failed" = 0 ]; then rmdir "$marker" || failed=1; fi
+    if [ "$failed" = 0 ]; then state OFF >/dev/null;rm -rf "$base";return 0;fi
+    state ERROR >/dev/null
+    return 1
+}
+start_watchdog(){
+    [ "$ui" = 1 ] || return 0
+    printf '%s %s\n' "$owner_pid" "$owner_stamp" > "$base/recovery-owner"
+    (
+        trap '' HUP INT TERM
+        while owner_alive; do sleep 1; done
+        [ "$(cat "$base/recovery-owner" 2>/dev/null)" = "$owner_pid $owner_stamp" ] || exit 0
+        case "$(cat "$base/state" 2>/dev/null)" in OFF|ERROR|'') 
+            # OFF is also the initial state; a held fence means the
+            # supervisor could have died during cold radio startup.
+            [ -f "$base/fence-owned" ] && [ -d "$marker" ] || exit 0
+            [ "$(cat "$base/state")" != ERROR ] || exit 0;;
+        esac
+        recover_radio
+    ) </dev/null >/dev/null 2>&1 &
+    watchdog=$!
+    [ -n "$(child_stamp "$watchdog" || :)" ]
+}
 radio_flags(){
     flags=$(cat "/sys/class/net/$iface/flags") || return 1
     case "$flags" in 0x[0-9a-fA-F]*) ;; *) return 1;; esac
@@ -139,8 +289,6 @@ if [ "$storage" != ram ]; then
 fi
 if [ "$cold" = 1 ]; then
     command -v rfkill >/dev/null && command -v wpa_supplicant >/dev/null || die "missing radio tools"
-    mkdir "$marker" || die "hotspot ownership already held"
-    marker_owned=1
     [ -z "$(pidof wpa_supplicant || :)$(pidof udhcpc || :)" ] || die "stock radio still active"
     radio=
     for entry in /sys/class/rfkill/rfkill*; do
@@ -154,13 +302,19 @@ if [ "$cold" = 1 ]; then
     if grep -qw inet "$base/cold-addresses"; then die "disabled WLAN has an IPv4 address"; fi
     wpa_dir=$base/wpa
     printf 'ctrl_interface=%s\nupdate_config=0\n' "$wpa_dir" > "$base/ap.conf"
+    start_watchdog || die "cannot supervise Hotspot recovery"
+    mkdir "$marker" || die "hotspot ownership already held"
+    marker_owned=1
+    : > "$base/fence-owned"
     radio_touched=1
     rfkill unblock wifi && ip link set dev "$iface" up || die "cannot enable WLAN for Hotspot"
     [ "$(cat "$radio/soft")" = 0 ] && [ "$(radio_flags)" = 1 ] || die "WLAN did not come up"
-    wpa_supplicant -i "$iface" -c "$base/ap.conf" > "$base/wpa.log" 2>&1 &
-    cold_pid=$!
-    cold_stamp=$(child_stamp "$cold_pid" || :)
-    [ -n "$cold_stamp" ] || die "Hotspot supplicant startup failed"
+    launched= launched_stamp=
+    started=0
+    start_tracked cold wpa_supplicant -i "$iface" -c "$base/ap.conf" > "$base/wpa.log" 2>&1 && started=1
+    cold_pid=$launched
+    cold_stamp=$launched_stamp
+    [ "$started" = 1 ] || die "Hotspot supplicant startup failed"
     for i in 1 2 3 4 5; do
         [ "$(wpa ping 2>/dev/null || :)" = PONG ] && break
         child_alive "$cold_pid" "$cold_stamp" || die "Hotspot supplicant exited"
@@ -323,8 +477,11 @@ if [ "$ui" = 1 ]; then
     # The preview worker has parked its own station operations.
     # Fence any replacement UI before touching the stock client or AP.
     if [ "$marker_owned" = 0 ]; then
+        network_ids > "$base/ids.before" || die "cannot snapshot station IDs"
+        start_watchdog || die "cannot supervise Hotspot recovery"
         mkdir "$marker" || die "hotspot ownership already held"
         marker_owned=1
+        : > "$base/fence-owned"
     fi
     client=$(pidof udhcpc || :)
     if [ "$cold" = 1 ]; then [ -z "$client" ] || die "stock DHCP started"; fi
@@ -333,6 +490,8 @@ if [ "$ui" = 1 ]; then
         client_start=$(awk '{print $22}' "/proc/$client/stat")
         [ -n "$client_start" ] && client_identity || die "stock DHCP identity"
         [ "$(awk '{print $3}' "/proc/$client/stat")" != T ] || die "stock DHCP already stopped"
+        printf '%s %s\n' "$client" "$client_start" > "$base/client.proc.new"
+        mv "$base/client.proc.new" "$base/client.proc"
         client_stopped=1
         kill -STOP "$client" || die "cannot park stock DHCP"
         # SIGSTOP is asynchronous: require a stopped client and no running lease script.
@@ -360,6 +519,8 @@ ok set update_config 0 || die "could not disable config saving"
 ap_unknown=1
 ap=$(wpa add_network)
 case "$ap" in ''|*[!0-9]*) ap=; die "add_network failed";; esac
+printf '%s\n' "$ap" > "$base/ap.id.new"
+mv "$base/ap.id.new" "$base/ap.id"
 ap_unknown=0
 ok set_network "$ap" ssid "\"$ssid\"" || die "SSID"
 ok set_network "$ap" mode 2 || die "AP mode"
@@ -394,21 +555,25 @@ added_ip=1
 # Ignore global dnsmasq config; no DNS, gateway or internet advertisement.
 dhcp_logging=--log-dhcp
 [ "$duration" != until-exit ] || dhcp_logging=--quiet-dhcp
-dnsmasq --no-daemon --conf-file=/dev/null --port=0 --interface="$iface" \
+launched= launched_stamp=;started=0
+start_tracked dhcp dnsmasq --no-daemon --conf-file=/dev/null --port=0 --interface="$iface" \
     --bind-interfaces --listen-address="$addr" --dhcp-range=192.168.4.20,192.168.4.49,255.255.255.0,5m \
     --dhcp-option=3 --dhcp-option=6 --dhcp-leasefile="$base/leases" \
-    --pid-file="$base/dnsmasq.pid" "$dhcp_logging" > "$base/dhcp.log" 2>&1 &
-dhcp=$!
-dhcp_stamp=$(child_stamp "$dhcp" || :)
+    --pid-file="$base/dnsmasq.pid" "$dhcp_logging" > "$base/dhcp.log" 2>&1 && started=1
+dhcp=$launched
+dhcp_stamp=$launched_stamp
+[ "$started" = 1 ] || die "DHCP startup failed"
 case "$storage" in
     sd-read) http_root=/tmp/sdcard; set -- --sd-library-read;;
     sd-write) http_root=/tmp/sdcard; set -- --sd-library-write;;
     ram) http_root=$stage/music; set --; [ "$ui" = 0 ] || set -- --write-test;;
 esac
 [ "$duration" != until-exit ] || set -- "$@" --hotspot-until-exit
-"$stage/server-preview" "$addr" 8080 "$http_root" "$@" > "$base/http.private" 2>"$base/http.log" &
-http=$!
-http_stamp=$(child_stamp "$http" || :)
+launched= launched_stamp=;started=0
+start_tracked http "$stage/server-preview" "$addr" 8080 "$http_root" "$@" > "$base/http.private" 2>"$base/http.log" && started=1
+http=$launched
+http_stamp=$launched_stamp
+[ "$started" = 1 ] || die "HTTP startup failed"
 sleep 1
 child_alive "$dhcp" "$dhcp_stamp" && child_alive "$http" "$http_stamp" || die "DHCP or HTTP startup failed"
 awk -v url="URL http://$addr:8080/" '

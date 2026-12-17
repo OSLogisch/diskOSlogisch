@@ -9,7 +9,8 @@ static pid_t sh_pid;
 static unsigned sh_generation;
 static uint32_t sh_since;
 static int sh_session,sh_stopping,sh_active,sh_close,sh_fault;
-static int sh_storage,sh_sd,sh_returning,sh_result,sh_radio_done;
+static int sh_storage,sh_sd,sh_returning,sh_result,sh_radio_done,sh_recovering;
+static uint32_t sh_recovery_since;
 static lv_obj_t *sh_content,*sh_qr;
 static char sh_password[25],sh_code[33];
 static int sh_read(const char *path,char *buf,size_t cap){
@@ -99,6 +100,14 @@ static void sh_tick(lv_timer_t *t){
        ui_source_switch_pending()||screen_current()!=SCR_WORKMODE||
        ipc_generation()!=sh_generation||cfg_get_int(SP_CONNECTION_KEY,SP_CONNECTION_WIFI)!=SP_CONNECTION_HOTSPOT)sp_exiting=1;
     if(sh_returning){sh_finish(sh_result);return;}
+    if(sh_recovering){
+        struct stat st;int fenced=lstat(SH_FENCE,&st)==0||errno!=ENOENT;
+        char state[32]={0};
+        if(!fenced){sh_recovering=0;sh_finish(0);return;}
+        if((sh_read(SH_BASE "/state",state,sizeof state)&&!strcmp(state,"ERROR\n"))||
+           (uint32_t)(now-sh_recovery_since)>180000u){sh_recovering=0;sh_finish(1);return;}
+        sh_label("Recovering Hotspot...");return;
+    }
     if(sh_sd&&!sp_exiting){
         int locked=ui_server_sd_poll();
         if(locked<0){sh_fault=1;sp_exiting=1;}
@@ -114,6 +123,12 @@ static void sh_tick(lv_timer_t *t){
     int status=0;pid_t r=waitpid(sh_pid,&status,WNOHANG);
     if(r==sh_pid||(r<0&&errno==ECHILD)){
         sh_pid=0;struct stat st;int fenced=lstat(SH_FENCE,&st)==0||errno!=ENOENT;
+        if(fenced&&(r<0||!WIFEXITED(status))){
+            /* A separate watchdog owns cleanup after a forced supervisor
+             * death. Do not return Local or resume station operations yet. */
+            sh_recovering=1;sh_recovery_since=now;sh_clear();lv_timer_set_period(sp_timer,250);
+            sh_label("Recovering Hotspot...");return;
+        }
         sh_finish(sh_fault||fenced||r<0||!WIFEXITED(status)||(WEXITSTATUS(status)!=0&&WEXITSTATUS(status)!=10));return;
     }
     if(!sh_active&&!sh_stopping&&(uint32_t)(now-sh_since)>45000){sp_exiting=1;sh_fault=1;}
@@ -166,7 +181,7 @@ static void sp_hotspot_open(void){
         ui_toast("Pause playback and insert the SD card");return;
     }
     if(!wifi_hotspot_begin()){ui_toast("Wi-Fi is busy. Try again shortly");return;}
-    sp_exiting=sh_stopping=sh_active=sh_close=sh_fault=sh_returning=sh_result=sh_radio_done=sh_sd=0;sh_pid=0;sh_generation=ipc_generation();sh_since=lv_tick_get();
+    sp_exiting=sh_stopping=sh_active=sh_close=sh_fault=sh_returning=sh_result=sh_radio_done=sh_sd=sh_recovering=0;sh_pid=0;sh_generation=ipc_generation();sh_since=lv_tick_get();
     sp_timer=lv_timer_create(sh_tick,250,NULL);
     if(!sp_timer){wifi_hotspot_end();ui_toast("Hotspot timer unavailable");return;}
     if(sh_storage!=SP_STORAGE_RAM){
