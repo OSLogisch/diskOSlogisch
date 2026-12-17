@@ -10,6 +10,7 @@
 #include "local_queue_ui.h"
 #include "ui_dialog.h"
 #include "playlist_cover.h"
+#include "sdio.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -255,6 +256,80 @@ static void cover_file_cb(lv_event_t *e){
     snprintf(msg,sizeof msg,"SD: PlaylistCovers/%lld.jpg or .png",uid);
     ui_toast(msg);
 }
+static struct {
+    long pid;
+    long long uid;
+    unsigned long mount;
+    uint64_t generation;
+    struct stat directory;
+    playlist_cover_entry cover;
+} g_cover_remove;
+
+static int open_cover_directory(struct stat *stamp){
+    int root=open("/tmp/sdcard",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    if(root<0)return -1;
+    int dir=openat(root,"PlaylistCovers",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    if(dir>=0){
+        struct stat card;
+        if(fstat(root,&card)||fstat(dir,stamp)||card.st_dev!=stamp->st_dev){
+            close(dir);dir=-1;errno=EIO;
+        }
+    }
+    int saved_errno=errno;
+    close(root);
+    errno=saved_errno;
+    return dir;
+}
+
+static void remove_cover_yes(lv_event_t *e){
+    if(lv_event_get_code(e)!=LV_EVENT_CLICKED||!g_dialog)return;
+    close_pop(&g_dialog);
+    if(!sd_io_begin()){ui_toast("SD card unavailable");return;}
+    struct stat stamp;
+    uint64_t generation;
+    int dir=open_cover_directory(&stamp),removed=0;
+    if(dir>=0&&g_pid==g_cover_remove.pid&&mdb_playlist_cover_uid(g_pid,0)==g_cover_remove.uid&&
+       stamp.st_dev==g_cover_remove.directory.st_dev&&stamp.st_ino==g_cover_remove.directory.st_ino&&
+       sd_io_mount_snapshot(&generation)==g_cover_remove.mount&&generation==g_cover_remove.generation&&
+       sd_io_allowed()){
+        removed=playlist_cover_remove_at(dir,stamp.st_dev,g_cover_remove.uid,&g_cover_remove.cover);
+    }
+    if(dir>=0)close(dir);
+    sd_io_end();
+    ui_toast(removed>0?"Cover removed":removed<0?"Cover removed - sync failed":"Cover changed or unavailable");
+}
+
+static void remove_cover_menu(lv_event_t *e){
+    if(lv_event_get_code(e)!=LV_EVENT_CLICKED)return;
+    close_pop(&g_menu);
+    if(!sd_io_begin()){ui_toast("SD card unavailable");return;}
+    uint64_t generation;
+    unsigned long mount=sd_io_mount_snapshot(&generation);
+    long long uid=mdb_playlist_cover_uid(g_pid,0);
+    int found=0;
+    if(mount&&uid>0){
+        int dir=open_cover_directory(&g_cover_remove.directory);
+        if(dir>=0){
+            found=playlist_cover_find_at(dir,g_cover_remove.directory.st_dev,uid,&g_cover_remove.cover);
+            close(dir);
+        }else if(errno!=ENOENT)found=-1;
+    }
+    sd_io_end();
+    if(found!=1){ui_toast(found<0||!mount?"Cover unavailable":"No custom cover");return;}
+    g_cover_remove.pid=g_pid;g_cover_remove.uid=uid;
+    g_cover_remove.mount=mount;g_cover_remove.generation=generation;
+    close_pop(&g_dialog);
+    ui_dialog_t d=ui_dialog_menu_create(lv_layer_top());g_dialog=d.scrim;
+    lv_obj_add_event_cb(g_dialog,popup_deleted,LV_EVENT_DELETE,NULL);
+    char title[64];
+    snprintf(title,sizeof title,"Remove %s?",g_cover_remove.cover.name);
+    lv_obj_t *label=ui_dialog_label(&d,title);
+    lv_obj_set_style_text_font(label,TF(UI_18),0);
+    ui_menu_list_row(d.content,"Remove Cover",NULL,NULL,THEME_CLR_STATUS_DANGER,remove_cover_yes,NULL,"playlistview.cover.remove.confirm");
+    ui_dialog_menu_button(&d,"Cancel",THEME_CLR_TEXT_SECONDARY,del_no_cb,"playlistview.cover.remove.cancel");
+    ui_dialog_finalize(&d);
+}
+
 static void queue_all_cb(lv_event_t *e){
     if(lv_event_get_code(e)!=LV_EVENT_CLICKED)return;
     close_pop(&g_menu);
@@ -274,6 +349,7 @@ static void open_menu_cb(lv_event_t *e){
     ui_menu_list_row(d.content,"Edit Name",NULL,NULL,THEME_CLR_TEXT_PRIMARY,rename_cb,NULL,"playlistview.rename");
     ui_menu_list_row(d.content,"Export to SD",NULL,NULL,THEME_CLR_TEXT_PRIMARY,export_cb,NULL,"playlistview.export");
     ui_menu_list_row(d.content,"Cover File",NULL,NULL,THEME_CLR_TEXT_PRIMARY,cover_file_cb,NULL,"playlistview.cover");
+    ui_menu_list_row(d.content,"Remove Cover",NULL,NULL,THEME_CLR_TEXT_PRIMARY,remove_cover_menu,NULL,"playlistview.cover.remove");
     ui_menu_list_row(d.content,"Delete Playlist",NULL,NULL,THEME_CLR_STATUS_DANGER,del_menu_cb,NULL,"playlistview.delete");
     ui_dialog_menu_button(&d,"Cancel",THEME_CLR_TEXT_SECONDARY,menu_dismiss_cb,"playlistview.cancel");
     ui_dialog_finalize(&d);
