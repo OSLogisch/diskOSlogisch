@@ -236,7 +236,7 @@ kill(){
                 child = subprocess.Popen(["sh",str(script),*args],env=env,
                                          stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
                 try:
-                    if success or case in ("restore_fail","owner_lost","forward_changed","v6_forward_changed"):
+                    if success or case in ("restore_fail","owner_lost","fence_release_fail","forward_changed","v6_forward_changed"):
                         deadline = time.monotonic()+15
                         while time.monotonic()<deadline and child.poll() is None:
                             marker = ui_base/"state"
@@ -262,6 +262,8 @@ kill(){
                         elif case=="v6_forward_changed":
                             forward6_iface.write_text("1\n")
                         elif case != "configured_expiry":
+                            if case == "fence_release_fail":
+                                (fence/"unexpected").touch()
                             child.terminate()
                     else:
                         password = None
@@ -282,7 +284,8 @@ kill(){
                         assert final["ap"] and final["selected"]==7 and final["update"]==0, final
                     else:
                         assert not final["ap"], final
-                    if case in ("restore_fail","owner_lost"):
+                    if case in ("restore_fail","owner_lost","fence_release_fail"):
+                        assert "Station settings restored" not in out
                         assert fence.exists() and (ui_base/"state").read_text().strip()=="ERROR"
                     else:
                         assert not fence.exists() and not ui_base.exists()
@@ -335,7 +338,7 @@ if __name__ == "__main__":
     subprocess.run(["sh","-n",str(SOURCE)],check=True)
     for case in ("success","config_fail","dhcp_fail","overlap","restore_fail"):
         test(case)
-    for case in ("success","configured_expiry","config_fail","dhcp_fail","overlap","restore_fail","bad_ready","owner_lost","forward_changed","v6_forward_changed",
+    for case in ("success","configured_expiry","config_fail","dhcp_fail","overlap","restore_fail","bad_ready","owner_lost","fence_release_fail","forward_changed","v6_forward_changed",
                  "offline_scan","offline_disconnected","offline_inactive","offline_dhcp_running",
                  "offline_dhcp_fail","offline_bad_snapshot","router_lost","wrong_interface",
                  "cold_success","cold_dhcp_fail","cold_hard_blocked","cold_link_fail","cold_supplicant_fail"):

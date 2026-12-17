@@ -287,9 +287,11 @@ cleanup(){
         if client_identity; then kill -CONT "$client" || failed=1; else failed=1; fi
     fi
     rm -f "$base/password" "$base/http.private"
+    if [ "$failed" = 0 ] && [ "$marker_owned" = 1 ]; then
+        rmdir "$marker" || failed=1
+    fi
     if [ "$failed" = 0 ]; then
         state OFF; echo "Station settings restored"
-        if [ "$marker_owned" = 1 ]; then rmdir "$marker" || { failed=1; rc=1; }; fi
     fi
     if [ "$failed" != 0 ]; then state ERROR; echo "Restoration uncertain; reboot the Disc before further tests"; rc=1; fi
     if [ "$ui" = 1 ] && [ "$failed" = 0 ]; then rm -rf "$base"; fi
