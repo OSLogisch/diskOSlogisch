@@ -92,7 +92,7 @@ child_alive(){
 proc_stamp(){
     awk '{sub(/^.*\) /, ""); if($1!="Z") print $20}' "/proc/$1/stat" 2>/dev/null
 }
-owner_pid=$
+owner_pid=$$
 owner_stamp=$(proc_stamp "$owner_pid")
 [ -n "$owner_stamp" ] || die "cannot identify Hotspot supervisor"
 owner_alive(){ [ "$(proc_stamp "$owner_pid")" = "$owner_stamp" ]; }
