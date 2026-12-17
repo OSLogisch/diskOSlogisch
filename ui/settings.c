@@ -759,7 +759,7 @@ static const setting_t TABLE[] = {
     { "Network", "Server Mode", "Server Connection", ST_CHOICE, SP_CONNECTION_KEY, 0,0,0,
       OPT_SERVER_CONNECTION, SP_CONNECTION_COUNT, NULL, NULL, SP_CONNECTION_WIFI },
 #ifdef DISKOS_SERVER_BUNDLED
-    { "Network", "Server Mode", "Server Storage (Wi-Fi)", ST_CHOICE, SP_STORAGE_KEY, 0,0,0,
+    { "Network", "Server Mode", "Server Storage", ST_CHOICE, SP_STORAGE_KEY, 0,0,0,
       OPT_SERVER_STORAGE, SP_STORAGE_COUNT, NULL, NULL, SP_STORAGE_RAM },
     { "Network", "Server Mode", "Native Playlist Page", ST_SLIDER, SP_NATIVE_PLAYLIST_PAGE, 1,SP_NATIVE_PAGES,1, NULL,0, NULL,NULL,1 },
     { "Network", "Server Mode", "Native Track Page", ST_SLIDER, SP_NATIVE_TRACK_PAGE, 1,SP_NATIVE_PAGES,1, NULL,0, NULL,NULL,1 },

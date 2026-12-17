@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Separate RAM-only AP lifecycle; no stock SD or native playlist mutations. */
+/* AP lifecycle shares the SD handoff used by station Wi-Fi. */
 #include "server_preview_hotspot_view.h"
 #include "fwcaps.h"
 #define SH_HELPER SP_BASE "/hotspot-proof.sh"
@@ -9,6 +9,7 @@ static pid_t sh_pid;
 static unsigned sh_generation;
 static uint32_t sh_since;
 static int sh_session,sh_stopping,sh_active,sh_close,sh_fault;
+static int sh_storage,sh_sd,sh_returning,sh_result,sh_radio_done;
 static lv_obj_t *sh_content,*sh_qr;
 static char sh_password[25],sh_code[33];
 static int sh_read(const char *path,char *buf,size_t cap){
@@ -60,12 +61,26 @@ static int sh_launch(int cold){
         closed=syscall(SYS_close_range,3u,~0u,0u)==0;
 #endif
         if(!closed)for(int fd=3;fd<maxfd;fd++)close(fd);
-        execl("/bin/sh","sh",SH_HELPER,cold?"ui-off":"ui",duration,(char*)NULL);_exit(127);
+        const char *storage=sh_storage==SP_STORAGE_SD_MANAGE?"sd-write":sh_storage==SP_STORAGE_SD_READ?"sd-read":"ram";
+        execl("/bin/sh","sh",SH_HELPER,cold?"ui-off":"ui",duration,storage,(char*)NULL);_exit(127);
     }
     sh_pid=child;return 1;
 }
 static void sh_finish(int failed){
-    sh_clear();wifi_hotspot_end();
+    sh_clear();
+    if(!sh_radio_done){wifi_hotspot_end();sh_radio_done=1;}
+    if(sh_sd){
+        /* No SD return while the AP supervisor may still own its HTTP writer. */
+        struct stat st;int fenced=lstat(SH_FENCE,&st)==0||errno!=ENOENT;
+        if(fenced||sp_album_recovery_needed())sh_fault=1;
+        if(!sh_returning)sh_result=failed||sh_fault;
+        sh_returning=1;
+        int done=ui_server_sd_end(fenced||sp_album_recovery_needed()?-1:
+            sh_storage==SP_STORAGE_SD_MANAGE?1:0);
+        if(!done){sh_label("Restoring Local Playback...");return;}
+        if(done<0)sh_result=1;
+        sh_sd=0;failed=sh_result;
+    }
     lv_timer_del(sp_timer);sp_timer=NULL;sh_session=0;power_set_hold(POWER_HOLD_SERVER,0);mark_selected();
     if(sh_close&&!failed&&sp_dialog){lv_obj_delete(sp_dialog);return;}
     sh_label(failed?"Hotspot stopped / failed\nIf WLAN does not recover, reboot":"Hotspot stopped\nWi-Fi restoring");
@@ -83,8 +98,14 @@ static void sh_tick(lv_timer_t *t){
     if(power_shutdown_phase()!=PW_OFF||ui_get_source_mode()!=0||ui_detect_source_mode()!=0||
        ui_source_switch_pending()||screen_current()!=SCR_WORKMODE||
        ipc_generation()!=sh_generation||cfg_get_int(SP_CONNECTION_KEY,SP_CONNECTION_WIFI)!=SP_CONNECTION_HOTSPOT)sp_exiting=1;
+    if(sh_returning){sh_finish(sh_result);return;}
+    if(sh_sd&&!sp_exiting){
+        int locked=ui_server_sd_poll();
+        if(locked<0){sh_fault=1;sp_exiting=1;}
+        else if(!locked&&!sh_pid){sh_label("Waiting for player lock...");return;}
+    }
     if(!sh_pid){
-        if(sp_exiting){sh_finish(0);return;}
+        if(sp_exiting){sh_finish(sh_fault);return;}
         int result=wifi_hotspot_result();
         if(result<0||(uint32_t)(now-sh_since)>10000){sh_finish(1);return;}
         if(result>0){if(!sh_launch(result==2)){sh_finish(1);return;}sh_since=now;sh_label("Starting Hotspot...");}
@@ -93,7 +114,7 @@ static void sh_tick(lv_timer_t *t){
     int status=0;pid_t r=waitpid(sh_pid,&status,WNOHANG);
     if(r==sh_pid||(r<0&&errno==ECHILD)){
         sh_pid=0;struct stat st;int fenced=lstat(SH_FENCE,&st)==0||errno!=ENOENT;
-        sh_finish(sh_fault||fenced||r<0||!WIFEXITED(status)||WEXITSTATUS(status)!=0);return;
+        sh_finish(sh_fault||fenced||r<0||!WIFEXITED(status)||(WEXITSTATUS(status)!=0&&WEXITSTATUS(status)!=10));return;
     }
     if(!sh_active&&!sh_stopping&&(uint32_t)(now-sh_since)>45000){sp_exiting=1;sh_fault=1;}
     if(sp_exiting&&!sh_stopping){
@@ -134,10 +155,24 @@ static void sp_hotspot_open(void){
        sp_marker(SP_NATIVE_AUTO)!=0){
         ui_toast("Hotspot storage unavailable");return;
     }
+    sh_storage=SP_STORAGE_RAM;
+#ifdef DISKOS_SERVER_BUNDLED
+    sh_storage=cfg_get_int(SP_STORAGE_KEY,SP_STORAGE_RAM);
+    if(sh_storage!=SP_STORAGE_RAM&&sh_storage!=SP_STORAGE_SD_READ&&sh_storage!=SP_STORAGE_SD_MANAGE){
+        ui_toast("Select RAM or SD storage for Hotspot");return;
+    }
+#endif
+    if(sh_storage!=SP_STORAGE_RAM&&(!sp_sd_root_ready("/tmp/sdcard")||ui_is_playing())){
+        ui_toast("Pause playback and insert the SD card");return;
+    }
     if(!wifi_hotspot_begin()){ui_toast("Wi-Fi is busy. Try again shortly");return;}
-    sp_exiting=sh_stopping=sh_active=sh_close=sh_fault=0;sh_pid=0;sh_generation=ipc_generation();sh_since=lv_tick_get();
+    sp_exiting=sh_stopping=sh_active=sh_close=sh_fault=sh_returning=sh_result=sh_radio_done=sh_sd=0;sh_pid=0;sh_generation=ipc_generation();sh_since=lv_tick_get();
     sp_timer=lv_timer_create(sh_tick,250,NULL);
     if(!sp_timer){wifi_hotspot_end();ui_toast("Hotspot timer unavailable");return;}
+    if(sh_storage!=SP_STORAGE_RAM){
+        if(ui_server_sd_begin()<0){lv_timer_del(sp_timer);sp_timer=NULL;wifi_hotspot_end();ui_toast("SD handoff unavailable");return;}
+        sh_sd=1;
+    }
     sh_session=1;
     power_set_hold(POWER_HOLD_SERVER,1);
     const ui_dialog_cfg_t cfg={.width=248,.margin=6,.scrim=1,.actions=1,.fit_width=0};

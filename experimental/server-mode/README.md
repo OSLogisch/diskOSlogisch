@@ -326,3 +326,14 @@ each batch retains bounded memory and the
 existing per-playlist track limit. Unsaved browser edits are not applied.
 The card and native database are never exposed as simultaneous writers.
 This is software integration; physical V2.57 handoff remains unqualified.
+
+### Hotspot SD management
+
+Bundled V2.57 Hotspot uses the selected Server Storage setting. RAM keeps
+local playback available; SD Read Only and Manage SD require paused playback
+and the same exclusive player handoff as station Wi-Fi. The AP supervisor
+passes the guarded SD capability to the HTTP worker, drains SD writes before
+radio restoration, and recovers interrupted album journals before returning
+Local. A write session requests a scan on return (also on uncertain exit when
+ownership and the journal are clean). Native playlist editing still requires
+station Wi-Fi. Physical SD and radio acceptance remains outstanding.

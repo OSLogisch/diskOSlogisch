@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Explicit, time-limited V2.57 AP qualification; UI mode uses a parked preview worker.
 # prepare prints the per-run password before SSH disconnects; run is supervised
-# by the shell and must be launched with nohup. Never point at the real SD.
+# by the shell and must be launched with nohup. Bundled UI SD sessions require the player handoff.
 set -eu
 umask 077
 export LC_ALL=C
@@ -37,17 +37,20 @@ check_duration(){
     case "$1" in ''|*[!0-9]*) die "invalid duration";; esac
     [ "$1" -ge 30 ] && [ "$1" -le 600 ] || die "duration must be 30-600 seconds"
 }
-ui=0 cold=0
+ui=0 cold=0 storage=ram
 marker=/tmp/.diskos_hotspot_active
 case "${1:-}" in
 ui|ui-off)
-    [ "$#" -le 2 ] || die "usage: $0 ui|ui-off [seconds|until-exit]"
+    [ "$#" -le 3 ] || die "usage: $0 ui|ui-off [seconds|until-exit] [ram|sd-read|sd-write]"
     ui_duration=${2-600}
+    storage=${3-ram}
+    case "$storage" in ram|sd-read|sd-write) ;; *) die "invalid storage";; esac
     [ "$ui_duration" = until-exit ] || check_duration "$ui_duration"
     [ "$1" = ui ] || cold=1
     ui=1
     # The UI starts its verified helper from either the bundled or staged RAM tree.
     case "$0" in /*/*) stage=${0%/*};; *) die "absolute helper path required";; esac
+    [ "$storage" = ram ] || [ "$stage" = /tmp/diskos-server-bundled ] || die "SD requires bundled UI"
     base=/tmp/diskos-hotspot-ui
     mkdir "$base" || die "previous UI proof exists; reboot"
     trap 'rm -rf "$base"' EXIT
@@ -129,7 +132,11 @@ case "$password" in *[!0-9a-f]*) die "invalid prepared password";; esac
 [ "${#password}" = 24 ] || die "invalid prepared password"
 [ -x "$stage/server-preview" ] && [ ! -L "$stage/server-preview" ] && [ ! -L "$stage/music" ] || die "stage RAM server first"
 awk -v p="$stage/music" '$2==p && $3=="tmpfs"{ok=1} END{exit !ok}' /proc/mounts || die "RAM scratch mount required"
-[ ! -e "$stage/use-sd-test" ] && [ ! -e "$stage/suite-test" ] && [ ! -e "$stage/native-playlist-pid" ] || die "RAM-only stage required"
+[ ! -e "$stage/use-sd-test" ] && [ ! -e "$stage/suite-test" ] && [ ! -e "$stage/native-playlist-pid" ] || die "unrelated stage markers"
+if [ "$storage" != ram ]; then
+    [ "$ui" = 1 ] && [ -f /tmp/.diskos_sd_export_intent ] &&
+        [ "$(cat /tmp/.diskos_sd_export_intent)" = "S 0" ] || die "SD handoff missing"
+fi
 if [ "$cold" = 1 ]; then
     command -v rfkill >/dev/null && command -v wpa_supplicant >/dev/null || die "missing radio tools"
     mkdir "$marker" || die "hotspot ownership already held"
@@ -241,14 +248,23 @@ cleanup(){
     if [ -n "$dhcp" ] && [ -z "$dhcp_stamp" ]; then dhcp_stamp=$(child_stamp "$dhcp"); fi
     if child_alive "$http" "$http_stamp"; then kill "$http" 2>/dev/null; fi
     if child_alive "$dhcp" "$dhcp_stamp"; then kill "$dhcp" 2>/dev/null; fi
-    # Bound daemon shutdown before restoring the radio.
+    # SD publication/rollback must drain. Never forcibly kill a card writer.
     [ -z "$http$dhcp" ] || sleep 1
-    if child_alive "$http" "$http_stamp"; then kill -KILL "$http" 2>/dev/null; fi
+    if [ "$storage" != sd-write ] && child_alive "$http" "$http_stamp"; then kill -KILL "$http" 2>/dev/null; fi
     if child_alive "$dhcp" "$dhcp_stamp"; then kill -KILL "$dhcp" 2>/dev/null; fi
-    if [ -n "$http" ]; then wait "$http" 2>/dev/null; fi
+    http_result=0
+    if [ -n "$http" ]; then wait "$http" 2>/dev/null; http_result=$?; fi
     if [ -n "$dhcp" ]; then wait "$dhcp" 2>/dev/null; fi
     state RESTORING
     failed=0
+    if [ "$storage" = sd-write ]; then
+        case "$http_result" in 0|10) ;; *)
+            # The server may have died during album publication. Recover the
+            # journal under the same storage handoff before returning Local.
+            "$stage/server-preview" "$addr" 8080 /tmp/sdcard --sd-recover-only >/dev/null 2>&1 || failed=1
+            ;;
+        esac
+    fi
     [ "$added_ip" = 0 ] || ip addr del "$addr/24" dev "$iface" || failed=1
     if [ "$cold" = 1 ]; then
         restore_cold || failed=1
@@ -297,6 +313,7 @@ cleanup(){
     fi
     if [ "$failed" != 0 ]; then state ERROR; echo "Restoration uncertain; reboot the Disc before further tests"; rc=1; fi
     if [ "$ui" = 1 ] && [ "$failed" = 0 ]; then rm -rf "$base"; fi
+    if [ "$failed" = 0 ] && [ "$rc" = 0 ] && [ "$storage" = sd-write ] && [ "$http_result" = 10 ]; then rc=10; fi
     exit "$rc"
 }
 trap cleanup EXIT
@@ -383,13 +400,13 @@ dnsmasq --no-daemon --conf-file=/dev/null --port=0 --interface="$iface" \
     --pid-file="$base/dnsmasq.pid" "$dhcp_logging" > "$base/dhcp.log" 2>&1 &
 dhcp=$!
 dhcp_stamp=$(child_stamp "$dhcp" || :)
-if [ "$duration" = until-exit ]; then
-    "$stage/server-preview" "$addr" 8080 "$stage/music" --write-test --hotspot-until-exit > "$base/http.private" 2>"$base/http.log" &
-elif [ "$ui" = 1 ]; then
-    "$stage/server-preview" "$addr" 8080 "$stage/music" --write-test > "$base/http.private" 2>"$base/http.log" &
-else
-    "$stage/server-preview" "$addr" 8080 "$stage/music" > "$base/http.private" 2>"$base/http.log" &
-fi
+case "$storage" in
+    sd-read) http_root=/tmp/sdcard; set -- --sd-library-read;;
+    sd-write) http_root=/tmp/sdcard; set -- --sd-library-write;;
+    ram) http_root=$stage/music; set --; [ "$ui" = 0 ] || set -- --write-test;;
+esac
+[ "$duration" != until-exit ] || set -- "$@" --hotspot-until-exit
+"$stage/server-preview" "$addr" 8080 "$http_root" "$@" > "$base/http.private" 2>"$base/http.log" &
 http=$!
 http_stamp=$(child_stamp "$http" || :)
 sleep 1
