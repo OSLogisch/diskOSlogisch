@@ -16,6 +16,7 @@ die(){ echo "ERROR: $*" >&2; exit 1; }
 awk '$2=="/tmp" && $3=="tmpfs"{ok=1} END{exit !ok}' /proc/mounts || die "volatile /tmp required"
 for tool in wpa_cli ip dnsmasq od tr awk; do command -v "$tool" >/dev/null || die "missing $tool"; done
 wpa_pid= wpa_start=
+wpa_dir=
 wpa_owner(){
     [ -n "$wpa_pid" ] && [ "$(pidof wpa_supplicant)" = "$wpa_pid" ] &&
     [ "$(awk '{print $22}' "/proc/$wpa_pid/stat" 2>/dev/null)" = "$wpa_start" ] &&
@@ -25,17 +26,19 @@ wpa(){
     # Network IDs are scoped to a particular supplicant lifetime. Never
     # issue rollback commands against a replacement daemon.
     if [ -n "$wpa_pid" ]; then wpa_owner || return 1; fi
-    wpa_cli -i "$iface" "$@"
+    if [ -n "$wpa_dir" ]; then wpa_cli -p "$wpa_dir" -i "$iface" "$@"
+    else wpa_cli -i "$iface" "$@"; fi
 }
 # wpa_cli may exit zero even when the daemon replies FAIL.
 ok(){ [ "$(wpa "$@")" = OK ]; }
 field(){ printf '%s\n' "$1" | awk -F= -v k="$2" '$1==k{print substr($0,length(k)+2);exit}'; }
 state(){ printf '%s\n' "$1" > "$base/state.new" && mv -f "$base/state.new" "$base/state"; printf '%s\n' "$1"; }
-ui=0
+ui=0 cold=0
 marker=/tmp/.diskos_hotspot_active
 case "${1:-}" in
-ui)
-    [ "$#" = 1 ] || die "usage: $0 ui"
+ui|ui-off)
+    [ "$#" = 1 ] || die "usage: $0 ui | ui-off"
+    [ "$1" = ui ] || cold=1
     ui=1
     base=/tmp/diskos-hotspot-ui
     mkdir "$base" || die "previous UI proof exists; reboot"
@@ -67,7 +70,45 @@ case "$duration" in ''|*[!0-9]*) die "invalid duration";; esac
 [ -d "$base" ] && [ ! -L "$base" ] && [ -f "$base/password" ] && [ ! -L "$base/password" ] || die "prepare first"
 [ "$(cat "$base/state")" = OFF ] || die "proof already used"
 mkdir "$base/run.lock" || die "proof already running"
-trap 'rm -f "$base/password"; state ERROR; if [ "$ui" = 1 ]; then rm -rf "$base"; fi' EXIT
+cold_pid= radio_touched=0 marker_owned=0
+radio_flags(){
+    flags=$(cat "/sys/class/net/$iface/flags") || return 1
+    case "$flags" in 0x[0-9a-fA-F]*) ;; *) return 1;; esac
+    case "${flags#0x}" in *[!0-9a-fA-F]*) return 1;; esac
+    printf '%s\n' "$((flags & 1))"
+}
+restore_cold(){
+    [ "$radio_touched" = 1 ] || return 0
+    if [ -n "$cold_pid" ]; then
+        kill "$cold_pid" 2>/dev/null || :
+        for i in 1 2 3; do
+            kill -0 "$cold_pid" 2>/dev/null || break
+            sleep 1
+        done
+        kill -KILL "$cold_pid" 2>/dev/null || :
+        wait "$cold_pid" 2>/dev/null || :
+    fi
+    # Do not change the interface underneath an unexpected replacement.
+    [ -z "$(pidof wpa_supplicant || :)$(pidof udhcpc || :)" ] || return 1
+    restored=0
+    ip link set dev "$iface" down || restored=1
+    rfkill block wifi || restored=1
+    [ "$(cat "$radio/soft")" = 1 ] && [ "$(radio_flags)" = 0 ] || restored=1
+    return "$restored"
+}
+early_cleanup(){
+    trap - EXIT
+    trap '' HUP INT TERM
+    rm -f "$base/password"
+    state ERROR
+    if [ "$cold" = 1 ]; then
+        restore_cold || exit 1
+        if [ "$marker_owned" = 1 ]; then rmdir "$marker" || exit 1; fi
+    fi
+    if [ "$ui" = 1 ]; then rm -rf "$base"; fi
+    exit 1
+}
+trap early_cleanup EXIT
 trap 'exit 1' HUP INT TERM
 password=$(cat "$base/password")
 case "$password" in *[!0-9a-f]*) die "invalid prepared password";; esac
@@ -75,9 +116,39 @@ case "$password" in *[!0-9a-f]*) die "invalid prepared password";; esac
 [ -x "$stage/server-preview" ] && [ ! -L "$stage/server-preview" ] && [ ! -L "$stage/music" ] || die "stage RAM server first"
 awk -v p="$stage/music" '$2==p && $3=="tmpfs"{ok=1} END{exit !ok}' /proc/mounts || die "RAM scratch mount required"
 [ ! -e "$stage/use-sd-test" ] && [ ! -e "$stage/suite-test" ] && [ ! -e "$stage/native-playlist-pid" ] || die "RAM-only stage required"
+if [ "$cold" = 1 ]; then
+    command -v rfkill >/dev/null && command -v wpa_supplicant >/dev/null || die "missing radio tools"
+    mkdir "$marker" || die "hotspot ownership already held"
+    marker_owned=1
+    [ -z "$(pidof wpa_supplicant || :)$(pidof udhcpc || :)" ] || die "stock radio still active"
+    radio=
+    for entry in /sys/class/rfkill/rfkill*; do
+        [ "$(cat "$entry/type" 2>/dev/null || :)" = wlan ] || continue
+        [ -z "$radio" ] || die "ambiguous WLAN rfkill"
+        radio=$entry
+    done
+    [ -n "$radio" ] && [ "$(cat "$radio/soft")" = 1 ] && [ "$(cat "$radio/hard")" = 0 ] || die "WLAN not soft-blocked"
+    [ "$(radio_flags)" = 0 ] || die "WLAN interface is not down"
+    ip -4 addr show dev "$iface" > "$base/cold-addresses" || die "inspect WLAN addresses"
+    if grep -qw inet "$base/cold-addresses"; then die "disabled WLAN has an IPv4 address"; fi
+    wpa_dir=$base/wpa
+    printf 'ctrl_interface=%s\nupdate_config=0\n' "$wpa_dir" > "$base/ap.conf"
+    radio_touched=1
+    rfkill unblock wifi && ip link set dev "$iface" up || die "cannot enable WLAN for Hotspot"
+    [ "$(cat "$radio/soft")" = 0 ] && [ "$(radio_flags)" = 1 ] || die "WLAN did not come up"
+    wpa_supplicant -i "$iface" -c "$base/ap.conf" > "$base/wpa.log" 2>&1 &
+    cold_pid=$!
+    for i in 1 2 3 4 5; do
+        [ "$(wpa ping 2>/dev/null || :)" = PONG ] && break
+        kill -0 "$cold_pid" 2>/dev/null || die "Hotspot supplicant exited"
+        sleep 1
+    done
+    [ "$(wpa ping 2>/dev/null || :)" = PONG ] || die "Hotspot supplicant not ready"
+fi
 if [ "$ui" = 1 ]; then
     wpa_pid=$(pidof wpa_supplicant)
     case "$wpa_pid" in ''|*[!0-9]*) die "exactly one supplicant required";; esac
+    [ "$cold" = 0 ] || [ "$wpa_pid" = "$cold_pid" ] || die "Hotspot supplicant replaced"
     wpa_start=$(awk '{print $22}' "/proc/$wpa_pid/stat")
     [ -n "$wpa_start" ] && wpa_owner || die "supplicant identity"
 fi
@@ -134,7 +205,7 @@ enabled_networks(){
 enabled_networks > "$base/enabled" || die "cannot snapshot station networks"
 [ -z "$old" ] || grep -qx "$old" "$base/enabled" || die "cannot snapshot enabled station networks"
 ap= added_ip=0 dhcp= http= changed_update=0 selected=0 ap_unknown=0
-client= client_start= client_stopped=0 marker_owned=0
+client= client_start= client_stopped=0
 client_identity(){
     [ -n "$client" ] && [ "$(pidof udhcpc)" = "$client" ] && [ -r "/proc/$client/stat" ] &&
     [ "$(awk '{print $22}' "/proc/$client/stat")" = "$client_start" ] &&
@@ -164,6 +235,9 @@ cleanup(){
     state RESTORING
     failed=0
     [ "$added_ip" = 0 ] || ip addr del "$addr/24" dev "$iface" || failed=1
+    if [ "$cold" = 1 ]; then
+        restore_cold || failed=1
+    else
     removed=1
     if [ "$ap_unknown" = 1 ]; then removed=0; failed=1; fi
     if [ -n "$ap" ]; then
@@ -195,6 +269,7 @@ cleanup(){
     [ "$(wpa get update_config)" = "$update" ] || failed=1
     enabled_networks > "$base/enabled.after" || failed=1
     cmp -s "$base/enabled" "$base/enabled.after" || failed=1
+    fi
     if [ "$client_stopped" = 1 ]; then
         if client_identity; then kill -CONT "$client" || failed=1; else failed=1; fi
     fi
@@ -213,12 +288,13 @@ if [ "$ui" = 1 ]; then
     trap 'exit 0' TERM
     # The preview worker has parked its own station operations.
     # Fence any replacement UI before touching the stock client or AP.
-    mkdir "$marker" || die "hotspot ownership already held"
-    marker_owned=1
+    if [ "$marker_owned" = 0 ]; then
+        mkdir "$marker" || die "hotspot ownership already held"
+        marker_owned=1
+    fi
     client=$(pidof udhcpc || :)
-    if [ -z "$old" ]; then
-        [ -z "$client" ] || die "offline station still has stock DHCP"
-    else
+    if [ "$cold" = 1 ]; then [ -z "$client" ] || die "stock DHCP started"; fi
+    if [ -n "$old$client" ]; then
         case "$client" in ''|*[!0-9]*) die "exactly one stock DHCP client required";; esac
         client_start=$(awk '{print $22}' "/proc/$client/stat")
         [ -n "$client_start" ] && client_identity || die "stock DHCP identity"
@@ -301,7 +377,7 @@ echo "Connect iPhone to diskOS-Disc; open http://192.168.4.1:8080/"
 # Finite lifetime, no daemon outside the qualification session.
 while [ "$duration" -gt 0 ]; do
     if [ "$ui" = 1 ]; then
-        if [ -n "$old" ]; then
+        if [ -n "$client" ]; then
             client_identity && [ "$(awk '{print $3}' "/proc/$client/stat")" = T ] || die "stock DHCP ownership lost"
         else
             [ -z "$(pidof udhcpc || :)" ] || die "stock DHCP started during hotspot"

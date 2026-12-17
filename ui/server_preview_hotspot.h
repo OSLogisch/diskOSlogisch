@@ -43,7 +43,7 @@ static void sh_clear(void){
 static void sh_label(const char *text){
     if(sp_status&&strcmp(lv_label_get_text(sp_status),text))lv_label_set_text(sp_status,text);
 }
-static int sh_launch(void){
+static int sh_launch(int cold){
     long maxfd=sysconf(_SC_OPEN_MAX);if(maxfd<0||maxfd>1048576)return 0;
     pid_t parent=getpid(),child=fork();if(child<0)return 0;
     if(!child){
@@ -58,7 +58,7 @@ static int sh_launch(void){
         closed=syscall(SYS_close_range,3u,~0u,0u)==0;
 #endif
         if(!closed)for(int fd=3;fd<maxfd;fd++)close(fd);
-        execl("/bin/sh","sh",SH_HELPER,"ui",(char*)NULL);_exit(127);
+        execl("/bin/sh","sh",SH_HELPER,cold?"ui-off":"ui",(char*)NULL);_exit(127);
     }
     sh_pid=child;return 1;
 }
@@ -84,7 +84,7 @@ static void sh_tick(lv_timer_t *t){
         if(sp_exiting){sh_finish(0);return;}
         int result=wifi_hotspot_result();
         if(result<0||(uint32_t)(now-sh_since)>10000){sh_finish(1);return;}
-        if(result==1){if(!sh_launch()){sh_finish(1);return;}sh_since=now;sh_label("Starting Hotspot...");}
+        if(result>0){if(!sh_launch(result==2)){sh_finish(1);return;}sh_since=now;sh_label("Starting Hotspot...");}
         return;
     }
     int status=0;pid_t r=waitpid(sh_pid,&status,WNOHANG);
@@ -129,7 +129,7 @@ static void sp_hotspot_open(void){
        sp_marker(SP_NATIVE_AUTO)!=0){
         ui_toast("Stage Hotspot RAM test first");return;
     }
-    if(!wifi_hotspot_begin()){ui_toast("Enable Wi-Fi and wait for it to settle");return;}
+    if(!wifi_hotspot_begin()){ui_toast("Wi-Fi is busy. Try again shortly");return;}
     sp_exiting=sh_stopping=sh_active=sh_close=sh_fault=0;sh_pid=0;sh_generation=ipc_generation();sh_since=lv_tick_get();
     sp_timer=lv_timer_create(sh_tick,250,NULL);
     if(!sp_timer){wifi_hotspot_end();ui_toast("Hotspot timer unavailable");return;}

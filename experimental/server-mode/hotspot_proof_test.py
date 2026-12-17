@@ -14,6 +14,10 @@ s = json.loads(p.read_text())
 a = sys.argv[1:]
 name = pathlib.Path(sys.argv[0]).name
 case = os.environ["MOCK_CASE"]
+cold = case.startswith("cold_")
+radio = p.parent/"radio"
+flags = p.parent/"flags"
+child_pid = p.parent/"cold-pid"
 def save():
     p.write_text(json.dumps(s))
 def reply(msg="OK"):
@@ -22,7 +26,13 @@ def reply(msg="OK"):
 if name == "id":
     print(0)
 elif name == "pidof":
-    if a == ["udhcpc"] and case.startswith("offline") and case != "offline_busy":
+    if cold:
+        if a == ["udhcpc"] or not child_pid.exists(): sys.exit(1)
+        pid = child_pid.read_text()
+        if not pathlib.Path("/proc",pid,"stat").exists(): sys.exit(1)
+        print(pid)
+        sys.exit(0)
+    if a == ["udhcpc"] and case.startswith("offline") and case != "offline_dhcp_running":
         sys.exit(1)
     print(4243 if a==["wpa_supplicant"] else 4242)
 elif name == "sleep":
@@ -31,8 +41,11 @@ elif name == "ip":
     if "route" in a:
         print("192.168.0.0/16 dev wlan0" if case == "overlap" else "192.168.1.0/24 dev wlan0")
     elif "show" in a:
-        print("inet 192.168.1.20/24")
+        if not cold: print("inet 192.168.1.20/24")
         if s["ip"]: print("inet 192.168.4.1/24")
+    elif "link" in a:
+        if a[-1] == "up" and case == "cold_link_fail": sys.exit(1)
+        flags.write_text("0x1\n" if a[-1] == "up" else "0x0\n")
     elif "add" in a:
         s["ip"] = True
         save()
@@ -41,9 +54,14 @@ elif name == "ip":
         save()
     else: sys.exit(2)
 elif name == "wpa_cli":
+    if cold:
+        if a[0] != "-p" or not child_pid.exists(): sys.exit(2)
+        a = a[2:]
     a = a[2:]
     cmd = a[0]
-    if cmd == "status":
+    if cmd == "ping":
+        print("PONG")
+    elif cmd == "status":
         if s["selected"] is None:
             print("wpa_state=" + s["radio_state"])
         else:
@@ -91,6 +109,16 @@ elif name == "wpa_cli":
 elif name == "dnsmasq":
     if case.endswith("dhcp_fail"): sys.exit(1)
     time.sleep(120)
+elif name == "rfkill":
+    (radio/"soft").write_text("1\n" if a[0] == "block" else "0\n")
+elif name == "wpa_supplicant":
+    if case == "cold_supplicant_fail": sys.exit(1)
+    pid = str(os.getpid())
+    (p.parent/"proc"/pid).mkdir()
+    (p.parent/"proc"/pid/"stat").write_text(pid+" (wpa_supplicant) S "+"1 "*18+"777\n")
+    (p.parent/"proc"/pid/"comm").write_text("wpa_supplicant\n")
+    child_pid.write_text(pid)
+    time.sleep(120)
 elif name == "server-preview":
     print("URL http://192.168.4.1:8080/", flush=True)
     print("CODE " + ("bad" if case=="bad_ready" else "a"*32), flush=True)
@@ -109,21 +137,31 @@ def test(case, ui=False):
         mock = bins/"mock"
         mock.write_text(MOCK)
         mock.chmod(0o700)
-        for n in ("id", "sleep", "ip", "wpa_cli", "dnsmasq", "pidof"):
+        for n in ("id", "sleep", "ip", "wpa_cli", "dnsmasq", "pidof", "rfkill", "wpa_supplicant"):
             (bins/n).symlink_to(mock)
         # The real script rejects symlinked server binaries.
         (stage/"server-preview").write_text(MOCK)
         (stage/"server-preview").chmod(0o700)
         state = root/"mock.json"
         initial = dict(selected=0, update=1, enabled=[0,1], ip=False, ap=False)
-        offline = case.startswith("offline")
-        success = case in ("success", "offline_scan", "offline_disconnected", "offline_inactive", "router_lost")
+        cold = case.startswith("cold_")
+        offline = case.startswith("offline") or cold
+        parks_dhcp = not offline or case == "offline_dhcp_running"
+        success = case in ("success", "offline_scan", "offline_disconnected", "offline_inactive", "offline_dhcp_running", "router_lost", "cold_success")
         if offline:
             initial.update(selected=None, radio_state="SCANNING")
             if case == "offline_disconnected":
                 initial.update(radio_state="DISCONNECTED")
             if case == "offline_inactive":
                 initial.update(radio_state="INACTIVE", enabled=[])
+        if cold:
+            initial.update(radio_state="INACTIVE", enabled=[], update=0)
+            radio = root/"radio"
+            radio.mkdir()
+            (radio/"type").write_text("wlan\n")
+            (radio/"soft").write_text("1\n")
+            (radio/"hard").write_text("1\n" if case == "cold_hard_blocked" else "0\n")
+            (root/"flags").write_text("0x0\n")
         state.write_text(json.dumps(initial))
         mounts, forwarding = root/"mounts", root/"forward"
         mounts.write_text("tmpfs /tmp tmpfs rw 0 0\ntmpfs %s tmpfs rw 0 0\n" % (stage/"music"))
@@ -166,6 +204,9 @@ def test(case, ui=False):
             source = source.replace("/proc/$client/", str(proc)+"/$client/")
             source = source.replace("/proc/$wpa_pid/", str(proc)+"/$wpa_pid/")
             source = source.replace("/proc/[0-9]*/stat", str(proc)+"/[0-9]*/stat")
+            if cold:
+                source = source.replace("/sys/class/rfkill/rfkill*",str(radio))
+                source = source.replace("/sys/class/net/$iface/flags",str(root/"flags"))
             source = source.replace("set -eu", """set -eu
 kill(){
     if [ "$#" = 2 ] && [ "$2" = 4242 ]; then
@@ -186,7 +227,7 @@ kill(){
                                   capture_output=True,text=True,timeout=25)
         if ui:
             def session():
-                child = subprocess.Popen(["sh",str(script),"ui"],env=env,
+                child = subprocess.Popen(["sh",str(script),"ui-off" if cold else "ui"],env=env,
                                          stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
                 try:
                     if success or case in ("restore_fail","owner_lost","forward_changed","v6_forward_changed"):
@@ -202,7 +243,10 @@ kill(){
                                 raise AssertionError((case,"UI AP exited before readiness",out,err))
                             raise AssertionError((case,"UI AP readiness timed out"))
                         assert fence.is_dir()
-                        assert (stock/"stat").read_text().split()[2] == ("S" if offline else "T")
+                        assert (stock/"stat").read_text().split()[2] == ("T" if parks_dhcp else "S")
+                        if cold:
+                            assert (radio/"soft").read_text().strip()=="0"
+                            assert (root/"flags").read_text().strip()=="0x1"
                         password = (ui_base/"password").read_text().strip()
                         assert len(password)==24 and (ui_base/"http.private").read_text().startswith("URL http://192.168.4.1:8080/\nCODE ")
                         if case=="owner_lost":
@@ -222,6 +266,11 @@ kill(){
                     assert not (ui_base/"password").exists() and not (ui_base/"http.private").exists()
                     final=json.loads(state.read_text())
                     assert not final["ip"], final
+                    if cold:
+                        assert (radio/"soft").read_text().strip()=="1"
+                        assert (root/"flags").read_text().strip()=="0x0"
+                        # Private supplicant memory disappears with its process.
+                        final=initial if (root/"cold-pid").exists() else final
                     if case=="owner_lost":
                         # A stale ID must not be removed from the replacement daemon.
                         assert final["ap"] and final["selected"]==7 and final["update"]==0, final
@@ -274,6 +323,7 @@ if __name__ == "__main__":
     for case in ("success","config_fail","dhcp_fail","overlap","restore_fail"):
         test(case)
     for case in ("success","config_fail","dhcp_fail","overlap","restore_fail","bad_ready","owner_lost","forward_changed","v6_forward_changed",
-                 "offline_scan","offline_disconnected","offline_inactive","offline_busy",
-                 "offline_dhcp_fail","offline_bad_snapshot","router_lost","wrong_interface"):
+                 "offline_scan","offline_disconnected","offline_inactive","offline_dhcp_running",
+                 "offline_dhcp_fail","offline_bad_snapshot","router_lost","wrong_interface",
+                 "cold_success","cold_dhcp_fail","cold_hard_blocked","cold_link_fail","cold_supplicant_fail"):
         test(case, ui=True)

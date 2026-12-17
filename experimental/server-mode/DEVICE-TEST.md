@@ -79,8 +79,8 @@ Report only the state transitions, count of DHCP acknowledgements and phone/Safa
 
 33. **Routerless Hotspot preview (V2.57):** Complete step 30 once on a trusted
     station, then exit Server Mode. Keep Wi-Fi enabled and power off the
-    saved access point. Wait for the Disc to lose its station IPv4 address
-    and for the stock DHCP client to exit. Start Hotspot (test) from the same
+    saved access point. Wait for the Disc to lose its station IPv4 address.
+    Start Hotspot (test) from the same
     menu with only the bounded RAM stage in place. On iPhone, accept the
     no-internet network, scan the Wi-Fi QR, confirm a DHCP address in
     `192.168.4.20–49`, and upload and download a small copied file. Compare its
@@ -92,8 +92,9 @@ Report only the state transitions, count of DHCP acknowledgements and phone/Safa
     Power the access point back on, and check the Disc reconnects
     and playback resumes normally. Repeat while cancelling during startup
     and once at session expiry. Verify the AP address and helper children
-    disappear and the boot-scoped fence clears. A remaining stock DHCP client
-    at entry is an expected refusal for the offline path. Record the commit,
+    disappear and the boot-scoped fence clears. If a stock DHCP client is
+    still running, verify the same PID resumes after Exit. An active lease
+    script must prevent startup. Record the commit,
     firmware, station state before/after and each result without credentials.
 
 ### Evidence required before enabling production storage access
@@ -113,9 +114,12 @@ For Wi-Fi-off startup qualification, record the WLAN rfkill state, link state,
 and number of supplicant and DHCP processes before entry and after Exit.
 The pinned V2.57 stock start script unblocks the WLAN radio, sets `wlan0`
 up and starts both a supplicant and a DHCP client. Its stop script kills
-both processes globally. Test that a Hotspot can start and restore the
-prior off state without invoking global process cleanup. The current
-preview does not exercise this case.
+both processes globally. Select Hotspot with Wi-Fi explicitly disabled and
+the router off. Verify the private AP comes up, then check that Exit,
+startup cancellation, UI termination and shutdown restore a down interface
+and soft-blocked WLAN with no remaining supplicant or DHCP server. Verify
+the Wi-Fi preference still reads Off, saved profiles are intact and the
+next manual Wi-Fi enable reconnects normally. Repeat with Bluetooth on.
 
 For Queue qualification, use the
 [V2.57 device checklist](../../docs/queue-device-qualification.md). A copy
