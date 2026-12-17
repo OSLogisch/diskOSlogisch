@@ -60,6 +60,13 @@ static int sp_start_session(sp_process *p,const char *binary,const char *root,co
     if(fcntl(pipefd[0],F_SETFL,O_NONBLOCK)<0){close(pipefd[0]);close(pipefd[1]);goto fail;}
     long maxfd=sysconf(_SC_OPEN_MAX);
     if(maxfd<0||maxfd>1048576){close(pipefd[0]);close(pipefd[1]);goto fail;}
+    /* Prepare environment before fork: the UI has worker threads. */
+    char view_env[96],code_env[64];char *envp[]={view_env,NULL,NULL};
+    int managed=access==SP_MANAGED_FILES||access==SP_MANAGED_NATIVE;
+    if(managed){
+        snprintf(view_env,sizeof view_env,"DISKOS_MANAGE_VIEW=%s/%u/%u",access==SP_MANAGED_NATIVE?"native":"files",lp,tp);
+        if(code&&*code){snprintf(code_env,sizeof code_env,"DISKOS_MANAGE_CODE=%s",code);envp[1]=code_env;}
+    }
     pid_t parent=getpid(),child=fork();
     if(child<0){close(pipefd[0]);close(pipefd[1]);goto fail;}
     if(!child){
@@ -81,12 +88,9 @@ static int sp_start_session(sp_process *p,const char *binary,const char *root,co
         closed=syscall(SYS_close_range,3u,~0u,0u)==0;
 #endif
         if(!closed)for(int fd=3;fd<maxfd;fd++)close(fd);
-        if(access==SP_MANAGED_FILES||access==SP_MANAGED_NATIVE){
-            char view[64];snprintf(view,sizeof view,"%s/%u/%u",access==SP_MANAGED_NATIVE?"native":"files",lp,tp);
-            if(setenv("DISKOS_MANAGE_VIEW",view,1)<0||(code&&*code?setenv("DISKOS_MANAGE_CODE",code,1):unsetenv("DISKOS_MANAGE_CODE"))<0)_exit(126);
-        }
         char *const argv[]={(char*)binary,(char*)ip,(char*)"8080",(char*)root,(char*)flags[access],NULL};
-        execv(binary,argv);_exit(127);
+        if(managed)execve(binary,argv,envp);else execv(binary,argv);
+        _exit(127);
     }
     close(pipefd[1]);p->pid=child;p->fd=pipefd[0];p->since=now;p->state=SP_STARTING;
     p->drain_writes=access==SP_SD_TEST_WRITE||access==SP_SD_LIBRARY_WRITE||access==SP_MANAGED_FILES;

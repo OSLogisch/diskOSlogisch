@@ -10,7 +10,9 @@
 #include <sys/stat.h>
 #include <sys/vfs.h>
 #include <unistd.h>
+#ifndef SMN_BASE
 #define SMN_BASE "/tmp/diskos-server-bundled"
+#endif
 #define SMN_REQUEST "manage-switch"
 enum { SMN_FILES=1, SMN_NATIVE=2 };
 typedef struct {int mode;unsigned playlists,tracks;} smn_view;

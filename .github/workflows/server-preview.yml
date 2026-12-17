@@ -14,6 +14,7 @@ on:
       - 'ui/power.h'
       - 'ui/main.c'
       - 'ui/server_sd_gate.h'
+      - 'ui/server_manage_nav.h'
       - 'ui/server_playlist_import.h'
       - 'ui/server_playlist_sync.h'
       - 'ui/server_playlist_cover.h'
@@ -80,6 +81,10 @@ jobs:
           cc -std=c11 -Os -Wall -Wextra -Werror playlist_sync_smoke.c -lsqlite3 -o /tmp/playlist-sync-smoke
           /tmp/playlist-sync-smoke
           python3 native_sync_smoke.py ./server-preview
+          managed="$(mktemp -d /dev/shm/diskos-manage-XXXXXX)"
+          trap 'rm -rf "$managed"' EXIT
+          cc -std=c11 -Os -Wall -Wextra -Werror "-DSMN_BASE=\"$managed\"" server.c -o /tmp/server-manage-smoke
+          python3 manage_nav_smoke.py /tmp/server-manage-smoke "$managed"
           cc -std=c11 -Os -Wall -Wextra -Werror playlist_cover_smoke.c -o /tmp/playlist-cover-smoke
           /tmp/playlist-cover-smoke
           sh -n stage-preview.sh
