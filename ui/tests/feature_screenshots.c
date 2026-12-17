@@ -29,6 +29,8 @@ const theme_kit_t theme_kit_zine={0};
 #include "../blackjack.c"
 #undef action
 #include "../artist_page.c"
+#include "../albumwall_layout.h"
+#include "../albumwall_labels.h"
 #define LS_DB "/tmp/diskos-screenshot-listening.db"
 #include "../listening_stats.c"
 #include "../apps.c"
@@ -39,6 +41,7 @@ static lv_display_t *display;
 static int active_screen;
 static uint32_t fixture_accent=0xff375f;
 static int fixture_light;
+static int fixture_size=1;
 static const uint32_t *fixture_palette;
 static const theme_def_t *fixture_def;
 static const char *fixture_prefix="";
@@ -75,7 +78,7 @@ lv_color_t theme_color(theme_color_role_t role){
     }return lv_color_hex(rgb);
 }
 lv_color_t theme_color_from_rgb(uint32_t rgb){return lv_color_hex(rgb);}
-const lv_font_t *theme_font(theme_font_role_t r){
+const lv_font_t *theme_font_fixed(theme_font_role_t r){
     if(fixture_def && fixture_def->font[r].face)return fixture_def->font[r].face;
     switch(r){
     case THEME_FONT_UI_24:return &lv_font_montserrat_24;
@@ -87,7 +90,12 @@ const lv_font_t *theme_font(theme_font_role_t r){
     default:return &lv_font_montserrat_16;
     }
 }
-const lv_font_t *theme_font_fixed(theme_font_role_t r){return theme_font(r);}
+const lv_font_t *theme_font(theme_font_role_t r){
+    if(r==THEME_FONT_USER_18)r=fixture_size==0?THEME_FONT_USER_16:fixture_size==2?THEME_FONT_USER_20:r;
+    else if(r==THEME_FONT_USER_16&&fixture_size==0)r=THEME_FONT_USER_14;
+    return theme_font_fixed(r);
+}
+int indic_line_height(const char *s,const lv_font_t *font){(void)s;return lv_font_get_line_height(font);}
 const lv_font_t *theme_font_base(int px){return px==14?&lv_font_montserrat_14:px==16?&lv_font_montserrat_16:px==18?&lv_font_montserrat_18:&lv_font_montserrat_20;}
 int theme_coverflow_radius(void){return fixture_def?fixture_def->coverflow_radius:12;}
 void kit_button(lv_obj_t *o){(void)o;}void kit_keep(lv_obj_t *o){(void)o;}
@@ -504,6 +512,37 @@ static void render_features(void){
     puts("feature layout and navigation checks passed");
 }
 
+static void test_stats_checkpoints(void){
+    sqlite3 *db=open_db(1);assert(db);
+    assert(sqlite3_exec(db,"DELETE FROM LISTEN_LOG",NULL,NULL,NULL)==SQLITE_OK);sqlite3_close(db);
+    ls_event first={.path="test",.title="Checkpoint",.at=ls_period_start(time(NULL),1),.ms=100,.session=17};
+    pending[pending_n++]=first;persist(1000);assert(!pending_n);
+    first.ms=200;first.play=1;pending[pending_n++]=first;persist(2000);assert(!pending_n);
+    first.at=ls_period_start(time(NULL),2);first.ms=50;first.play=0;
+    pending[pending_n++]=first;persist(3000);assert(!pending_n);
+    db=open_db(0);assert(db);sqlite3_stmt *result=NULL;
+    assert(sqlite3_prepare_v2(db,"SELECT COUNT(*),SUM(MS),SUM(PLAYS) FROM LISTEN_LOG",-1,&result,NULL)==SQLITE_OK);
+    assert(sqlite3_step(result)==SQLITE_ROW&&sqlite3_column_int(result,0)==2&&
+           sqlite3_column_int(result,1)==350&&sqlite3_column_int(result,2)==1);
+    sqlite3_finalize(result);sqlite3_close(db);
+}
+static void render_coverflow_captions(void){
+    for(fixture_size=0;fixture_size<3;fixture_size++){
+        lv_obj_t *root=fresh();ui_header(root,"All Releases");
+        lv_obj_t *cover=panel(root,148,148);lv_obj_align(cover,LV_ALIGN_TOP_MID,0,AW_COVER_Y);
+        lv_obj_set_style_bg_color(cover,TC(ART_WALL_FRONT),0);lv_obj_set_style_bg_opa(cover,LV_OPA_COVER,0);
+        lv_obj_t *title=text(root,"",AW_NAME_W,16,0),*owner=text(root,"",AW_ARTIST_W,14,1);
+        aw_fit_caption(title,"A very long release title with a\nsecond line and an extended edition subtitle",AW_NAME_H,THEME_FONT_USER_18,THEME_FONT_USER_16);
+        aw_fit_caption(owner,"An equally long artist name from the music library",AW_ARTIST_H,THEME_FONT_USER_16,THEME_FONT_USER_14);
+        lv_obj_align(title,LV_ALIGN_TOP_MID,0,AW_NAME_Y);lv_obj_align(owner,LV_ALIGN_TOP_MID,0,AW_ARTIST_Y);
+        lv_obj_update_layout(root);
+        assert(lv_obj_get_content_height(title)==lv_font_get_line_height(lv_obj_get_style_text_font(title,0)));
+        assert(lv_obj_get_content_height(owner)==lv_font_get_line_height(lv_obj_get_style_text_font(owner,0)));
+        assert(!strchr(lv_label_get_text(title),'\n'));
+        char image[32];snprintf(image,sizeof image,"coverflow-captions-%d",fixture_size);capture(image);
+    }
+    fixture_size=1;
+}
 int main(void){
     mkdir("screenshots",0755);lv_init();display=lv_display_create(360,360);
     lv_display_set_color_format(display,LV_COLOR_FORMAT_XRGB8888);
@@ -511,6 +550,7 @@ int main(void){
 
     test_lyrics_lifecycle();
     test_artist_sprite();
+    test_stats_checkpoints();
     render_features();
     for(unsigned i=0;i<sizeof fixture_themes/sizeof fixture_themes[0];i++)for(int light=0;light<2;light++){
         char prefix[64];snprintf(prefix,sizeof prefix,"%s-%s-",fixture_themes[i].name,light?"light":"dark");
@@ -522,6 +562,7 @@ int main(void){
         assert(contrast(bg,fixture_palette[THEME_CLR_STATUS_DANGER_STRONG])>=3.0);
         printf("Theme matrix: %s\n",prefix);
         render_features();
+        render_coverflow_captions();
     }
     lv_display_delete(display);lv_deinit();return 0;
 }

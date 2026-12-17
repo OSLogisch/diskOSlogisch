@@ -23,6 +23,7 @@ typedef struct {
     char path[TRACK_PATH_MAX],title[IPC_TITLE_CAPACITY],artist[160],album[160];
     uint64_t ms;
     sqlite3_int64 at;
+    uint64_t session;
     int play;
 } ls_event;
 static struct {
@@ -35,6 +36,8 @@ static struct {
 } rec;
 static ls_event pending[LS_PENDING];
 static unsigned pending_n,last_try;
+static uint64_t record_serial;
+static struct {uint64_t session;sqlite3_int64 row,at,day;} last_row;
 static int failed;
 static lv_obj_t *list;
 static int period=1; /* 7 days / 30 days / 365 days / all */
@@ -58,11 +61,27 @@ static void persist(unsigned now){
     if(!pending_n || (failed && now-last_try<5000u))return;
     last_try=now;failed=1;
     sqlite3 *d=open_db(1);if(!d)return;
-    sqlite3_stmt *s=NULL;
+    sqlite3_stmt *s=NULL,*merge=NULL;
     int ok=sqlite3_exec(d,"BEGIN",NULL,NULL,NULL)==SQLITE_OK &&
-        sqlite3_prepare_v2(d,"INSERT INTO LISTEN_LOG(AT,PATH,TITLE,ARTIST,ALBUM,MS,PLAYS) VALUES(?,?,?,?,?,?,?)",-1,&s,NULL)==SQLITE_OK;
+        sqlite3_prepare_v2(d,"INSERT INTO LISTEN_LOG(AT,PATH,TITLE,ARTIST,ALBUM,MS,PLAYS) VALUES(?,?,?,?,?,?,?)",-1,&s,NULL)==SQLITE_OK &&
+        sqlite3_prepare_v2(d,"UPDATE LISTEN_LOG SET MS=MS+?1,PLAYS=PLAYS+?2 WHERE ID=?3 AND AT=?4 AND PATH=?5 AND TITLE=?6 AND ARTIST=?7 AND ALBUM=?8",-1,&merge,NULL)==SQLITE_OK;
+    typeof(last_row) row=last_row;
     for(unsigned i=0;ok && i<pending_n;i++){
         const ls_event *e=&pending[i];
+        sqlite3_int64 day=ls_period_start((time_t)e->at,1);
+        if(row.session==e->session&&row.day==day&&row.row>0){
+            ok=sqlite3_bind_int64(merge,1,(sqlite3_int64)e->ms)==SQLITE_OK &&
+                sqlite3_bind_int(merge,2,e->play)==SQLITE_OK &&
+                sqlite3_bind_int64(merge,3,row.row)==SQLITE_OK &&
+                sqlite3_bind_int64(merge,4,row.at)==SQLITE_OK &&
+                sqlite3_bind_text(merge,5,e->path,-1,SQLITE_STATIC)==SQLITE_OK &&
+                sqlite3_bind_text(merge,6,e->title,-1,SQLITE_STATIC)==SQLITE_OK &&
+                sqlite3_bind_text(merge,7,e->artist,-1,SQLITE_STATIC)==SQLITE_OK &&
+                sqlite3_bind_text(merge,8,e->album,-1,SQLITE_STATIC)==SQLITE_OK && sqlite3_step(merge)==SQLITE_DONE;
+            int merged=ok&&sqlite3_changes(d)==1;
+            if(sqlite3_reset(merge)!=SQLITE_OK)ok=0;
+            if(!ok||merged)continue;
+        }
         ok=sqlite3_bind_int64(s,1,e->at)==SQLITE_OK &&
             sqlite3_bind_text(s,2,e->path,-1,SQLITE_TRANSIENT)==SQLITE_OK &&
             sqlite3_bind_text(s,3,e->title,-1,SQLITE_TRANSIENT)==SQLITE_OK &&
@@ -70,10 +89,10 @@ static void persist(unsigned now){
             sqlite3_bind_text(s,5,e->album,-1,SQLITE_TRANSIENT)==SQLITE_OK &&
             sqlite3_bind_int64(s,6,(sqlite3_int64)e->ms)==SQLITE_OK &&
             sqlite3_bind_int(s,7,e->play)==SQLITE_OK && sqlite3_step(s)==SQLITE_DONE;
-        if(ok)ok=sqlite3_reset(s)==SQLITE_OK;
+        if(ok){row=(typeof(row)){.session=e->session,.row=sqlite3_last_insert_rowid(d),.at=e->at,.day=day};ok=sqlite3_reset(s)==SQLITE_OK;}
     }
-    sqlite3_finalize(s);
-    if(ok && sqlite3_exec(d,"COMMIT",NULL,NULL,NULL)==SQLITE_OK){pending_n=0;failed=0;}
+    sqlite3_finalize(s);sqlite3_finalize(merge);
+    if(ok && sqlite3_exec(d,"COMMIT",NULL,NULL,NULL)==SQLITE_OK){last_row=row;pending_n=0;failed=0;}
     else sqlite3_exec(d,"ROLLBACK",NULL,NULL,NULL);
     sqlite3_close(d);
 }
@@ -89,6 +108,7 @@ static int checkpoint(unsigned now){
 }
 static void start(const track_state_t *s){
     memset(&rec,0,sizeof rec);rec.active=1;rec.generation=s->player_generation;rec.token=s->playback_token;
+    rec.meta.session=++record_serial;
     snprintf(rec.meta.path,sizeof rec.meta.path,"%s",s->path);
     snprintf(rec.meta.title,sizeof rec.meta.title,"%s",s->title);
     snprintf(rec.meta.artist,sizeof rec.meta.artist,"%s",s->artist);
