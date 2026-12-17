@@ -311,3 +311,16 @@ committed edit. Text tags and front covers are separate transactions. The
 filesystem must support atomic file exchange and directory sync. The server
 refuses the batch if exchange is unavailable. Keep disposable SD tests
 separate from production music until the target filesystem is qualified.
+
+### Unified Wi-Fi management navigation
+
+In bundled Manage SD or Native Playlists, the authenticated phone can switch
+between music/files and native playlists without changing Disc settings or
+entering a new access code. The UI reaps the HTTP worker before transferring
+storage ownership, applies saved native drafts before changing pages or modes,
+and waits for any post-write library scan before staging new native drafts.
+Each worker has a fresh download validator. Playlist and music-catalog pages
+can be selected on the phone; each batch retains bounded memory and the
+existing per-playlist track limit. Unsaved browser edits are not applied.
+The card and native database are never exposed as simultaneous writers.
+This is software integration; physical V2.57 handoff remains unqualified.

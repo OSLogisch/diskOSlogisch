@@ -198,7 +198,7 @@ server-preview-ui: check-theme $(SV_OUT)/mq_ui.server-preview $(SV_OUT)/server-p
 $(SV_OUT)/release-probe: $(APP)/../experimental/server-mode/release-probe.c $(APP)/release_type.c $(APP)/release_type.h $(APP)/sqlite3.o
 	mkdir -p $(dir $@)
 	$(CC) -std=gnu11 -Os -Wall -Wextra -Werror -static -pthread -D_GNU_SOURCE $< $(APP)/release_type.c $(APP)/sqlite3.o -lm -ldl -o $@
-$(SV_MODE): $(APP)/modes.c $(APP)/server_preview_ui.h $(APP)/server_preview_process.h $(APP)/server_preview_connection.h $(APP)/server_preview_limits.h $(APP)/server_preview_hotspot.h $(APP)/server_preview_hotspot_view.h
+$(SV_MODE): $(APP)/modes.c $(APP)/server_preview_ui.h $(APP)/server_preview_process.h $(APP)/server_preview_connection.h $(APP)/server_preview_limits.h $(APP)/server_preview_hotspot.h $(APP)/server_preview_hotspot_view.h $(APP)/server_manage_nav.h
 	mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -DDISKOS_SERVER_PREVIEW -c $< -o $@
 $(SV_SETTINGS): $(APP)/settings.c $(APP)/server_preview_connection.h
@@ -224,7 +224,7 @@ $(SV_OUT)/mq_ui.server-preview: $(SENDER_LIBS) $(SV_SHARED) $(SV_MODE) $(SV_MAIN
 $(SV_OUT)/server-preview: $(APP)/../experimental/server-mode/server.c $(APP)/../experimental/server-mode/flac_tags.h $(APP)/../experimental/server-mode/flac_cover.h $(APP)/../experimental/server-mode/lrc_editor.h $(APP)/../experimental/server-mode/mp3_tags.h $(APP)/../experimental/server-mode/playlist_editor.h $(APP)/../experimental/server-mode/native_playlist_page.h $(APP)/server_png.h $(APP)/server_preview_limits.h
 	mkdir -p $(dir $@)
 	$(CC) -std=c11 -Os -Wall -Wextra -Werror -static $< -o $@
-$(SV_OUT)/server-preview: $(addprefix $(APP)/../experimental/server-mode/,album_transaction.h playlist_drag.h resumable_upload.h trash.h copy_tree.h)
+$(SV_OUT)/server-preview: $(addprefix $(APP)/../experimental/server-mode/,album_transaction.h playlist_drag.h resumable_upload.h trash.h copy_tree.h manage_nav_page.h) $(APP)/server_manage_nav.h
 $(SERVER_HOTSPOT): $(APP)/../experimental/server-mode/hotspot-proof.sh
 	mkdir -p $(dir $@)
 	sed 's|/tmp/diskos-server-preview|/tmp/diskos-server-bundled|g' $< > $@.tmp

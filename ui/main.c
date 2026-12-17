@@ -2184,10 +2184,11 @@ int ui_server_native_valid(void){
     sv_evidence e=server_evidence(),a=g_server_native_evidence;
     return e.local&&e.valid&&e.mode==8&&e.gen==a.gen&&e.change==a.change&&e.mount==a.mount&&e.media==a.media&&sd_io_allowed();
 }
-void ui_server_native_end(int commit){
+int ui_server_manage_scan_active(void){return scanner_active();}
+int ui_server_native_end(int commit){
     int valid=commit&&ui_server_native_valid();
     g_server_native_active=0;
-    if(!valid){mdb_server_native_discard();return;}
+    if(!valid){mdb_server_native_discard();return !commit;}
     int r=mdb_server_native_finish();
     if(r==1||r==3){
         /* Native writes use our own SQLite connection: data_version alone
@@ -2196,6 +2197,7 @@ void ui_server_native_end(int commit){
         ui_toast(r==3?"Playlist sync done; cover failed or uncertain":"Native playlists updated");
     }
     else ui_toast(r==2?"Native playlist unchanged":r==0?"Playlist changed - sync refused":"Native sync failed");
+    return r==1||r==2;
 }
 static int server_sd_resume(int request_scan){
     if(!storage_media_local()||!sd_io_healthy()||sd_io_active()!=0||atomic_load(&g_sd_writers)!=0)return server_sd_fault();

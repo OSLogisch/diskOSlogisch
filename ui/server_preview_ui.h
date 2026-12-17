@@ -7,6 +7,7 @@
 #include "wifi.h"
 #include "server_preview_connection.h"
 #include "server_preview_limits.h"
+#include "server_manage_nav.h"
 #include <sys/socket.h>
 #include <sys/ioctl.h>
 #include <sys/vfs.h>
@@ -35,7 +36,8 @@
 #define SP_SUITE SP_BASE "/suite-test"
 int ui_server_native_begin(const long *pids,unsigned count,int allow_art,unsigned playlist_page,unsigned track_page);
 int ui_server_native_valid(void);
-void ui_server_native_end(int commit);
+int ui_server_native_end(int commit);
+int ui_server_manage_scan_active(void);
 int ui_server_sd_begin(void);
 int ui_server_sd_poll(void);
 int ui_server_sd_end(int request_scan);
@@ -48,6 +50,9 @@ static uint32_t sp_last_probe;
 static int sp_network_lost;
 static int sp_ready=0,sp_sd=0,sp_exiting=0,sp_sd_error=0,sp_close_requested=0,sp_scan_test=0,sp_native=0,sp_native_ok=0,sp_sd_write=0,sp_sd_clean=0,sp_sd_return_started=0;
 static int sp_sd_library;
+static int sp_managed,sp_switch_pending;
+static smn_view sp_next;
+static char sp_managed_code[33];
 static int sp_secure_path(const char *path,int dir){
     struct stat s;return lstat(path,&s)==0&&s.st_uid==geteuid()&&!(s.st_mode&022)&&
         (dir?S_ISDIR(s.st_mode):S_ISREG(s.st_mode)&&(s.st_mode&0100));
@@ -147,12 +152,13 @@ static int sp_context_valid(void){
         !ui_source_switch_pending()&&!ui_is_playing()&&screen_current()==SCR_WORKMODE;
 }
 static void sp_dialog_deleted(lv_event_t *e){
-    (void)e;sp_dialog=sp_status=NULL;sp_exiting=1;sp_stop(&sp,lv_tick_get());
+    (void)e;sp_dialog=sp_status=NULL;sp_switch_pending=0;sp_exiting=1;sp_stop(&sp,lv_tick_get());
 }
 static void sp_exit_cb(lv_event_t *e){
     (void)e;
     /* Repeated Exit taps must not invalidate an already accepted clean exit. */
     if(!sp_timer){if(sp_dialog)lv_obj_delete(sp_dialog);return;}
+    if(sp_switch_pending){sp_switch_pending=0;sp_exiting=1;return;}
     if(sp_close_requested)return;
     if(sp_native&&(sp_exiting||sp.state!=SP_RUNNING||!sp_context_valid()||!ui_server_native_valid()))sp_native_ok=0;
     if(sp_sd_write&&(sp_exiting||sp.state!=SP_RUNNING||!sp_context_valid()||ui_server_sd_poll()!=1))sp_sd_clean=0;
@@ -160,12 +166,31 @@ static void sp_exit_cb(lv_event_t *e){
     /* Keep the dialog visible during asynchronous player restoration. */
     if(!sp_timer&&sp_dialog)lv_obj_delete(sp_dialog);
 }
+/* A single authenticated browser session alternates the two ownership
+ * phases. Never run native DB writes while the card is handed to HTTP. */
+static int sp_managed_start(uint32_t now){
+    sp_sd_library=sp_sd_write=sp_sd_clean=sp_sd_return_started=sp_scan_test=0;
+    sp_exiting=sp_close_requested=sp_sd_error=0;sp_init(&sp);sp_last_probe=now;
+    if(sp_next.mode==SMN_FILES){
+        if(ui_server_sd_begin()<0)return 0;
+        sp_sd=sp_sd_library=sp_sd_write=sp_sd_clean=1;
+    }else{
+        const char *drafts=SP_ROOT "/.native";
+        if(!sp_scratch_ready()||(mkdir(drafts,0700)<0&&errno!=EEXIST)||!sp_secure_path(drafts,1)||
+           !ui_server_native_begin(NULL,0,7|SP_NATIVE_MANAGED,sp_next.playlists-1,sp_next.tracks-1))return 0;
+        sp_native=sp_native_ok=1;
+        if(sp_start_session(&sp,SP_BINARY,drafts,sp_ip,now,SP_MANAGED_NATIVE,sp_managed_code,sp_next.playlists,sp_next.tracks)<0){
+            ui_server_native_end(0);sp_native=sp_native_ok=0;return 0;
+        }
+    }
+    sp_switch_pending=0;return 1;
+}
 static void sp_update(lv_timer_t *t){
     (void)t;uint32_t now=lv_tick_get();
-    if(power_shutdown_phase()!=PW_OFF){sp_exiting=1;sp_native_ok=sp_sd_clean=0;}
+    if(power_shutdown_phase()!=PW_OFF){sp_switch_pending=0;sp_exiting=1;sp_native_ok=sp_sd_clean=0;}
     if((uint32_t)(now-sp_last_probe)>=1000){
         sp_last_probe=now;
-        if(!sp_context_valid()){if(!sp_network_valid())sp_network_lost=1;sp_exiting=1;sp_native_ok=sp_sd_clean=0;}
+        if(!sp_context_valid()){if(!sp_network_valid())sp_network_lost=1;sp_switch_pending=0;sp_exiting=1;sp_native_ok=sp_sd_clean=0;}
         if(sp_native&&!ui_server_native_valid()){sp_native_ok=0;sp_exiting=1;}
     }
     if(sp_sd&&!sp_exiting){
@@ -173,17 +198,24 @@ static void sp_update(lv_timer_t *t){
         if(locked<0){sp_exiting=1;sp_sd_error=1;}
         else if(locked==1&&sp.pid<=0&&sp.state==SP_IDLE){
             const char *root=sp_sd_library?"/tmp/sdcard":SP_SD_ROOT;
-            enum sp_access access=sp_sd_library?(sp_sd_write?SP_SD_LIBRARY_WRITE:SP_SD_LIBRARY_READ):
+            enum sp_access access=sp_managed?SP_MANAGED_FILES:sp_sd_library?(sp_sd_write?SP_SD_LIBRARY_WRITE:SP_SD_LIBRARY_READ):
                                               sp_sd_write?SP_SD_TEST_WRITE:SP_READ_ONLY;
             if(!sp_network_valid()){sp_network_lost=1;sp_sd_clean=0;sp_exiting=1;}
-            else if(!sp_sd_root_ready(root)||sp_start_mode(&sp,SP_BINARY,root,sp_ip,now,access)<0){sp_exiting=1;sp_sd_error=1;}
+            else if(!sp_sd_root_ready(root)||sp_start_session(&sp,SP_BINARY,root,sp_ip,now,access,sp_managed_code,1,1)<0){sp_exiting=1;sp_sd_error=1;}
         }
     }
     if(sp_native&&sp_exiting&&!sp_close_requested)sp_native_ok=0;
     if(sp_sd_write&&sp_exiting&&!sp_close_requested)sp_sd_clean=0;
     if(sp_exiting)sp_stop(&sp,now);
+    if(sp_managed&&sp.state==SP_RUNNING&&smn_code_ok(sp.code))memcpy(sp_managed_code,sp.code,sizeof sp_managed_code);
     enum sp_state before=sp.state;sp_tick(&sp,now,sp_ip);
     if(before!=SP_IDLE&&sp.pid<=0){
+        if(sp_managed){
+            smn_view request;int got=smn_take(&request);
+            if(got==1&&sp.state==SP_IDLE&&!sp_exiting&&!sp_close_requested&&sp_context_valid()&&smn_code_ok(sp_managed_code)){
+                sp_next=request;sp_switch_pending=sp_close_requested=1;
+            }else if(got<0)sp_sd_error=1;
+        }
         sp_exiting=1;
         if(sp_sd&&(sp.state==SP_FAILED||(!sp_sd_write&&sp.changed)||
            (sp_sd_write&&!sp_sd_library&&sp.changed&&(!sp_sd_clean||!sp_close_requested||!sp.requested_stop))))sp_sd_error=1;
@@ -219,7 +251,18 @@ static void sp_update(lv_timer_t *t){
         if(before!=SP_RUNNING&&sp.state==SP_RUNNING)mark_selected_mode(mode_row(0x302));
     }
     if(sp.pid<=0&&!sp_sd){
-        if(sp_native){ui_server_native_end(sp_native_ok&&sp_close_requested&&sp.changed&&sp.state==SP_IDLE&&sp.requested_stop&&sp_context_valid());sp_native=sp_native_ok=0;}
+        if(sp_native){
+            int apply=sp_native_ok&&sp_close_requested&&sp.changed&&sp.state==SP_IDLE&&(sp.requested_stop||sp_switch_pending)&&sp_context_valid();
+            int ok=ui_server_native_end(apply);
+            if(sp_switch_pending&&sp.changed&&(!apply||!ok)){sp_switch_pending=0;sp_sd_error=1;}
+            sp_native=sp_native_ok=0;
+        }
+        if(sp_switch_pending&&!sp_sd_error&&sp.state==SP_IDLE&&sp_context_valid()){
+            if(ui_server_manage_scan_active()){if(sp_status)lv_label_set_text(sp_status,"Scanning library before switching…");return;}
+            if(sp_managed_start(now))return;
+            sp_sd_error=1;if(sp_status)lv_label_set_text(sp_status,"Management switch failed");
+        }
+        sp_switch_pending=sp_managed=0;memset(sp_managed_code,0,sizeof sp_managed_code);
         lv_timer_del(sp_timer);sp_timer=NULL;power_set_hold(POWER_HOLD_SERVER,0);mark_selected();
         if(sp_close_requested&&!sp_sd_error&&sp.state!=SP_FAILED&&sp_dialog)lv_obj_delete(sp_dialog);
     }
@@ -278,6 +321,9 @@ static void sp_mode_start(int suite_choice){
         if(f)fclose(f);
         if(!ok||rc!=EOF||(!count&&!native_auto)||(count&&native_auto)){ui_toast("Invalid native playlist IDs");return;}
     }
+    sp_managed=managed_native||(sd_library>0&&sd_write>0&&!suite&&sp_marker(SP_SD_OPT)==0);
+    sp_switch_pending=0;memset(sp_managed_code,0,sizeof sp_managed_code);
+    if(sp_managed){smn_view stale;if(smn_take(&stale)<0){ui_toast("Management request unavailable");return;}}
     uint32_t now=lv_tick_get();
     sp_last_probe=now;sp_timer=lv_timer_create(sp_update,100,NULL);
     if(!sp_timer){ui_toast("Server timer unavailable");return;}
@@ -290,7 +336,7 @@ static void sp_mode_start(int suite_choice){
         int flags=(native_art?1:0)|(native_life?2:0)|(native_auto?4:0)|(managed_native?SP_NATIVE_MANAGED:0);
         if(native&&!ui_server_native_begin(pids,count,flags,playlist_page,track_page)){lv_timer_del(sp_timer);sp_timer=NULL;ui_toast("Native playlists unavailable");return;}
         sp_native=sp_native_ok=native>0;
-        if(sp_start_mode(&sp,SP_BINARY,managed_native?SP_ROOT "/.native":SP_ROOT,sp_ip,now,native?SP_NATIVE_PLAYLIST:SP_RAM_WRITE)<0){if(sp_native)ui_server_native_end(0);sp_native=sp_native_ok=0;lv_timer_del(sp_timer);sp_timer=NULL;ui_toast("Server start failed");return;}
+        if(sp_start_session(&sp,SP_BINARY,managed_native?SP_ROOT "/.native":SP_ROOT,sp_ip,now,managed_native?SP_MANAGED_NATIVE:native?SP_NATIVE_PLAYLIST:SP_RAM_WRITE,NULL,playlist_page+1,track_page+1)<0){if(sp_native)ui_server_native_end(0);sp_native=sp_native_ok=0;lv_timer_del(sp_timer);sp_timer=NULL;ui_toast("Server start failed");return;}
     }
     power_set_hold(POWER_HOLD_SERVER,1);
     const ui_dialog_cfg_t cfg={.width=248,.margin=6,.scrim=1,.actions=1,.fit_width=0};
