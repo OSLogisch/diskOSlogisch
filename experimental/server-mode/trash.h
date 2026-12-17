@@ -56,8 +56,14 @@ static void trash_restore(int client,const char *id,long long until){
     err=EIO;
     if(!mutation_admitted()||now_ms()>=until)goto done;
     if(rename_between(slot,"payload",parent,name)<0){err=errno;goto done;}
-    synced_result(client,slot,parent,until);err=0;
-    unlinkat(slot,"original",0);unlinkat(base,id,AT_REMOVEDIR);
+    int durable=synced_result(client,slot,parent,until);err=0;
+    /* Do not erase the original-path recovery record after uncertain sync. */
+    if(durable){
+        if(unlinkat(slot,"original",0)==0){
+            (void)fsync(slot);
+            if(unlinkat(base,id,AT_REMOVEDIR)==0)(void)fsync(base);
+        }
+    }
 done:
     if(parent>=0)close(parent);
     if(slot>=0)close(slot);

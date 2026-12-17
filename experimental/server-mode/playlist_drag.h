@@ -6,12 +6,17 @@
 #define PLAYLIST_DRAG_SCRIPT \
     "function reorderGrip(rows,index,disabled,apply){\n" \
     "    const b=document.createElement('button');b.type='button';b.className='reorder';b.textContent='↕';b.setAttribute('aria-label','Drag track '+(index+1));b.disabled=disabled;\n" \
-    "    let pointer=null,target=null;\n" \
-    "    function clear(){if(target)target.classList.remove('reorderTarget');target=null;pointer=null}\n" \
-    "    function find(ev){const row=document.elementFromPoint(ev.clientX,ev.clientY)?.closest('li[data-track]');return row?.parentNode===rows?row:null}\n" \
-    "    b.onpointerdown=ev=>{if(b.disabled||pointer!==null||!ev.isPrimary||ev.button!==0)return;pointer=ev.pointerId;b.setPointerCapture(pointer);ev.preventDefault()};\n" \
-    "    b.onpointermove=ev=>{if(ev.pointerId!==pointer)return;const row=find(ev);if(row===target)return;if(target)target.classList.remove('reorderTarget');target=row;if(target)target.classList.add('reorderTarget')};\n" \
-    "    b.onpointerup=ev=>{if(ev.pointerId!==pointer)return;const row=find(ev);clear();if(row&&!b.disabled){const to=Number(row.dataset.track);if(to!==index)apply(to)}};\n" \
+    "    let pointer=null,target=null,frame=0,x=0,y=0;\n" \
+    "    const scroller=rows.closest('dialog')||document.scrollingElement;\n" \
+    "    function mark(row){if(row===target)return;if(target)target.classList.remove('reorderTarget');target=row;if(target)target.classList.add('reorderTarget')}\n" \
+    "    function clear(){if(frame)cancelAnimationFrame(frame);frame=0;mark(null);pointer=null}\n" \
+    "    function find(){const row=document.elementFromPoint(x,y)?.closest('li[data-track]');return row?.parentNode===rows?row:null}\n" \
+    "    function edge(){const r=scroller===document.scrollingElement?{top:0,bottom:innerHeight}:scroller.getBoundingClientRect();const top=Math.max(0,r.top),bottom=Math.min(innerHeight,r.bottom);return y<top+40&&y>=top?-8:y>bottom-40&&y<=bottom?8:0}\n" \
+    "    function tick(){frame=0;if(pointer===null||!b.isConnected){clear();return}const dy=edge(),before=scroller.scrollTop;if(dy){scroller.scrollTop+=dy;mark(find());if(scroller.scrollTop!==before)frame=requestAnimationFrame(tick)}}\n" \
+    "    function position(ev){x=ev.clientX;y=ev.clientY;mark(find());if(edge()&&!frame)frame=requestAnimationFrame(tick)}\n" \
+    "    b.onpointerdown=ev=>{if(b.disabled||pointer!==null||!ev.isPrimary||ev.button!==0)return;pointer=ev.pointerId;try{b.setPointerCapture(pointer)}catch{clear();return}ev.preventDefault();position(ev)};\n" \
+    "    b.onpointermove=ev=>{if(ev.pointerId===pointer)position(ev)};\n" \
+    "    b.onpointerup=ev=>{if(ev.pointerId!==pointer)return;x=ev.clientX;y=ev.clientY;const row=find();clear();if(row&&!b.disabled&&b.isConnected){const to=Number(row.dataset.track);if(Number.isInteger(to)&&to!==index)apply(to)}};\n" \
     "    b.onpointercancel=b.onlostpointercapture=ev=>{if(ev.pointerId===pointer)clear()};return b;\n" \
     "}\n"
 #endif

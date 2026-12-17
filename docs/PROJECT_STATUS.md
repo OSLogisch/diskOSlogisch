@@ -2,7 +2,7 @@
 
 [← Project home](../README.md)
 
-**Snapshot: 16 December 2026.** This is a source-development overview, not a release announcement. Host tests, screenshot fixtures, cross-compilation and real hardware acceptance are different milestones.
+**Snapshot: 17 December 2026.** This is a source-development overview, not a release announcement. Host tests, screenshot fixtures, cross-compilation and real hardware acceptance are different milestones.
 
 | Area | Current state | Remaining qualification |
 | --- | --- | --- |
@@ -11,7 +11,7 @@
 | Playlist Cover Flow | Native cover browser, List alternative and custom artwork implemented | Touch, rendering, playback identity |
 | Editable Up Next | Persistent duplicate-aware queue, ordering, editing and opt-in live copy/editable adapters | Safe stock-player ownership, physical controls, transition correctness and device acceptance |
 | Artist & release browsing | Artist pages, local portraits, FLAC release classification and category strips implemented | Other formats, online portraits and device rendering |
-| Server Mode | Preview 35 documented; browser library/file/tag/art/lyrics and native playlist workflows | Actual iPhone Safari, V2.57 handoff, SD durability, RAM and device tests |
+| Server Mode | Bundled RAM server, routerless and Wi-Fi-off Hotspot, paged file browser, resumable transfers, Trash and playlist drafts | Browser drag regression, productive SD and native playlist handoff, actual iPhone DHCP/Safari, resource tests |
 | Wi-Fi updates | Fork-specific signing and release workflow prepared | Qualified bootstrap, explicit release authorization and hardware rollback |
 
 ## Branches
@@ -20,7 +20,9 @@
 | --- | --- |
 | [main](https://github.com/OSLogisch/diskOSlogisch/tree/main) | Upstream base and public project overview |
 | [feature/immersive-mode](https://github.com/OSLogisch/diskOSlogisch/tree/feature/immersive-mode) | Native UI, queue and fork release development |
-| [experimental/server-mode](https://github.com/OSLogisch/diskOSlogisch/tree/experimental/server-mode) | Isolated Server Mode development and qualification |
+| [experimental/server-mode](https://github.com/OSLogisch/diskOSlogisch/tree/experimental/server-mode) | Active integration branch; contains the immersive branch plus Server Mode and subsequent fixes |
+
+The immutable recovery reference `backup/server-mode-7265f84` preserves the 23 recovered commits. The active integration branch includes the main documentation changes; do not overwrite it with an older local checkout.
 
 ## What to test next
 

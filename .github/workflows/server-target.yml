@@ -3,38 +3,17 @@ on:
   push:
     branches: [experimental/server-mode]
     paths:
-      - '.github/workflows/server-target.yml' # preview 37: qualify isolated settings and WLAN build
-      - 'ui/server_preview_connection.h'
-      - 'ui/server_preview_hotspot*.h'
-      - 'ui/wifi.c'
-      - 'ui/server_preview_limits.h'
-      - 'ui/theme.c'
-      - 'ui/release_type.*'
-      - 'ui/release_catalog.c'
-      - 'ui/albumwall*'
-      - 'ui/artist_online*'
-      - 'ui/artist_page*'
-      - 'ui/procrun*'
-      - 'ui/local_queue_timing.h'
-      - 'ui/main.c'
-      - 'ui/listening_stats*'
-      - 'ui/local_queue*'
-      - 'ui/ui.c'
-      - 'experimental/server-mode/server.c'
-      - 'experimental/server-mode/release-probe.c'
-      - 'experimental/server-mode/native_playlist_page.h'
-      - 'ui/theme.h'
-      - 'ui/wifi.h'
-      - 'ui/Makefile'
-      - 'experimental/server-mode/hotspot-proof.sh'
-      - 'experimental/server-mode/stage-preview.sh'
-      - 'ui/toolchain/mcm-config.mak'
+      - '.github/workflows/server-target.yml'
+      - 'ui/**'
+      - 'experimental/server-mode/**'
+      - 'requirements.txt'
+      - 'tools/diskos-deploy.sh'
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
   group: server-target-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   build:
     if: github.ref == 'refs/heads/experimental/server-mode'
@@ -56,18 +35,22 @@ jobs:
           tags: diskos-ui-builder
           load: true
           cache-from: type=gha,scope=diskos-mips-toolchains
-      - name: Cross-link separate preview UI and server
+      - name: Cross-link regular UI, preview UI and server
         run: |
           mkdir -p "$RUNNER_TEMP/server-target"
           docker run --rm -u "$(id -u):$(id -g)" \
             -v "$PWD:/repo" -w /repo/ui -v "$RUNNER_TEMP/target-inputs:/inputs:ro" \
             -v "$RUNNER_TEMP/server-target:/output" diskos-ui-builder sh -euxc '
-              make -j2 CROSS="$CROSS" HB_CROSS="$HB_CROSS" STOCK_AV_HEADERS=/inputs/ffmpeg-4.2.2.tar.xz STOCK_SYSROOT=/inputs/stock-v257 DEP_OUT=/repo/ui/.build-deps server-preview-ui
+              make -j2 CROSS="$CROSS" HB_CROSS="$HB_CROSS" STOCK_AV_HEADERS=/inputs/ffmpeg-4.2.2.tar.xz STOCK_SYSROOT=/inputs/stock-v257 DEP_OUT=/repo/ui/.build-deps mq_ui server-preview-ui
+              cp mq_ui /output/
               cp out/server-preview/mq_ui.server-preview out/server-preview/server-preview out/server-preview/release-probe /output/
+              "${CROSS}readelf" -h -A /output/mq_ui
+              "${CROSS}readelf" -h -A /output/release-probe
               "${CROSS}readelf" -h -A /output/mq_ui.server-preview
               "${CROSS}readelf" -h -A /output/server-preview
               cd /output
-              sha256sum mq_ui.server-preview server-preview > SHA256SUMS
+              "${CROSS}readelf" -S /output/mq_ui | grep -q diskos_server
+              sha256sum mq_ui mq_ui.server-preview server-preview release-probe > SHA256SUMS
             '
           cp experimental/server-mode/README.md experimental/server-mode/stage-preview.sh experimental/server-mode/DEVICE-TEST.md experimental/server-mode/wifi-capability-probe.sh experimental/server-mode/resource-probe.sh experimental/server-mode/hotspot-proof.sh tools/diskos-deploy.sh "$RUNNER_TEMP/server-target/"
           sh -n "$RUNNER_TEMP/server-target/stage-preview.sh"
@@ -77,7 +60,7 @@ jobs:
           bash -n "$RUNNER_TEMP/server-target/diskos-deploy.sh"
           printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/server-target/SOURCE_COMMIT"
           cd "$RUNNER_TEMP/server-target"
-          sha256sum mq_ui.server-preview server-preview release-probe README.md stage-preview.sh DEVICE-TEST.md wifi-capability-probe.sh resource-probe.sh hotspot-proof.sh diskos-deploy.sh SOURCE_COMMIT > SHA256SUMS
+          sha256sum mq_ui mq_ui.server-preview server-preview release-probe README.md stage-preview.sh DEVICE-TEST.md wifi-capability-probe.sh resource-probe.sh hotspot-proof.sh diskos-deploy.sh SOURCE_COMMIT > SHA256SUMS
           sha256sum -c SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:

@@ -4,6 +4,25 @@ const {chromium,webkit}=require('playwright');
 const engine=process.env.BROWSER_ENGINE==='webkit'?webkit:chromium;
 async function noOverflow(page){const size=await page.evaluate(()=>({width:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth}));assert(size.scroll<=size.width+1,JSON.stringify(size));}
 const {spawn,execFileSync}=require('node:child_process'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),assert=require('node:assert/strict'),readline=require('node:readline'),net=require('node:net');
+async function dragFirstDown(page,selector){
+    const rows=page.locator(selector),first=rows.nth(0),second=rows.nth(1);
+    // Both endpoints must be visible in the same scroll viewport. A bounding
+    // box can exist outside a clipped mobile dialog.
+    await second.evaluate(el=>el.scrollIntoView({block:'center',inline:'nearest'}));
+    const grip=first.getByRole('button',{name:'Drag track 1',exact:true});
+    const points=await grip.evaluate((el,sel)=>{
+        const row=document.querySelectorAll(sel)[1],a=el.getBoundingClientRect(),b=row.getBoundingClientRect();
+        const from={x:a.x+a.width/2,y:a.y+a.height/2},to={x:b.x+b.width/2,y:b.y+b.height/2};
+        return {from,to,source:el.contains(document.elementFromPoint(from.x,from.y)),target:row.contains(document.elementFromPoint(to.x,to.y))};
+    },selector);
+    assert(points.source&&points.target,JSON.stringify(points));
+    const before=await rows.locator('span').allTextContents();
+    await page.mouse.move(points.from.x,points.from.y);await page.mouse.down();
+    await page.mouse.move(points.to.x,points.to.y,{steps:8});await page.mouse.up();
+    const after=await rows.locator('span').allTextContents();
+    assert.equal(after[0].replace(/^\d+\. /,''),before[1].replace(/^\d+\. /,''));
+    assert.equal(after[1].replace(/^\d+\. /,''),before[0].replace(/^\d+\. /,''));
+}
 const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Linkin Park'],['Kleinstadt','RIN']];
 (async()=>{
     const root=fs.mkdtempSync(path.join(os.tmpdir(),'disc-ui-')),out=process.env.SCREENSHOT_DIR||'screenshots';fs.mkdirSync(out,{recursive:true});
@@ -45,14 +64,7 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         await page.locator('#libraryRows .rowMenu').first().click();await page.getByRole('button',{name:'Add to playlist',exact:true}).click();
         await page.locator('#libraryRows .rowMenu').nth(1).click();await page.getByRole('button',{name:'Add to playlist',exact:true}).click();
         await page.locator('#tab-tags').click();await page.locator('#playlistOpen').click();assert.match(await page.locator('#playlistNotice').innerText(),/2 tracks/);const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMoXzUTAANWAbt0PVBdAAAAAElFTkSuQmCC','base64');
-        const firstTrack=await page.locator('#playlistRows li span').first().innerText();
-        await page.getByRole('button',{name:'Drag track 1',exact:true}).scrollIntoViewIfNeeded();
-        const grip=await page.getByRole('button',{name:'Drag track 1',exact:true}).boundingBox();
-        const secondRow=await page.locator('#playlistRows li').nth(1).boundingBox();
-        assert(grip&&secondRow);
-        await page.mouse.move(grip.x+grip.width/2,grip.y+grip.height/2);await page.mouse.down();
-        await page.mouse.move(secondRow.x+secondRow.width/2,secondRow.y+secondRow.height/2,{steps:8});await page.mouse.up();
-        assert.notEqual((await page.locator('#playlistRows li span').first().innerText()).slice(3),firstTrack.slice(3));
+        await dragFirstDown(page,'#playlistRows li');
         await page.locator('#playlistCoverPick').setInputFiles({name:'cover.png',mimeType:'image/png',buffer:png});
         await page.locator('#playlistCoverImage').waitFor({state:'visible'});
         await page.locator('#playlistCoverRemove').click();await page.locator('#playlistCoverImage').waitFor({state:'hidden'});
@@ -167,7 +179,7 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         await nativePage.locator('#code').fill(nativeCode);await nativePage.locator('#open').click();
         await nativePage.locator('#editor').waitFor({state:'visible'});assert(await nativePage.locator('#indexNotice').isVisible());
         assert.equal(await nativePage.locator('#name').inputValue(),'Native example');await nativePage.locator('#nativeCover').waitFor({state:'visible'});assert(await nativePage.locator('#artPick').isHidden());
-        await nativePage.getByRole('button',{name:'Move down track 1',exact:true}).click();
+        await dragFirstDown(nativePage,'#rows li');
         await nativePage.getByRole('button',{name:'Remove track 3',exact:true}).click();
         await nativePage.locator('#name').fill('Renamed playlist');
         await nativePage.locator('summary').click();assert.match(await nativePage.locator('#catalogCount').innerText(),/partial catalog/);await nativePage.locator('#catalogNext').click();assert.match(await nativePage.locator('#catalogCount').innerText(),/page 2 of/);await nativePage.locator('#catalogPrev').click();await nativePage.locator('#search').fill('four');

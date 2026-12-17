@@ -116,11 +116,19 @@ static void upload_resume(int client,char *path,const char *method,const char *i
                 goto done;
             }
             /* Final name exists now. Sync both sides before acknowledging. */
-            if(fsync(stage)<0){
-                session_dirty=1;if(sd_write_test)sd_sync_failed=1;
+            int stage_synced=fsync(stage)==0;
+            int parent_synced=fsync(parent)==0;
+            session_dirty=1;
+            if(!stage_synced||!parent_synced){
+                if(sd_write_test)sd_sync_failed=1;
+                fprintf(stderr,"warning: resumable upload directory sync failed after commit\n");
                 plain(client,201,"Created","Created; directory sync not confirmed\n",until);
-            }else created(client,parent,until);
-            cleanup=1;status=0;goto done;
+                /* Keep the recovery record if either side is uncertain. */
+            }else{
+                plain(client,201,"Created","Created\n",until);
+                cleanup=1;
+            }
+            status=0;goto done;
         }
     }
     snprintf(position,sizeof position,"%llu\n",saved);

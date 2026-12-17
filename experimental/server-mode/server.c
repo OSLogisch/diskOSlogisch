@@ -1431,12 +1431,13 @@ static void mutation_error(int client,int e,long long until){
     else if(e==EINVAL||e==EXDEV)plain(client,409,"Conflict","Invalid destination or unsupported filesystem operation\n",until);
     else plain(client,503,"Unavailable","File operation failed\n",until);
 }
-static void synced_result(int client,int a,int b,long long until){
+static int synced_result(int client,int a,int b,long long until){
     session_dirty=1;
     int ok=fsync(a)==0;
     if(b>=0&&fsync(b)<0)ok=0;
     if(!ok){if(sd_write_test)sd_sync_failed=1;fprintf(stderr,"warning: directory sync failed after mutation\n");}
     plain(client,200,"OK",ok?"Done\n":"Done; directory sync not confirmed\n",until);
+    return ok;
 }
 static void move_test(int client,char *src,char *dst,long long until){
     const char *from,*to;int a=parent_for(src,&from),b=parent_for(dst,&to);struct stat st;
