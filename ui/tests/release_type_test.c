@@ -124,7 +124,7 @@ static FILE *mp4_fixture(int keyed,int broken){
     long ilst=atom(f,"ilst"),item=atom(f,keyed?"\0\0\0\1":"----");
     if(!keyed){
         long mean=atom(f,"mean");be(f,0);assert(fwrite("com.apple.iTunes",1,16,f)==16);finish_atom(f,mean);
-        long name=atom(f,"name");be(f,0);assert(fwrite("MusicBrainz Album Type",1,21,f)==21);finish_atom(f,name);
+        long name=atom(f,"name");be(f,0);assert(fwrite("MusicBrainz Album Type",1,sizeof("MusicBrainz Album Type")-1,f)==sizeof("MusicBrainz Album Type")-1);finish_atom(f,name);
     }
     long data=atom(f,"data");be(f,1);be(f,0);assert(fwrite("Album",1,5,f)==5);
     finish_atom(f,data);finish_atom(f,item);finish_atom(f,ilst);finish_atom(f,meta);finish_atom(f,udta);finish_atom(f,moov);
