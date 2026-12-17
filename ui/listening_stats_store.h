@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #ifndef DISKOS_LISTENING_STATS_STORE_H
 #define DISKOS_LISTENING_STATS_STORE_H
+#include <stddef.h>
 #include "sqlite3.h"
 
 /* Keep two local calendar years of daily per-track aggregates. Old
