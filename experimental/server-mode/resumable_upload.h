@@ -1,0 +1,129 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* One append-only partial file per client-generated transfer ID. A separate
+ * atomic checkpoint records the durable prefix. Bytes written after that
+ * checkpoint are discarded on retry, including after an unclean shutdown. */
+#define RESUME_CHUNK (4u*1024u*1024u)
+static int upload_id_ok(const char *id){
+    return id&&strlen(id)==32&&strspn(id,"0123456789abcdef")==32;
+}
+static int upload_number(const char *s,unsigned long long *n){
+    if(!s||!*s)return 0;
+    const char *end=s;
+    *n=range_number(&end);
+    return !*end&&*n<=INT64_MAX&&end>s;
+}
+static int resume_file(int dir,const char *name,int flags){
+    int f=openat(dir,name,flags|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK,0600);
+    if(f<0)return -1;
+    struct stat st;
+    if(fstat(f,&st)==0&&S_ISREG(st.st_mode)&&st.st_nlink==1&&st.st_dev==rootdev)return f;
+    close(f);errno=EINVAL;return -1;
+}
+static int resume_checkpoint(int stage,const char *name,unsigned long long total,unsigned long long offset){
+    char record[320];int n=snprintf(record,sizeof record,"%llu %llu\n%s\n",total,offset,name);
+    if(n<=0||(size_t)n>=sizeof record)return 0;
+    if(unlinkat(stage,"checkpoint.new",0)<0&&errno!=ENOENT)return 0;
+    int f=resume_file(stage,"checkpoint.new",O_WRONLY|O_CREAT|O_EXCL);
+    if(f<0)return 0;
+    int ok=write_all_file(f,record,(size_t)n)==0&&fsync(f)==0;
+    if(close(f)<0)ok=0;
+    if(ok&&mutation_admitted()&&renameat(stage,"checkpoint.new",stage,"checkpoint")==0)return fsync(stage)==0;
+    return 0;
+}
+static int resume_offset(int stage,const char *name,unsigned long long total,unsigned long long *offset){
+    int f=resume_file(stage,"checkpoint",O_RDONLY);
+    if(f<0)return 0;
+    struct stat st;char rec[321],expected[320];
+    int ok=fstat(f,&st)==0&&st.st_size>0&&st.st_size<(off_t)sizeof rec&&
+        read(f,rec,(size_t)st.st_size)==st.st_size;
+    close(f);
+    if(!ok)return 0;
+    rec[st.st_size]=0;
+    unsigned long long saved_total;
+    if(sscanf(rec,"%llu %llu",&saved_total,offset)!=2||saved_total!=total||*offset>total)return 0;
+    int n=snprintf(expected,sizeof expected,"%llu %llu\n%s\n",total,*offset,name);
+    return n==st.st_size&&!memcmp(rec,expected,(size_t)n);
+}
+static void resume_cleanup(int parent,int stage,const char *id){
+    unlinkat(stage,"data",0);unlinkat(stage,"checkpoint.new",0);unlinkat(stage,"checkpoint",0);
+    unlinkat(parent,id,AT_REMOVEDIR);
+}
+static int resume_body(int client,int file,const char *initial,size_t have,unsigned long long length,long long until){
+    if(write_all_file(file,initial,have)<0)return 0;
+    length-=have;
+    char block[16384];
+    while(length){
+        if(!wait_fd(client,POLLIN,until))return 0;
+        size_t want=length<sizeof block?(size_t)length:sizeof block;
+        ssize_t n=recv(client,block,want,MSG_DONTWAIT);
+        if(n<0&&(errno==EAGAIN||errno==EINTR))continue;
+        if(n<=0||write_all_file(file,block,(size_t)n)<0)return 0;
+        length-=(size_t)n;
+    }
+    return fsync(file)==0;
+}
+static void upload_resume(int client,char *path,const char *method,const char *id,
+            unsigned long long total,unsigned long long offset,unsigned long long length,
+            const char *initial,size_t have,long long until){
+    const char *name;
+    int parent=parent_for(path,&name);
+    if(parent<0){plain(client,404,"Not Found","Parent unavailable\n",until);return;}
+    char partial[64];snprintf(partial,sizeof partial,".diskos-resume-%s",id);
+    int append=!strcmp(method,"PUT"),abort=!strcmp(method,"DELETE"),stage=-1,file=-1;
+    int made=0,initialized=0,cleanup=0,status=503;
+    const char *reason="Unavailable",*body="Transfer unavailable; retry from checkpoint\n";
+    char position[32];struct stat st;
+    if(!mutation_admitted())goto done;
+    if(!abort){
+        if(fstatat(parent,name,&st,AT_SYMLINK_NOFOLLOW)==0){
+            status=409;reason="Conflict";body="Destination already exists; check its contents\n";goto done;
+        }
+        if(errno!=ENOENT)goto done;
+    }
+    if(append&&offset==0){
+        made=mkdirat(parent,partial,0700)==0;
+        if(!made&&errno!=EEXIST)goto done;
+    }
+    stage=openat(parent,partial,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    if(stage<0){if(errno==ENOENT){status=404;reason="Not Found";body="No saved transfer\n";}goto done;}
+    if(fstat(stage,&st)<0||st.st_dev!=rootdev)goto done;
+    unsigned long long saved=0;
+    if(made){
+        file=resume_file(stage,"data",O_RDWR|O_CREAT|O_EXCL);
+        if(file<0||fsync(file)<0||!resume_checkpoint(stage,name,total,0)||fsync(parent)<0)goto done;
+        initialized=1;
+    }else if(!resume_offset(stage,name,total,&saved)){
+        status=409;reason="Conflict";body="Transfer ID, destination or size mismatch\n";goto done;
+    }
+    if(abort){cleanup=1;status=204;reason="No Content";body="";goto done;}
+    if(append&&offset!=saved){status=409;reason="Conflict";body="Upload offset changed\n";goto done;}
+    if(file<0)file=resume_file(stage,"data",append?O_RDWR:O_RDONLY);
+    if(file<0||fstat(file,&st)<0||st.st_size<(off_t)saved)goto done;
+    if(append){
+        if(ftruncate(file,(off_t)saved)<0||lseek(file,(off_t)saved,SEEK_SET)<0||
+           !resume_body(client,file,initial,have,length,until)||!mutation_admitted())goto done;
+        saved+=length;
+        if(!resume_checkpoint(stage,name,total,saved))goto done;
+        if(saved==total){
+            if(!mutation_admitted()||now_ms()>=until)goto done;
+            if(rename_between(stage,"data",parent,name)<0){
+                if(errno==EEXIST){status=409;reason="Conflict";body="Destination already exists\n";}
+                goto done;
+            }
+            /* Final name exists now. Sync both sides before acknowledging. */
+            if(fsync(stage)<0){
+                session_dirty=1;if(sd_write_test)sd_sync_failed=1;
+                plain(client,201,"Created","Created; directory sync not confirmed\n",until);
+            }else created(client,parent,until);
+            cleanup=1;status=0;goto done;
+        }
+    }
+    snprintf(position,sizeof position,"%llu\n",saved);
+    status=200;reason="OK";body=position;
+done:
+    if(file>=0)close(file);
+    if(stage>=0){if(cleanup||(made&&!initialized))resume_cleanup(parent,stage,partial);close(stage);}
+    if(cleanup)(void)fsync(parent);
+    close(parent);
+    if(status)plain(client,status,reason,body,until);
+}

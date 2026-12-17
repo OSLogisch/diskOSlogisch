@@ -21,6 +21,7 @@
 #include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
+#include "playlist_drag.h"
 
 #define LIMIT 8192
 #define LIST_PAGE 64
@@ -169,10 +170,12 @@ static const char page[] =
 "#uploadPane #writes{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px}#uploadPane #writes details{border-top:1px solid var(--line);margin-top:10px}#uploadPane #writes input{background:var(--paper)}#settingsPane #themeChoice{background:var(--panel)}#sessionInfo{background:var(--panel);padding:14px;border:1px solid var(--line);border-radius:14px}\n"
 "dialog{border-radius:20px;padding:18px;background:var(--paper);border-color:var(--line)}dialog h2{font-size:22px;letter-spacing:-.03em}dialog small{color:var(--muted);opacity:1}dialog textarea{resize:vertical}#tagFields label{padding:9px 0;border-bottom:1px solid var(--line)}#tagFields textarea{border-radius:10px}#coverSection,#lrcSection,.playlistArt{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px;margin:14px 0;min-width:0}#coverSection input,#lrcSection textarea,.playlistArt input{background:var(--paper);max-width:100%;min-width:0}#rowActions button{background:var(--panel)}\n"
 "@media(prefers-reduced-motion:reduce){button,a.download{transition:none}}@media(max-width:350px){body{padding-left:12px;padding-right:12px}dialog{padding:12px}.stat{padding:12px}.musicCover{width:48px;height:48px;flex-basis:48px}#browser>#bottomNav{gap:3px;padding-left:6px;padding-right:6px}}\n"
+PLAYLIST_DRAG_STYLE
 "</style><header class=\"brand\"><h1>diskOSlogisch</h1><small><span class=\"dot\"></span>Server Mode · Preview</small></header>\n"
 "<section id=\"login\"><h2>Connect to your Disc</h2><p>Enter the access code shown on the player. Use a trusted private network only (HTTP).</p><input id=\"code\" type=\"password\" autocomplete=\"off\" autocapitalize=\"none\" spellcheck=\"false\" aria-label=\"Access code\"><button id=\"open\">Open library</button></section>\n"
 "<main id=\"browser\" hidden><section id=\"libraryDialog\" hidden><div class=\"dashboard\"><div class=\"stat\"><span>Tracks</span><strong id=\"trackCount\">—</strong></div><div class=\"stat\"><span>Albums</span><strong id=\"albumCountStat\">—</strong></div></div><div class=\"storage\"><div><span id=\"storageLabel\">Test storage</span><b id=\"storageValue\">—</b></div><progress id=\"storageBar\" max=\"100\" value=\"0\"></progress></div><div class=\"libraryHead\"><h2>Music Library</h2><button id=\"libraryRefresh\" aria-label=\"Refresh library\" title=\"Refresh library\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M20 10a8 8 0 1 0-1.9 7.2M20 4v6h-6\"/></svg></button></div><input id=\"librarySearch\" type=\"search\" placeholder=\"Search your music…\" aria-label=\"Search library\"><div class=\"libControls\"><select id=\"libraryGroup\" aria-label=\"Group library\"><option value=\"albums\">Albums</option><option value=\"artists\">Artists</option><option value=\"tracks\">Songs</option></select><button id=\"libraryPause\" hidden>Pause scan</button><button id=\"libraryOpen\" hidden>Scan library</button></div><p id=\"libraryStatus\" aria-live=\"polite\"></p><ul id=\"libraryRows\"></ul><button id=\"libraryMore\" hidden>Show more results</button><button id=\"libraryClose\" hidden>Close scan</button></section><section id=\"filePane\" hidden><h2>Tags &amp; files</h2><small>Browse folders or edit individual tracks and albums.</small><nav aria-label=\"File navigation\"><button id=\"up\">Up</button> <button id=\"reload\">Refresh</button></nav><p id=\"path\"></p><div id=\"fileWrites\" hidden><button id=\"playlistOpen\">Playlist draft</button><button id=\"mkdir\">New folder</button> <button id=\"albumEdit\" disabled>Edit this album</button> <button id=\"paste\" hidden>Paste here</button> <button id=\"cancelPaste\" hidden>Cancel selection</button><p id=\"clipboard\" aria-live=\"polite\"></p></div><ul id=\"files\"></ul><nav id=\"filePages\" aria-label=\"Folder pages\" hidden><button id=\"filePrevious\">Previous page</button> <button id=\"fileNext\">Next page</button></nav></section><section id=\"uploadPane\" hidden><h2>Upload music</h2><p id=\"uploadDest\"></p><button id=\"chooseDestination\">Choose destination folder</button><section id=\"writes\" hidden><label for=\"pick\">Select music files</label><input id=\"pick\" type=\"file\" multiple><button id=\"upload\">Upload selected files</button><details><summary>Import albums or folders</summary><label for=\"folderPick\">Choose folders (if supported by browser)</label><input id=\"folderPick\" type=\"file\" webkitdirectory multiple><button id=\"folderImport\">Import folders</button><label for=\"zipPick\">Choose ZIP archive</label><input id=\"zipPick\" type=\"file\" accept=\".zip,application/zip\"><button id=\"zipImport\">Import ZIP</button><small>Folder structure retained. Existing files never overwritten. ZIP extracts on your phone.</small></details><button id=\"uploadCancel\" hidden>Cancel upload</button><progress id=\"progress\" value=\"0\" max=\"100\" hidden></progress><p id=\"transfer\" aria-live=\"polite\"></p></section><p id=\"uploadReadOnly\" hidden>Uploads are unavailable in this read-only session.</p></section><section id=\"settingsPane\" hidden><h2>Settings</h2><p id=\"sessionInfo\"></p><label for=\"themeChoice\">Appearance</label><select id=\"themeChoice\"><option value=\"dark\">Dark</option><option value=\"light\">Light</option><option value=\"system\">System</option></select><p>Server Mode uses a trusted private network. This is an experimental test session, not a production music library.</p><button id=\"lock\">Lock session</button></section><nav id=\"bottomNav\" aria-label=\"Main navigation\"><button id=\"tab-library\" aria-current=\"page\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M4 4v16M8 4v16M13 4v16M17 5l4 14\"/></svg><span>Library</span></button><button id=\"tab-upload\" aria-current=\"false\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M7 17H5a4 4 0 0 1-.8-7.9A7 7 0 0 1 17.7 8a4.5 4.5 0 0 1 1.8 8.7H17M12 21V11m-4 4 4-4 4 4\"/></svg><span>Upload</span></button><button id=\"tab-tags\" aria-current=\"false\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M3 4h8l10 10-7 7L3 10z\"/><circle cx=\"7.5\" cy=\"8\" r=\"1\"/><path d=\"M15 4l7 7\"/></svg><span>Tags</span></button><button id=\"tab-settings\" aria-current=\"false\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"3\"/><path d=\"m10 3 4 0 .7 2.8 2 .9 2.5-1.4 2 3.5-2 2.1v2.2l2 2.1-2 3.5-2.5-1.4-2 .9L14 21h-4l-.7-2.8-2-.9-2.5 1.4-2-3.5 2-2.1v-2.2l-2-2.1 2-3.5 2.5 1.4 2-.9z\"/></svg><span>Settings</span></button></nav></main><p id=\"status\" aria-live=\"polite\">Locked</p><dialog id=\"rowActions\"><h2 id=\"rowActionTitle\">Actions</h2><div id=\"rowActionButtons\"></div><button id=\"rowActionClose\">Close</button></dialog><dialog id=\"playlistDialog\"><h2>Playlists</h2><small>Open saved root M3U8 drafts, edit tracks or save a new copy. Native playlists are not edited here.</small><label for=\"playlistExisting\">Saved playlists</label><select id=\"playlistExisting\"><option value=\"\">Choose a playlist</option></select><button id=\"playlistLoad\">Open saved playlist</button><p id=\"playlistSource\"></p><label for=\"playlistName\">Playlist name</label><input id=\"playlistName\" maxlength=\"100\" placeholder=\"New playlist\"><section class=\"playlistArt\"><img id=\"playlistCoverImage\" alt=\"Playlist cover preview\" hidden><div><h3>Playlist cover</h3><small>Optional JPEG or PNG, converted on your phone.</small><label for=\"playlistCoverPick\">Choose image</label><input id=\"playlistCoverPick\" type=\"file\" accept=\"image/jpeg,image/png\"><button id=\"playlistCoverRemove\" hidden>Remove cover</button></div></section><p id=\"playlistNotice\"></p><ul id=\"playlistRows\"></ul><button id=\"playlistUpdate\" hidden>Save track changes</button> <button id=\"playlistArtUpdate\" hidden>Save cover change</button> <button id=\"playlistSave\">Save new M3U8</button> <button id=\"playlistClear\">Clear draft</button> <button id=\"playlistClose\">Back to music</button><p id=\"playlistStatus\" aria-live=\"polite\"></p></dialog><dialog id=\"tagDialog\"><h2 id=\"tagTitle\">Music tags</h2><small id=\"tagHint\">Check only fields you want to replace; checked empty fields are cleared.</small><details id=\"albumScope\" hidden><summary id=\"albumCount\">Album tracks</summary><ul id=\"albumTracks\"></ul></details><div id=\"tagFields\"></div><section id=\"coverSection\"><h3>Front cover</h3><p id=\"coverInfo\"></p><img id=\"coverImage\" alt=\"Embedded front cover\" hidden style=\"max-width:160px;max-height:160px;border-radius:8px;object-fit:contain\"><p id=\"artHint\"></p><label for=\"coverPick\">Select JPEG or PNG (converted on phone)</label><input id=\"coverPick\" type=\"file\" accept=\"image/jpeg,image/png\"><button id=\"coverSave\">Replace front cover</button> <button id=\"coverRemove\">Remove front cover</button></section><section id=\"lrcSection\" hidden><h3>External LRC</h3><small>Sibling .lrc file; takes priority over embedded lyrics on diskOS.</small><textarea id=\"lrcText\" rows=\"7\" aria-label=\"External LRC\"></textarea><button id=\"lrcSave\">Save LRC file</button><p id=\"lrcInfo\" aria-live=\"polite\"></p></section><p id=\"tagStatus\" aria-live=\"polite\"></p><button id=\"tagSave\">Save changes</button> <button id=\"tagClose\">Close</button></dialog><script>\n"
 "const el=id=>document.getElementById(id), code=el('code'), status=el('status'), files=el('files');\n"
+PLAYLIST_DRAG_SCRIPT
 "let activeTab='library';let parts=[],generation=0,busy=false,mutating=false,writeEnabled=false,sdWrite=false,listed=false,clipboard=null,tagTargets=[],tagBusy=false,tagAlbum=false;\n"
 "function enc(s){return encodeURIComponent(s).replace(/[!'()*]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase())}\n"
 "function controls(){for(const id of ['up','reload','lock','mkdir','upload','pick','folderPick','folderImport','zipPick','zipImport'])el(id).disabled=mutating||((['mkdir','upload','pick','folderPick','folderImport','zipPick','zipImport'].includes(id))&&!listed)||(id==='up'&&!parts.length);el('libraryOpen').disabled=mutating||!listed;el('playlistOpen').hidden=!writeEnabled;el('playlistOpen').disabled=mutating||!listed;el('writes').hidden=!writeEnabled;el('fileWrites').hidden=!writeEnabled;el('uploadReadOnly').hidden=writeEnabled;for(const k of ['library','upload','tags','settings'])el('tab-'+k).disabled=mutating;el('sessionInfo').textContent=sdWrite?'Writable disposable SD test session':writeEnabled?'Writable RAM test session':'Read-only SD test session';el('albumEdit').disabled=mutating||!listed||!parts.length;el('paste').hidden=!clipboard;el('cancelPaste').hidden=!clipboard;el('paste').disabled=mutating||!listed;el('cancelPaste').disabled=mutating;el('clipboard').textContent=clipboard?(clipboard.op==='move'?'Move: ':'Copy: ')+clipboard.parts.map(nameOf).join('/'):'';for(const x of files.querySelectorAll('button,select'))x.disabled=mutating;for(const x of files.querySelectorAll('a')){x.style.pointerEvents=mutating?'none':'';x.tabIndex=mutating?-1:0}pageControls()}\n"
@@ -207,7 +210,7 @@ static const char page[] =
 "try{const r=await fetch('/api/mkdir?path='+[...parts,enc(name)].join('/'),{method:'POST',headers:{'X-Server-Preview':'1'},redirect:'error'});message=r.ok?'Folder created: '+name:'Folder failed ('+r.status+')';}\n"
 "catch{message='Folder result unknown; refresh before retrying'}finally{endWrite();el('transfer').textContent=message;await browse(parts)}};\n"
 "/* IMPORT_HELPERS_BEGIN */\n"
-"const IMPORT_COUNT=1024,IMPORT_FILE=1024*1024*1024,ZIP_FILE=128*1024*1024,ZIP_TOTAL=2*1024*1024*1024;\n"
+"const IMPORT_COUNT=1024,ZIP_FILE=128*1024*1024,ZIP_TOTAL=2*1024*1024*1024;\n"
 "function importParts(path,dir=false){\n"
 "    if(dir&&path.endsWith('/'))path=path.slice(0,-1);\n"
 "    const p=path.split('/');\n"
@@ -233,7 +236,7 @@ static const char page[] =
 "        for(let i=1;i<p.length;i++)addDir(p.slice(0,i));\n"
 "        if(e.dir)addDir(p);\n"
 "        else{\n"
-"            if(dirs.has(key)||!Number.isSafeInteger(e.size)||e.size<0||e.size>IMPORT_FILE)throw Error('Invalid file: '+key);\n"
+"            if(dirs.has(key)||!Number.isSafeInteger(e.size)||e.size<0)throw Error('Invalid file: '+key);\n"
 "            files.set(key,{...e,target:encoded.join('/')});\n"
 "        }\n"
 "    }\n"
@@ -308,14 +311,48 @@ static const char page[] =
 "\n"
 "let uploadXHR=null,uploadStopped=false;\n"
 "el('uploadCancel').onclick=()=>{uploadStopped=true;if(uploadXHR)uploadXHR.abort();el('transfer').textContent='Stopping…'};\n"
-"function sendFile(file,target){return new Promise(resolve=>{\n"
+"function uploadRequest(method,url,headers,blob,offset=0,total=0){return new Promise(resolve=>{\n"
 "    const x=new XMLHttpRequest();uploadXHR=x;\n"
-"    x.open('PUT','/api/upload?path='+target);x.setRequestHeader('X-Server-Preview','1');x.timeout=610000;\n"
-"    x.upload.onprogress=e=>{if(e.lengthComputable)el('progress').value=e.total?100*e.loaded/e.total:0};\n"
+"    x.open(method,url);x.setRequestHeader('X-Server-Preview','1');x.timeout=61000;\n"
+"    for(const [key,value] of Object.entries(headers))x.setRequestHeader(key,value);\n"
+"    x.upload.onprogress=e=>{if(e.lengthComputable&&total)el('progress').value=100*(offset+e.loaded)/total};\n"
 "    const finish=(status,detail='')=>{if(uploadXHR===x)uploadXHR=null;resolve({status,detail})};\n"
 "    x.onload=()=>finish(x.status,x.responseText);x.onerror=x.ontimeout=x.onabort=()=>finish(0);\n"
-"    try{x.send(file)}catch{finish(0)}\n"
+"    try{x.send(blob)}catch{finish(0)}\n"
 "})}\n"
+"async function sendFile(file,target){\n"
+"    const maxChunk=4*1024*1024;\n"
+"    if(!file.size)return uploadRequest('PUT','/api/upload?path='+target,{},file);\n"
+"    const url='/api/upload-resume?path='+target,key='diskos-upload:'+target;\n"
+"    let journal=null,id='',offset=0;\n"
+"    if(file instanceof File){try{journal=JSON.parse(localStorage.getItem(key))}catch{}}\n"
+"    if(journal&&/^[a-f0-9]{32}$/.test(journal.id)){\n"
+"        const same=journal.size===file.size&&journal.modified===file.lastModified;\n"
+"        if(!same){\n"
+"            if(!confirm('Discard the incomplete upload for '+file.name+' and start with the selected file?'))return {status:0,detail:'Previous transfer kept'};\n"
+"            const old=await uploadRequest('DELETE',url,{'X-Upload-ID':journal.id,'X-Upload-Size':String(journal.size)});\n"
+"            if(old.status!==204&&old.status!==404)return old;\n"
+"        }else id=journal.id;\n"
+"    }\n"
+"    if(!id)id=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');\n"
+"    const headers={'X-Upload-ID':id,'X-Upload-Size':String(file.size)};\n"
+"    if(journal&&id===journal.id){\n"
+"        const saved=await uploadRequest('GET',url,headers);\n"
+"        if(saved.status===200){offset=Number(saved.detail);if(!Number.isSafeInteger(offset)||offset<0||offset>file.size)return {status:0,detail:'Invalid saved transfer'};\n"
+"            if(offset&&!confirm('Resume '+file.name+' with the same source file?'))return {status:0,detail:'Previous transfer kept'};\n"
+"        }else if(saved.status!==404)return saved;\n"
+"    }\n"
+"    if(file instanceof File){try{localStorage.setItem(key,JSON.stringify({id,size:file.size,modified:file.lastModified}))}catch{}}\n"
+"    while(!uploadStopped){\n"
+"        const next=Math.min(file.size,offset+maxChunk);\n"
+"        const r=await uploadRequest('PUT',url,{...headers,'X-Upload-Offset':String(offset)},file.slice(offset,next),offset,file.size);\n"
+"        if(r.status===201){try{localStorage.removeItem(key)}catch{}return r}\n"
+"        if(r.status!==200)return r;\n"
+"        if(Number(r.detail)!==next||next===offset)return {status:0,detail:'Invalid upload checkpoint'};\n"
+"        offset=next;el('progress').value=100*offset/file.size;\n"
+"    }\n"
+"    return {status:0,detail:'Upload checkpoint kept'};\n"
+"}\n"
 "async function runImport(source){\n"
 "    if(!beginWrite())return;\n"
 "    const destination=parts.slice();uploadStopped=false;let ok=0,fail=[],plan=null,created=0;\n"
@@ -346,7 +383,7 @@ static const char page[] =
 "            el('transfer').textContent='Uploading '+(i+1)+' / '+plan.files.length+': '+entry.path;\n"
 "            const r=await sendFile(blob,entry.target);\n"
 "            if(r.status===201){ok++;if(r.detail.includes('not confirmed')){fail.push(entry.path+': durability not confirmed');break}}\n"
-"            else{fail.push(entry.path+' ('+(r.status===409?'already exists':r.status||'result unknown')+')');if(r.status!==409)break;}\n"
+"            else{fail.push(entry.path+' ('+(r.detail.trim()||r.status||'result unknown')+')');if(r.status!==409)break;}\n"
 "        }\n"
 "    }catch(e){fail.push(String(e.message||e))}\n"
 "    finally{\n"
@@ -912,6 +949,7 @@ static const char page[] =
 "    // Render only a bounded window, keeping all tracks in the draft.\n"
 "    for(let i=0;i<Math.min(playlistTracks.length,playlistVisible);i++){\n"
 "        const li=document.createElement('li'),label=document.createElement('span'),actions=document.createElement('div');\n"
+"        li.dataset.track=i;actions.append(reorderGrip(rows,i,playlistSaving||playlistLoading,to=>{playlistTracks=playlistMove(playlistTracks,i,to);renderPlaylist()}));\n"
 "        label.textContent=(i+1)+'. '+playlistTracks[i].map(nameOf).join('/');\n"
 "        for(const [symbol,desc,target] of [['↑','Move up',i-1],['↓','Move down',i+1],['×','Remove',-1]]){\n"
 "            const btn=document.createElement('button');btn.textContent=symbol;btn.setAttribute('aria-label',desc+' track '+(i+1));btn.disabled=playlistSaving||playlistLoading||(symbol!=='×'&&(target<0||target>=playlistTracks.length));\n"
@@ -1451,6 +1489,7 @@ static int parse_length(const char *v,unsigned long long *out){
 #include "lrc_editor.h"
 #include "playlist_editor.h"
 #include "native_playlist_page.h"
+#include "resumable_upload.h"
 /* Exact fixed slot names only; no percent-decoding or arbitrary RAM paths. */
 static int native_slot_route(const char *path){
     const char *prefixes[]={"/api/playlist?path=Native","/api/playlist-art?path=Native","/api/native-art-status?path=Native"};
@@ -1484,6 +1523,7 @@ static void handle(int fd,long long end) {
     unsigned long long length=0;
     const char *range=NULL;
     int ranges=0,if_range=0;
+    const char *upload_id=NULL,*upload_size=NULL,*upload_at=NULL;
     for(char *p=line+2;p<endhdr;){
         char *next=strstr(p,"\r\n");if(!next)return;*next=0;
         char *colon=strchr(p,':');if(!colon){plain(fd,400,"Bad Request","Invalid header\n",until);return;}
@@ -1494,16 +1534,35 @@ static void handle(int fd,long long end) {
         if(!strcasecmp(p,"X-Server-Preview")){previews++;preview=!strcmp(v,"1");}
         if(!strcasecmp(p,"Range")){ranges++;range=v;}
         if(!strcasecmp(p,"If-Range"))if_range++;
+        if(!strcasecmp(p,"X-Upload-ID")){if(upload_id)goto invalid_headers;upload_id=v;}
+        if(!strcasecmp(p,"X-Upload-Size")){if(upload_size)goto invalid_headers;upload_size=v;}
+        if(!strcasecmp(p,"X-Upload-Offset")){if(upload_at)goto invalid_headers;upload_at=v;}
         if(!strcasecmp(p,"Content-Length")){lengths++;if(parse_length(v,&length)<0){plain(fd,400,"Bad Request","Invalid or oversized length\n",until);return;}}
         if(!strcasecmp(p,"Transfer-Encoding")||!strcasecmp(p,"Expect")){plain(fd,400,"Bad Request","Unsupported framing\n",until);return;}
         p=next+2;
     }
-    if(hosts!=1||!hostok||auths>1||cookies>1||lengths>1||previews>1||ranges>1||if_range>1){plain(fd,400,"Bad Request","Invalid host or headers\n",until);return;}
+    if(hosts!=1||!hostok||auths>1||cookies>1||lengths>1||previews>1||ranges>1||if_range>1)goto invalid_headers;
     /* Dedicated native proof serves fixed RAM drafts, never generic files. */
     if(native_test&&strcmp(path,"/")&&strcmp(path,"/api/session")&&strcmp(path,"/api/logout")&&
        !native_slot_route(path)&&
        strcmp(path,"/api/native-index")&&strcmp(path,"/api/native-catalog")){
         plain(fd,404,"Not Found","Native playlist test only\n",until);return;
+    }
+    if(!strncmp(path,"/api/upload-resume?path=",24)){
+        if(!(auths?authok:session)){plain(fd,401,"Unauthorized","Access code required\n",until);return;}
+        if(!write_test||!preview){plain(fd,403,"Forbidden","Write guard required\n",until);return;}
+        unsigned long long total=0,offset=0;
+        int append=!strcmp(method,"PUT");
+        char decoded[PATH_LIMIT+1];
+        if((!append&&strcmp(method,"GET")&&strcmp(method,"DELETE"))||!upload_id_ok(upload_id)||
+           !upload_number(upload_size,&total)||!total||have>length||
+           (append?lengths!=1||!upload_number(upload_at,&offset)||offset>total||length>total-offset||
+                   length>RESUME_CHUNK||(!length&&offset!=total):length||upload_at)||
+           decode_path(path+24,decoded)<0||!*decoded){
+            plain(fd,400,"Bad Request","Invalid upload request\n",until);return;
+        }
+        until=now_ms()+60000;if(until>end)until=end;
+        upload_resume(fd,decoded,method,upload_id,total,offset,length,initial,have,until);return;
     }
     int is_upload=!strcmp(method,"PUT")&&!strncmp(path,"/api/upload?path=",17);
     int is_mkdir=!strcmp(method,"POST")&&!strncmp(path,"/api/mkdir?path=",16);
@@ -1603,6 +1662,9 @@ native_invalid:
     else if(lrc)lr_get(fd,decoded,until);
     else if(pl||plart)pl_get(fd,decoded,until,plart);
     else list_dir(fd,decoded,after,until);
+    return;
+invalid_headers:
+    plain(fd,400,"Bad Request","Invalid host or headers\n",until);
 }
 /* Send FIN after the response, then briefly drain pending request data.
  * Closing with unread TCP data can reset a valid rejection response. Bounds

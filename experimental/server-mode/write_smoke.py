@@ -80,6 +80,36 @@ with tempfile.TemporaryDirectory() as tmp:
         assert req("GET","/api/files",auth)[0]==200
         assert not (root/"partial.flac").exists()
         assert not list(root.rglob(".diskos-upload-*"))
+        resume="/api/upload-resume?path=resume.flac"
+        resume_id="abc0"*8
+        resume_headers={**guard,"X-Upload-ID":resume_id,"X-Upload-Size":"8"}
+        def chunk(at,content,path=resume,headers=resume_headers):
+            return req("PUT",path,{**headers,"X-Upload-Offset":str(at)},content)
+        assert req("GET",resume,{k:v for k,v in resume_headers.items() if k!="Authorization"})[0]==401
+        assert req("GET",resume,resume_headers)[0]==404
+        assert chunk(0,b"first")== (200,b"5\n")
+        assert not (root/"resume.flac").exists()
+        assert not b".diskos-resume" in req("GET","/api/files",auth)[1]
+        assert chunk(3,b"abc")[0]==409
+        assert req("GET",resume.replace("resume.flac","other.flac"),resume_headers)[0]==409
+        assert req("GET",resume,{**resume_headers,"X-Upload-Size":"7"})[0]==409
+        with socket.create_connection(("127.0.0.1",port),timeout=5) as s:
+            headers="".join(f"{name}: {value}\r\n" for name,value in resume_headers.items())
+            s.sendall((f"PUT {resume} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{headers}"
+                       "X-Upload-Offset: 5\r\nContent-Length: 3\r\n\r\nX").encode())
+            s.shutdown(socket.SHUT_WR)
+            while s.recv(4096): pass
+        assert req("GET",resume,resume_headers)==(200,b"5\n")
+        assert not (root/"resume.flac").exists()
+        assert chunk(5,b"end")[0]==201
+        assert (root/"resume.flac").read_bytes()==b"firstend"
+        assert not list(root.glob(".diskos-resume-*"))
+        assert req("GET",resume,resume_headers)[0]==409
+        wide={**resume_headers,"X-Upload-Size":str((1<<32)+1)}
+        discard=resume.replace("resume.flac","discard.flac")
+        assert chunk(0,b"a",discard,wide)==(200,b"1\n")
+        assert req("DELETE",discard,wide)[0]==204
+        assert req("GET",discard,wide)[0]==404
         # Ambiguous framing is rejected before touching the filesystem.
         with socket.create_connection(("127.0.0.1",port),timeout=5) as s:
             s.sendall(("PUT /api/upload?path=ambiguous.flac HTTP/1.1\r\n"

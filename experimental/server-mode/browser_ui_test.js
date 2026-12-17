@@ -13,12 +13,14 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
             const folder=path.join(root,artist,album);fs.mkdirSync(folder,{recursive:true});
             for(let n=1;n<=2;n++)execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','sine=frequency=440:duration=0.2','-c:a','libmp3lame','-metadata','album='+album,'-metadata','artist='+artist,'-metadata','album_artist='+artist,'-metadata','title=Track '+n,'-metadata','track='+n,path.join(folder,'0'+n+'.mp3')]);
         }
+        const many=path.join(root,'Many files');fs.mkdirSync(many);
+        for(let i=0;i<75;i++)fs.writeFileSync(path.join(many,'notes-'+i+'.txt'),'');
         const port=await new Promise((resolve,reject)=>{const s=net.createServer();s.on('error',reject);s.listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(()=>resolve(p))})});
         server=spawn('./server-preview',['127.0.0.1',String(port),root,'--write-test'],{stdio:['ignore','pipe','inherit']});
         const lines=readline.createInterface({input:server.stdout});let code;
         for await(const line of lines){if(line.startsWith('CODE ')){code=line.slice(5);break}}
         assert.match(code,/^[0-9a-f]{32}$/);
-        browser=await engine.launch({headless:true});
+        browser=await engine.launch({headless:true,executablePath:process.env.BROWSER_EXECUTABLE||undefined});
         const page=await browser.newPage({viewport:{width:393,height:852},deviceScaleFactor:2,isMobile:true,hasTouch:true,colorScheme:'dark'});
         const errors=[];page.on('pageerror',e=>errors.push(String(e)));
         await page.goto('http://127.0.0.1:'+port+'/');
@@ -43,6 +45,14 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         await page.locator('#libraryRows .rowMenu').first().click();await page.getByRole('button',{name:'Add to playlist',exact:true}).click();
         await page.locator('#libraryRows .rowMenu').nth(1).click();await page.getByRole('button',{name:'Add to playlist',exact:true}).click();
         await page.locator('#tab-tags').click();await page.locator('#playlistOpen').click();assert.match(await page.locator('#playlistNotice').innerText(),/2 tracks/);const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMoXzUTAANWAbt0PVBdAAAAAElFTkSuQmCC','base64');
+        const firstTrack=await page.locator('#playlistRows li span').first().innerText();
+        await page.getByRole('button',{name:'Drag track 1',exact:true}).scrollIntoViewIfNeeded();
+        const grip=await page.getByRole('button',{name:'Drag track 1',exact:true}).boundingBox();
+        const secondRow=await page.locator('#playlistRows li').nth(1).boundingBox();
+        assert(grip&&secondRow);
+        await page.mouse.move(grip.x+grip.width/2,grip.y+grip.height/2);await page.mouse.down();
+        await page.mouse.move(secondRow.x+secondRow.width/2,secondRow.y+secondRow.height/2,{steps:8});await page.mouse.up();
+        assert.notEqual((await page.locator('#playlistRows li span').first().innerText()).slice(3),firstTrack.slice(3));
         await page.locator('#playlistCoverPick').setInputFiles({name:'cover.png',mimeType:'image/png',buffer:png});
         await page.locator('#playlistCoverImage').waitFor({state:'visible'});
         await page.locator('#playlistCoverRemove').click();await page.locator('#playlistCoverImage').waitFor({state:'hidden'});
@@ -50,7 +60,8 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         await page.locator('#playlistCoverImage').waitFor({state:'visible'});
         await page.locator('#playlistName').fill('Test Cover');const pickBox=await page.locator('#playlistCoverPick').boundingBox(),artBox=await page.locator('.playlistArt').boundingBox();assert(pickBox&&artBox&&pickBox.width>=200&&pickBox.x+pickBox.width<=artBox.x+artBox.width+1);await noOverflow(page);await page.screenshot({path:path.join(out,'playlist-cover-dark.png')});
         page.once('dialog',d=>d.accept());await page.locator('#playlistSave').click();
-        await page.locator('#playlistStatus').filter({hasText:'Saved Test Cover.m3u8 + cover'}).waitFor({state:'visible'});
+        await page.locator('#playlistStatus').filter({hasText:'Saved Test Cover.m3u8 + cover'}).waitFor({state:'visible'})
+            .catch(async err=>{throw Error(await page.locator('#playlistStatus').innerText(),{cause:err});});
         assert(fs.existsSync(path.join(root,'Test Cover.m3u8.png'))&&fs.existsSync(path.join(root,'Test Cover.m3u8')));
         page.once('dialog',d=>d.accept());await page.locator('#playlistClear').click();
         await page.locator('#playlistExisting').selectOption({label:'Test Cover.m3u8'});
@@ -113,6 +124,15 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         await page.screenshot({path:path.join(out,'album-tags-dark.png')});
         await page.locator('#tagClose').click();
         await page.locator('#up').click();await page.locator('#up').click();
+        await page.getByRole('button',{name:'Folder: Many files',exact:true}).click();
+        await page.locator('#fileNext:enabled').waitFor({state:'visible'});
+        assert.equal(await page.locator('#files li').count(),64);
+        await page.locator('#fileNext').click();await page.locator('#filePrevious:enabled').waitFor({state:'visible'});
+        assert.equal(await page.locator('#files li').count(),11);await noOverflow(page);
+        await page.screenshot({path:path.join(out,'files-next-page.png')});
+        await page.locator('#filePrevious').click();await page.locator('#fileNext:enabled').waitFor({state:'visible'});
+        assert.equal(await page.locator('#files li').count(),64);
+        await page.locator('#up').click();
         await page.locator('#tab-library').click();
         await page.locator('#libraryGroup').selectOption('artists');await page.locator('#libraryGroup').selectOption('albums');
         await page.locator('#tab-tags').click();
