@@ -889,6 +889,27 @@ int mdb_album_key_song_ids(const mdb_album_key_t *k, int *ids, int cap){
     if(!k || !k->album[0]) return -1;
     return ids_ordered(MDB_KEY_WHERE, k->owner, k->owner_null, k->album, 1, ids, cap);
 }
+/* Cover Flow needs only a short prefix in the same order as the keyed queue. */
+int mdb_album_key_cover_paths(const mdb_album_key_t *key,char paths[][TRACK_PATH_MAX],int cap){
+    if(!key||!key->album[0]||!paths||cap<1)return -1;
+    sqlite3 *d=db();if(!d)return -1;
+    sqlite3_stmt *st=NULL;
+    if(sqlite3_prepare_v2(d,"SELECT PATH FROM SONG WHERE " MDB_KEY_WHERE
+                          " AND lower(PATH) NOT LIKE '%.m4b' ORDER BY " MDB_ALBUM_ORDER " LIMIT ?3;",
+                          -1,&st,NULL)!=SQLITE_OK)return -1;
+    if(key->owner_null)sqlite3_bind_null(st,1);
+    else sqlite3_bind_text(st,1,key->owner,-1,SQLITE_STATIC);
+    sqlite3_bind_text(st,2,key->album,-1,SQLITE_STATIC);
+    sqlite3_bind_int(st,3,cap);
+    int n=0,rc;
+    while((rc=sqlite3_step(st))==SQLITE_ROW){
+        path_fits(paths[n],TRACK_PATH_MAX,colt(st,0));
+        n++;
+    }
+    sqlite3_finalize(st);
+    return rc==SQLITE_DONE?n:-1;
+}
+
 /* The SONG.IDs of one stock list, in the order the player queues them (Cast selection source; read-only, no reserved slot).
  * Types 1 (all), 2 (artist), 3 (album), 10 (genre) use play_list_clause - the clause mdb_play_pos ranks with - and, like it,
  * leave .m4b books out; type 8 (genre + album, name = the player's {"style":"..", "album":".."} payload, parsed with the

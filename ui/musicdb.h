@@ -83,6 +83,7 @@ typedef struct {
 } mdb_plan_t;
 int  mdb_album_keys(mdb_album_key_t *keys, int *counts, int *rep_ids, int cap);   /* all keyed albums, by name */
 int  mdb_album_key_song_ids(const mdb_album_key_t *k, int *ids, int cap);         /* the album's songs, player album order */
+int  mdb_album_key_cover_paths(const mdb_album_key_t *key,char paths[][TRACK_PATH_MAX],int cap);
 int  mdb_album_plan(const mdb_album_key_t *k, mdb_plan_t *plan);                  /* 1 = plan built (caller frees) */
 int  mdb_artist_release_keys(const char *artist,mdb_album_key_t **out); /* exact keys, caller frees; -1 on failure */
 int  mdb_artist_view_plan(const char *key,mdb_plan_t *plan); /* both grouping modes */

@@ -607,8 +607,15 @@ static int aw_prefetch_step(unsigned g){
         if(installed && sp.has_cover && aw_visible(sp.idx)){
             aw_render_all(); if(sp.idx == g_cur) aw_labels();
         }
-    }else pthread_mutex_unlock(&g_wmu);
+    }else{
+        int busy=g_wbusy;
+        pthread_mutex_unlock(&g_wmu);
+        /* Probing a neighbour can allocate or evict a sprite. Wait until a
+         * request can actually be queued before touching the LRU. */
+        if(busy)return 1;
+    }
     for(int d=0;d<=AW_PREFETCH;d++) for(int side=-1;side<=1;side+=2){
+        if(!d&&side>0)continue;
         sprite_t *sp = aw_sprite(aw_wrap(g_cur + side*d));
         if(sp->has_cover || sp->asked) continue;
         pthread_mutex_lock(&g_wmu);
@@ -618,7 +625,9 @@ static int aw_prefetch_step(unsigned g){
                 if(pthread_create(&th, NULL, aw_worker, NULL)==0){ pthread_detach(th); g_wstarted = 1; }
             }
             if(g_wstarted){
-                if(!mdb_ui_read_begin()){
+                /* The keyed cover lookup is one statement with its own snapshot. */
+                int needs_snapshot=g_release_mode<0;
+                if(needs_snapshot&&!mdb_ui_read_begin()){
                     if(g_prefetch) lv_timer_set_period(g_prefetch,2000);
                     pthread_mutex_unlock(&g_wmu); return 1;
                 }
@@ -629,14 +638,15 @@ static int aw_prefetch_step(unsigned g){
                 if(g_playlist_mode){
                     g_wn=mdb_playlist_cover_paths(pid,g_wpaths,6);
                     if(g_wn<0){ complete=0; g_wn=0; }
-                }else{
-                    int ids[6]; g_wn=g_release_mode>=0?mdb_album_key_song_ids(&g_keys[sp->idx],ids,6):mdb_album_track_ids(g_names[sp->idx],ids,6);
-                    if(g_wn>6)g_wn=6;
+                }else if(g_release_mode>=0){
+                    g_wn=mdb_album_key_cover_paths(&g_keys[sp->idx],g_wpaths,6);
                     if(g_wn<0){ complete=0; g_wn=0; }
+                }else{
+                    int ids[6];g_wn=mdb_album_track_ids(g_names[sp->idx],ids,6);
                     for(int i=0;i<g_wn;i++)
                         if(mdb_song_path(ids[i],g_wpaths[i],sizeof g_wpaths[i])<0) complete=0;
                 }
-                mdb_ui_read_end();
+                if(needs_snapshot)mdb_ui_read_end();
                 if(!complete){
                     if(g_prefetch) lv_timer_set_period(g_prefetch,2000);
                     pthread_mutex_unlock(&g_wmu); return 1;
