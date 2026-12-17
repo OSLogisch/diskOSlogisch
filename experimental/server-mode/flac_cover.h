@@ -112,8 +112,7 @@ static void fc_save(int client,char *path,const unsigned char *png,size_t len,lo
     if(!ok||!mutation_admitted()||now_ms()>=until){plain(client,503,"Unavailable","Cover edit not committed\n",until);goto done;}
     if(fstat(in,&check)<0||!ft_same(&st,&check)||fstatat(dir,name,&check,AT_SYMLINK_NOFOLLOW)<0||!ft_same(&st,&check)){
         plain(client,409,"Conflict","Source changed; not replaced\n",until);goto done;}
-    if(renameat(dir,temp,dir,name)<0){mutation_error(client,errno,until);goto done;}
-    committed=1;synced_result(client,dir,-1,until);
+    committed=publish_metadata(client,dir,temp,name,&st,until)==0;
 done:
     if(out>=0)close(out);
     if(owns&&!committed&&unlinkat(dir,temp,0)<0)perror("remove incomplete cover edit");

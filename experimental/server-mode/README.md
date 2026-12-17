@@ -279,3 +279,11 @@ Verification returns the file identity as an ETag and identifies the target
 as a partial checkpoint or a final file. The browser uses If-Match for each
 subsequent slice. If the destination is replaced during verification, the
 server returns 412 instead of accepting slices from different files.
+
+Album tag and front-cover edits stage every selected FLAC/MP3 before
+publishing. A failed edit rolls back the album. On the next writable session
+the server rolls back an interrupted publication or finishes cleaning up a
+committed edit. Text tags and front covers are separate transactions. The
+filesystem must support atomic file exchange and directory sync. The server
+refuses the batch if exchange is unavailable. Keep disposable SD tests
+separate from production music until the target filesystem is qualified.

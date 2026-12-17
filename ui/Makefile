@@ -224,7 +224,7 @@ $(SV_OUT)/mq_ui.server-preview: $(SENDER_LIBS) $(SV_SHARED) $(SV_MODE) $(SV_MAIN
 $(SV_OUT)/server-preview: $(APP)/../experimental/server-mode/server.c $(APP)/../experimental/server-mode/flac_tags.h $(APP)/../experimental/server-mode/flac_cover.h $(APP)/../experimental/server-mode/lrc_editor.h $(APP)/../experimental/server-mode/mp3_tags.h $(APP)/../experimental/server-mode/playlist_editor.h $(APP)/../experimental/server-mode/native_playlist_page.h $(APP)/server_png.h $(APP)/server_preview_limits.h
 	mkdir -p $(dir $@)
 	$(CC) -std=c11 -Os -Wall -Wextra -Werror -static $< -o $@
-$(SV_OUT)/server-preview: $(addprefix $(APP)/../experimental/server-mode/,playlist_drag.h resumable_upload.h trash.h copy_tree.h)
+$(SV_OUT)/server-preview: $(addprefix $(APP)/../experimental/server-mode/,album_transaction.h playlist_drag.h resumable_upload.h trash.h copy_tree.h)
 $(SERVER_HOTSPOT): $(APP)/../experimental/server-mode/hotspot-proof.sh
 	mkdir -p $(dir $@)
 	sed 's|/tmp/diskos-server-preview|/tmp/diskos-server-bundled|g' $< > $@.tmp

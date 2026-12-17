@@ -206,8 +206,7 @@ static void ft_save(int client,char *path,char *patch,long long until){
         plain(client,409,"Conflict","Source changed; not replaced\n",until);goto done;}
     /* Exclusive disposable root required: stat + rename is not a CAS against
      * concurrent external writers. Atomic same-directory replacement only. */
-    if(renameat(dir,temp,dir,name)<0){mutation_error(client,errno,until);goto done;}
-    committed=1;synced_result(client,dir,-1,until);
+    committed=publish_metadata(client,dir,temp,name,&st,until)==0;
 done:
     if(out>=0)close(out);
     if(owns&&!committed&&unlinkat(dir,temp,0)<0)perror("remove incomplete tag edit");

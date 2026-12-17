@@ -61,6 +61,7 @@ jobs:
           python3 smoke.py ./server-preview
           python3 write_smoke.py ./server-preview
           python3 tag_smoke.py ./server-preview
+          python3 album_transaction_smoke.py ./server-preview
           python3 mp3_smoke.py ./server-preview
           node album_browser_test.js
           node import_browser_test.js

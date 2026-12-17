@@ -107,7 +107,10 @@ static void reply(int fd,int status,const char *reason,const char *type,
 static void plain_method(int fd,int head,int status,const char *reason,const char *body,long long until){
     reply(fd,status,reason,"text/plain; charset=utf-8",head?NULL:body,strlen(body),until);
 }
+static int album_status;
+static const char *album_message;
 static void plain(int fd,int status,const char *reason,const char *body,long long until) {
+    if(fd<0){album_status=status;album_message=body;return;}
     plain_method(fd,0,status,reason,body,until);
 }
 static const char page[] =
@@ -751,6 +754,13 @@ PLAYLIST_DRAG_SCRIPT
 "    }catch(e){el('tagStatus').textContent=String(e.message||e)+' — no changes made.'}\n"
 "    finally{tagBusy=false;el('tagClose').disabled=false}\n"
 "}\n"
+"async function saveAlbum(endpoint,payload){\n"
+"    const manifest=tagTargets.map(target=>target.join('/')).join('\\n')+'\\n\\n';\n"
+"    el('tagStatus').textContent='Saving '+tagTargets.length+' tracks…';\n"
+"    const r=await fetch('/api/album-'+endpoint,{method:'PUT',headers:{'X-Server-Preview':'1'},body:new Blob([manifest,payload]),redirect:'error'});\n"
+"    const detail=(await r.text()).trim();if(!r.ok)throw Error(detail||('Album save failed: '+r.status));\n"
+"    return detail;\n"
+"}\n"
 "el('tagSave').onclick=async()=>{\n"
 "    if(tagBusy)return;\n"
 "    const validation=tagValidation(tagFields,tagAlbum,tagMp3);if(validation){el('tagStatus').textContent=validation;return;}\n"
@@ -758,10 +768,16 @@ PLAYLIST_DRAG_SCRIPT
 "    if(clearing.length&&!confirm('Clear these mixed fields on every track: '+clearing.map(f=>f.key).join(', ')+'?'))return;\n"
 "    const body=tagPatch(tagFields,tagAlbum,enc);\n"
 "    if(!body){el('tagStatus').textContent='Select at least one field';return}\n"
-"    if(tagAlbum&&!confirm('Apply checked shared fields to '+tagTargets.length+' music files? Each file is saved separately.'))return;\n"
+"    if(tagAlbum&&!confirm('Apply checked shared fields to '+tagTargets.length+' music files in one transaction?'))return;\n"
 "    if(body.length>65536){el('tagStatus').textContent='Tag patch too large';return}\n"
 "    libraryDirty=true;tagBusy=true;el('tagSave').disabled=true;el('tagClose').disabled=true;for(const f of tagFields){f.field.readOnly=true;f.cb.disabled=true}\n"
 "    el('coverSection').hidden=true;el('lrcSection').hidden=true;let ok=0,failed=[],attempt=0;const total=tagTargets.length;\n"
+"    if(tagAlbum){\n"
+"        try{el('tagStatus').textContent=await saveAlbum('tags',body)}\n"
+"        catch(e){el('tagStatus').textContent=e instanceof TypeError?'Connection lost. Reopen the album to verify the result.':e.message}\n"
+"        finally{tagBusy=false;el('tagClose').disabled=false}\n"
+"        return;\n"
+"    }\n"
 "    for(const target of tagTargets){attempt++;el('tagStatus').textContent='Saving '+attempt+' / '+total;\n"
 "        try{const r=await fetch('/api/tags?path='+target.join('/'),{method:'PUT',headers:{'X-Server-Preview':'1'},body,redirect:'error'});const detail=(await r.text()).trim();if(r.ok){ok++;if(detail.includes('not confirmed'))failed.push(nameOf(target[target.length-1])+': durability warning')}else{failed.push(nameOf(target[target.length-1])+': '+r.status+' '+detail);if(r.status===401||r.status===503)break}}\n"
 "        catch{failed.push(nameOf(target[target.length-1])+': result unknown');break}\n"
@@ -793,6 +809,7 @@ PLAYLIST_DRAG_SCRIPT
 "    let ok=0,issues=[],attempt=0;\n"
 "    try{\n"
 "        const body=remove?new Blob([]):await coverBlob(file);libraryDirty=true;\n"
+"        if(tagAlbum){el('tagStatus').textContent=await saveAlbum('cover',body);ok=tagTargets.length;return}\n"
 "        for(const target of tagTargets){attempt++;el('tagStatus').textContent='Saving cover '+attempt+' / '+tagTargets.length;\n"
 "            try{const r=await fetch('/api/cover?path='+target.join('/'),{method:'PUT',headers:{'X-Server-Preview':'1'},body,redirect:'error'});const detail=(await r.text()).trim();\n"
 "                if(r.ok){ok++;if(detail.includes('not confirmed'))issues.push('Durability warning: '+nameOf(target[target.length-1]))}\n"
@@ -800,7 +817,7 @@ PLAYLIST_DRAG_SCRIPT
 "            catch{issues.push(nameOf(target[target.length-1])+': result unknown');break}\n"
 "        }\n"
 "        el('tagStatus').textContent=ok+' / '+tagTargets.length+' covers saved'+(issues.length?' — '+issues.join('; '):'')+'. Reopen to verify.';\n"
-"    }catch(e){el('tagStatus').textContent=String(e.message||e)}\n"
+"    }catch(e){el('tagStatus').textContent=e instanceof TypeError?'Connection lost. Reopen the album to verify the result.':String(e.message||e)}\n"
 "    finally{if(ok)await showArt(tagTargets[0],tagAlbum);tagBusy=false;el('tagSave').disabled=false;el('tagClose').disabled=false;el('coverSave').disabled=false;el('coverRemove').disabled=false;el('coverPick').disabled=false;el('coverPick').value=''}\n"
 "}\n"
 "el('coverSave').onclick=()=>applyCover(false);el('coverRemove').onclick=()=>applyCover(true);\n"
@@ -1714,9 +1731,33 @@ static int parse_length(const char *v,unsigned long long *out){
     }
     *out=n;return 0;
 }
+typedef struct {
+    int dir;
+    char path[PATH_LIMIT+1],name[256],temp[96];
+    struct stat original;
+} album_edit;
+static album_edit *album_stage;
+
+static int publish_metadata(int client,int dir,const char *temp,const char *name,
+                            const struct stat *original,long long until){
+    if(album_stage){
+        int held=fcntl(dir,F_DUPFD_CLOEXEC,0);
+        if(held<0){mutation_error(client,errno,until);return -1;}
+        album_stage->dir=held;
+        album_stage->original=*original;
+        strcpy(album_stage->temp,temp);
+        strcpy(album_stage->name,name);
+        plain(client,200,"OK","Track staged\n",until);
+        return 0;
+    }
+    if(renameat(dir,temp,dir,name)<0){mutation_error(client,errno,until);return -1;}
+    synced_result(client,dir,-1,until);
+    return 0;
+}
 #include "flac_tags.h"
 #include "flac_cover.h"
 #include "mp3_tags.h"
+#include "album_transaction.h"
 #include "lrc_editor.h"
 #include "playlist_editor.h"
 #include "native_playlist_page.h"
@@ -1861,6 +1902,16 @@ invalid_transfer:
 invalid_trash:
         plain(fd,400,"Bad Request","Invalid trash request\n",until);return;
     }
+    int album_cover=!strcmp(path,"/api/album-cover");
+    if(album_cover||!strcmp(path,"/api/album-tags")){
+        if(strcmp(method,"PUT")||lengths!=1||have>length){
+            plain(fd,400,"Bad Request","Invalid album request\n",until);return;
+        }
+        if(!(auths?authok:session)){plain(fd,401,"Unauthorized","Access code required\n",until);return;}
+        if(!write_test||!preview){plain(fd,403,"Forbidden","Write guard required\n",until);return;}
+        until=now_ms()+UPLOAD_LIMIT_MS;if(until>end)until=end;
+        album_receive(fd,album_cover,length,initial,have,until);return;
+    }
     int is_upload=!strcmp(method,"PUT")&&!strncmp(path,"/api/upload?path=",17);
     int is_mkdir=!strcmp(method,"POST")&&!strncmp(path,"/api/mkdir?path=",16);
     int is_move=!strcmp(method,"POST")&&!strncmp(path,"/api/move?path=",15);
@@ -2001,6 +2052,9 @@ int main(int argc,char **argv) {
     rootdev=rootst.st_dev;
     if(sd_write_test&&!sd_test_root_current()){fprintf(stderr,"SD write proof refused: root/ownership marker mismatch\n");close(rootfd);return 1;}
     if(write_test)fprintf(stderr,"WRITE TEST ENABLED: disposable directory only; no concurrent writers\n");
+    if(write_test&&!native_test&&album_recover_startup()<0){
+        fprintf(stderr,"Album journal recovery failed; server refused\n");close(rootfd);return 1;
+    }
     int server=socket(AF_INET,SOCK_STREAM,0);
     if(server<0){perror("socket");close(rootfd);return 1;}
     int yes=1;(void)setsockopt(server,SOL_SOCKET,SO_REUSEADDR,&yes,sizeof yes);
