@@ -26,5 +26,7 @@ The overlay now receives LVGL PRESSED/PRESSING/RELEASED/PRESS_LOST directly, so 
 Profile builds report completed framebuffer updates and the longest interval
 between them while the cover spins. The count uses the last flush of each
 LVGL refresh. During a backspin, the position preview is formatted only when
-the displayed second changes. Angle updates and final seek precision are
-preserved. A stable 30 FPS still needs measurement on the Disc.
+the displayed second changes. The overlay keeps the pointer until release,
+ignores repeated coordinates and uses the latest confirmed position when the
+circular motion starts. The centre dead zone cannot initiate a seek. The Disc
+still needs frame-rate and gesture measurements.

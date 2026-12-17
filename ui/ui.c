@@ -80,6 +80,7 @@ static int fsart_art_d;
 static int fsart_mode = IMM_COVER_VINYL;
 static int fsart_metadata_visible = 1;
 static int fsart_tracking, fsart_dragging, fsart_moved, fsart_edge, fsart_anchor, fsart_seek_ready;
+static int fsart_last_x, fsart_last_y;
 static long fsart_preview_second;
 static int fsart_sx, fsart_sy, fsart_last_angle;
 static int64_t fsart_units;
@@ -754,7 +755,10 @@ static void fsart_open(int immersive){
     if(screen_current() != SCR_NOWPLAYING || !ui_screen_backlight_on()) return;   /* a deferred open after leaving NP */
     if(immersive && !fsart_local()) return;
     fsart_immersive = immersive;
-    if(immersive) fsart_mode = immersive_cover_mode(cfg_get_int("immersive_cover_mode", IMM_COVER_VINYL));
+    if(immersive){
+        lv_obj_add_flag(fsart,LV_OBJ_FLAG_PRESS_LOCK);
+        fsart_mode = immersive_cover_mode(cfg_get_int("immersive_cover_mode", IMM_COVER_VINYL));
+    }else lv_obj_remove_flag(fsart,LV_OBJ_FLAG_PRESS_LOCK);
     fsart_metadata_visible = !immersive || cfg_get_int("immersive_metadata", 1)!=0;
     fsart_metadata_apply();
     lv_image_set_rotation(fsart_img, 0);
@@ -846,24 +850,35 @@ void ui_np_immersive_press(int x, int y, int back_edge){
     ui_np_immersive_cancel();
     if(!ui_np_immersive_active()) return;
     fsart_tracking = 1; fsart_moved = 0; fsart_edge = back_edge;
-    fsart_sx = x; fsart_sy = y;
-    fsart_anchor = immersive_radius_ok(x, y);
-    if(fsart_anchor) fsart_last_angle = immersive_angle(x, y);
-    if(back_edge || !g_seek_available || !fsart_local()) return;
+    fsart_sx = fsart_last_x = x; fsart_sy = fsart_last_y = y;
+    if(back_edge || !immersive_radius_ok(x, y) || !g_seek_available || !fsart_local()) return;
+    fsart_anchor = 1;
+    fsart_last_angle = immersive_angle(x, y);
+    fsart_identity = g_np_identity;
+    fsart_seek_ready = 1;
+}
+
+static int fsart_start_drag(void){
     track_state_t raw, st; ipc_get_state(&raw); playback_display_state(&st, &raw);
-    fsart_identity = np_identity_of(&st);
+    np_identity identity = np_identity_of(&st);
     if(!st.have_track || st.duration_ms <= 0 || mdb_is_book_path(st.path) ||
-       !np_identity_equal(&fsart_identity, &g_np_identity)) return;
+       !np_identity_equal(&fsart_identity, &identity)) return 0;
     fsart_duration = st.duration_ms;
     long pos = st.position_ms;
     if(g_seek_hold_until && (int32_t)(g_seek_hold_until - lv_tick_get()) > 0 &&
        g_seek_target_ms >= 0) pos = g_seek_target_ms;
     fsart_units = immersive_clamp_units((int64_t)pos * 3600, fsart_duration);
-    fsart_seek_ready = 1;
+    fsart_dragging = 1;
+    fsart_preview_second = -1;
+    fsart_metadata_apply();
+    ui_np_immersive_spin(0);
+    return 1;
 }
 
 void ui_np_immersive_move(int x, int y){
     if(!fsart_tracking || !ui_np_immersive_active()) return;
+    if(x==fsart_last_x && y==fsart_last_y) return;
+    fsart_last_x=x; fsart_last_y=y;
     if(immersive_touch_moved(fsart_sx, fsart_sy, x, y)) fsart_moved = 1;
     if(fsart_edge || !fsart_seek_ready) return;
     if(!np_identity_equal(&fsart_identity, &g_np_identity) || !fsart_local()){
@@ -877,10 +892,7 @@ void ui_np_immersive_move(int x, int y){
     int delta = immersive_delta(angle, fsart_last_angle);
     if(!fsart_dragging){
         if(!fsart_moved || abs(delta) < 80) return;
-        fsart_dragging = 1;
-        fsart_preview_second = -1;
-        fsart_metadata_apply();
-        ui_np_immersive_spin(0);
+        if(!fsart_start_drag()){ui_np_immersive_cancel();return;}
     }
     fsart_last_angle = angle;
     fsart_units = immersive_clamp_units(fsart_units + (int64_t)delta * fsart_duration, fsart_duration);

@@ -303,7 +303,7 @@ static float aw_xmap(float p){
 static void aw_render_card(int c){
     float epos = c - (AW_CARDS/2) + g_off;      /* card c's base is (c - centre) */
     lv_obj_t *fi = g_front[c], *si = g_side[c];
-    if((g_playlist_mode || g_release_mode>=0) && g_nalb==1 && c!=AW_CARDS/2){
+    if(g_nalb==1 && c!=AW_CARDS/2){
         lv_obj_add_flag(fi,LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(si,LV_OBJ_FLAG_HIDDEN); return;
     }
     float a = fabsf(epos);
@@ -360,13 +360,15 @@ static void aw_render_all(void){ for(int c=0;c<AW_CARDS;c++) aw_render_card(c); 
 static float g_posf;                     /* continuous album position; g_cur=round(g_posf), g_off=g_cur-g_posf */
 static void aw_apply_pos(float P){
     if(g_nalb<=0) return;
-    if((g_playlist_mode || g_release_mode>=0) && g_nalb==1) P=0;
+    if(g_nalb==1) P=0;
     while(P < 0)          P += g_nalb;
     while(P >= g_nalb)    P -= g_nalb;
     g_posf = P;
     int r = (int)lroundf(P);                             /* nearest album (0..g_nalb) */
     int newcur = aw_wrap(r);
-    g_off = (float)r - P;                                /* in [-0.5,0.5]; see aw_render_card sign */
+    float off = (float)r - P;                           /* in [-0.5,0.5]; see aw_render_card sign */
+    if(newcur==g_cur && off==g_off)return;
+    g_off = off;
     if(newcur != g_cur){ g_cur = newcur; aw_render_all(); aw_labels(); }  /* label only when the centre album flips */
     else                 aw_render_all();
 }
@@ -376,6 +378,7 @@ static void aw_anim_exec(void *v, int32_t val){ (void)v; float k=val/1000.0f; aw
 static void aw_anim_done(lv_anim_t *a){ (void)a; aw_apply_pos(g_anim_to); g_animating = 0; }
 static void aw_anim_to(float to, uint32_t dur){          /* glide g_posf -> to (ease-out), then snap exact */
     lv_anim_delete(&g_anim_tag, NULL);
+    if(g_nalb<=1 || to==g_posf){g_animating=0;return;}
     g_anim_from = g_posf; g_anim_to = to; g_animating = 1;
     lv_anim_t a; lv_anim_init(&a); lv_anim_set_var(&a, &g_anim_tag);
     lv_anim_set_values(&a, 0, 1000); lv_anim_set_duration(&a, dur);
@@ -387,7 +390,7 @@ void albumwall_step(int dir){                            /* discrete: one album 
     aw_anim_to(roundf(g_posf) + (dir>=0?1.0f:-1.0f), 210);
 }
 /* continuous nudge (rim scroll) + snap-to-nearest (rim release) */
-void albumwall_scroll_rel(float d_alb){ if(g_nalb<=0) return; lv_anim_delete(&g_anim_tag,NULL); g_animating=0; aw_apply_pos(g_posf + d_alb); }
+void albumwall_scroll_rel(float d_alb){ if(g_nalb<=1) return; lv_anim_delete(&g_anim_tag,NULL); g_animating=0; aw_apply_pos(g_posf + d_alb); }
 void albumwall_settle(void){ if(g_nalb<=0) return; aw_anim_to(roundf(g_posf), 200); }
 
 /* ---- finger drag + inertial fling --------------------------------------------------------------- */
@@ -398,7 +401,7 @@ static int      g_drag_sx;                               /* press x */
 static float    g_drag_vel;                              /* smoothed velocity, albums/ms (>0 = toward next) */
 static int      g_drag_lastx, g_drag_renderx; static uint32_t g_drag_lastt;
 void albumwall_drag_begin(int px){
-    if(g_nalb<=0) return;
+    if(g_nalb<=1) return;
     lv_anim_delete(&g_anim_tag, NULL); g_animating = 0;  /* grab: stop any fling/step in flight */
     g_drag_on = 1; g_drag_base = g_posf; g_drag_sx = px;
     g_drag_vel = 0; g_drag_lastx = px; g_drag_renderx = px; g_drag_lastt = lv_tick_get();
@@ -420,7 +423,7 @@ void albumwall_drag_cancel(void){ g_drag_on = 0; }
 void albumwall_drag_end(void){                           /* release: throw a few albums, decelerate, snap */
     if(!g_drag_on || g_nalb<=0){ g_drag_on = 0; return; }
     g_drag_on = 0;
-    float thr = g_drag_vel * 220.0f;                     /* coast ~220ms of the release velocity */
+    float thr = lv_tick_elaps(g_drag_lastt)<=100 ? g_drag_vel * 220.0f : 0;
     if(thr >  8) thr =  8; else if(thr < -8) thr = -8;   /* cap the throw so a hard flick stays controllable */
     float target = roundf(g_posf + thr);
     float dist = target - g_posf; if(dist<0) dist=-dist;
