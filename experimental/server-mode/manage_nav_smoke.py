@@ -56,7 +56,6 @@ try:
     assert req("/api/manage-switch?view=native/2/3", "POST", cookie)[0] == 400
     for bad in ("native/0/1", "native/4294967296/1", "files/2/1", "native/1/1/x"):
         assert req("/api/manage-switch?view=" + bad, "POST", guard)[0] == 400
-    assert req("/api/manage-switch?view=native/1/1", "POST", guard)[0] == 409
     assert not (root / "manage-switch").exists()
     assert req("/api/manage-switch?view=native/2/3", "POST", guard)[0] == 202
     assert p.wait(timeout=6) == 0
@@ -75,6 +74,17 @@ try:
     assert second[0] == 200 and second[1].startswith(b"native/2/3 ")
     assert second[1].split()[1] != first[1].split()[1]
     assert req("/api/native-index", headers=cookie)[0] == 200
+    assert req("/api/manage-switch?view=native/2/3", "POST", guard)[0] == 202
+    assert p.wait(timeout=6) == 0
+    assert (root / "manage-switch").read_text() == "native/2/3"
+    (root / "manage-switch").unlink()
+finally:
+    if p.poll() is None:
+        p.terminate()
+        p.wait(timeout=6)
+p, resumed = start("native/2/3", token)
+try:
+    assert resumed == token
     assert req("/api/manage-switch?view=files/1/1", "POST", guard)[0] == 202
     assert p.wait(timeout=6) == 0
     assert (root / "manage-switch").read_text() == "files/1/1"
@@ -82,4 +92,4 @@ finally:
     if p.poll() is None:
         p.terminate()
         p.wait(timeout=6)
-print("PASS: managed navigation, auth, page validation, child restart and cookie continuity")
+print("PASS: managed navigation, auth, page validation, child restart, apply and cookie continuity")

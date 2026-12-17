@@ -1892,7 +1892,7 @@ static void handle(int fd,long long end) {
            !smn_parse(path+sizeof switch_prefix-1,&next)){
             plain(fd,400,"Bad Request","Invalid navigation request\n",until);return;
         }
-        if(next.mode==managed_view.mode&&next.playlists==managed_view.playlists&&next.tracks==managed_view.tracks){
+        if(next.mode==SMN_FILES&&managed_view.mode==SMN_FILES){
             plain(fd,409,"Conflict","Already in this view\n",until);return;
         }
         if(!mutation_admitted()||!smn_send(&next)){plain(fd,503,"Unavailable","Navigation unavailable\n",until);return;}

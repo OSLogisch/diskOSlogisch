@@ -320,7 +320,9 @@ entering a new access code. The UI reaps the HTTP worker before transferring
 storage ownership, applies saved native drafts before changing pages or modes,
 and waits for any post-write library scan before staging new native drafts.
 Each worker has a fresh download validator. Playlist and music-catalog pages
-can be selected on the phone; each batch retains bounded memory and the
+can be selected on the phone with previous/next controls or direct page numbers.
+Apply saved changes refreshes the current native page without leaving the browser;
+each batch retains bounded memory and the
 existing per-playlist track limit. Unsaved browser edits are not applied.
 The card and native database are never exposed as simultaneous writers.
 This is software integration; physical V2.57 handoff remains unqualified.
