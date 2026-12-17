@@ -25,6 +25,18 @@ static FILE *id3fixture(unsigned ver,const unsigned char *body,unsigned n,int br
     if(ver==4)sync4(frame+4,n);else for(unsigned i=0;i<4;i++)frame[4+i]=(unsigned char)(n>>(24-8*i));
     assert(fwrite(tag,1,10,f)==10&&fwrite(frame,1,10,f)==10&&fwrite(body,1,n,f)==n);rewind(f);return f;
 }
+static FILE *prefixed(unsigned ver,unsigned flags,int malformed){
+    FILE *src=fixture("TITLE=Example","RELEASETYPE=album",0),*dst=tmpfile();assert(dst);
+    unsigned char h[10]={'I','D','3',(unsigned char)ver,0,(unsigned char)flags,0,0,0,0};
+    sync4(h+6,malformed==1?4096:8);
+    if(malformed==2)h[6]=0x80;
+    assert(fwrite(h,1,10,dst)==10&&fwrite("12345678",1,8,dst)==8);
+    if(ver==4&&(flags&0x10)){
+        memcpy(h,malformed==3?"BAD":"3DI",3);assert(fwrite(h,1,10,dst)==10);
+    }
+    for(int ch;(ch=fgetc(src))!=EOF;)assert(fputc(ch,dst)!=EOF);
+    fclose(src);rewind(dst);return dst;
+}
 int main(int argc,char **argv){
     /* Also exercise real encoder-produced FLAC files, not only synthetic blocks. */
     if(argc==2){
@@ -90,6 +102,12 @@ int main(int argc,char **argv){
     header(f,6,259477);for(int i=0;i<259477;i++)fputc(0,f);
     header(f,0x81,8207);for(int i=0;i<8207;i++)fputc(0,f);
     rewind(f);assert(release_flac_read(f,&k)&&k==RELEASE_ALBUM);fclose(f);
+    f=prefixed(3,0,0);assert(release_flac_read(f,&k)&&k==RELEASE_ALBUM);fclose(f);
+    f=prefixed(4,0x10,0);assert(release_flac_read(f,&k)&&k==RELEASE_ALBUM);fclose(f);
+    for(int bad=1;bad<=3;bad++){
+        f=prefixed(4,0x10,bad);assert(!release_flac_read(f,&k)&&k==RELEASE_UNKNOWN);fclose(f);
+    }
+    f=prefixed(3,0x10,0);assert(!release_flac_read(f,&k)&&k==RELEASE_UNKNOWN);fclose(f);
     static const unsigned char id4[]="\x03" "RELEASETYPE\0ep";
     f=id3fixture(4,id4,sizeof id4-1,0);assert(release_mp3_read(f,&k)&&k==RELEASE_EP);fclose(f);
     static const unsigned char alias[]="\x03" "MUSICBRAINZ_ALBUMTYPE\0single\0album";

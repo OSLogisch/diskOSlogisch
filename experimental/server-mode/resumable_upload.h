@@ -49,9 +49,29 @@ static int resume_offset(int stage,const char *name,unsigned long long total,uns
     int n=snprintf(expected,sizeof expected,"%llu %llu\n%s\n",total,*offset,name);
     return n==st.st_size&&!memcmp(rec,expected,(size_t)n);
 }
-static void resume_cleanup(int parent,int stage,const char *id){
-    unlinkat(stage,"data",0);unlinkat(stage,"checkpoint.new",0);unlinkat(stage,"checkpoint",0);
-    unlinkat(parent,id,AT_REMOVEDIR);
+/* Only remove records owned by this transfer. Refuse unknown entries before
+ * deleting anything, and never acknowledge a failed discard as successful. */
+static int resume_cleanup(int parent,int stage,const char *id){
+    int scan=openat(stage,".",O_RDONLY|O_DIRECTORY|O_CLOEXEC);
+    DIR *dir=scan>=0?fdopendir(scan):NULL;
+    if(!dir){if(scan>=0)close(scan);return 0;}
+    int ok=1;
+    for(;;){
+        errno=0;struct dirent *e=readdir(dir);
+        if(!e){ok=!errno;break;}
+        const char *n=e->d_name;struct stat st;
+        if(!strcmp(n,".")||!strcmp(n,".."))continue;
+        if((strcmp(n,"data")&&strcmp(n,"checkpoint.new")&&strcmp(n,"checkpoint"))||
+           fstatat(stage,n,&st,AT_SYMLINK_NOFOLLOW)<0||
+           !S_ISREG(st.st_mode)||st.st_nlink!=1||st.st_dev!=rootdev){ok=0;break;}
+    }
+    closedir(dir);
+    if(!ok)return 0;
+    const char *names[]={"checkpoint.new","data","checkpoint"};
+    for(unsigned i=0;i<sizeof names/sizeof names[0];i++)
+        if(unlinkat(stage,names[i],0)<0&&errno!=ENOENT)return 0;
+    if(fsync(stage)<0||unlinkat(parent,id,AT_REMOVEDIR)<0)return 0;
+    return fsync(parent)==0;
 }
 static int resume_body(int client,int file,const char *initial,size_t have,unsigned long long length,long long until){
     if(write_all_file(file,initial,have)<0)return 0;
@@ -100,7 +120,10 @@ static void upload_resume(int client,char *path,const char *method,const char *i
     }else if(!resume_offset(stage,name,total,&saved)){
         status=409;reason="Conflict";body="Transfer ID, destination or size mismatch\n";goto done;
     }
-    if(abort){cleanup=1;status=204;reason="No Content";body="";goto done;}
+    if(abort){
+        if(!mutation_admitted()||!resume_cleanup(parent,stage,partial))goto done;
+        status=204;reason="No Content";body="";goto done;
+    }
     if(append&&offset!=saved){status=409;reason="Conflict";body="Upload offset changed\n";goto done;}
     if(file<0)file=resume_file(stage,"data",append?O_RDWR:O_RDONLY);
     if(file<0||fstat(file,&st)<0||st.st_size<(off_t)saved)goto done;
@@ -135,8 +158,11 @@ static void upload_resume(int client,char *path,const char *method,const char *i
     status=200;reason="OK";body=position;
 done:
     if(file>=0)close(file);
-    if(stage>=0){if(cleanup||(made&&!initialized))resume_cleanup(parent,stage,partial);close(stage);}
-    if(cleanup)(void)fsync(parent);
+    if(stage>=0){
+        if((cleanup||(made&&!initialized))&&!resume_cleanup(parent,stage,partial))
+            fprintf(stderr,"warning: incomplete upload recovery record retained\n");
+        close(stage);
+    }
     close(parent);
     if(status)plain(client,status,reason,body,until);
 }

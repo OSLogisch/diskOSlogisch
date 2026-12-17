@@ -108,6 +108,11 @@ with tempfile.TemporaryDirectory() as tmp:
         wide={**resume_headers,"X-Upload-Size":str((1<<32)+1)}
         discard=resume.replace("resume.flac","discard.flac")
         assert chunk(0,b"a",discard,wide)==(200,b"1\n")
+        staged=root/(".diskos-resume-"+resume_id)
+        (staged/"checkpoint.new").mkdir()
+        assert req("DELETE",discard,wide)[0]==503
+        assert (staged/"data").read_bytes()==b"a" and (staged/"checkpoint").is_file()
+        (staged/"checkpoint.new").rmdir()
         assert req("DELETE",discard,wide)[0]==204
         assert req("GET",discard,wide)[0]==404
         trash="/api/trash"

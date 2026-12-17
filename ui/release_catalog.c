@@ -71,9 +71,9 @@ static void store_open(rc_store *s){
     if(sqlite3_prepare_v2(s->db,"PRAGMA user_version",-1,&version,NULL)==SQLITE_OK &&
        sqlite3_step(version)==SQLITE_ROW)v=sqlite3_column_int(version,0);
     sqlite3_finalize(version);
-    if(v<0 || v>3){store_close(s,0);return;}
-    if(v!=3 && sqlite3_exec(s->db,"BEGIN IMMEDIATE; DROP TABLE IF EXISTS TAGS; "
-        "PRAGMA user_version=3; COMMIT;",NULL,NULL,NULL)!=SQLITE_OK){
+    if(v<0 || v>4){store_close(s,0);return;}
+    if(v!=4 && sqlite3_exec(s->db,"BEGIN IMMEDIATE; DROP TABLE IF EXISTS TAGS; "
+        "PRAGMA user_version=4; COMMIT;",NULL,NULL,NULL)!=SQLITE_OK){
         sqlite3_exec(s->db,"ROLLBACK",NULL,NULL,NULL);store_close(s,0);return;
     }
     if(sqlite3_exec(s->db,"CREATE TABLE IF NOT EXISTS TAGS(PATH TEXT PRIMARY KEY,DEV INTEGER,INO INTEGER,SIZE INTEGER,"

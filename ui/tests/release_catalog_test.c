@@ -87,7 +87,7 @@ int main(void){
     /* Simulate a cache from the old parser, including a wrong but otherwise
      * valid cached classification. A new generation must rebuild it. */
     sqlite3 *old=NULL;assert(sqlite3_open(RC_CACHE_PATH,&old)==SQLITE_OK);
-    assert(sqlite3_exec(old,"PRAGMA user_version=2; UPDATE TAGS SET KIND=0;",NULL,NULL,NULL)==SQLITE_OK);
+    assert(sqlite3_exec(old,"PRAGMA user_version=3; UPDATE TAGS SET KIND=0;",NULL,NULL,NULL)==SQLITE_OK);
     sqlite3_close(old);
     atomic_fetch_add(&library,1);assert(release_catalog_get(&r)==-2);n=ready(&r);
     assert(n==7 && find(r,n,"Artist B","Shared")->kind==RELEASE_EP);
