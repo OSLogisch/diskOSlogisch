@@ -22,6 +22,39 @@ static int album_inode(int dir,const char *name,uintmax_t *ino){
     return 0;
 }
 
+static int album_exists(int dir,const char *name){
+    uintmax_t ino;
+    if(album_inode(dir,name,&ino)==0)return 1;
+    return errno==ENOENT?0:-1;
+}
+
+static int album_backup_name(const char *temp,char backup[96]){
+    if(strncmp(temp,".diskos-tag-",12)||!temp[12]||
+       strspn(temp+12,"0123456789-")!=strlen(temp+12))return 0;
+    int n=snprintf(backup,96,".diskos-album-old-%s",temp+12);
+    return n>0&&n<96;
+}
+
+/* Linux FAT directory entries can change inode number across rename and
+ * remount. With exclusive SD ownership, a durable journal and the presence
+ * of the three reserved names are sufficient to recover every rename step. */
+static int album_recover_pair(int dir,const char *name,const char *temp,int committed){
+    char backup[96];
+    if(!album_backup_name(temp,backup))return 0;
+    int live=album_exists(dir,name),stage=album_exists(dir,temp),old=album_exists(dir,backup);
+    if(live<0||stage<0||old<0)return 0;
+    if(committed)return live&&!stage&&(!old||unlinkat(dir,backup,0)==0)&&fsync(dir)==0;
+    if(old){
+        if(live){
+            if(stage||rename_between(dir,name,dir,temp)<0||fsync(dir)<0)return 0;
+            stage=1;
+        }
+        if(!stage||rename_between(dir,backup,dir,name)<0||fsync(dir)<0)return 0;
+        live=1;
+    }
+    return live&&(!stage||unlinkat(dir,temp,0)==0)&&fsync(dir)==0;
+}
+
 /* Journal entries are durable before the first exchange. Each records both
  * inode identities so recovery can resume even if interrupted during cleanup. */
 static int album_recover(const char *journal,int committed){
@@ -41,9 +74,11 @@ static int album_recover(const char *journal,int committed){
         uintmax_t before,after,live,saved;
         int offset=0;
         char *end=strchr(line,'\n');
+        int pair=!strncmp(line,"V2 ",3);
         if(!end||++count>ALBUM_MAX_TRACKS||
-           sscanf(line,"%ju %ju %95[.a-z0-9-] %n",&before,&after,temp,&offset)!=3||
-           !offset||line+offset>=end||strncmp(temp,".diskos-tag-",12)||before==after){
+           (pair?sscanf(line,"V2 %95[.a-z0-9-] %n",temp,&offset)!=1:
+                 sscanf(line,"%ju %ju %95[.a-z0-9-] %n",&before,&after,temp,&offset)!=3||before==after)||
+           !offset||line+offset>=end||strncmp(temp,".diskos-tag-",12)){
             ok=0;break;
         }
         *end=0;
@@ -54,6 +89,7 @@ static int album_recover(const char *journal,int committed){
         int dir=parent_for(path,&name);
         if(dir<0){ok=0;break;}
         if(sd_write_test&&!sd_root_current()){close(dir);ok=0;break;}
+        if(pair){ok=album_recover_pair(dir,name,temp,committed);close(dir);continue;}
         int has_saved=album_inode(dir,temp,&saved)==0;
         int missing=!has_saved&&errno==ENOENT;
         ok=(has_saved||missing)&&album_inode(dir,name,&live)==0;
@@ -83,8 +119,12 @@ static int album_prepare_journal(album_edit *items,const char **paths,unsigned c
         album_edit *item=&items[i];
         if(item->dir<0)continue;
         uintmax_t after;
-        ok=album_inode(item->dir,item->temp,&after)==0&&fsync(item->dir)==0&&
-           dprintf(fd,"%ju %ju %s %s\n",(uintmax_t)item->original.st_ino,after,item->temp,paths[i])>0;
+        ok=album_inode(item->dir,item->temp,&after)==0&&fsync(item->dir)==0;
+        if(ok&&sd_library_write){
+            char backup[96];
+            ok=album_backup_name(item->temp,backup)&&album_exists(item->dir,backup)==0&&
+               dprintf(fd,"V2 %s %s\n",item->temp,paths[i])>0;
+        }else if(ok)ok=dprintf(fd,"%ju %ju %s %s\n",(uintmax_t)item->original.st_ino,after,item->temp,paths[i])>0;
     }
     if(ok)ok=fsync(fd)==0;
     if(close(fd)<0)ok=0;
@@ -187,7 +227,15 @@ static void album_receive(int client,int cover,unsigned long long length,
             if(!mutation_admitted()||now_ms()>=until||
                fstatat(item->dir,item->name,&current,AT_SYMLINK_NOFOLLOW)<0||
                !ft_same(&current,&item->original))goto rollback;
-            if(album_exchange(item->dir,item->temp,item->name)<0){
+            int rc;
+            if(sd_library_write){
+                char backup[96];
+                if(!album_backup_name(item->temp,backup))goto rollback;
+                rc=rename_between(item->dir,item->name,item->dir,backup);
+                if(rc==0&&(fsync(item->dir)<0||!mutation_admitted()))goto rollback;
+                if(rc==0)rc=rename_between(item->dir,item->temp,item->dir,item->name);
+            }else rc=album_exchange(item->dir,item->temp,item->name);
+            if(rc<0){
                 if(errno==ENOSYS||errno==EOPNOTSUPP||errno==EINVAL){
                     status=501;reason="Not Implemented";message="Filesystem does not support transactional album edits\n";
                 }

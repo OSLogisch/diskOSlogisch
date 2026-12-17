@@ -698,6 +698,7 @@ static const char *const OPT_ALBUMVIEW[] = { "List", "Cover Flow" };
 #ifdef DISKOS_SERVER_PREVIEW
 #ifdef DISKOS_SERVER_BUNDLED
 static const char *const OPT_SERVER_CONNECTION[] = { "Wi-Fi", "Hotspot" };
+static const char *const OPT_SERVER_STORAGE[SP_STORAGE_COUNT] = { "RAM", "SD Read Only", "Manage SD" };
 #else
 static const char *const OPT_SERVER_CONNECTION[] = { "Wi-Fi", "Hotspot (test)" };
 #endif
@@ -757,6 +758,10 @@ static const setting_t TABLE[] = {
 #ifdef DISKOS_SERVER_PREVIEW
     { "Network", "Server Mode", "Server Connection", ST_CHOICE, SP_CONNECTION_KEY, 0,0,0,
       OPT_SERVER_CONNECTION, SP_CONNECTION_COUNT, NULL, NULL, SP_CONNECTION_WIFI },
+#ifdef DISKOS_SERVER_BUNDLED
+    { "Network", "Server Mode", "Server Storage (Wi-Fi)", ST_CHOICE, SP_STORAGE_KEY, 0,0,0,
+      OPT_SERVER_STORAGE, SP_STORAGE_COUNT, NULL, NULL, SP_STORAGE_RAM },
+#endif
     { "Network", "Server Mode", "Hotspot Duration", ST_CHOICE, SP_HOTSPOT_DURATION_KEY, 0,0,0,
       OPT_HOTSPOT_DURATION, SP_HOTSPOT_DURATION_COUNT, NULL, NULL, SP_HOTSPOT_DURATION_DEFAULT },
 #endif

@@ -120,6 +120,11 @@ static int sp_sd_root_ready(const char *path){
         lstat("/tmp/sdcard",&card)==0&&S_ISDIR(card.st_mode)&&
         stat("/tmp",&parent)==0&&root.st_dev==card.st_dev&&card.st_dev!=parent.st_dev;
 }
+static int sp_album_recovery_needed(void){
+    struct stat st;
+    if(lstat("/tmp/sdcard/.diskos-album-pending",&st)==0||errno!=ENOENT)return 1;
+    return lstat("/tmp/sdcard/.diskos-album-committed",&st)==0||errno!=ENOENT;
+}
 static int sp_wifi_ip(char out[INET_ADDRSTRLEN]){
     /* Observe the existing station connection. Never start, stop or configure Wi-Fi. */
     int connected=wifi_connectivity();
@@ -168,7 +173,8 @@ static void sp_update(lv_timer_t *t){
         if(locked<0){sp_exiting=1;sp_sd_error=1;}
         else if(locked==1&&sp.pid<=0&&sp.state==SP_IDLE){
             const char *root=sp_sd_library?"/tmp/sdcard":SP_SD_ROOT;
-            enum sp_access access=sp_sd_library?SP_SD_LIBRARY_READ:sp_sd_write?SP_SD_TEST_WRITE:SP_READ_ONLY;
+            enum sp_access access=sp_sd_library?(sp_sd_write?SP_SD_LIBRARY_WRITE:SP_SD_LIBRARY_READ):
+                                              sp_sd_write?SP_SD_TEST_WRITE:SP_READ_ONLY;
             if(!sp_network_valid()){sp_network_lost=1;sp_sd_clean=0;sp_exiting=1;}
             else if(!sp_sd_root_ready(root)||sp_start_mode(&sp,SP_BINARY,root,sp_ip,now,access)<0){sp_exiting=1;sp_sd_error=1;}
         }
@@ -179,7 +185,8 @@ static void sp_update(lv_timer_t *t){
     enum sp_state before=sp.state;sp_tick(&sp,now,sp_ip);
     if(before!=SP_IDLE&&sp.pid<=0){
         sp_exiting=1;
-        if(sp_sd&&(sp.state==SP_FAILED||(!sp_sd_write&&sp.changed)||(sp_sd_write&&sp.changed&&(!sp_sd_clean||!sp_close_requested||!sp.requested_stop))))sp_sd_error=1;
+        if(sp_sd&&(sp.state==SP_FAILED||(!sp_sd_write&&sp.changed)||
+           (sp_sd_write&&!sp_sd_library&&sp.changed&&(!sp_sd_clean||!sp_close_requested||!sp.requested_stop))))sp_sd_error=1;
     }
     int restoring=0;
     if(sp_sd&&sp_exiting&&sp.pid<=0){
@@ -187,12 +194,14 @@ static void sp_update(lv_timer_t *t){
             sp_sd_return_started=1;
             /* Recheck while still in the locked phase, before returning Local.
              * Do not poll the lock after initiating the return transition. */
-            if(sp_sd_write&&sp.changed&&(!sp_context_valid()||ui_server_sd_poll()!=1)){
+            if(sp_sd_write&&sp.changed&&((!sp_sd_library&&!sp_context_valid())||ui_server_sd_poll()!=1)){
                 sp_sd_clean=0;sp_sd_error=1;
             }
         }
-        int request_scan=sp_sd_write?(sp.changed&&sp_sd_clean?1:0):sp_scan_test;
-        int done=ui_server_sd_end(sp_close_requested&&!sp_sd_error&&sp.state==SP_IDLE&&sp.requested_stop?request_scan:0);
+        int request_scan=sp_sd_write?(sp.changed&&(sp_sd_library||sp_sd_clean)?1:0):sp_scan_test;
+        int recovery=sp_sd_library&&sp_sd_write&&sp_album_recovery_needed();
+        int done=ui_server_sd_end(recovery?-1:
+            !sp_sd_error&&sp.state==SP_IDLE&&(sp_sd_library||(sp_close_requested&&sp.requested_stop))?request_scan:0);
         if(done==0)restoring=1;
         else{sp_sd=0;if(done<0)sp_sd_error=1;}
     }
@@ -201,7 +210,7 @@ static void sp_update(lv_timer_t *t){
         if(restoring)snprintf(msg,sizeof msg,"Restoring Local Playback...");
         else if(sp_sd_error)snprintf(msg,sizeof msg,sp_sd_write?"SD write proof interrupted\nCheck files; rescan after Local return":"SD proof stopped / failed\nIf held, reboot the Disc");
         else if(sp_sd&&sp.pid<=0&&!sp_exiting)snprintf(msg,sizeof msg,"Waiting for player lock...");
-        else if(sp.state==SP_RUNNING)snprintf(msg,sizeof msg,"Server running\n%s\nAccess code\n%.16s\n%.16s\n%s",sp.url,sp.code,sp.code+16,sp_sd_library?"SD library / read-only":sp_sd?(sp_sd_write?"SD test / write":"SD test / read-only"):sp_native?"Native playlist test":"RAM test folder");
+        else if(sp.state==SP_RUNNING)snprintf(msg,sizeof msg,"Server running\n%s\nAccess code\n%.16s\n%.16s\n%s",sp.url,sp.code,sp.code+16,sp_sd_library?(sp_sd_write?"SD library / write":"SD library / read-only"):sp_sd?(sp_sd_write?"SD test / write":"SD test / read-only"):sp_native?"Native playlist test":"RAM test folder");
         else if(sp.state==SP_STARTING)snprintf(msg,sizeof msg,"Starting server...");
         else if(sp.state==SP_STOPPING)snprintf(msg,sizeof msg,"Stopping server...");
         else if(sp_network_lost)snprintf(msg,sizeof msg,"Wi-Fi lost or changed\nReconnect and reopen");
@@ -235,6 +244,15 @@ static void sp_mode_start(int suite_choice){
     if(native<0||native_art<0||native_life<0||native_auto<0||((native_art||native_life||native_auto)&&!native)||(native_auto&&(!native_art||!native_life))||(native&&(opt||scan||playlist||cover))){ui_toast("Invalid native sync marker");return;}
     if(sd_library<0||(sd_library&&(opt!=1||sd_write||scan||playlist||cover||native))){ui_toast("Invalid SD library marker");return;}
     if(sd_write<0||(sd_write&&(!opt||scan||playlist||cover))||scan<0||playlist<0||cover<0||(playlist&&(!opt||!scan))||(cover&&!playlist)){ui_toast("Invalid scan test marker");return;}
+#ifdef DISKOS_SERVER_BUNDLED
+    if(!suite&&!opt&&!native&&sd_library==0){
+        int storage=cfg_get_int(SP_STORAGE_KEY,SP_STORAGE_RAM);
+        if(storage==SP_STORAGE_SD_READ||storage==SP_STORAGE_SD_MANAGE){
+            opt=sd_library=1;
+            sd_write=storage==SP_STORAGE_SD_MANAGE;
+        }
+    }
+#endif
     if(opt<0||!sp_binary_ready()||(!opt&&!sp_scratch_ready())){ui_toast("Server test files not installed");return;}
     if(cfg_get_int(SP_CONNECTION_KEY,SP_CONNECTION_WIFI)!=SP_CONNECTION_WIFI){ui_toast("Select Wi-Fi in Server Connection");return;}
     if(!sp_wifi_ip(sp_ip)){ui_toast("Connect to a private Wi-Fi and wait until connected");return;}

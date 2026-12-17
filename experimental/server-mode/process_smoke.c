@@ -65,7 +65,7 @@ int main(int argc,char **argv){
     sp_tick(&p,tick(),"127.0.0.2");
     assert(p.state==SP_STOPPING);until(&p,SP_IDLE,"127.0.0.2");
     /* SD-specific children cannot use an arbitrary host test directory. */
-    for(enum sp_access access=SP_SD_TEST_WRITE;access<=SP_SD_LIBRARY_READ;access++){
+    for(enum sp_access access=SP_SD_TEST_WRITE;access<=SP_SD_LIBRARY_WRITE;access++){
         assert(!sp_start_mode(&p,argv[1],argv[2],"127.0.0.1",tick(),access));
         until(&p,SP_FAILED,"127.0.0.1");assert(!p.pid&&!p.changed);
     }

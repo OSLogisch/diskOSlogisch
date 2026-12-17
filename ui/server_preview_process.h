@@ -18,10 +18,10 @@
 #include <arpa/inet.h>
 
 enum sp_state { SP_IDLE, SP_STARTING, SP_RUNNING, SP_STOPPING, SP_FAILED };
-enum sp_access { SP_READ_ONLY, SP_RAM_WRITE, SP_NATIVE_PLAYLIST, SP_SD_TEST_WRITE, SP_SD_LIBRARY_READ };
+enum sp_access { SP_READ_ONLY, SP_RAM_WRITE, SP_NATIVE_PLAYLIST, SP_SD_TEST_WRITE, SP_SD_LIBRARY_READ, SP_SD_LIBRARY_WRITE };
 typedef struct {
     pid_t pid;int fd;enum sp_state state;uint32_t since;
-    int changed,requested_stop,start_failed;
+    int changed,requested_stop,start_failed,drain_writes;
     size_t used;char output[160],url[64],code[33];
 } sp_process;
 static int sp_private_ip(const char *ip){
@@ -49,6 +49,7 @@ static int sp_start_mode(sp_process *p,const char *binary,const char *root,const
     static const char *const flags[]={
         [SP_READ_ONLY]=NULL, [SP_RAM_WRITE]="--write-test", [SP_NATIVE_PLAYLIST]="--native-playlist-test",
         [SP_SD_TEST_WRITE]="--sd-write-test", [SP_SD_LIBRARY_READ]="--sd-library-read",
+        [SP_SD_LIBRARY_WRITE]="--sd-library-write",
     };
     if((unsigned)access>=sizeof flags/sizeof flags[0]||p->pid>0||!sp_private_ip(ip))return -1;
     sp_init(p);
@@ -67,7 +68,8 @@ static int sp_start_mode(sp_process *p,const char *binary,const char *root,const
            sigaction(SIGHUP,&sa,NULL)<0)_exit(126);
         sigset_t mask;sigemptyset(&mask);
         if(sigprocmask(SIG_SETMASK,&mask,NULL)<0)_exit(126);
-        if(prctl(PR_SET_PDEATHSIG,SIGKILL)<0||getppid()!=parent)_exit(126);
+        int parent_signal=access==SP_SD_TEST_WRITE||access==SP_SD_LIBRARY_WRITE?SIGTERM:SIGKILL;
+        if(prctl(PR_SET_PDEATHSIG,parent_signal)<0||getppid()!=parent)_exit(126);
         close(pipefd[0]);
         if(dup2(pipefd[1],STDOUT_FILENO)<0)_exit(126);
         if(pipefd[1]!=STDOUT_FILENO)close(pipefd[1]);
@@ -80,7 +82,9 @@ static int sp_start_mode(sp_process *p,const char *binary,const char *root,const
         char *const argv[]={(char*)binary,(char*)ip,(char*)"8080",(char*)root,(char*)flags[access],NULL};
         execv(binary,argv);_exit(127);
     }
-    close(pipefd[1]);p->pid=child;p->fd=pipefd[0];p->since=now;p->state=SP_STARTING;return 0;
+    close(pipefd[1]);p->pid=child;p->fd=pipefd[0];p->since=now;p->state=SP_STARTING;
+    p->drain_writes=access==SP_SD_TEST_WRITE||access==SP_SD_LIBRARY_WRITE;
+    return 0;
 fail:p->state=SP_FAILED;return -1;
 }
 static inline int sp_start(sp_process *p,const char *binary,const char *root,const char *ip,uint32_t now){return sp_start_mode(p,binary,root,ip,now,SP_RAM_WRITE);}
@@ -94,13 +98,13 @@ static void sp_tick(sp_process *p,uint32_t now,const char *expected_ip){
         p->pid=0;sp_close_pipe(p);sp_clear_secrets(p);p->state=clean?SP_IDLE:SP_FAILED;return;
     }
     if(p->state==SP_STOPPING){
-        if((uint32_t)(now-p->since)>=2500)(void)kill(p->pid,SIGKILL);
+        if(!p->drain_writes&&(uint32_t)(now-p->since)>=2500)(void)kill(p->pid,SIGKILL);
         return;
     }
     if(!expected_ip||!sp_private_ip(expected_ip)){sp_stop(p,now);return;}
     char expected[64];snprintf(expected,sizeof expected,"http://%s:8080/",expected_ip);
     if(p->state==SP_RUNNING){if(strcmp(p->url,expected))sp_stop(p,now);return;}
-    if((uint32_t)(now-p->since)>=5000){sp_start_abort(p,now);return;}
+    if((uint32_t)(now-p->since)>=(p->drain_writes?120000u:5000u)){sp_start_abort(p,now);return;}
     if(p->fd<0){sp_start_abort(p,now);return;}
     ssize_t n=read(p->fd,p->output+p->used,sizeof p->output-1-p->used);
     if(n<0&&(errno==EAGAIN||errno==EINTR))return;

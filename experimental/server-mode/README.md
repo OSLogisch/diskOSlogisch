@@ -280,6 +280,13 @@ handoff and checks the mounted root before serving requests. The browser index
 scans the whole card without a fixed track or folder count. It still reports
 unreadable or excessively deep trees as partial.
 
+Bundled V2.57 builds also offer **Manage SD** under **Server Storage (Wi-Fi)**.
+This uses the player handoff before exposing the card. A clean helper exit
+after a change requests a library scan after returning ownership to Local.
+Album edits use a synced journal and reserved backup names so they can recover
+on filesystems that support no-replace rename without requiring exchange.
+The playlist editor in this session writes M3U8 files and artwork sidecars.
+
 An authenticated HEAD request to the download URL returns the full file size,
 current ETag and range support without streaming the file. To resume a partial
 local copy, use its original ETag in If-Range with the next byte offset.

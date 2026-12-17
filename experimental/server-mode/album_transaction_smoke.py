@@ -86,4 +86,20 @@ with tempfile.TemporaryDirectory() as tmp:
         assert not list(root.glob(".diskos-*"))
         stop(proc, status)
 
+    for journal, live, staged, old, expected, status in [
+        (PENDING, b"original", b"replacement", None, b"original", 0),
+        (PENDING, None, b"replacement", b"original", b"original", 0),
+        (PENDING, b"replacement", None, b"original", b"original", 0),
+        (COMMITTED, b"replacement", None, b"original", b"replacement", 10),
+    ]:
+        first.unlink(missing_ok=True)
+        for path, data in [(first, live), (root / DRAFT, staged), (root / ".diskos-album-old-1-1", old)]:
+            if data is not None:
+                path.write_bytes(data)
+        (root / journal).write_text(f"V2 {DRAFT} first%20track.flac\n")
+        proc, _, _ = start(root)
+        assert first.read_bytes() == expected
+        assert not list(root.glob(".diskos-*"))
+        stop(proc, status)
+
 print("album transaction smoke passed")

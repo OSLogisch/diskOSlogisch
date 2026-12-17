@@ -2215,7 +2215,7 @@ static int server_sd_resume(int request_scan){
             if(scanner_start()==0){
                 g_server_playlist_pending=request_scan>=2?request_scan:0;
                 g_server_playlist_media=g_svg.media;g_server_playlist_mount=g_svg.mount;
-                ui_toast("Scanning library after server test...");
+                ui_toast("Scanning library after Server Mode...");
             }else ui_toast("Scan unavailable - rescan manually");
         }
         else albumwall_prewarm_seed();
@@ -2269,6 +2269,7 @@ int ui_server_sd_poll(void){
  * 1 on release, -1 with the boot-scoped gate held on uncertain ownership. */
 int ui_server_sd_end(int request_scan){
     if(!atomic_load(&g_server_owns_sd))return g_svg.phase==SVG_FAILED?-1:1;
+    if(request_scan<0)return server_sd_fault();
     sv_evidence e=server_evidence();uint32_t now=lv_tick_get();
     if(!svg_same(&g_svg,&e))return server_sd_fault();
     if(g_svg.phase==SVG_DRAIN){
