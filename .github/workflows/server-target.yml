@@ -48,8 +48,9 @@ jobs:
               "${CROSS}readelf" -h -A /output/release-probe
               "${CROSS}readelf" -h -A /output/mq_ui.server-preview
               "${CROSS}readelf" -h -A /output/server-preview
+              # The linker may merge input sections into .rodata; verify bytes instead.
+              python3 -c "from pathlib import Path; ui=Path(\"/output/mq_ui\").read_bytes(); server=Path(\"/output/server-preview\").read_bytes(); hotspot=Path(\"out/server-bundled/hotspot-proof.sh\").read_bytes(); assert server+hotspot in ui, \"Embedded server/hotspot mismatch\""
               cd /output
-              "${CROSS}readelf" -S /output/mq_ui | grep -q diskos_server
               sha256sum mq_ui mq_ui.server-preview server-preview release-probe > SHA256SUMS
             '
           cp experimental/server-mode/README.md experimental/server-mode/stage-preview.sh experimental/server-mode/DEVICE-TEST.md experimental/server-mode/wifi-capability-probe.sh experimental/server-mode/resource-probe.sh experimental/server-mode/hotspot-proof.sh tools/diskos-deploy.sh "$RUNNER_TEMP/server-target/"
