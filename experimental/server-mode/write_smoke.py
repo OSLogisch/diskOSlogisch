@@ -88,6 +88,16 @@ with tempfile.TemporaryDirectory() as tmp:
         assert req("GET",resume,{k:v for k,v in resume_headers.items() if k!="Authorization"})[0]==401
         assert req("GET",resume,resume_headers)[0]==404
         assert chunk(0,b"first")== (200,b"5\n")
+        def verify(at,content,path=resume,headers=resume_headers):
+            return req("POST",path,{**headers,"X-Upload-Offset":str(at)},content)
+        assert verify(0,b"first")== (200,b"5\n")
+        assert verify(1,b"irs")== (200,b"4\n")
+        assert verify(0,b"wrong")[0]==409
+        assert verify(4,b"te")[0]==409
+        assert verify(0,b"")[0]==400
+        assert verify(0,b"first",headers={**resume_headers,"X-Upload-Size":"9"})[0]==409
+        assert verify(0,b"first",headers={k:v for k,v in resume_headers.items() if k!="Authorization"})[0]==401
+        assert req("GET",resume,resume_headers)==(200,b"5\n")
         assert not (root/"resume.flac").exists()
         assert not b".diskos-resume" in req("GET","/api/files",auth)[1]
         assert chunk(3,b"abc")[0]==409
@@ -105,6 +115,10 @@ with tempfile.TemporaryDirectory() as tmp:
         assert (root/"resume.flac").read_bytes()==b"firstend"
         assert not list(root.glob(".diskos-resume-*"))
         assert req("GET",resume,resume_headers)[0]==409
+        assert verify(0,b"firstend")== (200,b"8\n")
+        assert verify(0,b"firstbad")[0]==409
+        assert verify(0,b"firstend",headers={**resume_headers,"X-Upload-Size":"9"})[0]==409
+        assert (root/"resume.flac").read_bytes()==b"firstend"
         wide={**resume_headers,"X-Upload-Size":str((1<<32)+1)}
         discard=resume.replace("resume.flac","discard.flac")
         assert chunk(0,b"a",discard,wide)==(200,b"1\n")

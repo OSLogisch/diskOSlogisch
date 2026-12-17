@@ -95,7 +95,7 @@ static int trash_purge_tree(int parent,const char *name,unsigned depth,int remov
         if(!strcmp(e->d_name,".")||!strcmp(e->d_name,".."))continue;
         if(!trash_purge_tree(d,e->d_name,depth+1,remove,until)){ok=0;break;}
     }
-    if(remove&&fsync(d)<0)ok=0;
+    if(remove&&fsync(d)<0){if(sd_write_test)sd_sync_failed=1;ok=0;}
     if(closedir(entries)<0)ok=0;
     return ok&&(!remove||(mutation_admitted()&&now_ms()<until&&unlinkat(parent,name,AT_REMOVEDIR)==0));
 }

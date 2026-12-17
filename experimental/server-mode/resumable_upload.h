@@ -90,6 +90,66 @@ static int resume_body(int client,int file,const char *initial,size_t have,unsig
     }
     return fsync(file)==0;
 }
+/* Compare the selected source with the durable checkpoint (or the final
+ * file after a lost Created response). Never write during verification.
+ * Memory remains bounded; HTTP works on Safari without secure-context crypto. */
+static int resume_compare_block(int file,const char *incoming,size_t n,int *equal){
+    char disk[8192];
+    while(n){
+        size_t want=n<sizeof disk?n:sizeof disk;
+        ssize_t got=read(file,disk,want);
+        if(got<0&&errno==EINTR)continue;
+        if(got<=0)return 0;
+        if(memcmp(disk,incoming,(size_t)got))*equal=0;
+        incoming+=got;n-=(size_t)got;
+    }
+    return 1;
+}
+static void upload_verify(int client,char *path,const char *id,unsigned long long total,
+            unsigned long long offset,unsigned long long length,const char *initial,size_t have,long long until){
+    const char *name;int parent=parent_for(path,&name),stage=-1,file=-1,status=503;
+    const char *reason="Unavailable",*body="Cannot verify source; transfer unchanged\n";
+    struct stat before,after,st;char partial[64],position[32];
+    unsigned long long saved=0;int equal=1;
+    if(parent<0){status=404;reason="Not Found";goto done;}
+    if(!mutation_admitted())goto done;
+    if(fstatat(parent,name,&st,AT_SYMLINK_NOFOLLOW)==0){
+        file=resume_file(parent,name,O_RDONLY);
+        saved=total;
+        if(file<0||fstat(file,&before)<0||(unsigned long long)before.st_size!=total)goto mismatch;
+    }else{
+        if(errno!=ENOENT)goto done;
+        snprintf(partial,sizeof partial,".diskos-resume-%s",id);
+        stage=openat(parent,partial,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+        if(stage<0){if(errno==ENOENT){status=404;reason="Not Found";}goto done;}
+        if(fstat(stage,&st)<0||st.st_dev!=rootdev||!resume_offset(stage,name,total,&saved))goto mismatch;
+        file=resume_file(stage,"data",O_RDONLY);
+        if(file<0||fstat(file,&before)<0||before.st_size<(off_t)saved)goto done;
+    }
+    if(offset>saved||length>saved-offset)goto mismatch;
+    if(lseek(file,(off_t)offset,SEEK_SET)<0||!resume_compare_block(file,initial,have,&equal))goto done;
+    unsigned long long remaining=length-have;
+    char block[8192];
+    while(remaining){
+        if(!wait_fd(client,POLLIN,until))goto done;
+        size_t want=remaining<sizeof block?(size_t)remaining:sizeof block;
+        ssize_t n=recv(client,block,want,MSG_DONTWAIT);
+        if(n<0&&(errno==EAGAIN||errno==EINTR))continue;
+        if(n<=0||!resume_compare_block(file,block,(size_t)n,&equal))goto done;
+        remaining-=(size_t)n;
+    }
+    if(fstat(file,&after)<0||!copy_unchanged(&before,&after))goto done;
+    if(!equal)goto mismatch;
+    snprintf(position,sizeof position,"%llu\n",offset+length);
+    status=200;reason="OK";body=position;goto done;
+mismatch:
+    status=409;reason="Conflict";body="Selected file does not match the saved transfer or destination\n";
+done:
+    if(file>=0)close(file);
+    if(stage>=0)close(stage);
+    if(parent>=0)close(parent);
+    plain(client,status,reason,body,until);
+}
 static void upload_resume(int client,char *path,const char *method,const char *id,
             unsigned long long total,unsigned long long offset,unsigned long long length,
             const char *initial,size_t have,long long until){

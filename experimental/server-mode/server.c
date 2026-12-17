@@ -324,7 +324,7 @@ PLAYLIST_DRAG_SCRIPT
 "    const maxChunk=4*1024*1024;\n"
 "    if(!file.size)return uploadRequest('PUT','/api/upload?path='+target,{},file);\n"
 "    const url='/api/upload-resume?path='+target,key='diskos-upload:'+target;\n"
-"    let journal=null,id='',offset=0;\n"
+"    let journal=null,id='',offset=0,retries=0;\n"
 "    if(file instanceof File){try{journal=JSON.parse(localStorage.getItem(key))}catch{}}\n"
 "    if(journal&&/^[a-f0-9]{32}$/.test(journal.id)){\n"
 "        const same=journal.size===file.size&&journal.modified===file.lastModified;\n"
@@ -336,17 +336,39 @@ PLAYLIST_DRAG_SCRIPT
 "    }\n"
 "    if(!id)id=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');\n"
 "    const headers={'X-Upload-ID':id,'X-Upload-Size':String(file.size)};\n"
-"    if(journal&&id===journal.id){\n"
+"    const completed=()=>{try{localStorage.removeItem(key)}catch{}return {status:201,detail:'Created; existing contents verified'}};\n"
+"    async function recover(){\n"
 "        const saved=await uploadRequest('GET',url,headers);\n"
-"        if(saved.status===200){offset=Number(saved.detail);if(!Number.isSafeInteger(offset)||offset<0||offset>file.size)return {status:0,detail:'Invalid saved transfer'};\n"
-"            if(offset&&!confirm('Resume '+file.name+' with the same source file?'))return {status:0,detail:'Previous transfer kept'};\n"
-"        }else if(saved.status!==404)return saved;\n"
+"        if(saved.status===404)return {status:200,offset:0};\n"
+"        const final=saved.status===409;\n"
+"        if(!final&&saved.status!==200)return saved;\n"
+"        const end=final?file.size:Number(saved.detail);\n"
+"        if(!Number.isSafeInteger(end)||end<0||end>file.size)return {status:0,detail:'Invalid saved transfer'};\n"
+"        el('transfer').textContent=final?'Checking existing destination…':'Verifying saved upload contents…';\n"
+"        for(let at=0;at<end;){\n"
+"            if(uploadStopped)return {status:0,detail:'Upload checkpoint kept'};\n"
+"            const next=Math.min(end,at+maxChunk);\n"
+"            const checked=await uploadRequest('POST',url,{...headers,'X-Upload-Offset':String(at)},file.slice(at,next),at,file.size);\n"
+"            if(checked.status!==200)return checked;\n"
+"            if(Number(checked.detail)!==next)return {status:0,detail:'Invalid verification response'};\n"
+"            at=next;\n"
+"        }\n"
+"        return final?completed():{status:200,offset:end};\n"
+"    }\n"
+"    if(journal&&id===journal.id){\n"
+"        const saved=await recover();if(saved.status!==200)return saved;\n"
+"        offset=saved.offset;\n"
 "    }\n"
 "    if(file instanceof File){try{localStorage.setItem(key,JSON.stringify({id,size:file.size,modified:file.lastModified}))}catch{}}\n"
 "    while(!uploadStopped){\n"
 "        const next=Math.min(file.size,offset+maxChunk);\n"
 "        const r=await uploadRequest('PUT',url,{...headers,'X-Upload-Offset':String(offset)},file.slice(offset,next),offset,file.size);\n"
 "        if(r.status===201){try{localStorage.removeItem(key)}catch{}return r}\n"
+"        if(r.status===0&&!uploadStopped&&retries<2){\n"
+"            retries++;\n"
+"            const saved=await recover();if(saved.status!==200)return saved;\n"
+"            offset=saved.offset;continue;\n"
+"        }\n"
 "        if(r.status!==200)return r;\n"
 "        if(Number(r.detail)!==next||next===offset)return {status:0,detail:'Invalid upload checkpoint'};\n"
 "        offset=next;el('progress').value=100*offset/file.size;\n"
@@ -1640,17 +1662,19 @@ static void handle(int fd,long long end) {
         if(!(auths?authok:session)){plain(fd,401,"Unauthorized","Access code required\n",until);return;}
         if(!write_test||!preview){plain(fd,403,"Forbidden","Write guard required\n",until);return;}
         unsigned long long total=0,offset=0;
-        int append=!strcmp(method,"PUT");
+        int append=!strcmp(method,"PUT"),verify=!strcmp(method,"POST");
         char decoded[PATH_LIMIT+1];
-        if((!append&&strcmp(method,"GET")&&strcmp(method,"DELETE"))||!upload_id_ok(upload_id)||
+        if((!append&&!verify&&strcmp(method,"GET")&&strcmp(method,"DELETE"))||!upload_id_ok(upload_id)||
            !upload_number(upload_size,&total)||!total||have>length||
-           (append?lengths!=1||!upload_number(upload_at,&offset)||offset>total||length>total-offset||
-                   length>RESUME_CHUNK||(!length&&offset!=total):length||upload_at)||
+           (append||verify?lengths!=1||!upload_number(upload_at,&offset)||offset>total||length>total-offset||
+                   length>RESUME_CHUNK||(!length&&(verify||offset!=total)):length||upload_at)||
            decode_path(path+24,decoded)<0||!*decoded){
             plain(fd,400,"Bad Request","Invalid upload request\n",until);return;
         }
         until=now_ms()+60000;if(until>end)until=end;
-        upload_resume(fd,decoded,method,upload_id,total,offset,length,initial,have,until);return;
+        if(verify)upload_verify(fd,decoded,upload_id,total,offset,length,initial,have,until);
+        else upload_resume(fd,decoded,method,upload_id,total,offset,length,initial,have,until);
+        return;
     }
     if(!strncmp(path,"/api/trash",10)){
         if(!(auths?authok:session)){plain(fd,401,"Unauthorized","Access code required\n",until);return;}
