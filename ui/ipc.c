@@ -928,7 +928,7 @@ static void conv_new_generation(unsigned generation);
  * One bounded append per event, no paths, titles or raw IPC payloads. */
 #define QUEUE_TRACE_LIMIT 2048u
 static int queue_trace_fd=-1;
-static atomic_uint queue_trace_count=ATOMIC_VAR_INIT(0);
+static atomic_uint queue_trace_count=0u;
 static int queue_trace_take(void){
     return queue_trace_fd>=0 &&
         atomic_fetch_add_explicit(&queue_trace_count,1,memory_order_relaxed)<QUEUE_TRACE_LIMIT;

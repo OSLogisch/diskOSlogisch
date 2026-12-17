@@ -9,7 +9,7 @@
  * Readers may use a relaxed hint for shadow observation; admission must
  * compare under the TX lock, then send under that same lock. */
 typedef struct { atomic_uint value; } lqe_epoch;
-#define LQE_INIT { ATOMIC_VAR_INIT(0) }
+#define LQE_INIT { .value = 0u }
 static inline unsigned lqe_read(const lqe_epoch *e){
     return atomic_load_explicit(&e->value,memory_order_relaxed);
 }

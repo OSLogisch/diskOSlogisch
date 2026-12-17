@@ -15,6 +15,7 @@
 #include <string.h>
 #include <stdint.h>
 #include <net/if.h>
+#include <arpa/inet.h>
 
 enum sp_state { SP_IDLE, SP_STARTING, SP_RUNNING, SP_STOPPING, SP_FAILED };
 typedef struct {
@@ -23,8 +24,10 @@ typedef struct {
     size_t used;char output[160],url[64],code[33];
 } sp_process;
 static int sp_private_ip(const char *ip){
-    unsigned a,b,c,d;char tail;
-    if(sscanf(ip,"%u.%u.%u.%u%c",&a,&b,&c,&d,&tail)!=4||a>255||b>255||c>255||d>255)return 0;
+    struct in_addr addr;
+    if(!ip||inet_pton(AF_INET,ip,&addr)!=1)return 0;
+    uint32_t host=ntohl(addr.s_addr);
+    unsigned a=host>>24,b=(host>>16)&255u;
     return a==10||(a==172&&b>=16&&b<=31)||(a==192&&b==168)||a==127;
 }
 /* Device LAN admission: a cached address alone is not proof of a live link.
@@ -52,6 +55,13 @@ static int sp_start_mode(sp_process *p,const char *binary,const char *root,const
     pid_t parent=getpid(),child=fork();
     if(child<0){close(pipefd[0]);close(pipefd[1]);goto fail;}
     if(!child){
+        /* The UI may block or ignore signals. The helper must be stoppable
+         * before exec and must not inherit a blocked shutdown signal. */
+        struct sigaction sa={.sa_handler=SIG_DFL};sigemptyset(&sa.sa_mask);
+        if(sigaction(SIGTERM,&sa,NULL)<0||sigaction(SIGINT,&sa,NULL)<0||
+           sigaction(SIGHUP,&sa,NULL)<0)_exit(126);
+        sigset_t mask;sigemptyset(&mask);
+        if(sigprocmask(SIG_SETMASK,&mask,NULL)<0)_exit(126);
         if(prctl(PR_SET_PDEATHSIG,SIGKILL)<0||getppid()!=parent)_exit(126);
         close(pipefd[0]);
         if(dup2(pipefd[1],STDOUT_FILENO)<0)_exit(126);

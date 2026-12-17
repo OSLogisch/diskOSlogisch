@@ -6,7 +6,7 @@
  * subsequent claim (until the unsigned generation wraps). This serializes
  * diskOS writers, not the independent stock player or transport commands. */
 typedef struct { atomic_uint state; } rsg_gate;
-#define RSG_INIT { ATOMIC_VAR_INIT(0) }
+#define RSG_INIT { .state = 0u }
 static inline unsigned rsg_claim(rsg_gate *g){
     unsigned before=atomic_load_explicit(&g->state,memory_order_relaxed);
     if(before&1u)return 0;

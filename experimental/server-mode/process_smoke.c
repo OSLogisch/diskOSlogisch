@@ -45,6 +45,12 @@ int main(int argc,char **argv){
     assert(!sp_lan_ready(1,up,"169.254.1.1"));
     assert(!sp_lan_ready(1,up,"8.8.8.8"));
     assert(!sp_lan_ready(1,up,NULL));
+    assert(!sp_private_ip(NULL));
+    assert(!sp_private_ip(" 192.168.1.24"));
+    assert(!sp_private_ip("192.168.001.24"));
+    assert(!sp_private_ip("192.168.4294967296.1"));
+    assert(!sp_private_ip("192.168.+1.24"));
+    assert(!sp_private_ip("192.168.1.24x"));
     assert(sp_start(&p,argv[1],argv[2],"8.8.8.8",tick())<0);
     assert(!sp_start(&p,argv[1],argv[2],"127.0.0.1",tick()));
     until(&p,SP_RUNNING,"127.0.0.1");
@@ -61,7 +67,11 @@ int main(int argc,char **argv){
     /* SD-write child cannot use an arbitrary host test directory. */
     assert(!sp_start_mode(&p,argv[1],argv[2],"127.0.0.1",tick(),3));
     until(&p,SP_FAILED,"127.0.0.1");assert(!p.pid&&!p.changed);
+    /* A UI with a blocked TERM signal must still get a graceful child stop. */
+    sigset_t blocked,prior;sigemptyset(&blocked);sigaddset(&blocked,SIGTERM);
+    assert(!sigprocmask(SIG_BLOCK,&blocked,&prior));
     assert(!sp_start_mode(&p,argv[1],argv[2],"127.0.0.1",tick(),0));
+    assert(!sigprocmask(SIG_SETMASK,&prior,NULL));
     until(&p,SP_RUNNING,"127.0.0.1");request_check(&p,"GET","/api/capabilities","\r\n\r\nread-only\n");sp_stop(&p,tick());until(&p,SP_IDLE,"127.0.0.1");assert(!p.changed);
     assert(!sp_start(&p,"/not/a/server",argv[2],"127.0.0.1",tick()));
     until(&p,SP_FAILED,"127.0.0.1");assert(!p.pid);
