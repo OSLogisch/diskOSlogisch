@@ -101,11 +101,14 @@ static void reply(int fd,int status,const char *reason,const char *type,
       "X-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\n"
       "Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n\r\n",
       status,reason,type,len);
-    if(n>0 && (size_t)n<sizeof h && send_all(fd,h,(size_t)n,until)==0)
+    if(n>0 && (size_t)n<sizeof h && send_all(fd,h,(size_t)n,until)==0 && body)
         (void)send_all(fd,body,len,until);
 }
+static void plain_method(int fd,int head,int status,const char *reason,const char *body,long long until){
+    reply(fd,status,reason,"text/plain; charset=utf-8",head?NULL:body,strlen(body),until);
+}
 static void plain(int fd,int status,const char *reason,const char *body,long long until) {
-    reply(fd,status,reason,"text/plain; charset=utf-8",body,strlen(body),until);
+    plain_method(fd,0,status,reason,body,until);
 }
 static const char page[] =
 "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>diskOSlogisch Server Preview</title><style>\n"
@@ -1435,13 +1438,13 @@ static int download_tag(char tag[256],const struct stat *st){
         (uintmax_t)st->st_ctim.tv_sec,st->st_ctim.tv_nsec);
     return n>0&&n<256;
 }
-static void download_file(int fd,char *path,const char *range,const char *if_range,long long until) {
+static void download_file(int fd,char *path,const char *range,const char *if_range,int head,long long until) {
     int f=open_path(path,0);struct stat st;
-    if(f<0||fstat(f,&st)<0||st.st_size<0){if(f>=0)close(f);plain(fd,404,"Not Found","File unavailable\n",until);return;}
+    if(f<0||fstat(f,&st)<0||st.st_size<0){if(f>=0)close(f);plain_method(fd,head,404,"Not Found","File unavailable\n",until);return;}
     char tag[256];
-    if(!download_tag(tag,&st)){close(f);plain(fd,503,"Unavailable","Cannot identify file\n",until);return;}
+    if(!download_tag(tag,&st)){close(f);plain_method(fd,head,503,"Unavailable","Cannot identify file\n",until);return;}
     long long size=(long long)st.st_size,first=0,last=size-1;
-    int partial=download_range(if_range&&strcmp(if_range,tag)?NULL:range,size,&first,&last);
+    int partial=download_range(head||(if_range&&strcmp(if_range,tag))?NULL:range,size,&first,&last);
     char header[1700];
     if(partial<0){
         int n=snprintf(header,sizeof header,"HTTP/1.1 416 Range Not Satisfiable\r\n"
@@ -1451,7 +1454,7 @@ static void download_file(int fd,char *path,const char *range,const char *if_ran
         close(f);return;
     }
     if(first&&lseek(f,(off_t)first,SEEK_SET)!=(off_t)first){
-        close(f);plain(fd,500,"Internal Server Error","Cannot seek file\n",until);return;
+        close(f);plain_method(fd,head,500,"Internal Server Error","Cannot seek file\n",until);return;
     }
     const char *name=strrchr(path,'/');name=name?name+1:path;
     char encoded[766],content_range[112];encode_name(encoded,name);
@@ -1463,7 +1466,7 @@ static void download_file(int fd,char *path,const char *range,const char *if_ran
        "Content-Disposition: attachment; filename=\"download\"; filename*=UTF-8''%s\r\n"
        "Connection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n\r\n",
        partial?"206 Partial Content":"200 OK",left,tag,content_range,encoded);
-    if(n<=0||(size_t)n>=sizeof header||send_all(fd,header,(size_t)n,until)<0){close(f);return;}
+    if(n<=0||(size_t)n>=sizeof header||send_all(fd,header,(size_t)n,until)<0||head){close(f);return;}
     char block[16384];
     /* Keep a final buffered block for the identity check before completion.
      * The nonblocking socket lets the fast path use the same deadline. */
@@ -1746,6 +1749,7 @@ static void handle(int fd,long long end) {
     char method[12],path[4096],version[16],extra;
     if(sscanf(buf,"%11s %4095s %15s %c",method,path,version,&extra)!=3 || strcmp(version,"HTTP/1.1")){
         plain(fd,400,"Bad Request","Invalid request\n",until);return;}
+    int head=!strcmp(method,"HEAD");
     int hosts=0,auths=0,hostok=0,authok=0,cookies=0,session=0,preview=0,previews=0,lengths=0;
     unsigned long long length=0;
     const char *range=NULL,*if_range_value=NULL;
@@ -1753,7 +1757,7 @@ static void handle(int fd,long long end) {
     const char *upload_id=NULL,*upload_size=NULL,*upload_at=NULL;
     for(char *p=line+2;p<endhdr;){
         char *next=strstr(p,"\r\n");if(!next)return;*next=0;
-        char *colon=strchr(p,':');if(!colon){plain(fd,400,"Bad Request","Invalid header\n",until);return;}
+        char *colon=strchr(p,':');if(!colon){plain_method(fd,head,400,"Bad Request","Invalid header\n",until);return;}
         *colon=0;char *v=colon+1;while(*v==' '||*v=='\t')v++;
         if(!strcasecmp(p,"Host")){hosts++;hostok=!strcmp(v,authority);}
         if(!strcasecmp(p,"Authorization")){auths++;authok=equal_token(v);}
@@ -1764,11 +1768,23 @@ static void handle(int fd,long long end) {
         if(!strcasecmp(p,"X-Upload-ID")){if(upload_id)goto invalid_headers;upload_id=v;}
         if(!strcasecmp(p,"X-Upload-Size")){if(upload_size)goto invalid_headers;upload_size=v;}
         if(!strcasecmp(p,"X-Upload-Offset")){if(upload_at)goto invalid_headers;upload_at=v;}
-        if(!strcasecmp(p,"Content-Length")){lengths++;if(parse_length(v,&length)<0){plain(fd,400,"Bad Request","Invalid or oversized length\n",until);return;}}
-        if(!strcasecmp(p,"Transfer-Encoding")||!strcasecmp(p,"Expect")){plain(fd,400,"Bad Request","Unsupported framing\n",until);return;}
+        if(!strcasecmp(p,"Content-Length")){lengths++;if(parse_length(v,&length)<0){plain_method(fd,head,400,"Bad Request","Invalid or oversized length\n",until);return;}}
+        if(!strcasecmp(p,"Transfer-Encoding")||!strcasecmp(p,"Expect")){plain_method(fd,head,400,"Bad Request","Unsupported framing\n",until);return;}
         p=next+2;
     }
     if(hosts!=1||!hostok||auths>1||cookies>1||lengths>1||previews>1||ranges>1||if_range>1)goto invalid_headers;
+    if(head){
+        char decoded[PATH_LIMIT+1];
+        if(native_test||strncmp(path,"/api/download?path=",19))
+            plain_method(fd,1,native_test?404:405,native_test?"Not Found":"Method Not Allowed",
+                         native_test?"Native playlist test only\n":"Read-only\n",until);
+        else if(!(auths?authok:session))
+            plain_method(fd,1,401,"Unauthorized","Access code required\n",until);
+        else if(have||length||decode_path(path+19,decoded)<0||!*decoded)
+            plain_method(fd,1,400,"Bad Request","Invalid path or request body\n",until);
+        else download_file(fd,decoded,NULL,NULL,1,until);
+        return;
+    }
     /* All admitted modifying requests invalidate previous download
      * validators, not just successful responses: mutations can be partial. */
     if(write_test&&preview&&(auths?authok:session)&&strcmp(method,"GET")&&
@@ -1932,7 +1948,7 @@ native_invalid:
     else if(!strncmp(path,"/api/playlist-art?path=",23)){arg=path+23;plart=1;}
     if(!arg){plain(fd,404,"Not Found","Not found\n",until);return;}
     if(decode_path(arg,decoded)<0||((download||tags||cover||art||lrc||pl||plart)&&!*decoded)){plain(fd,400,"Bad Request","Invalid path\n",until);return;}
-    if(download){until=now_ms()+TRANSFER_LIMIT_MS;if(until>end)until=end;download_file(fd,decoded,range,if_range_value,until);}
+    if(download){until=now_ms()+TRANSFER_LIMIT_MS;if(until>end)until=end;download_file(fd,decoded,range,if_range_value,0,until);}
     else if(tags){if(mp_ext(decoded))mp_get(fd,decoded,until,summary);else ft_get(fd,decoded,until,summary);}
     else if(cover){if(mp_ext(decoded))mp_art_get(fd,decoded,until,0);else fc_get(fd,decoded,until);}
     else if(art){if(mp_ext(decoded))mp_art_get(fd,decoded,until,1);else fc_preview(fd,decoded,until);}
@@ -1941,7 +1957,7 @@ native_invalid:
     else list_dir(fd,decoded,after,0,until);
     return;
 invalid_headers:
-    plain(fd,400,"Bad Request","Invalid host or headers\n",until);
+    plain_method(fd,head,400,"Bad Request","Invalid host or headers\n",until);
 }
 /* Send FIN after the response, then briefly drain pending request data.
  * Closing with unread TCP data can reset a valid rejection response. Bounds

@@ -32,15 +32,16 @@ with tempfile.TemporaryDirectory() as tmp:
             finally:
                 conn.close()
         assert req("GET","/api/capabilities",auth)==(200,b"write-test\n")
-        def download_headers(extra=None):
+        def download_headers(extra=None,method="GET"):
             conn=http.client.HTTPConnection("127.0.0.1",port,timeout=10)
             try:
-                conn.request("GET","/api/download?path=existing.flac",headers={**auth,**(extra or {})})
+                conn.request(method,"/api/download?path=existing.flac",headers={**auth,**(extra or {})})
                 r=conn.getresponse()
                 return r.status,r.read(),r.getheader("ETag")
             finally:
                 conn.close()
         _,_,tag=download_headers()
+        assert download_headers({"X-Server-Preview":"1"},method="HEAD")==(200,b"",tag)
         assert download_headers({"Range":"bytes=0-1","If-Range":tag})[:2]==(206,b"or")
         assert req("POST","/api/mkdir?path=etag-invalidation",guard)[0]==201
         assert download_headers({"Range":"bytes=0-1","If-Range":tag})[:2]==(200,b"original")

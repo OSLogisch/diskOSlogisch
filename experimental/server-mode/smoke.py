@@ -109,6 +109,29 @@ with tempfile.TemporaryDirectory() as tmp:
         assert status==200 and body==content and int(h["Content-Length"])==len(content)
         assert "attachment" in h["Content-Disposition"] and name in h["Content-Disposition"]
         assert h["Accept-Ranges"]=="bytes"
+        head_status,head_body,head_headers=request(target,{**cookie,"Range":"bytes=1-2"},method="HEAD")
+        assert head_status==200 and head_body==b""
+        for field in ("Content-Length","ETag","Accept-Ranges","Content-Disposition"):
+            assert head_headers[field]==h[field]
+        assert "Content-Range" not in head_headers
+        assert request(target,method="HEAD")[0]==401
+        assert request("/api/download?path=missing",cookie,method="HEAD")[0]==404
+        assert request("/api/download?path=escape",cookie,method="HEAD")[0]==404
+        assert request("/api/download?path=empty",cookie,method="HEAD")[2]["Content-Length"]=="0"
+        assert request("/api/download?path=large.bin",cookie,method="HEAD")[2]["Content-Length"]==str(large_offset+3)
+        # http.client suppresses HEAD bodies on its own; assert the wire has
+        # only headers even for rejected requests.
+        for raw_target,raw_headers,expected in ((target,cookie,200),(target,{},401),
+                                                ("/api/download?path=missing",cookie,404)):
+            wire=(f"HEAD {raw_target} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"+
+                  "".join(f"{k}: {v}\r\n" for k,v in raw_headers.items())+"\r\n")
+            with socket.create_connection(("127.0.0.1",port),timeout=4) as peer:
+                peer.sendall(wire.encode("ascii"))
+                chunks=[]
+                while chunk:=peer.recv(4096):
+                    chunks.append(chunk)
+            headers,payload=b"".join(chunks).split(b"\r\n\r\n",1)
+            assert headers.startswith(f"HTTP/1.1 {expected} ".encode()) and not payload
         for value,first,last in (
             ("bytes=16383-16385",16383,16385),
             ("bytes=4194304-",4194304,len(content)-1),

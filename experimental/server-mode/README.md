@@ -262,3 +262,9 @@ Large downloads use Linux `sendfile` where supported. The final block stays
 buffered for the existing file-identity check, and filesystems that refuse
 `sendfile` use buffered streaming. Full and ranged responses keep their
 existing deadlines and validators.
+
+An authenticated HEAD request to the download URL returns the full file size,
+current ETag and range support without streaming the file. To resume a partial
+local copy, use its original ETag in If-Range with the next byte offset.
+Append only a matching 206 response. If the server returns 200, restart the
+local copy with that response.
