@@ -110,6 +110,22 @@ with tempfile.TemporaryDirectory() as tmp:
         assert chunk(0,b"a",discard,wide)==(200,b"1\n")
         assert req("DELETE",discard,wide)[0]==204
         assert req("GET",discard,wide)[0]==404
+        trash="/api/trash"
+        nested=root/"Trash ü"/"disc 2"
+        nested.mkdir(parents=True);(nested/"song.flac").write_bytes(b"safe")
+        old=quote("Trash ü",safe="")
+        assert req("POST",trash+"?path="+old,auth)[0]==403
+        assert req("POST",trash+"?path="+old,guard)[0]==200
+        assert not nested.exists()
+        code_line=req("GET",trash,guard)[1].decode().strip()
+        item,original=code_line.split("\t");assert original==old
+        assert req("GET","/api/download?path=.diskos-trash/"+item+"/payload",auth)[0]==400
+        (root/"Trash ü").mkdir()
+        assert req("POST",trash+"?restore="+item,guard)[0]==409
+        (root/"Trash ü").rmdir()
+        assert req("POST",trash+"?restore="+item,guard)[0]==200
+        assert (nested/"song.flac").read_bytes()==b"safe"
+        assert req("GET",trash,guard)==(200,b"")
         # Ambiguous framing is rejected before touching the filesystem.
         with socket.create_connection(("127.0.0.1",port),timeout=5) as s:
             s.sendall(("PUT /api/upload?path=ambiguous.flac HTTP/1.1\r\n"

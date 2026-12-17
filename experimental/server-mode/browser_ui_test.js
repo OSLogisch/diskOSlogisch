@@ -132,6 +132,14 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         await page.screenshot({path:path.join(out,'files-next-page.png')});
         await page.locator('#filePrevious').click();await page.locator('#fileNext:enabled').waitFor({state:'visible'});
         assert.equal(await page.locator('#files li').count(),64);
+        const removed=await page.locator('#files li span').first().innerText();
+        page.once('dialog',d=>d.accept());await page.getByLabel('Actions for '+removed,{exact:true}).selectOption('delete');
+        await page.locator('#trashOpen').click();await page.locator('#trashRows li').waitFor({state:'visible'});
+        assert.match(await page.locator('#trashRows').innerText(),new RegExp(removed));
+        await page.getByRole('button',{name:'Restore',exact:true}).click();
+        await page.locator('#trashRows li').waitFor({state:'detached'});
+        await page.locator('#trashClose').click();
+        assert(fs.existsSync(path.join(many,removed)));
         await page.locator('#up').click();
         await page.locator('#tab-library').click();
         await page.locator('#libraryGroup').selectOption('artists');await page.locator('#libraryGroup').selectOption('albums');

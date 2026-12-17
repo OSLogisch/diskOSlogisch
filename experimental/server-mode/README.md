@@ -183,7 +183,7 @@ The bundled read-only `resource-probe.sh [interval_seconds] [sample_count]` emit
 
 The isolated preview UI now offers Settings > Network > Server Mode > Server Connection > Hotspot (test). Explicit staging with `sh stage-preview.sh /path/to/server-preview hotspot` copies the verified helper beside the existing bounded RAM scratch mount. The UI requests an exclusive Wi-Fi worker lease; the worker parks at a clean iteration boundary only with a settled station lease and idle stock DHCP client, and refuses concurrent connect/forget/power/reload requests. The helper fences a replacement preview UI with a boot-scoped marker, temporarily parks the identified stock DHCP client, and restores it after the temporary AP and own children are removed. Uncertain rollback leaves the worker fenced until reboot. The native modal displays the randomized WPA2 password, Safari URL, random access code and scrollable Wi-Fi QR code using existing LVGL support. The QR contains only Wi-Fi credentials, not the HTTP token. Exit, source/playback change, UI deletion, parent death or shutdown request stops the helper gracefully; no forced supervisor kill during restoration. Session expiry remains bounded to ten minutes. No production firmware integration or SD writes; the stock worker binary is unchanged in non-preview builds.
 
-Admission still requires a confirmed existing private station WLAN, V2.57 behavior, and idle DHCP. Starting a hotspot with no available station/router is **not yet qualified or enabled**. This is a distinct next milestone, not a claim that the final independent offline use case works. Real iPhone association, QR scanning, DHCP and authenticated transfer, reconnect, repeated sessions, crash recovery, stock radio interactions, shutdown and battery qualification remain mandatory.
+This historical preview required a confirmed station connection. The current start and restore paths are described below.
 
 ## Release classification and visual refinement
 The normal catalogue now reads explicit MP3 release types as well as FLAC (previously MP3 indexing was preview-only). Explicit RELEASETYPE and MusicBrainz Album Type spelling variants are accepted, case-insensitively; missing/unknown or conflicting primary tags remain Unclassified. The disposable classification cache schema is advanced so old entries are reread once. No guessing by track count. Coverflow uses reserved round-display bands and a compact one-line header without the shared title's downward body translation. The mobile UI retains its existing navigation and functionality, with quieter section surfaces, consistent controls, and light/dark styling.
@@ -225,3 +225,23 @@ does not retain the boot-scoped fence. The mock suite covers that transition.
 The AP helper checks IPv4 and, when available, IPv6 forwarding both globally
 and on `wlan0`. It refuses startup or stops the preview if a forwarding
 control is enabled or unreadable. It does not modify these controls.
+
+## Bundled RAM sessions and recovery
+
+The regular `mq_ui` includes the server and AP helper in its signed UI image.
+Opening Server Mode provisions a private, bounded RAM file tree. Existing
+Wi-Fi and Hotspot expose that same tree and the same browser capabilities.
+The isolated build still supports staged SD and native-playlist qualification.
+
+On V2.57, starting with Wi-Fi off requires an administratively down and
+soft-blocked WLAN device and no station daemon. The temporary supplicant
+uses a private control socket and no saved station configuration. On exit
+the helper verifies radio rollback before releasing the WLAN worker.
+
+Folder and Trash views page directory entries. Moving a folder to Trash
+renames its complete tree on the same filesystem. Restore uses the original
+path and refuses a name conflict. Uploads checkpoint up to 4 MiB at a time.
+To recover an interrupted browser upload, select the same source file and
+confirm the saved offset. Check the destination if the final response was
+lost. On RAM sessions, reboot clears saved transfers and Trash. On-card
+durability and radio behavior require the [device tests](DEVICE-TEST.md).
