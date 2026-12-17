@@ -76,7 +76,7 @@ static int wait_fd(int fd, short event, long long until) {
         long long n=now_ms(), left=until-n;
         if(n<0 || left<=0) return 0;
         struct pollfd p={fd,event,0};
-        int r=poll(&p,1,left>1000?1000:(int)left);
+        int r=poll(&p,1,left>INT_MAX?INT_MAX:(int)left);
         if(r>0) return (p.revents&event)!=0;
         if(r<0 && errno!=EINTR) return 0;
     }

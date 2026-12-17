@@ -73,6 +73,7 @@ static void sh_deleted(lv_event_t *e){
 }
 static void sh_exit(lv_event_t *e){
     (void)e;sh_close=1;sp_exiting=1;
+    if(sp_timer)lv_timer_ready(sp_timer);
     if(!sp_timer&&sp_dialog)lv_obj_delete(sp_dialog);
 }
 static void sh_tick(lv_timer_t *t){
@@ -95,6 +96,7 @@ static void sh_tick(lv_timer_t *t){
     if(!sh_active&&!sh_stopping&&(uint32_t)(now-sh_since)>45000){sp_exiting=1;sh_fault=1;}
     if(sp_exiting&&!sh_stopping){
         sh_stopping=1;sh_clear();(void)kill(sh_pid,SIGTERM);
+        lv_timer_set_period(sp_timer,250);
         sh_label("Stopping Hotspot...\nRestoring Wi-Fi");
     }
     if(sh_stopping)return; /* Never SIGKILL a supervisor during radio rollback. */
@@ -102,6 +104,7 @@ static void sh_tick(lv_timer_t *t){
     if(!sh_read(SH_BASE "/state",state,sizeof state))return;
     if(!strcmp(state,"AP_ACTIVE\n")&&!sh_active&&sh_credentials()){
         sh_active=1;
+        lv_timer_set_period(sp_timer,1000);
         if(sp_status){
             char text[240];sp_hotspot_text(text,sizeof text,sh_password,sh_code);sh_label(text);memset(text,0,sizeof text);
             sh_qr=sp_hotspot_make_qr(sh_content,sh_password);
