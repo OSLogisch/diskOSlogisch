@@ -95,3 +95,30 @@ Report only the state transitions, count of DHCP acknowledgements and phone/Safa
     disappear and the boot-scoped fence clears. A remaining stock DHCP client
     at entry is an expected refusal for the offline path. Record the commit,
     firmware, station state before/after and each result without credentials.
+
+### Evidence required before enabling production storage access
+
+Record the firmware version, source commit, and exact build hash for each
+run. Test with a disposable SD card and a test playlist whose file and
+playlist order are known in advance. For both station Wi-Fi and Hotspot,
+record the file hashes and native playlist order before and after each
+operation. Exercise the physical transport keys, USB storage selection,
+and source switch while the server holds its ownership gate. Repeat for
+card removal, client disconnect, shutdown and a UI restart while a transfer
+is active. Check that the next local scan sees committed changes, that an
+interrupted transfer leaves the original file intact, and that a refused SD
+handoff leaves Local playback and USB export usable after normal recovery.
+
+For Wi-Fi-off startup qualification, record the WLAN rfkill state, link state,
+and number of supplicant and DHCP processes before entry and after Exit.
+The pinned V2.57 stock start script unblocks the WLAN radio, sets `wlan0`
+up and starts both a supplicant and a DHCP client. Its stop script kills
+both processes globally. Test that a Hotspot can start and restore the
+prior off state without invoking global process cleanup. The current
+preview does not exercise this case.
+
+For Queue qualification, use the
+[V2.57 device checklist](../../docs/queue-device-qualification.md). A copy
+into `LIST_SONG_*` can be identified in the pinned player, but separate
+stock consumers still reference the custom playlist tables. A matching
+copy hash is insufficient to establish when those consumers release the slot.
