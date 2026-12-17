@@ -56,6 +56,13 @@ int main(void){
     assert(!unlinkat(art,"46.png",0));
     assert(spl_cover_update_typed(card,st.st_dev,46,3,jpg,sizeof jpg,NULL,0)==1);
     assert(spl_cover_probe_typed(card,st.st_dev,46,&preview,&pn)==0);
+    assert(spl_cover_pick_install(card,st.st_dev,42,jpg,sizeof jpg)==1);
+    assert(spl_cover_probe_typed(card,st.st_dev,42,&preview,&pn)==2&&pn==sizeof jpg);free(preview);
+    assert(spl_cover_pick_install(card,st.st_dev,42,png,sizeof png)==1);
+    assert(spl_cover_probe_typed(card,st.st_dev,42,&preview,&pn)==1&&pn==sizeof png);free(preview);
+    assert(spl_cover_pick_install(card,st.st_dev,47,jpg,sizeof jpg)==1);
+    assert(spl_cover_probe_typed(card,st.st_dev,47,&preview,&pn)==2);free(preview);
+    assert(!unlinkat(art,"47.jpg",0));
     assert(!unlinkat(art,"42.png",0)&&!unlinkat(art,"43.jpg",0));close(art);
     assert(!unlinkat(card,"PlaylistCovers",AT_REMOVEDIR));
     assert(!symlinkat(".",card,"PlaylistCovers"));

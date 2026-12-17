@@ -42,7 +42,8 @@ static int portrait_image(const unsigned char *data,size_t n){
 }
 /* 0 absent, 1 image, 2 tombstone, -1 invalid/collision. */
 static int portrait_read(int dir,const char *artist,unsigned char **data,size_t *len){
-    *data=NULL;*len=0;
+    if(data)*data=NULL;
+    if(len)*len=0;
     char file[32];portrait_name(file,artist);
     int fd=openat(dir,file,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
     if(fd<0)return errno==ENOENT?0:-1;
@@ -55,6 +56,7 @@ static int portrait_read(int dir,const char *artist,unsigned char **data,size_t 
     off_t at=(off_t)(7+n+note),left=st.st_size-at;
     if(note>PORTRAIT_NOTE||left<0||left>PORTRAIT_MAX||(note==0)!=(left==0))goto done;
     if(!left){result=2;goto done;}
+    if(!data||!len){result=1;goto done;}
     *data=malloc((size_t)left);
     if(!*data||ft_read(fd,*data,(size_t)left,at)<0||!portrait_image(*data,(size_t)left)){free(*data);*data=NULL;goto done;}
     *len=(size_t)left;result=1;
@@ -78,7 +80,7 @@ static void portrait_save(int client,char *artist,const unsigned char *body,size
     }
     if(!mutation_admitted()){plain(client,503,"Unavailable","SD ownership lost\n",until);return;}
     int dir=portrait_dir(1);if(dir<0){plain(client,503,"Unavailable","Artist folder unavailable\n",until);return;}
-    unsigned char *old=NULL;size_t oldn=0;int prior=portrait_read(dir,artist,&old,&oldn);free(old);
+    int prior=portrait_read(dir,artist,NULL,NULL);
     if(prior<0){close(dir);plain(client,409,"Conflict","Existing portrait invalid or conflicting\n",until);return;}
     char name[32],tmp[80];portrait_name(name,artist);
     int fd=-1;for(unsigned i=0;i<32;i++){

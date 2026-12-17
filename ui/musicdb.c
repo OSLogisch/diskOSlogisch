@@ -2398,15 +2398,17 @@ static int stock_index_present(sqlite3 *d){
  * transaction. Process only known retired UID records, bounded per pass. */
 static void playlist_cover_gc(sqlite3 *d){
     if(!d||!sqlite3_get_autocommit(d))return;
-    int stock=stock_index_present(d);
-    const char *stale=stock?
-        "INSERT OR IGNORE INTO DISKOS_PL_COVER_GC SELECT UID FROM DISKOS_PL_EXPORT e WHERE NOT EXISTS(SELECT 1 FROM PLAYLIST_INFO p WHERE p.ID=e.PID) AND NOT EXISTS(SELECT 1 FROM CUSTOM_PLAYLIST_INDEX i WHERE i.LIST_ID=e.PID);":
-        "INSERT OR IGNORE INTO DISKOS_PL_COVER_GC SELECT UID FROM DISKOS_PL_EXPORT e WHERE NOT EXISTS(SELECT 1 FROM PLAYLIST_INFO p WHERE p.ID=e.PID);";
-    if(sqlite3_exec(d,"CREATE TABLE IF NOT EXISTS DISKOS_PL_COVER_GC(UID INTEGER PRIMARY KEY);",0,0,0)!=SQLITE_OK||
-       sqlite3_exec(d,stale,0,0,0)!=SQLITE_OK)return;
+    int schema_ok=0;
+    sqlite3_int64 stock=mdb_scalar_i64(d,"SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='CUSTOM_PLAYLIST_INDEX' COLLATE NOCASE;",&schema_ok);
+    if(!schema_ok)return;
+    if(sqlite3_exec(d,"CREATE TABLE IF NOT EXISTS DISKOS_PL_COVER_GC(UID INTEGER PRIMARY KEY);",0,0,0)!=SQLITE_OK)return;
+    /* A single query also covers old, already stale export mappings. */
     const char *query=stock?
-        "SELECT g.UID FROM DISKOS_PL_COVER_GC g WHERE NOT EXISTS(SELECT 1 FROM DISKOS_PL_EXPORT e WHERE e.UID=g.UID AND (EXISTS(SELECT 1 FROM PLAYLIST_INFO p WHERE p.ID=e.PID) OR EXISTS(SELECT 1 FROM CUSTOM_PLAYLIST_INDEX i WHERE i.LIST_ID=e.PID))) ORDER BY g.UID LIMIT 8;":
-        "SELECT g.UID FROM DISKOS_PL_COVER_GC g WHERE NOT EXISTS(SELECT 1 FROM DISKOS_PL_EXPORT e JOIN PLAYLIST_INFO p ON p.ID=e.PID WHERE e.UID=g.UID) ORDER BY g.UID LIMIT 8;";
+        "WITH candidates(UID) AS (SELECT UID FROM DISKOS_PL_COVER_GC UNION SELECT UID FROM DISKOS_PL_EXPORT) SELECT g.UID FROM candidates g WHERE g.UID>0 AND NOT EXISTS(SELECT 1 FROM DISKOS_PL_EXPORT e WHERE e.UID=g.UID AND (EXISTS(SELECT 1 FROM PLAYLIST_INFO p WHERE p.ID=e.PID) OR EXISTS(SELECT 1 FROM CUSTOM_PLAYLIST_INDEX i WHERE i.LIST_ID=e.PID))) ORDER BY g.UID LIMIT 8;":
+        "WITH candidates(UID) AS (SELECT UID FROM DISKOS_PL_COVER_GC UNION SELECT UID FROM DISKOS_PL_EXPORT) SELECT g.UID FROM candidates g WHERE g.UID>0 AND NOT EXISTS(SELECT 1 FROM DISKOS_PL_EXPORT e JOIN PLAYLIST_INFO p ON p.ID=e.PID WHERE e.UID=g.UID) ORDER BY g.UID LIMIT 8;";
+    const char *live_query=stock?
+        "SELECT COUNT(*) FROM DISKOS_PL_EXPORT e WHERE e.UID=?1 AND (EXISTS(SELECT 1 FROM PLAYLIST_INFO p WHERE p.ID=e.PID) OR EXISTS(SELECT 1 FROM CUSTOM_PLAYLIST_INDEX i WHERE i.LIST_ID=e.PID));":
+        "SELECT COUNT(*) FROM DISKOS_PL_EXPORT e JOIN PLAYLIST_INFO p ON p.ID=e.PID WHERE e.UID=?1;";
     sqlite3_stmt *st=NULL;long long ids[8];unsigned n=0;int rc;
     if(sqlite3_prepare_v2(d,query,-1,&st,NULL)!=SQLITE_OK)return;
     while((rc=sqlite3_step(st))==SQLITE_ROW&&n<8)ids[n++]=sqlite3_column_int64(st,0);
@@ -2419,8 +2421,15 @@ static void playlist_cover_gc(sqlite3 *d){
     if(dir<0){if(errno!=ENOENT)goto done;absent=1;}
     else if(fstat(dir,&folder)<0||folder.st_dev!=root.st_dev)goto done;
     for(unsigned i=0;i<n&&sd_io_allowed();i++){
-        if(ids[i]<=0||(!absent&&!playlist_cover_purge_at(dir,root.st_dev,ids[i])))continue;
-        char sql[256];snprintf(sql,sizeof sql,"BEGIN; DELETE FROM DISKOS_PL_EXPORT WHERE UID=%lld; DELETE FROM DISKOS_PL_COVER_GC WHERE UID=%lld; COMMIT;",ids[i],ids[i]);
+        if(sqlite3_exec(d,"BEGIN IMMEDIATE;",0,0,0)!=SQLITE_OK)break;
+        st=NULL;
+        int safe=sqlite3_prepare_v2(d,live_query,-1,&st,NULL)==SQLITE_OK&&
+            sqlite3_bind_int64(st,1,ids[i])==SQLITE_OK&&sqlite3_step(st)==SQLITE_ROW&&sqlite3_column_int64(st,0)==0;
+        sqlite3_finalize(st);
+        if(!safe||!sd_io_allowed()||(!absent&&!playlist_cover_purge_at(dir,root.st_dev,ids[i]))){
+            sqlite3_exec(d,"ROLLBACK;",0,0,0);continue;
+        }
+        char sql[256];snprintf(sql,sizeof sql,"DELETE FROM DISKOS_PL_EXPORT WHERE UID=%lld; DELETE FROM DISKOS_PL_COVER_GC WHERE UID=%lld; COMMIT;",ids[i],ids[i]);
         if(sqlite3_exec(d,sql,0,0,0)!=SQLITE_OK){sqlite3_exec(d,"ROLLBACK;",0,0,0);break;}
     }
 done:

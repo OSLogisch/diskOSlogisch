@@ -84,8 +84,7 @@ static inline int spl_cover_publish_typed(int card,dev_t device,long long uid,in
     while(at<len){ssize_t n=write(fd,p+at,len-at);if(n<0&&errno==EINTR)continue;if(n<=0)goto done;at+=(size_t)n;}
     if(fsync(fd)<0)goto done;
     if(close(fd)<0){fd=-1;goto done;}fd=-1;
-    /* Link is an alternative no-replace publication on filesystems without
-     * renameat2. FAT commonly lacks both: the checked absence plus exclusive
+    /* FAT may lack renameat2: checked absence plus the exclusive
      * Local writer contract permits ordinary rename in that case. */
     int published=0;
 #ifdef SYS_renameat2

@@ -33,7 +33,7 @@ static lv_obj_t *g_menu, *g_dialog;
 static lv_obj_t *g_picker_owner;
 static csp_scan *g_picker;
 static lv_timer_t *g_picker_timer;
-static lv_obj_t *g_picker_content,*g_picker_status;
+static lv_obj_t *g_picker_content,*g_picker_status,*g_picker_rows;
 static long g_picker_pid;
 static unsigned long g_picker_mount;
 static uint64_t g_picker_generation;
@@ -42,7 +42,7 @@ static int g_picker_page;
 static void picker_stop(void){
     if(g_picker_timer){lv_timer_del(g_picker_timer);g_picker_timer=NULL;}
     if(g_picker){csp_close(g_picker);g_picker=NULL;}
-    g_picker_owner=g_picker_content=g_picker_status=NULL;
+    g_picker_owner=g_picker_content=g_picker_status=g_picker_rows=NULL;
 }   /* transient popups on lv_layer_top */
 
 /* Deletes async: callers run inside LV_EVENT_CLICKED handlers on descendants of *p, so a
@@ -319,9 +319,9 @@ static void picker_render(void){
     if(!g_picker_content||!g_picker)return;
     /* Replace page rows asynchronously: the current callback may belong to
      * one of them. Hide the old container before deleting it. */
-    lv_obj_t *old=lv_obj_get_child(g_picker_content,0);
+    lv_obj_t *old=g_picker_rows;
     if(old){lv_obj_add_flag(old,LV_OBJ_FLAG_HIDDEN);lv_obj_delete_async(old);}
-    lv_obj_t *rows=lv_obj_create(g_picker_content);lv_obj_remove_style_all(rows);
+    lv_obj_t *rows=g_picker_rows=lv_obj_create(g_picker_content);lv_obj_remove_style_all(rows);
     lv_obj_set_width(rows,LV_PCT(100));lv_obj_set_height(rows,LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(rows,LV_FLEX_FLOW_COLUMN);lv_obj_set_style_pad_row(rows,4,0);
     int total=0;
@@ -334,7 +334,9 @@ static void picker_render(void){
     }
     if(g_picker_page>0)ui_menu_list_row(rows,"Previous page",NULL,NULL,THEME_CLR_TEXT_PRIMARY,picker_page,(void*)(intptr_t)-1,"playlistview.cover.pick.prev");
     if(total>(g_picker_page+1)*8)ui_menu_list_row(rows,"Next page",NULL,NULL,THEME_CLR_TEXT_PRIMARY,picker_page,(void*)(intptr_t)1,"playlistview.cover.pick.next");
-    char msg[96];snprintf(msg,sizeof msg,total?"%d images · page %d":"Put JPG/PNG in PlaylistCoverImages",total,g_picker_page+1);
+    char msg[96];
+    if(total)snprintf(msg,sizeof msg,"%d images · page %d",total,g_picker_page+1);
+    else snprintf(msg,sizeof msg,"Put JPG/PNG in PlaylistCoverImages");
     lv_label_set_text(g_picker_status,msg);
 }
 static void picker_tick(lv_timer_t *t){

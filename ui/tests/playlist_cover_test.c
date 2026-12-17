@@ -28,6 +28,14 @@ static void test_remove(void){
     assert(unlinkat(dir,"42.jpg",0)==0);
     assert(playlist_cover_remove_at(dir,st.st_dev,42,&cover)==1);
     assert(playlist_cover_find_at(dir,st.st_dev,42,&cover)==0);
+    new_file(dir,"42.jpg");new_file(dir,"42.png");
+    assert(symlinkat("43.jpg",dir,"42.jpeg")==0);
+    assert(!playlist_cover_purge_at(dir,st.st_dev,42));
+    assert(faccessat(dir,"42.png",F_OK,0)==0&&faccessat(dir,"42.jpg",F_OK,0)==0);
+    assert(unlinkat(dir,"42.jpeg",0)==0);
+    assert(playlist_cover_purge_at(dir,st.st_dev,42));
+    assert(faccessat(dir,"42.png",F_OK,0)<0&&faccessat(dir,"42.jpg",F_OK,0)<0);
+    assert(faccessat(dir,"43.jpg",F_OK,0)==0);
     assert(unlinkat(dir,"43.jpg",0)==0&&unlinkat(dir,"old.png",0)==0);
     assert(close(dir)==0&&rmdir(root)==0);
 }
