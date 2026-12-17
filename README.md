@@ -13,7 +13,7 @@
 **diskOSlogisch** is an independent fork of [diskOS](https://github.com/b0hemia/diskOS) for the FiiO Snowsky Disc. It builds on the original round-screen interface and stock audio engine, with a focus on immersive listening, a more flexible music library and managing your own music without a computer.
 
 > [!IMPORTANT]
-> This fork is under active development. The default branch contains the upstream diskOS 1.2.3 base; the extensions below live in separate development branches. They are not a hardware-qualified fork release. Do not flash experimental artifacts onto a daily-use Disc.
+> This fork is under active development. The default branch contains the upstream diskOS 1.2.3 base; the extensions below live in the active integration branch `experimental/server-mode`. They are not a hardware-qualified fork release. Do not flash experimental artifacts onto a daily-use Disc.
 
 ## The experience
 
@@ -22,24 +22,24 @@
 <td width="50%" valign="top">
 <h3>Immersive listening</h3>
 Turn Full-screen Art into a rotating vinyl record or cover. Tap to switch styles, rotate to seek and hide metadata for a cleaner view.<br><br>
-<a href="https://github.com/OSLogisch/diskOSlogisch/blob/feature/immersive-mode/docs/diskoslogisch-immersive.md">Explore Immersive Mode</a>
+<a href="https://github.com/OSLogisch/diskOSlogisch/blob/experimental/server-mode/docs/diskoslogisch-immersive.md">Explore Immersive Mode</a>
 </td>
 <td width="50%" valign="top">
 <h3>Make Up Next yours</h3>
 Play Next, Add to Queue, reorder and remove individual tracks, albums and playlists. Persistent, duplicate-aware queue editing with experimental live playback adapters.<br><br>
-<a href="https://github.com/OSLogisch/diskOSlogisch/blob/feature/immersive-mode/docs/diskoslogisch-queue.md">Explore the queue</a>
+<a href="https://github.com/OSLogisch/diskOSlogisch/blob/experimental/server-mode/docs/diskoslogisch-queue.md">Explore the queue</a>
 </td>
 </tr>
 <tr>
 <td valign="top">
 <h3>Playlists as albums</h3>
 Browse playlists with the familiar Cover Flow, switch back to a list, and give each playlist its own artwork.<br><br>
-<a href="https://github.com/OSLogisch/diskOSlogisch/blob/feature/immersive-mode/docs/diskoslogisch-playlists.md">Explore playlist browsing</a>
+<a href="https://github.com/OSLogisch/diskOSlogisch/blob/experimental/server-mode/docs/diskoslogisch-playlists.md">Explore playlist browsing</a>
 </td>
 <td valign="top">
 <h3>Discover your library</h3>
-Artist pages, local artist portraits and separate Albums, EPs, Singles and Unclassified categories based on FLAC release tags.<br><br>
-<a href="https://github.com/OSLogisch/diskOSlogisch/blob/feature/immersive-mode/docs/release-artist-roadmap.md">Explore release browsing</a>
+Artist pages, local artist portraits and separate Albums, EPs, Singles and Unclassified categories based on supported FLAC and MP3 release tags.<br><br>
+<a href="https://github.com/OSLogisch/diskOSlogisch/blob/experimental/server-mode/docs/release-artist-roadmap.md">Explore release browsing</a>
 </td>
 </tr>
 </table>
@@ -69,7 +69,7 @@ The original diskOS interface is the visual foundation: eight themes, a circular
 
 ## Server Mode
 
-**Your phone becomes the music manager.** The experimental Server Mode is designed to let a browser on the same Wi-Fi network manage music and playlists through a temporary on-device web service.
+**Your phone becomes the music manager.** The experimental Server Mode is designed to let a browser on the same Wi-Fi network or the Disc's own experimental hotspot manage music and playlists through a temporary on-device web service.
 
 | Music library | Playlist management |
 | --- | --- |
@@ -90,7 +90,7 @@ The native and web previews include explicit ownership checks, bounded staging a
 | Playlist Cover Flow and artwork | Implemented in development |
 | Artist pages and release categories | Implemented in development |
 | Editable playback queue | Experimental live playback; hardware gates remain |
-| Server Mode | Experimental Preview 35 documented |
+| Server Mode | Bundled RAM server, hotspot, paged files and resumable transfers; production SD access pending |
 | Independent Wi-Fi update pipeline | Prepared; release qualification pending |
 
 See the [development status & roadmap](docs/PROJECT_STATUS.md) for the remaining work and qualification boundaries.
@@ -98,10 +98,10 @@ See the [development status & roadmap](docs/PROJECT_STATUS.md) for the remaining
 | Branch | What you will find |
 | --- | --- |
 | [main](https://github.com/OSLogisch/diskOSlogisch/tree/main) | Upstream base and project documentation |
-| [feature/immersive-mode](https://github.com/OSLogisch/diskOSlogisch/tree/feature/immersive-mode) | Native interface, library and queue development |
-| [experimental/server-mode](https://github.com/OSLogisch/diskOSlogisch/tree/experimental/server-mode) | Browser server and device integration previews |
+| [feature/immersive-mode](https://github.com/OSLogisch/diskOSlogisch/tree/feature/immersive-mode) | Historical native UI, library and queue branch (retained) |
+| [experimental/server-mode](https://github.com/OSLogisch/diskOSlogisch/tree/experimental/server-mode) | Active integration: native UI, queue, library and Server Mode |
 
-[Open development PR](https://github.com/OSLogisch/diskOSlogisch/pull/1) · [Actions](https://github.com/OSLogisch/diskOSlogisch/actions) · [Issues](https://github.com/OSLogisch/diskOSlogisch/issues)
+[Open development PR](https://github.com/OSLogisch/diskOSlogisch/pull/2) · [Actions](https://github.com/OSLogisch/diskOSlogisch/actions) · [Issues](https://github.com/OSLogisch/diskOSlogisch/issues)
 
 ## Installation
 
