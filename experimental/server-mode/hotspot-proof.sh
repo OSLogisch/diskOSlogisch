@@ -70,7 +70,13 @@ case "$duration" in ''|*[!0-9]*) die "invalid duration";; esac
 [ -d "$base" ] && [ ! -L "$base" ] && [ -f "$base/password" ] && [ ! -L "$base/password" ] || die "prepare first"
 [ "$(cat "$base/state")" = OFF ] || die "proof already used"
 mkdir "$base/run.lock" || die "proof already running"
-cold_pid= radio_touched=0 marker_owned=0
+cold_pid= cold_stamp= radio_touched=0 marker_owned=0
+child_stamp(){
+    awk -v owner="$$" '{sub(/^.*\) /, ""); if($2==owner && $1!="Z") print $20}' "/proc/$1/stat" 2>/dev/null
+}
+child_alive(){
+    [ -n "$1" ] && [ -n "$2" ] && [ "$(child_stamp "$1")" = "$2" ]
+}
 radio_flags(){
     flags=$(cat "/sys/class/net/$iface/flags") || return 1
     case "$flags" in 0x[0-9a-fA-F]*) ;; *) return 1;; esac
@@ -80,12 +86,13 @@ radio_flags(){
 restore_cold(){
     [ "$radio_touched" = 1 ] || return 0
     if [ -n "$cold_pid" ]; then
-        kill "$cold_pid" 2>/dev/null || :
+        [ -n "$cold_stamp" ] || cold_stamp=$(child_stamp "$cold_pid" || :)
+        if child_alive "$cold_pid" "$cold_stamp"; then kill "$cold_pid" 2>/dev/null || :; fi
         for i in 1 2 3; do
-            kill -0 "$cold_pid" 2>/dev/null || break
+            child_alive "$cold_pid" "$cold_stamp" || break
             sleep 1
         done
-        kill -KILL "$cold_pid" 2>/dev/null || :
+        if child_alive "$cold_pid" "$cold_stamp"; then kill -KILL "$cold_pid" 2>/dev/null || :; fi
         wait "$cold_pid" 2>/dev/null || :
     fi
     # Do not change the interface underneath an unexpected replacement.
@@ -138,9 +145,11 @@ if [ "$cold" = 1 ]; then
     [ "$(cat "$radio/soft")" = 0 ] && [ "$(radio_flags)" = 1 ] || die "WLAN did not come up"
     wpa_supplicant -i "$iface" -c "$base/ap.conf" > "$base/wpa.log" 2>&1 &
     cold_pid=$!
+    cold_stamp=$(child_stamp "$cold_pid" || :)
+    [ -n "$cold_stamp" ] || die "Hotspot supplicant startup failed"
     for i in 1 2 3 4 5; do
         [ "$(wpa ping 2>/dev/null || :)" = PONG ] && break
-        kill -0 "$cold_pid" 2>/dev/null || die "Hotspot supplicant exited"
+        child_alive "$cold_pid" "$cold_stamp" || die "Hotspot supplicant exited"
         sleep 1
     done
     [ "$(wpa ping 2>/dev/null || :)" = PONG ] || die "Hotspot supplicant not ready"
@@ -204,7 +213,7 @@ enabled_networks(){
 # Store only numeric IDs; never copy SSIDs, BSSIDs, or passwords.
 enabled_networks > "$base/enabled" || die "cannot snapshot station networks"
 [ -z "$old" ] || grep -qx "$old" "$base/enabled" || die "cannot snapshot enabled station networks"
-ap= added_ip=0 dhcp= http= changed_update=0 selected=0 ap_unknown=0
+ap= added_ip=0 dhcp= http= dhcp_stamp= http_stamp= changed_update=0 selected=0 ap_unknown=0
 client= client_start= client_stopped=0
 client_identity(){
     [ -n "$client" ] && [ "$(pidof udhcpc)" = "$client" ] && [ -r "/proc/$client/stat" ] &&
@@ -221,17 +230,16 @@ cleanup(){
     trap '' HUP INT TERM
     set +e
     state STOPPING
-    for pid in "$http" "$dhcp"; do
-        [ -n "$pid" ] || continue
-        kill "$pid" 2>/dev/null
-    done
+    if [ -n "$http" ] && [ -z "$http_stamp" ]; then http_stamp=$(child_stamp "$http"); fi
+    if [ -n "$dhcp" ] && [ -z "$dhcp_stamp" ]; then dhcp_stamp=$(child_stamp "$dhcp"); fi
+    if child_alive "$http" "$http_stamp"; then kill "$http" 2>/dev/null; fi
+    if child_alive "$dhcp" "$dhcp_stamp"; then kill "$dhcp" 2>/dev/null; fi
     # Bound daemon shutdown before restoring the radio.
     [ -z "$http$dhcp" ] || sleep 1
-    for pid in "$http" "$dhcp"; do
-        [ -n "$pid" ] || continue
-        kill -KILL "$pid" 2>/dev/null
-        wait "$pid" 2>/dev/null
-    done
+    if child_alive "$http" "$http_stamp"; then kill -KILL "$http" 2>/dev/null; fi
+    if child_alive "$dhcp" "$dhcp_stamp"; then kill -KILL "$dhcp" 2>/dev/null; fi
+    if [ -n "$http" ]; then wait "$http" 2>/dev/null; fi
+    if [ -n "$dhcp" ]; then wait "$dhcp" 2>/dev/null; fi
     state RESTORING
     failed=0
     [ "$added_ip" = 0 ] || ip addr del "$addr/24" dev "$iface" || failed=1
@@ -359,14 +367,16 @@ dnsmasq --no-daemon --conf-file=/dev/null --port=0 --interface="$iface" \
     --dhcp-option=3 --dhcp-option=6 --dhcp-leasefile="$base/leases" \
     --pid-file="$base/dnsmasq.pid" --log-dhcp > "$base/dhcp.log" 2>&1 &
 dhcp=$!
+dhcp_stamp=$(child_stamp "$dhcp" || :)
 if [ "$ui" = 1 ]; then
     "$stage/server-preview" "$addr" 8080 "$stage/music" --write-test > "$base/http.private" 2>"$base/http.log" &
 else
     "$stage/server-preview" "$addr" 8080 "$stage/music" > "$base/http.private" 2>"$base/http.log" &
 fi
 http=$!
+http_stamp=$(child_stamp "$http" || :)
 sleep 1
-kill -0 "$dhcp" && kill -0 "$http" || die "DHCP or HTTP startup failed"
+child_alive "$dhcp" "$dhcp_stamp" && child_alive "$http" "$http_stamp" || die "DHCP or HTTP startup failed"
 awk -v url="URL http://$addr:8080/" '
 NR==1 { if($0!=url) bad=1 }
 NR==2 { if($1!="CODE" || length($2)!=32 || $2~/[^0-9a-f]/ || NF!=2) bad=1 }
@@ -386,7 +396,7 @@ while [ "$duration" -gt 0 ]; do
     local_only || die "IP forwarding changed"
     ap_ready || die "AP mode lost"
     ip -4 addr show dev "$iface" | grep -Fq "$addr/24" || die "AP address lost"
-    kill -0 "$dhcp" && kill -0 "$http" || die "DHCP or HTTP exited"
+    child_alive "$dhcp" "$dhcp_stamp" && child_alive "$http" "$http_stamp" || die "DHCP or HTTP exited"
     sleep 2
     duration=$((duration-2))
 done
