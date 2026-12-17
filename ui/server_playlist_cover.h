@@ -167,7 +167,7 @@ static inline int spl_cover_pick_install(int card,dev_t device,long long uid,con
     if(!kind||uid<=0)return 0;
     int dir=openat(card,"PlaylistCovers",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     if(dir<0)return errno==ENOENT?spl_cover_publish_typed(card,device,uid,kind,next,nextn):0;
-    struct stat st,old;
+    struct stat st,old={0};
     char name[64],target[64],tmp[96];int existing=0,fd=-1,owns=0,result=0;
     if(fstat(dir,&st)<0||st.st_dev!=device)goto done;
     for(int k=1;k<=3;k++){
