@@ -46,6 +46,8 @@ ui|ui-off)
     [ "$ui_duration" = until-exit ] || check_duration "$ui_duration"
     [ "$1" = ui ] || cold=1
     ui=1
+    # The UI starts its verified helper from either the bundled or staged RAM tree.
+    case "$0" in /*/*) stage=${0%/*};; *) die "absolute helper path required";; esac
     base=/tmp/diskos-hotspot-ui
     mkdir "$base" || die "previous UI proof exists; reboot"
     trap 'rm -rf "$base"' EXIT

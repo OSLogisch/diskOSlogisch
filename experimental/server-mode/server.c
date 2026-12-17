@@ -29,21 +29,19 @@
 #define LIST_SCAN 1024
 #define LIST_CURSOR 128
 #define PATH_LIMIT 1024
-#define TRANSFER_LIMIT_MS 120000
+#define DOWNLOAD_IDLE_MS 30000
 #define UPLOAD_LIMIT_MS 600000
-#define UPLOAD_MAX (1024ULL*1024*1024)
 static volatile sig_atomic_t stop;
 static char token[33], authority[64], download_nonce[33];
 static uint64_t download_generation;
 static int rootfd;
 static dev_t rootdev;
 static int write_test,session_dirty,native_test,native_sync_failed,sd_write_test,sd_sync_failed;
-static int hotspot_until_exit;
+static int hotspot_until_exit,sd_library_read;
 static unsigned temp_sequence;
-/* Extra admission for the on-device disposable SD proof. The UI owns the
- * stock-player lock; the helper independently pins the exact SD test root
+/* The UI owns the stock-player lock. The helper pins the selected SD root
  * and refuses any replaced mount or missing boot-scoped handoff marker. */
-static int sd_test_root_current(void){
+static int sd_root_current(void){
     struct stat root,live,card,parent,mark;char b[8];
     int fd=open("/tmp/.diskos_sd_export_intent",O_RDONLY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC);
     if(fd<0)return 0;
@@ -52,18 +50,18 @@ static int sd_test_root_current(void){
     close(fd);if(!ok)return 0;
     int c=open("/tmp/sdcard",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     if(c<0)return 0;
-    fd=openat(c,"diskos-server-test",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    fd=sd_library_read?c:openat(c,"diskos-server-test",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     ok=fd>=0&&fstat(c,&card)==0&&stat("/tmp",&parent)==0&&card.st_dev!=parent.st_dev&&
        fstat(rootfd,&root)==0&&fstat(fd,&live)==0&&root.st_dev==card.st_dev&&
        root.st_dev==live.st_dev&&root.st_ino==live.st_ino;
-    if(fd>=0)close(fd);
+    if(fd>=0&&fd!=c)close(fd);
     close(c);return ok;
 }
 /* Recheck admission immediately before each user-visible mutation, not
  * only at request arrival (uploads/tag rewrites can run for minutes). */
 static int mutation_admitted(void){
     if(stop)return 0;
-    if(sd_write_test&&(sd_sync_failed||!sd_test_root_current())){
+    if(sd_write_test&&(sd_sync_failed||!sd_root_current())){
         sd_sync_failed=1;stop=1;errno=ESTALE;return 0;
     }
     return 1;
@@ -870,11 +868,11 @@ PLAYLIST_DRAG_SCRIPT
 "    finally{tagBusy=false;el('tagClose').disabled=false;el('lrcSave').disabled=false}\n"
 "};\n"
 "/* LIBRARY_HELPERS_BEGIN */\n"
-"const LIB_TRACK_MAX=20000,LIB_FOLDER_MAX=4096,LIB_DEPTH_MAX=24;\n"
+"const LIB_DEPTH_MAX=24;\n"
 "/* DFS keeps only one directory listing per depth; no global pending queue.\n"
 " * One request at a time, yielding a bounded batch to the phone. */\n"
 "async function* scanMusic(root,list,read,alive,limits={}){\n"
-"    const maxTracks=limits.tracks||LIB_TRACK_MAX,maxFolders=limits.folders||LIB_FOLDER_MAX;\n"
+"    const maxTracks=limits.tracks??Infinity,maxFolders=limits.folders??Infinity;\n"
 "    const stack=[{path:root,depth:0,entries:null,at:0,cursor:''}];\n"
 "    let folders=0,total=0,unreadable=0,partial=false,batch=[];\n"
 "    const result=done=>({tracks:batch,total,folders,unreadable,partial,done});\n"
@@ -914,10 +912,11 @@ PLAYLIST_DRAG_SCRIPT
 "}\n"
 "function albumKey(t,folder=albumFolder(t)){return JSON.stringify([t.albumArtist,t.album,folder])}\n"
 "function libNumber(s){const m=/^\\d+/.exec(s||'');return m?Math.min(Number(m[0]),999999):999999;}\n"
+"const libCollation=new Intl.Collator(undefined,{numeric:true});\n"
 "function libraryResults(tracks,query,group,albumOrder=false){\n"
 "    const q=query.trim().toLocaleLowerCase();\n"
 "    const matches=q?tracks.filter(t=>[t.title,t.artist,t.album,t.albumArtist,t.path.map(x=>{try{return decodeURIComponent(x)}catch{return x}}).join('/')].join(' ').toLocaleLowerCase().includes(q)):tracks;\n"
-"    if(group==='tracks')return matches.map(t=>({label:t.title,detail:t.artist+' · '+t.album+' · '+t.format,track:t})).sort((a,b)=>(albumOrder?(libNumber(a.track.disc)-libNumber(b.track.disc)||libNumber(a.track.track)-libNumber(b.track.track)):0)||a.label.localeCompare(b.label,undefined,{numeric:true}));\n"
+"    if(group==='tracks')return matches.map(t=>({label:t.title,detail:t.artist+' · '+t.album+' · '+t.format,track:t})).sort((a,b)=>(albumOrder?(libNumber(a.track.disc)-libNumber(b.track.disc)||libNumber(a.track.track)-libNumber(b.track.track)):0)||libCollation.compare(a.label,b.label));\n"
 "    const groups=new Map();\n"
 "    for(const t of matches){\n"
 "        const folder=albumFolder(t),label=group==='artists'?t.artist:t.album;\n"
@@ -925,7 +924,7 @@ PLAYLIST_DRAG_SCRIPT
 "        if(!groups.has(key))groups.set(key,{key,label,detail:group==='artists'?'':t.albumArtist,folder,tracks:[]});\n"
 "        groups.get(key).tracks.push(t);\n"
 "    }\n"
-"    return Array.from(groups.values()).map(g=>({...g,detail:(g.detail?g.detail+' · ':'')+g.tracks.length+' tracks'})).sort((a,b)=>a.label.localeCompare(b.label,undefined,{numeric:true}));\n"
+"    return Array.from(groups.values()).map(g=>({...g,detail:(g.detail?g.detail+' · ':'')+g.tracks.length+' tracks'})).sort((a,b)=>libCollation.compare(a.label,b.label));\n"
 "}\n"
 "/* LIBRARY_HELPERS_END */\n"
 "const libraryDialog=el('libraryDialog');let libRun=0,libTracks=[],libPage=0,libAlbums=new Set(),libGroupTracks=null,libResult=null,libView=null,libAbort=null,libPaused=false,libResume=null;\n"
@@ -1046,7 +1045,7 @@ PLAYLIST_DRAG_SCRIPT
 "            libTracks.push(...result.tracks);for(const track of result.tracks)libAlbums.add(albumKey(track));libResult=result;if(result.done)libraryDirty=false;updateStats();\n"
 "            el('libraryStatus').textContent=result.total.toLocaleString('en-US')+' tracks'+(result.done?'':' · Scanning…')+(result.partial?' · Partial index':'')+(result.unreadable?' · '+result.unreadable+' tags unavailable':'');\n"
 "            const now=performance.now();\n"
-"            if(result.done||libPaused||now>=nextRender){renderLibrary();nextRender=now+500}\n"
+"            if(result.done||libPaused||now>=nextRender){renderLibrary();nextRender=now+Math.min(2500,500+result.total/8)}\n"
 "            if(libPaused&&!result.done){el('libraryStatus').textContent=result.total+' tracks · Paused';await new Promise(resolve=>{libResume=resolve});if(!alive())return;}\n"
 "        }\n"
 "    }catch(e){if(alive())el('libraryStatus').textContent=String(e.message||e)}\n"
@@ -1166,6 +1165,12 @@ PLAYLIST_DRAG_SCRIPT
 "            const btn=document.createElement('button');btn.textContent=symbol;btn.setAttribute('aria-label',desc+' track '+(i+1));btn.disabled=playlistSaving||playlistLoading||(symbol!=='×'&&(target<0||target>=playlistTracks.length));\n"
 "            btn.onclick=()=>{if(playlistSaving||playlistLoading)return;if(symbol==='×')playlistTracks.splice(i,1);else playlistTracks=playlistMove(playlistTracks,i,target);renderPlaylist()};actions.append(btn);\n"
 "        }\n"
+"        const cover=document.createElement('button');cover.textContent='Use cover';cover.setAttribute('aria-label','Use cover from track '+(i+1));cover.disabled=playlistSaving||playlistLoading||playlistCoverBusy;\n"
+"        const target=playlistTracks[i].join('/');cover.onclick=()=>preparePlaylistCover(async()=>{\n"
+"            const r=await fetch('/api/art?path='+target,{cache:'no-store',redirect:'error'});\n"
+"            if(!r.ok)throw Error(r.status===404?'This track has no front cover':'Cover unavailable ('+r.status+')');\n"
+"            return r.blob();\n"
+"        });actions.append(cover);\n"
 "        li.append(label,actions);rows.append(li);\n"
 "    }\n"
 "    if(playlistTracks.length>playlistVisible){const more=document.createElement('button');more.textContent='Show more tracks';more.disabled=playlistSaving;more.onclick=()=>{playlistVisible+=100;renderPlaylist()};rows.append(more)}\n"
@@ -1243,18 +1248,18 @@ PLAYLIST_DRAG_SCRIPT
 "playlistDialog.addEventListener('cancel',e=>{if(playlistSaving||playlistLoading)e.preventDefault()});\n"
 "el('playlistClear').onclick=()=>{if(!playlistSaving&&confirm('Clear this unsaved playlist draft?'))clearPlaylistDraft()};\n"
 "el('playlistCoverRemove').onclick=()=>{if(!playlistSaving){clearPlaylistCover();playlistArtworkChanged=true;renderPlaylist();}};\n"
-"el('playlistCoverPick').onchange=async()=>{\n"
-"    if(playlistSaving)return;\n"
-"    const file=el('playlistCoverPick').files[0];if(!file)return;\n"
+"async function preparePlaylistCover(read){\n"
+"    if(playlistSaving||playlistLoading||playlistCoverBusy)return;\n"
 "    const run=++playlistCoverRun;playlistCoverBusy=true;renderPlaylist();el('playlistStatus').textContent='Preparing image…';\n"
 "    try{\n"
-"        const blob=await coverBlob(file);\n"
+"        const blob=await coverBlob(await read());\n"
 "        if(run!==playlistCoverRun)return;\n"
 "        if(playlistCoverURL)URL.revokeObjectURL(playlistCoverURL);\n"
 "        playlistCover=blob;playlistArtworkChanged=true;playlistCoverURL=URL.createObjectURL(blob);el('playlistCoverImage').src=playlistCoverURL;el('playlistCoverImage').hidden=false;el('playlistCoverRemove').hidden=false;el('playlistStatus').textContent='Cover ready';\n"
 "    }catch(e){if(run===playlistCoverRun)el('playlistStatus').textContent=String(e.message||e)+' · Previous selection kept';}\n"
 "    finally{if(run===playlistCoverRun){playlistCoverBusy=false;el('playlistCoverPick').value='';renderPlaylist();}}\n"
-"};\n"
+"}\n"
+"el('playlistCoverPick').onchange=()=>{const file=el('playlistCoverPick').files[0];if(file)preparePlaylistCover(()=>file)};\n"
 "el('playlistSave').onclick=async()=>{\n"
 "    if(playlistSaving||playlistCoverBusy||!writeEnabled)return;\n"
 "    let file;\n"
@@ -1480,7 +1485,12 @@ static int download_tag(char tag[256],const struct stat *st){
         (uintmax_t)st->st_ctim.tv_sec,st->st_ctim.tv_nsec);
     return n>0&&n<256;
 }
-static void download_file(int fd,char *path,const char *range,const char *if_range,int head,long long until) {
+static long long download_deadline(long long end){
+    long long until=now_ms()+DOWNLOAD_IDLE_MS;
+    return until<end?until:end;
+}
+static void download_file(int fd,char *path,const char *range,const char *if_range,int head,long long end) {
+    long long until=head?end:download_deadline(end);
     int f=open_path(path,0);struct stat st;
     if(f<0||fstat(f,&st)<0||st.st_size<0){if(f>=0)close(f);plain_method(fd,head,404,"Not Found","File unavailable\n",until);return;}
     char tag[256];
@@ -1519,7 +1529,7 @@ static void download_file(int fd,char *path,const char *range,const char *if_ran
                 long long prefix=left-(long long)sizeof block;
                 size_t want=prefix<262144?(size_t)prefix:262144;
                 ssize_t sent=sendfile(fd,f,NULL,want);
-                if(sent>0){left-=sent;continue;}
+                if(sent>0){left-=sent;until=download_deadline(end);continue;}
                 if(sent<0&&(errno==EINTR||errno==EAGAIN))continue;
                 if(sent<0&&(errno==ENOSYS||errno==EINVAL||errno==EOPNOTSUPP))break;
                 close(f);return;
@@ -1539,7 +1549,7 @@ static void download_file(int fd,char *path,const char *range,const char *if_ran
             if(fstat(f,&current)<0||!download_tag(latest,&current)||strcmp(tag,latest))break;
         }
         if(send_all(fd,block,(size_t)k,until)<0)break;
-        left-=k;
+        left-=k;until=download_deadline(end);
     }
     close(f);
 }
@@ -1748,7 +1758,7 @@ static int parse_length(const char *v,unsigned long long *out){
     for(;*v;v++){
         if(*v<'0'||*v>'9')return -1;
         unsigned digit=(unsigned)(*v-'0');
-        if(n>(UPLOAD_MAX-digit)/10)return -1;
+        if(n>((unsigned long long)INT64_MAX-digit)/10)return -1;
         n=n*10+digit;
     }
     *out=n;return 0;
@@ -1796,7 +1806,7 @@ static int native_slot_route(const char *path){
     return 0;
 }
 static void handle(int fd,long long end) {
-    if(sd_write_test&&(!sd_test_root_current()||sd_sync_failed)){sd_sync_failed=1;stop=1;return;}
+    if(sd_write_test&&(!sd_root_current()||sd_sync_failed)){sd_sync_failed=1;stop=1;return;}
     char buf[LIMIT+1];size_t n=0;char *endhdr=NULL;
     long long until=now_ms()+5000;if(until>end)until=end;
     while(n<LIMIT && wait_fd(fd,POLLIN,until)){
@@ -1840,6 +1850,10 @@ static void handle(int fd,long long end) {
         p=next+2;
     }
     if(hosts!=1||!hostok||auths>1||cookies>1||lengths>1||previews>1||ranges>1||if_range>1)goto invalid_headers;
+    if(sd_library_read&&!sd_root_current()){
+        plain_method(fd,head,503,"Unavailable","SD ownership lost\n",until);
+        sd_sync_failed=1;stop=1;return;
+    }
     if(head){
         char decoded[PATH_LIMIT+1];
         if(native_test||strncmp(path,"/api/download?path=",19))
@@ -2025,7 +2039,7 @@ native_invalid:
     else if(!strncmp(path,"/api/playlist-art?path=",23)){arg=path+23;plart=1;}
     if(!arg){plain(fd,404,"Not Found","Not found\n",until);return;}
     if(decode_path(arg,decoded)<0||((download||tags||cover||art||lrc||pl||plart)&&!*decoded)){plain(fd,400,"Bad Request","Invalid path\n",until);return;}
-    if(download){until=now_ms()+TRANSFER_LIMIT_MS;if(until>end)until=end;download_file(fd,decoded,range,if_range_value,0,until);}
+    if(download)download_file(fd,decoded,range,if_range_value,0,end);
     else if(tags){if(mp_ext(decoded))mp_get(fd,decoded,until,summary);else ft_get(fd,decoded,until,summary);}
     else if(cover){if(mp_ext(decoded))mp_art_get(fd,decoded,until,0);else fc_get(fd,decoded,until);}
     else if(art){if(mp_ext(decoded))mp_art_get(fd,decoded,until,1);else fc_preview(fd,decoded,until);}
@@ -2058,12 +2072,14 @@ static int random_hex(char out[33]) {
 }
 int main(int argc,char **argv) {
     hotspot_until_exit=argc==6&&!strcmp(argv[4],"--write-test")&&!strcmp(argv[5],"--hotspot-until-exit");
-    if(!hotspot_until_exit&&argc!=4&&(argc!=5||(strcmp(argv[4],"--write-test")&&strcmp(argv[4],"--native-playlist-test")&&strcmp(argv[4],"--sd-write-test")))){
+    sd_library_read=argc==5&&!strcmp(argv[4],"--sd-library-read");
+    if(!hotspot_until_exit&&!sd_library_read&&argc!=4&&(argc!=5||(strcmp(argv[4],"--write-test")&&strcmp(argv[4],"--native-playlist-test")&&strcmp(argv[4],"--sd-write-test")))){
         fprintf(stderr,"usage: %s PRIVATE_IPV4 PORT TEST_MUSIC_DIRECTORY [--write-test [--hotspot-until-exit]]\n",argv[0]);return 2;
     }
-    write_test=argc>=5;native_test=argc==5&&!strcmp(argv[4],"--native-playlist-test");
+    write_test=argc>=5&&!sd_library_read;native_test=argc==5&&!strcmp(argv[4],"--native-playlist-test");
     sd_write_test=argc==5&&!strcmp(argv[4],"--sd-write-test");
     if(sd_write_test&&strcmp(argv[3],"/tmp/sdcard/diskos-server-test"))return 2;
+    if(sd_library_read&&strcmp(argv[3],"/tmp/sdcard"))return 2;
     struct sockaddr_in addr={0};addr.sin_family=AF_INET;
     char *tail;errno=0;long port=strtol(argv[2],&tail,10);
     if(errno||*tail||port<1024||port>65535||inet_pton(AF_INET,argv[1],&addr.sin_addr)!=1)return 2;
@@ -2075,7 +2091,7 @@ int main(int argc,char **argv) {
     struct stat rootst;
     if(rootfd<0||fstat(rootfd,&rootst)<0||random_hex(token)<0||random_hex(download_nonce)<0){perror("initialization");if(rootfd>=0)close(rootfd);return 1;}
     rootdev=rootst.st_dev;
-    if(sd_write_test&&!sd_test_root_current()){fprintf(stderr,"SD write proof refused: root/ownership marker mismatch\n");close(rootfd);return 1;}
+    if((sd_write_test||sd_library_read)&&!sd_root_current()){fprintf(stderr,"SD access refused: root/ownership marker mismatch\n");close(rootfd);return 1;}
     if(write_test)fprintf(stderr,"WRITE TEST ENABLED: disposable directory only; no concurrent writers\n");
     if(write_test&&!native_test&&album_recover_startup()<0){
         fprintf(stderr,"Album journal recovery failed; server refused\n");close(rootfd);return 1;
@@ -2093,6 +2109,6 @@ int main(int argc,char **argv) {
         if(fd<0){if(errno==EINTR)continue;close(server);close(rootfd);return 1;}
         handle(fd,end);finish_connection(fd,end);close(fd);
     }
-    if(sd_write_test&&!sd_test_root_current())sd_sync_failed=1;
+    if((sd_write_test||sd_library_read)&&!sd_root_current())sd_sync_failed=1;
     close(server);close(rootfd);return native_sync_failed||sd_sync_failed?1:session_dirty?10:0;
 }

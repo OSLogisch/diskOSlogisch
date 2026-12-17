@@ -51,6 +51,9 @@ const {folderEntries,collectAlbum,parseTagValues,mergeAlbumValues,tagPatch,tagVa
     const big=Array.from({length:1500},(_,i)=>({type:'F',encoded:i+'.flac',label:i+'.flac'}));
     const large=await collect(root,async()=>big,async()=>new Map(),()=>true);
     assert.equal(large.tracks.length,1500);assert(!large.partial&&large.done);
+    const folders=Array.from({length:4100},(_,i)=>({type:'D',encoded:'d'+i,label:'d'+i}));
+    const full=await collect(root,async p=>p.length===root.length?folders:big.slice(0,5),async()=>new Map(),()=>true);
+    assert.equal(full.tracks.length,20500);assert(!full.partial&&full.done);
     const pages=[];
     const paged=await collect(root,async(p,after)=>{
         pages.push(after);

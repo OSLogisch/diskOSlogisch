@@ -39,6 +39,8 @@ with tempfile.TemporaryDirectory() as tmp:
     with socket.socket() as s:
         s.bind(("127.0.0.1",0))
         port=s.getsockname()[1]
+    bad_sd=subprocess.run([sys.argv[1],"127.0.0.1",str(port),str(root),"--sd-library-read"],check=False)
+    assert bad_sd.returncode==2
     p=subprocess.Popen([sys.argv[1],"127.0.0.1",str(port),str(root)],stdout=subprocess.PIPE,text=True)
     try:
         assert p.stdout.readline().startswith("URL ")

@@ -68,8 +68,15 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         await page.locator('#playlistCoverPick').setInputFiles({name:'cover.png',mimeType:'image/png',buffer:png});
         await page.locator('#playlistCoverImage').waitFor({state:'visible'});
         await page.locator('#playlistCoverRemove').click();await page.locator('#playlistCoverImage').waitFor({state:'hidden'});
-        await page.locator('#playlistCoverPick').setInputFiles({name:'cover.png',mimeType:'image/png',buffer:png});
+        const useCover=page.getByRole('button',{name:'Use cover from track 1',exact:true});
+        await useCover.click();
+        await page.locator('#playlistStatus').filter({hasText:'This track has no front cover'}).waitFor();
+        assert(await page.locator('#playlistCoverImage').isHidden());
+        const embeddedArt=/\/api\/art\?path=/;
+        await page.route(embeddedArt,route=>route.fulfill({contentType:'image/png',body:png}));
+        await useCover.click();
         await page.locator('#playlistCoverImage').waitFor({state:'visible'});
+        await page.unroute(embeddedArt);
         await page.locator('#playlistName').fill('Test Cover');const pickBox=await page.locator('#playlistCoverPick').boundingBox(),artBox=await page.locator('.playlistArt').boundingBox();assert(pickBox&&artBox&&pickBox.width>=200&&pickBox.x+pickBox.width<=artBox.x+artBox.width+1);await noOverflow(page);await page.screenshot({path:path.join(out,'playlist-cover-dark.png')});
         page.once('dialog',d=>d.accept());await page.locator('#playlistSave').click();
         await page.locator('#playlistStatus').filter({hasText:'Saved Test Cover.m3u8 + cover'}).waitFor({state:'visible'})

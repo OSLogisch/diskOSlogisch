@@ -180,7 +180,7 @@ def test(case, ui=False):
             control.write_text("0\n")
         source = SOURCE.read_text()
         for old, new in (("/tmp/diskos-hotspot-proof",base),
-                         ("/tmp/diskos-server-preview",stage),
+                         ("/tmp/diskos-server-preview",root/"unused-preview" if ui else stage),
                          ("/proc/mounts",mounts),
                          ("/proc/sys/net/ipv4/ip_forward",forwarding),
                          ("/proc/sys/net/ipv4/conf/$iface/forwarding",forwarding4),
@@ -222,7 +222,7 @@ kill(){
     else command kill "$@"; fi
 }
 """.replace("${stopped}", proc_stat("T")).replace("${running}", proc_stat("S")).replace("${statpath}", str(stock/"stat")),1)
-        script = root/"proof.sh"
+        script = (stage if ui else root)/"proof.sh"
         script.write_text(source)
         env = dict(os.environ, PATH=str(bins)+":"+os.environ["PATH"],
                    MOCK_CASE=case, MOCK_STATE=str(state))

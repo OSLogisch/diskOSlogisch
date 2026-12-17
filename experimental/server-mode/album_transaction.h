@@ -53,7 +53,7 @@ static int album_recover(const char *journal,int committed){
         const char *name;
         int dir=parent_for(path,&name);
         if(dir<0){ok=0;break;}
-        if(sd_write_test&&!sd_test_root_current()){close(dir);ok=0;break;}
+        if(sd_write_test&&!sd_root_current()){close(dir);ok=0;break;}
         int has_saved=album_inode(dir,temp,&saved)==0;
         int missing=!has_saved&&errno==ENOENT;
         ok=(has_saved||missing)&&album_inode(dir,name,&live)==0;

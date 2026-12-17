@@ -10,6 +10,11 @@ Only use a disposable backed-up microSD with copies. Use a private isolated WLAN
 6. Reboot and repeat with sd-scan to qualify the return-to-library path. Explicit Exit after a confirmed SD handoff and clean helper stop requests the existing scanner only after confirmed Local ownership; check normal scan result and that copied tracks appear. Failed/uncertain handoffs, RAM sessions, involuntary exits or ongoing playback must not trigger this test scan. On failure or uncertain SD ownership reboot, do not force unlock.
 7. Record firmware version, artifact hash, mount type, each action and outcome, battery/RAM, and whether unexpected stock activity occurred. Hardware qualification remains mandatory before enabling SD writes.
 
+Repeat step 5 with `sd-library-read` to check the entire mounted card. In Safari,
+browse and download tracks directly from several folders outside the disposable
+test folder. Confirm that editing is unavailable, then exit and verify Local
+and USB operation. Repeat with a disconnected iPhone and verify recovery.
+
 No OTA, NAND operation, release, production credentials or permanent server installation is part of this proof.
 
 ## Optional direct WLAN capability evidence

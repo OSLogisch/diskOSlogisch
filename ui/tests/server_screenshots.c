@@ -13,7 +13,7 @@
 #include "fixture_default_palettes.h"
 static uint32_t fb[360*360];
 static lv_display_t *display;
-static int sp_sd=0,sp_exiting=0,sp_sd_error=0,sp_native=0,sp_sd_write=0;
+static int sp_sd=0,sp_exiting=0,sp_sd_error=0,sp_native=0,sp_sd_write=0,sp_sd_library=0;
 static int sp_network_lost;
 static sp_process sp;
 static lv_obj_t *sp_dialog,*sp_status,*sp_choice;

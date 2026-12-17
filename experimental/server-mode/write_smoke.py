@@ -85,12 +85,15 @@ with tempfile.TemporaryDirectory() as tmp:
         assert req("PUT","/api/upload?path=escape/outside",guard,b"x")[0]==404
         assert not (pathlib.Path(tmp)/"outside").exists()
         # Truncated body must not publish a destination or leave a temp file.
-        with socket.create_connection(("127.0.0.1",port),timeout=5) as s:
-            s.sendall(("PUT /api/upload?path=partial.flac HTTP/1.1\r\n"
-                       f"Host: 127.0.0.1:{port}\r\nAuthorization: Bearer {code}\r\n"
-                       "X-Server-Preview: 1\r\nContent-Length: 50000\r\n\r\n").encode()+b"\x00partial")
-            s.shutdown(socket.SHUT_WR)
-            while s.recv(4096): pass
+        for length,status in ((50000,503),((1<<32)+37,503),(1<<63,400)):
+            with socket.create_connection(("127.0.0.1",port),timeout=5) as s:
+                s.sendall(("PUT /api/upload?path=partial.flac HTTP/1.1\r\n"
+                           f"Host: 127.0.0.1:{port}\r\nAuthorization: Bearer {code}\r\n"
+                           f"X-Server-Preview: 1\r\nContent-Length: {length}\r\n\r\n").encode()+b"\x00partial")
+                s.shutdown(socket.SHUT_WR)
+                with s.makefile("rb") as response:
+                    assert response.readline().startswith(f"HTTP/1.1 {status} ".encode())
+                    response.read()
         assert req("GET","/api/files",auth)[0]==200
         assert not (root/"partial.flac").exists()
         assert not list(root.rglob(".diskos-upload-*"))

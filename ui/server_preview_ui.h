@@ -24,6 +24,7 @@
 #define SP_SD_ROOT "/tmp/sdcard/diskos-server-test"
 #define SP_SD_OPT SP_BASE "/use-sd-test"
 #define SP_SD_WRITE SP_BASE "/sd-write-test"
+#define SP_SD_LIBRARY SP_BASE "/sd-library-read"
 #define SP_SCAN_OPT SP_BASE "/rescan-on-return"
 #define SP_PLAYLIST_OPT SP_BASE "/import-on-return"
 #define SP_COVER_OPT SP_BASE "/cover-on-return"
@@ -46,6 +47,7 @@ static char sp_ip[INET_ADDRSTRLEN];
 static uint32_t sp_last_probe;
 static int sp_network_lost;
 static int sp_ready=0,sp_sd=0,sp_exiting=0,sp_sd_error=0,sp_close_requested=0,sp_scan_test=0,sp_native=0,sp_native_ok=0,sp_sd_write=0,sp_sd_clean=0,sp_sd_return_started=0;
+static int sp_sd_library;
 static int sp_secure_path(const char *path,int dir){
     struct stat s;return lstat(path,&s)==0&&s.st_uid==geteuid()&&!(s.st_mode&022)&&
         (dir?S_ISDIR(s.st_mode):S_ISREG(s.st_mode)&&(s.st_mode&0100));
@@ -112,9 +114,9 @@ static int sp_binary_ready(void){
     return sp_secure_path(SP_BASE,1)&&sp_secure_path(SP_BINARY,0)&&
         statfs(SP_BASE,&a)==0&&a.f_type==SP_TMPFS_MAGIC;
 }
-static int sp_sd_root_ready(void){
+static int sp_sd_root_ready(const char *path){
     struct stat root,card,parent;
-    return lstat(SP_SD_ROOT,&root)==0&&S_ISDIR(root.st_mode)&&
+    return lstat(path,&root)==0&&S_ISDIR(root.st_mode)&&
         lstat("/tmp/sdcard",&card)==0&&S_ISDIR(card.st_mode)&&
         stat("/tmp",&parent)==0&&root.st_dev==card.st_dev&&card.st_dev!=parent.st_dev;
 }
@@ -165,8 +167,10 @@ static void sp_update(lv_timer_t *t){
         int locked=ui_server_sd_poll();
         if(locked<0){sp_exiting=1;sp_sd_error=1;}
         else if(locked==1&&sp.pid<=0&&sp.state==SP_IDLE){
+            const char *root=sp_sd_library?"/tmp/sdcard":SP_SD_ROOT;
+            enum sp_access access=sp_sd_library?SP_SD_LIBRARY_READ:sp_sd_write?SP_SD_TEST_WRITE:SP_READ_ONLY;
             if(!sp_network_valid()){sp_network_lost=1;sp_sd_clean=0;sp_exiting=1;}
-            else if(!sp_sd_root_ready()||sp_start_mode(&sp,SP_BINARY,SP_SD_ROOT,sp_ip,now,sp_sd_write?3:0)<0){sp_exiting=1;sp_sd_error=1;}
+            else if(!sp_sd_root_ready(root)||sp_start_mode(&sp,SP_BINARY,root,sp_ip,now,access)<0){sp_exiting=1;sp_sd_error=1;}
         }
     }
     if(sp_native&&sp_exiting&&!sp_close_requested)sp_native_ok=0;
@@ -197,7 +201,7 @@ static void sp_update(lv_timer_t *t){
         if(restoring)snprintf(msg,sizeof msg,"Restoring Local Playback...");
         else if(sp_sd_error)snprintf(msg,sizeof msg,sp_sd_write?"SD write proof interrupted\nCheck files; rescan after Local return":"SD proof stopped / failed\nIf held, reboot the Disc");
         else if(sp_sd&&sp.pid<=0&&!sp_exiting)snprintf(msg,sizeof msg,"Waiting for player lock...");
-        else if(sp.state==SP_RUNNING)snprintf(msg,sizeof msg,"Server running\n%s\nAccess code\n%.16s\n%.16s\n%s",sp.url,sp.code,sp.code+16,sp_sd?(sp_sd_write?"SD test / write":"SD test / read-only"):sp_native?"Native playlist test":"RAM test folder");
+        else if(sp.state==SP_RUNNING)snprintf(msg,sizeof msg,"Server running\n%s\nAccess code\n%.16s\n%.16s\n%s",sp.url,sp.code,sp.code+16,sp_sd_library?"SD library / read-only":sp_sd?(sp_sd_write?"SD test / write":"SD test / read-only"):sp_native?"Native playlist test":"RAM test folder");
         else if(sp.state==SP_STARTING)snprintf(msg,sizeof msg,"Starting server...");
         else if(sp.state==SP_STOPPING)snprintf(msg,sizeof msg,"Stopping server...");
         else if(sp_network_lost)snprintf(msg,sizeof msg,"Wi-Fi lost or changed\nReconnect and reopen");
@@ -218,16 +222,18 @@ static void sp_mode_start(int suite_choice){
     if(ui_get_source_mode()!=0||ui_detect_source_mode()!=0||ui_source_switch_pending()||ui_source_switch_failed()||
        ui_is_playing()||modes_output_busy()||modes_output_route()!=OUT_INTERNAL){ui_toast("Pause and return to Local first");return;}
     int opt=sp_marker(SP_SD_OPT),sd_write=sp_marker(SP_SD_WRITE);
+    int sd_library=sp_marker(SP_SD_LIBRARY);
     int scan=sp_marker(SP_SCAN_OPT);
     int playlist=sp_marker(SP_PLAYLIST_OPT),cover=sp_marker(SP_COVER_OPT),native=sp_marker(SP_NATIVE_OPT),native_art=sp_marker(SP_NATIVE_ART),native_life=sp_marker(SP_NATIVE_LIFE),native_auto=sp_marker(SP_NATIVE_AUTO);
     int suite=sp_marker(SP_SUITE);
-    if(suite<0||(!suite&&suite_choice)||(suite&&(!suite_choice||opt||sd_write||scan||playlist||cover||native||native_art||native_life||native_auto))){
+    if(suite<0||(!suite&&suite_choice)||(suite&&(!suite_choice||opt||sd_write||sd_library||scan||playlist||cover||native||native_art||native_life||native_auto))){
         ui_toast("Invalid server suite staging");return;
     }
     if(suite_choice==1){opt=1;sd_write=1;}
     else if(suite_choice==2){native=native_art=native_life=native_auto=1;}
     else if(suite_choice==3)opt=1;
     if(native<0||native_art<0||native_life<0||native_auto<0||((native_art||native_life||native_auto)&&!native)||(native_auto&&(!native_art||!native_life))||(native&&(opt||scan||playlist||cover))){ui_toast("Invalid native sync marker");return;}
+    if(sd_library<0||(sd_library&&(opt!=1||sd_write||scan||playlist||cover||native))){ui_toast("Invalid SD library marker");return;}
     if(sd_write<0||(sd_write&&(!opt||scan||playlist||cover))||scan<0||playlist<0||cover<0||(playlist&&(!opt||!scan))||(cover&&!playlist)){ui_toast("Invalid scan test marker");return;}
     if(opt<0||!sp_binary_ready()||(!opt&&!sp_scratch_ready())){ui_toast("Server test files not installed");return;}
     if(cfg_get_int(SP_CONNECTION_KEY,SP_CONNECTION_WIFI)!=SP_CONNECTION_WIFI){ui_toast("Select Wi-Fi in Server Connection");return;}
@@ -246,7 +252,7 @@ static void sp_mode_start(int suite_choice){
     uint32_t now=lv_tick_get();
     sp_last_probe=now;sp_timer=lv_timer_create(sp_update,100,NULL);
     if(!sp_timer){ui_toast("Server timer unavailable");return;}
-    sp_sd_write=sd_write>0;sp_sd_clean=sp_sd_write;sp_sd_return_started=0;
+    sp_sd_library=sd_library>0;sp_sd_write=sd_write>0;sp_sd_clean=sp_sd_write;sp_sd_return_started=0;
     sp_network_lost=0;sp_exiting=sp_sd_error=sp_close_requested=0;sp_scan_test=opt>0&&scan>0?(playlist>0?(cover>0?3:2):1):0;sp_init(&sp);
     if(opt){
         if(ui_server_sd_begin()<0){lv_timer_del(sp_timer);sp_timer=NULL;ui_toast("SD proof unavailable; reselect Local and pause");return;}
@@ -254,7 +260,7 @@ static void sp_mode_start(int suite_choice){
     }else{
         if(native&&!ui_server_native_begin(pids,count,(native_art?1:0)|(native_life?2:0)|(native_auto?4:0))){lv_timer_del(sp_timer);sp_timer=NULL;ui_toast("Native playlist not eligible");return;}
         sp_native=sp_native_ok=native>0;
-        if(sp_start_mode(&sp,SP_BINARY,SP_ROOT,sp_ip,now,native?2:1)<0){if(sp_native)ui_server_native_end(0);sp_native=sp_native_ok=0;lv_timer_del(sp_timer);sp_timer=NULL;ui_toast("Server start failed");return;}
+        if(sp_start_mode(&sp,SP_BINARY,SP_ROOT,sp_ip,now,native?SP_NATIVE_PLAYLIST:SP_RAM_WRITE)<0){if(sp_native)ui_server_native_end(0);sp_native=sp_native_ok=0;lv_timer_del(sp_timer);sp_timer=NULL;ui_toast("Server start failed");return;}
     }
     power_set_hold(POWER_HOLD_SERVER,1);
     const ui_dialog_cfg_t cfg={.width=248,.margin=6,.scrim=1,.actions=1,.fit_width=0};
@@ -293,7 +299,7 @@ static void sp_mode_open(void){
     if(cfg_get_int(SP_CONNECTION_KEY,SP_CONNECTION_WIFI)==SP_CONNECTION_HOTSPOT){sp_hotspot_open();return;}
     int suite=sp_marker(SP_SUITE);
     if(suite<=0){sp_mode_start(0);return;}
-    if(!sp_binary_ready()||!sp_scratch_ready()||!sp_sd_root_ready()){
+    if(!sp_binary_ready()||!sp_scratch_ready()||!sp_sd_root_ready(SP_SD_ROOT)){
         ui_toast("Server suite test files unavailable");return;
     }
     ui_dialog_t d=ui_dialog_menu_create(lv_layer_top());sp_choice=d.scrim;

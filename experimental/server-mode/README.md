@@ -265,8 +265,20 @@ on-device playback and transfer test.
 
 Large downloads use Linux `sendfile` where supported. The final block stays
 buffered for the existing file-identity check, and filesystems that refuse
-`sendfile` use buffered streaming. Full and ranged responses keep their
-existing deadlines and validators.
+`sendfile` use buffered streaming. Full and ranged downloads continue as
+long as data is moving and the session stays active, with a 30-second idle
+timeout. Raw uploads accept lengths up to the filesystem offset range
+subject to storage capacity and the existing request deadline.
+
+In the playlist draft, Use cover on any track selects its embedded front
+cover. The phone converts it like a picked image and shows a preview before
+saving.
+
+`stage-preview.sh SERVER_BINARY sd-library-read` serves the mounted card's
+library over station Wi-Fi in read-only mode. It requires the V2.57 player
+handoff and checks the mounted root before serving requests. The browser index
+scans the whole card without a fixed track or folder count. It still reports
+unreadable or excessively deep trees as partial.
 
 An authenticated HEAD request to the download URL returns the full file size,
 current ETag and range support without streaming the file. To resume a partial

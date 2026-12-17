@@ -128,7 +128,7 @@ static void sp_hotspot_open(void){
        ui_source_switch_pending()||ui_source_switch_failed()||
        modes_output_busy()||modes_output_route()!=OUT_INTERNAL){ui_toast("Return to Local first");return;}
     if(!sp_scratch_ready()||!sp_secure_path(SH_HELPER,0)||
-       sp_marker(SP_SD_OPT)!=0||sp_marker(SP_SD_WRITE)!=0||sp_marker(SP_SCAN_OPT)!=0||
+       sp_marker(SP_SD_OPT)!=0||sp_marker(SP_SD_WRITE)!=0||sp_marker(SP_SD_LIBRARY)!=0||sp_marker(SP_SCAN_OPT)!=0||
        sp_marker(SP_PLAYLIST_OPT)!=0||sp_marker(SP_COVER_OPT)!=0||sp_marker(SP_SUITE)!=0||
        sp_marker(SP_NATIVE_OPT)!=0||sp_marker(SP_NATIVE_ART)!=0||sp_marker(SP_NATIVE_LIFE)!=0||
        sp_marker(SP_NATIVE_AUTO)!=0){

@@ -18,6 +18,7 @@
 #include <arpa/inet.h>
 
 enum sp_state { SP_IDLE, SP_STARTING, SP_RUNNING, SP_STOPPING, SP_FAILED };
+enum sp_access { SP_READ_ONLY, SP_RAM_WRITE, SP_NATIVE_PLAYLIST, SP_SD_TEST_WRITE, SP_SD_LIBRARY_READ };
 typedef struct {
     pid_t pid;int fd;enum sp_state state;uint32_t since;
     int changed,requested_stop,start_failed;
@@ -44,8 +45,12 @@ static void sp_stop(sp_process *p,uint32_t now){
     if(p->state!=SP_STOPPING){p->requested_stop=1;(void)kill(p->pid,SIGTERM);p->state=SP_STOPPING;p->since=now;sp_clear_secrets(p);}
 }
 static void sp_start_abort(sp_process *p,uint32_t now){p->start_failed=1;sp_stop(p,now);}
-static int sp_start_mode(sp_process *p,const char *binary,const char *root,const char *ip,uint32_t now,int writable){
-    if(p->pid>0||!sp_private_ip(ip))return -1;
+static int sp_start_mode(sp_process *p,const char *binary,const char *root,const char *ip,uint32_t now,enum sp_access access){
+    static const char *const flags[]={
+        [SP_READ_ONLY]=NULL, [SP_RAM_WRITE]="--write-test", [SP_NATIVE_PLAYLIST]="--native-playlist-test",
+        [SP_SD_TEST_WRITE]="--sd-write-test", [SP_SD_LIBRARY_READ]="--sd-library-read",
+    };
+    if((unsigned)access>=sizeof flags/sizeof flags[0]||p->pid>0||!sp_private_ip(ip))return -1;
     sp_init(p);
     int pipefd[2];
     if(pipe2(pipefd,O_CLOEXEC)<0)goto fail;
@@ -72,13 +77,13 @@ static int sp_start_mode(sp_process *p,const char *binary,const char *root,const
         closed=syscall(SYS_close_range,3u,~0u,0u)==0;
 #endif
         if(!closed)for(int fd=3;fd<maxfd;fd++)close(fd);
-        char *const argv[]={(char*)binary,(char*)ip,(char*)"8080",(char*)root,writable==3?(char*)"--sd-write-test":writable==2?(char*)"--native-playlist-test":writable?(char*)"--write-test":NULL,NULL};
+        char *const argv[]={(char*)binary,(char*)ip,(char*)"8080",(char*)root,(char*)flags[access],NULL};
         execv(binary,argv);_exit(127);
     }
     close(pipefd[1]);p->pid=child;p->fd=pipefd[0];p->since=now;p->state=SP_STARTING;return 0;
 fail:p->state=SP_FAILED;return -1;
 }
-static inline int sp_start(sp_process *p,const char *binary,const char *root,const char *ip,uint32_t now){return sp_start_mode(p,binary,root,ip,now,1);}
+static inline int sp_start(sp_process *p,const char *binary,const char *root,const char *ip,uint32_t now){return sp_start_mode(p,binary,root,ip,now,SP_RAM_WRITE);}
 static void sp_tick(sp_process *p,uint32_t now,const char *expected_ip){
     if(p->pid<=0)return;
     int status=0;pid_t r=waitpid(p->pid,&status,WNOHANG);
