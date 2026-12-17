@@ -16,6 +16,7 @@ with tempfile.TemporaryDirectory() as tmp:
     track=album/"01 # Song.flac"
     content=bytes(range(256))*16385
     track.write_bytes(content)
+    (root/"empty").touch()
     (root/"song.flac").write_bytes(b"test")
     (root/"<script>.mp3").write_bytes(b"test")
     (root/".hidden").write_bytes(b"secret")
@@ -71,6 +72,28 @@ with tempfile.TemporaryDirectory() as tmp:
         status,body,h=request(target,cookie)
         assert status==200 and body==content and int(h["Content-Length"])==len(content)
         assert "attachment" in h["Content-Disposition"] and name in h["Content-Disposition"]
+        assert h["Accept-Ranges"]=="bytes"
+        for value,first,last in (
+            ("bytes=16383-16385",16383,16385),
+            ("bytes=4194304-",4194304,len(content)-1),
+            ("bytes=-13",len(content)-13,len(content)-1),
+            ("bytes=1-999999999999999999999",1,len(content)-1),
+            ("bytes=-999999999999999999999",0,len(content)-1),
+        ):
+            status,body,h=request(target,{**cookie,"Range":value})
+            assert status==206 and body==content[first:last+1]
+            assert h["Content-Range"]==f"bytes {first}-{last}/{len(content)}"
+            assert int(h["Content-Length"])==len(body)
+        for path,size,value in ((target,len(content),"bytes=999999999999999999999-"),(target,len(content),"bytes=-0"),("/api/download?path=empty",0,"bytes=0-")):
+            status,body,h=request(path,{**cookie,"Range":value})
+            assert status==416 and not body and h["Content-Range"]==f"bytes */{size}"
+        for value in ("bytes=2-1","bytes=1-2,4-5","bytes=-","items=1-2"):
+            status,body,h=request(target,{**cookie,"Range":value})
+            assert status==200 and body==content and "Content-Range" not in h
+        assert request(target,{**cookie,"Range":"bytes=1-2","If-Range":'"unknown"'})[:2]==(200,content)
+        assert request(target,{"Range":"bytes=1-2"})[0]==401
+        assert request("/api/download?path=escape",{**cookie,"Range":"bytes=1-2"})[0]==404
+
         for invalid in ("../etc/passwd","%2e%2e/etc/passwd","/etc/passwd","%2Fetc","album//file","%00","%ZZ",".hidden","a%5Cb"):
             assert request("/api/download?path="+invalid,cookie)[0]==400,invalid
         for absent in ("escape","outside/passwd","pipe","hardlink",folder,folder+"/escape"):

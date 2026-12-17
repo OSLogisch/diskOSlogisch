@@ -204,3 +204,13 @@ disconnected station, and DHCP startup failure during offline AP startup.
 Starting with Wi-Fi disabled, verified recovery from forced supervisor death,
 and production SD and firmware integration remain open. See
 [DEVICE-TEST.md](DEVICE-TEST.md) for the V2.57 routerless check.
+
+## Preview 43: partial downloads
+
+Authenticated downloads accept a single HTTP byte range, including open-ended
+and suffix ranges. A satisfiable range streams the requested bytes with HTTP
+206 and `Content-Range`. Unsatisfiable ranges return HTTP 416 with the current
+file size. Unsupported multi-range requests and `If-Range` fall back to a full
+response. The preview has no strong file validator, so clients must only
+combine ranges from an unchanged file. Transfer deadlines, storage ownership
+checks and the fixed streaming buffer still apply. Upload resume is separate.

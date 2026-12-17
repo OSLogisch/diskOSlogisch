@@ -1132,17 +1132,64 @@ static void list_dir(int fd,char *path,long long until) {
     if(truncated){out[used++]='!';out[used++]='\n';}
     reply(fd,200,"OK","text/plain; charset=utf-8",out,used,until);free(out);
 }
-static void download_file(int fd,char *path,long long until) {
+static unsigned long long range_number(const char **p) {
+    unsigned long long value=0;
+    for(;**p>='0'&&**p<='9';(*p)++){
+        unsigned digit=(unsigned)(**p-'0');
+        value=value>(UINT64_MAX-digit)/10?UINT64_MAX:value*10+digit;
+    }
+    return value;
+}
+/* Only single byte ranges. Ignore unsupported or malformed range fields. */
+static int download_range(const char *p,long long size,long long *first,long long *last) {
+    if(!p||strncasecmp(p,"bytes=",6))return 0;
+    p+=6;
+    int suffix=*p=='-';
+    const char *start=p;
+    unsigned long long lo=range_number(&p);
+    if((!suffix&&p==start)||*p++!='-')return 0;
+    start=p;
+    unsigned long long hi=range_number(&p);
+    int has_end=p!=start;
+    while(*p==' '||*p=='\t')p++;
+    if(*p||(suffix&&!has_end)||(!suffix&&has_end&&hi<lo))return 0;
+    if(!size||(suffix&&!hi)||(!suffix&&lo>=(unsigned long long)size))return -1;
+    if(suffix){
+        *first=hi>=(unsigned long long)size?0:size-(long long)hi;
+    }else{
+        *first=(long long)lo;
+        if(has_end&&hi<(unsigned long long)size)*last=(long long)hi;
+    }
+    return 1;
+}
+static void download_file(int fd,char *path,const char *range,long long until) {
     int f=open_path(path,0);struct stat st;
     if(f<0||fstat(f,&st)<0||st.st_size<0){if(f>=0)close(f);plain(fd,404,"Not Found","File unavailable\n",until);return;}
+    long long size=(long long)st.st_size,first=0,last=size-1;
+    int partial=download_range(range,size,&first,&last);
+    char header[1400];
+    if(partial<0){
+        int n=snprintf(header,sizeof header,"HTTP/1.1 416 Range Not Satisfiable\r\n"
+           "Content-Range: bytes */%lld\r\nContent-Length: 0\r\n"
+           "Connection: close\r\nCache-Control: no-store\r\n\r\n",size);
+        if(n>0&&(size_t)n<sizeof header)(void)send_all(fd,header,(size_t)n,until);
+        close(f);return;
+    }
+    if(first&&lseek(f,(off_t)first,SEEK_SET)!=(off_t)first){
+        close(f);plain(fd,500,"Internal Server Error","Cannot seek file\n",until);return;
+    }
     const char *name=strrchr(path,'/');name=name?name+1:path;
-    char encoded[766],header[1400];encode_name(encoded,name);
-    int n=snprintf(header,sizeof header,"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: %lld\r\n"
+    char encoded[766],content_range[112];encode_name(encoded,name);
+    content_range[0]=0;
+    if(partial)snprintf(content_range,sizeof content_range,"Content-Range: bytes %lld-%lld/%lld\r\n",first,last,size);
+    long long left=last-first+1;
+    int n=snprintf(header,sizeof header,"HTTP/1.1 %s\r\nContent-Type: application/octet-stream\r\n"
+       "Content-Length: %lld\r\nAccept-Ranges: bytes\r\n%s"
        "Content-Disposition: attachment; filename=\"download\"; filename*=UTF-8''%s\r\n"
        "Connection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n\r\n",
-       (long long)st.st_size,encoded);
+       partial?"206 Partial Content":"200 OK",left,content_range,encoded);
     if(n<=0||(size_t)n>=sizeof header||send_all(fd,header,(size_t)n,until)<0){close(f);return;}
-    char block[16384];long long left=(long long)st.st_size;
+    char block[16384];
     while(left>0&&!stop&&now_ms()<until){
         size_t want=left<(long long)sizeof block?(size_t)left:sizeof block;
         ssize_t k=read(f,block,want);
@@ -1392,6 +1439,8 @@ static void handle(int fd,long long end) {
         plain(fd,400,"Bad Request","Invalid request\n",until);return;}
     int hosts=0,auths=0,hostok=0,authok=0,cookies=0,session=0,preview=0,previews=0,lengths=0;
     unsigned long long length=0;
+    const char *range=NULL;
+    int ranges=0,if_range=0;
     for(char *p=line+2;p<endhdr;){
         char *next=strstr(p,"\r\n");if(!next)return;*next=0;
         char *colon=strchr(p,':');if(!colon){plain(fd,400,"Bad Request","Invalid header\n",until);return;}
@@ -1400,11 +1449,13 @@ static void handle(int fd,long long end) {
         if(!strcasecmp(p,"Authorization")){auths++;authok=equal_token(v);}
         if(!strcasecmp(p,"Cookie")){cookies++;session=cookie_ok(v);}
         if(!strcasecmp(p,"X-Server-Preview")){previews++;preview=!strcmp(v,"1");}
+        if(!strcasecmp(p,"Range")){ranges++;range=v;}
+        if(!strcasecmp(p,"If-Range"))if_range++;
         if(!strcasecmp(p,"Content-Length")){lengths++;if(parse_length(v,&length)<0){plain(fd,400,"Bad Request","Invalid or oversized length\n",until);return;}}
         if(!strcasecmp(p,"Transfer-Encoding")||!strcasecmp(p,"Expect")){plain(fd,400,"Bad Request","Unsupported framing\n",until);return;}
         p=next+2;
     }
-    if(hosts!=1||!hostok||auths>1||cookies>1||lengths>1||previews>1){plain(fd,400,"Bad Request","Invalid host or headers\n",until);return;}
+    if(hosts!=1||!hostok||auths>1||cookies>1||lengths>1||previews>1||ranges>1||if_range>1){plain(fd,400,"Bad Request","Invalid host or headers\n",until);return;}
     /* Dedicated native proof serves fixed RAM drafts, never generic files. */
     if(native_test&&strcmp(path,"/")&&strcmp(path,"/api/session")&&strcmp(path,"/api/logout")&&
        !native_slot_route(path)&&
@@ -1498,7 +1549,7 @@ native_invalid:
     else if(!strncmp(path,"/api/playlist-art?path=",23)){arg=path+23;plart=1;}
     if(!arg){plain(fd,404,"Not Found","Not found\n",until);return;}
     if(decode_path(arg,decoded)<0||((download||tags||cover||art||lrc||pl||plart)&&!*decoded)){plain(fd,400,"Bad Request","Invalid path\n",until);return;}
-    if(download){until=now_ms()+TRANSFER_LIMIT_MS;if(until>end)until=end;download_file(fd,decoded,until);}
+    if(download){until=now_ms()+TRANSFER_LIMIT_MS;if(until>end)until=end;download_file(fd,decoded,if_range?NULL:range,until);}
     else if(tags){if(mp_ext(decoded))mp_get(fd,decoded,until,summary);else ft_get(fd,decoded,until,summary);}
     else if(cover){if(mp_ext(decoded))mp_art_get(fd,decoded,until,0);else fc_get(fd,decoded,until);}
     else if(art){if(mp_ext(decoded))mp_art_get(fd,decoded,until,1);else fc_preview(fd,decoded,until);}
