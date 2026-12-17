@@ -31,6 +31,7 @@ static struct {
     ls_clock clock;
     uint64_t token,total,saved;
     unsigned generation;
+    time_t day_end;
     long duration;
     int active,counted;
 } rec;
@@ -96,15 +97,18 @@ static void persist(unsigned now){
     else sqlite3_exec(d,"ROLLBACK",NULL,NULL,NULL);
     sqlite3_close(d);
 }
-static int checkpoint(unsigned now){
+static int checkpoint_at(unsigned now,time_t at){
     uint64_t ms=rec.total-rec.saved;
     int count=!rec.counted && ls_counts(rec.total,rec.duration);
     if(!ms && !count)return 1;
-    time_t at=time(NULL);
     if(at<1600000000){rec.saved=rec.total;rec.counted|=count;return 1;} /* no invented dates */
     if(pending_n==LS_PENDING){persist(now);if(pending_n==LS_PENDING)return 0;}
     ls_event *e=&pending[pending_n++];*e=rec.meta;e->ms=ms;e->at=at;e->play=count;
     rec.saved=rec.total;rec.counted|=count;persist(now);return 1;
+}
+static int checkpoint(unsigned now){
+    time_t at=time(NULL);
+    return checkpoint_at(now,rec.day_end&&at>=rec.day_end?rec.day_end-1:at);
 }
 static void start(const track_state_t *s){
     memset(&rec,0,sizeof rec);rec.active=1;rec.generation=s->player_generation;rec.token=s->playback_token;
@@ -148,7 +152,18 @@ void listening_stats_tick(const track_state_t *s,int playing,unsigned now,unsign
         return;
     }
     int was=rec.clock.valid && rec.clock.playing;
-    rec.total+=ls_advance(&rec.clock,now,s->pos_seq,epoch,s->position_ms,playing);
+    unsigned accrued=ls_advance(&rec.clock,now,s->pos_seq,epoch,s->position_ms,playing);
+    struct timespec wall;
+    if(accrued&&clock_gettime(CLOCK_REALTIME,&wall)==0&&wall.tv_sec>=1600000000){
+        if(!rec.day_end)rec.day_end=ls_next_day(wall.tv_sec-(time_t)((accrued+999)/1000));
+        if(rec.day_end&&wall.tv_sec>=rec.day_end){
+            unsigned before=ls_before_day(accrued,wall,rec.day_end);
+            rec.total+=before;
+            if(!checkpoint_at(now,rec.day_end-1)){rec.total+=accrued-before;return;}
+            accrued-=before;rec.day_end=ls_next_day(wall.tv_sec);
+        }
+    }
+    rec.total+=accrued;
     if(rec.total-rec.saved>=60000u || (was && !playing))checkpoint(now);
 }
 

@@ -36,5 +36,10 @@ int main(void){
     time_t after_fall=mktime(&local);
     assert(after_fall-ls_period_start(after_fall,2)==25*3600);
     assert(ls_period_start(after_fall,0)==0);
+    assert(ls_next_day(ls_period_start(after_fall,2))==after_fall);
+    assert(ls_next_day(ls_period_start(after_spring,2))==after_spring);
+    assert(ls_before_day(1500,(struct timespec){after_spring,500000000},after_spring)==1000);
+    assert(ls_before_day(500,(struct timespec){after_spring-1,999000000},after_spring)==500);
+    assert(ls_before_day(500,(struct timespec){after_spring+1,0},after_spring)==0);
     puts("listening clock: fresh reports, pause, seek, gap, wrap, qualified play passed");return 0;
 }

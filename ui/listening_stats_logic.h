@@ -29,6 +29,22 @@ static inline time_t ls_period_start(time_t now,int days){
     time_t start=mktime(&local);
     return start<0?0:start;
 }
+static inline time_t ls_next_day(time_t now){
+    struct tm local;
+    if(!localtime_r(&now,&local))return 0;
+    local.tm_mday++;
+    local.tm_hour=local.tm_min=local.tm_sec=0;
+    local.tm_isdst=-1;
+    time_t end=mktime(&local);
+    return end>now?end:0;
+}
+static inline unsigned ls_before_day(unsigned ms,struct timespec now,time_t boundary){
+    if(now.tv_sec<boundary)return ms;
+    int64_t seconds=(int64_t)now.tv_sec-boundary;
+    if(seconds>(int64_t)(ms/1000))return 0;
+    unsigned after=(unsigned)seconds*1000u+(unsigned)(now.tv_nsec/1000000L);
+    return ms>after?ms-after:0;
+}
 static inline int ls_counts(uint64_t ms,long duration){
     return ms>=30000u || (duration>0 && ms>=5000u && ms>=(uint64_t)duration-(uint64_t)duration/10u);
 }
