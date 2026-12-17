@@ -222,6 +222,44 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         assert.equal(verified,1);
         assert.deepEqual(fs.readFileSync(path.join(root,'reconnect.txt')),reconnectBody);
         await page.unroute(reconnectRoute);
+        const partialRoute='**/api/upload-resume?path=partial-retry.txt';
+        const chunkSize=4*1024*1024;
+        const partialBody=Buffer.alloc(chunkSize+11,0x61);
+        partialBody.fill(0x62,chunkSize);
+        let checkpointStatus=0,unavailable=0;
+        const offsets=[],verificationOffsets=[];
+        await page.route(partialRoute,async route=>{
+            const request=route.request();
+            const method=request.method();
+            const offset=Number(request.headers()['x-upload-offset']);
+            if(method==='PUT'){
+                offsets.push(offset);
+                if(offset===0&&!checkpointStatus){
+                    const reply=await route.fetch({postData:partialBody.subarray(0,chunkSize)});
+                    checkpointStatus=reply.status();
+                    await route.fulfill({status:503,body:'Transfer unavailable; retry from checkpoint'});
+                    return;
+                }
+            }else if(method==='GET'){
+                if(++unavailable===1){
+                    await route.fulfill({status:503,body:'Transfer unavailable; retry from checkpoint'});
+                    return;
+                }
+            }else if(method==='POST')verificationOffsets.push(offset);
+            await route.continue();
+        });
+        await page.locator('#pick').setInputFiles({name:'partial-retry.txt',mimeType:'text/plain',buffer:partialBody});
+        page.once('dialog',dialog=>dialog.accept());
+        await page.locator('#upload').click();
+        await page.locator('#uploadCancel').waitFor({state:'hidden'});
+        assert.match(await page.locator('#transfer').innerText(),/1 \/ 1 uploaded/);
+        assert.equal(checkpointStatus,200);
+        assert.equal(unavailable,2);
+        assert.deepEqual(offsets,[0,chunkSize]);
+        assert.deepEqual(verificationOffsets,[0]);
+        assert.deepEqual(fs.readFileSync(path.join(root,'partial-retry.txt')),partialBody);
+        await page.unroute(partialRoute);
+
         await page.locator('#tab-library').click();
         await page.locator('#libraryRefresh:not([aria-busy])').waitFor();
         const moreMusic=path.join(root,'More music');
