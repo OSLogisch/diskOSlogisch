@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Read-only release identity check, usable without signing keys or network."""
+import os
+from pathlib import Path
+import re
+import sys
+
+SHA = re.compile(r"[0-9a-f]{40}")
+TAG = re.compile(r"v(?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,2})")
+
+def validate(env, artifact):
+    sha = env.get("GITHUB_SHA", "")
+    tag = env.get("GITHUB_REF_NAME", "")
+    if env.get("GITHUB_REPOSITORY") != "OSLogisch/diskOSlogisch":
+        raise ValueError("Wrong repository")
+    if (env.get("GITHUB_EVENT_NAME") != "push" or
+            env.get("GITHUB_REF_TYPE") != "tag" or
+            not TAG.fullmatch(tag) or env.get("GITHUB_REF") != "refs/tags/" + tag):
+        raise ValueError("Release requires a canonical pushed version tag")
+    if tuple(map(int, tag[1:].split("."))) <= (1, 2, 3):
+        raise ValueError("Release must exceed initial bootstrap")
+    if not SHA.fullmatch(sha) or env.get("QUALIFIED_SHA") != sha:
+        raise ValueError("Exact commit has not been authorized for release")
+    if artifact != sha + "\n":
+        raise ValueError("Artifact source commit does not match release")
+
+def main():
+    if len(sys.argv) != 2:
+        raise SystemExit("Usage: logisch-ota-release-guard.py SOURCE_COMMIT")
+    try:
+        validate(os.environ, Path(sys.argv[1]).read_text(encoding="ascii"))
+    except (OSError, UnicodeError, ValueError) as exc:
+        raise SystemExit(str(exc)) from None
+    print("Release identity and explicit qualification match")
+
+if __name__ == "__main__":
+    main()

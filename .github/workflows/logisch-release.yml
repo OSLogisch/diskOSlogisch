@@ -23,7 +23,7 @@ jobs:
           # Releases originate from reviewed main, not a development branch.
           # Preserve the integrated history (do not squash away the baseline).
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main
-          git merge-base --is-ancestor dd7e14fa427eba6c575d07543f6dfa9e6ca3f4bb "$GITHUB_SHA"
+          git merge-base --is-ancestor d49a19d132bd8840a64472839beeec3868ad92ff "$GITHUB_SHA"
           version=$(sed -n 's/^#define DISKOS_VERSION "\([^"]*\)"$/\1/p' ui/version.h)
           test "$GITHUB_REF_NAME" = "v$version"
           python3 tools/logisch-ota-compat.py
@@ -45,10 +45,11 @@ jobs:
     uses: ./.github/workflows/server-screenshots.yml
   publish:
     needs: [gate, native, target, server-proof, server-browser, server-screenshots]
-    if: vars.DISKOS_OTA_RELEASE_ENABLED == 'true'
+    # Legacy release authorization must not enable this pipeline (or vice versa).
+    if: github.event_name == 'push' && github.ref_type == 'tag' && vars.DISKOS_OTA_RELEASE_V2_ENABLED == 'true'
     runs-on: ubuntu-24.04
     # Configure the environment with required approval and permitted tags.
-    environment: diskoslogisch-release
+    environment: diskoslogisch-release-v2
     permissions:
       contents: write
     steps:
@@ -68,8 +69,7 @@ jobs:
           set -eu
           test "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" = false
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$QUALIFIED_SHA" = "$GITHUB_SHA"
-          test "$(cat target/SOURCE_COMMIT)" = "$GITHUB_SHA"
+          python3 tools/logisch-ota-release-guard.py target/SOURCE_COMMIT
           remote=$(git ls-remote origin "refs/tags/$GITHUB_REF_NAME" "refs/tags/$GITHUB_REF_NAME^{}")
           target=$(printf '%s\n' "$remote" | awk '$2 ~ /\^\{\}$/ {print $1; found=1} NR==1 {first=$1} END {if(!found) print first}')
           test "$target" = "$GITHUB_SHA"

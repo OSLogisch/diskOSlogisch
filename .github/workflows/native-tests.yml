@@ -61,6 +61,7 @@ jobs:
           bash -n tools/queue-device-check.sh
       - name: Verify fork OTA signing and enrollment with disposable keys
         run: |
+          python3 tools/logisch-ota-release-guard-test.py
           python3 tools/logisch-ota-test.py
           python3 tools/logisch-ota-enrollment-test.py
           python3 tools/logisch-ota-transport-test.py

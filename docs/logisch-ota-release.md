@@ -8,7 +8,7 @@ private key in Git. The release process is disabled by default.
 
 Use a checkout of `experimental/server-mode`, with openssl, python3, git and the
 authenticated GitHub CLI (`gh auth login`). Create a GitHub Actions environment
-named `diskoslogisch-release` in repository Settings > Environments. Restrict
+named `diskoslogisch-release-v2` in repository Settings > Environments. Restrict
 deployment to reviewed version tags, and require an independent approval where
 the GitHub plan supports that. Restrict write access to the repository and tags.
 
@@ -25,9 +25,9 @@ git add release-keys/root.pub.pem release-keys/leafpub.pem \
 git commit -m "Enroll diskOSlogisch public OTA trust"
 git push origin experimental/server-mode
 gh secret set DISKOS_OTA_LEAF_PRIVATE --repo OSLogisch/diskOSlogisch \
-  --env diskoslogisch-release < "$HOME/diskoslogisch-ota/leaf.private.pem"
+  --env diskoslogisch-release-v2 < "$HOME/diskoslogisch-ota/leaf.private.pem"
 gh variable set DISKOS_OTA_ROOT_SHA256 --repo OSLogisch/diskOSlogisch \
-  --env diskoslogisch-release --body "$(sha256sum release-keys/root.pub.pem | cut -d' ' -f1)"
+  --env diskoslogisch-release-v2 --body "$(sha256sum release-keys/root.pub.pem | cut -d' ' -f1)"
 ```
 
 Keep the root private key backed up offline (prefer encrypted storage).
@@ -36,7 +36,16 @@ key is placed in an environment secret. Do not run the signing job on
 unreviewed commits; the job has access to that leaf key. Keep a secure backup
 of the leaf for recovery, and do not routinely regenerate either key.
 
-Set the **repository-level** Actions variable DISKOS_OTA_RELEASE_ENABLED to
+**Migration from the historical workflow:** delete or set the old repository
+variable `DISKOS_OTA_RELEASE_ENABLED` to `false`, and remove any signing
+secret from the old `diskoslogisch-release` environment and from repository-level
+secrets. Do not put private keys into both environments. The new workflow uses
+a separate environment and enable flag; this does not revoke permissions of
+old workflow revisions until the administrator removes their credentials.
+Restrict version-tag creation and deletion with repository rules. These are
+administrative actions, not effects of committing this document.
+
+Set the **repository-level** Actions variable DISKOS_OTA_RELEASE_V2_ENABLED to
 `true` only when ready to authorize signed release publication. Until then, the
 publish job is skipped even if a tag is pushed.
 
@@ -66,7 +75,7 @@ trust are distinct from this fork.
 2. Bump DISKOS_VERSION in ui/version.h to a strictly newer canonical N.N.N
    (components 0..999); the signed anti-rollback epoch is
    major * 1000000 + minor * 1000 + patch. Start above the installed version.
-3. Commit and push to the integration branch with the draft PR open; inspect the native and target tests. After hardware qualification, merge the reviewed integration history into `main` (preserve ancestry; no squash). Only tag that reviewed main commit.
+3. Commit and push to the integration branch with the draft PR open; inspect the native and target tests. After hardware qualification, merge the reviewed integration history into `main` (preserve ancestry; no squash). Only tag that reviewed main commit. The exact release commit (including any merge commit) must itself be hardware-qualified; a tested PR head is not interchangeable with a different main SHA.
    The initial bootstrap is 1.2.3; the first OTA must be strictly newer.
    The release gate compares read-only payloads, boot sources, image builder
    and enrolled root key with the qualified bootstrap commit. Any difference

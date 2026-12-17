@@ -1,0 +1,53 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Exercise the actual publish guard without tags, secrets or GitHub writes."""
+import runpy
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+guard = Path(__file__).with_name("logisch-ota-release-guard.py")
+validate = runpy.run_path(str(guard))["validate"]
+sha = "a" * 40
+env = {
+    "GITHUB_REPOSITORY": "OSLogisch/diskOSlogisch",
+    "GITHUB_EVENT_NAME": "push", "GITHUB_REF_TYPE": "tag",
+    "GITHUB_REF_NAME": "v1.2.4", "GITHUB_REF": "refs/tags/v1.2.4",
+    "GITHUB_SHA": sha, "QUALIFIED_SHA": sha,
+}
+validate(env, sha + "\n")
+for changes in (
+    {"GITHUB_REPOSITORY": "other/fork"},
+    {"GITHUB_EVENT_NAME": "pull_request"},
+    {"GITHUB_EVENT_NAME": "workflow_dispatch"},
+    {"GITHUB_REF_TYPE": "branch"},
+    {"GITHUB_REF": "refs/heads/main"},
+    {"GITHUB_REF_NAME": "v01.2.4", "GITHUB_REF": "refs/tags/v01.2.4"},
+    {"GITHUB_REF_NAME": "v1.2.3", "GITHUB_REF": "refs/tags/v1.2.3"},
+    {"QUALIFIED_SHA": ""},
+    {"QUALIFIED_SHA": "b" * 40},
+    {"GITHUB_SHA": "a" * 7, "QUALIFIED_SHA": "a" * 7},
+):
+    try:
+        validate({**env, **changes}, sha + "\n")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(changes)
+for artifact in ("", sha, "b" * 40 + "\n", sha + "\nextra\n"):
+    try:
+        validate(env, artifact)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("accepted invalid artifact identity")
+with tempfile.TemporaryDirectory() as tmp:
+    p = Path(tmp) / "SOURCE_COMMIT"
+    p.write_text(sha + "\n", encoding="ascii")
+    subprocess.run([sys.executable, str(guard), str(p)], env=env, check=True)
+    p.unlink()
+    assert subprocess.run([sys.executable, str(guard), str(p)], env=env).returncode != 0
+    p.write_text("b" * 40 + "\n", encoding="ascii")
+    assert subprocess.run([sys.executable, str(guard), str(p)], env=env).returncode != 0
+print("PASS: release authorization, tag identity and artifact provenance; no publishing")
