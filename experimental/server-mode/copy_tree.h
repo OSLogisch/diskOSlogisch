@@ -16,7 +16,8 @@ static int copy_stream(int in,int out,off_t left,char block[16384],long long unt
     }
     return 1;
 }
-static int copy_tree(int in,int out,char block[16384],unsigned depth,long long until){
+static int copy_tree(int in,int out,char block[16384],unsigned depth,size_t pathlen,long long until){
+    if(pathlen>PATH_LIMIT){errno=EINVAL;return 0;}
     if(depth>COPY_DEPTH||stop||now_ms()>=until){errno=EOVERFLOW;return 0;}
     struct stat before,after;
     if(fstat(in,&before)<0)return 0;
@@ -30,7 +31,7 @@ static int copy_tree(int in,int out,char block[16384],unsigned depth,long long u
             if(!e){ok=!errno;break;}
             if(!strcmp(e->d_name,".")||!strcmp(e->d_name,".."))continue;
             struct stat st,opened;
-            if(!visible(e->d_name)||!safe_entry(in,e->d_name,&st)){errno=EINVAL;ok=0;break;}
+            if(!visible(e->d_name)||pathlen+1+strlen(e->d_name)>PATH_LIMIT||!safe_entry(in,e->d_name,&st)){errno=EINVAL;ok=0;break;}
             int folder=S_ISDIR(st.st_mode);
             int f=openat(in,e->d_name,O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC|O_RDONLY|(folder?O_DIRECTORY:0));
             int of=-1;
@@ -39,7 +40,7 @@ static int copy_tree(int in,int out,char block[16384],unsigned depth,long long u
                 if(folder){if(mkdirat(out,e->d_name,0700)==0)of=openat(out,e->d_name,O_NOFOLLOW|O_CLOEXEC|O_DIRECTORY|O_RDONLY);}
                 else of=openat(out,e->d_name,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
             }
-            ok=of>=0&&copy_tree(f,of,block,depth+1,until);
+            ok=of>=0&&copy_tree(f,of,block,depth+1,pathlen+1+strlen(e->d_name),until);
             if(f>=0)close(f);
             if(of>=0&&close(of)<0)ok=0;
             if(!ok)break;

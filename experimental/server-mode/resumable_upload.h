@@ -44,8 +44,11 @@ static int resume_offset(int stage,const char *name,unsigned long long total,uns
     close(f);
     if(!ok)return 0;
     rec[st.st_size]=0;
-    unsigned long long saved_total;
-    if(sscanf(rec,"%llu %llu",&saved_total,offset)!=2||saved_total!=total||*offset>total)return 0;
+    const char *p=rec,*start=p;
+    unsigned long long saved_total=range_number(&p);
+    if(p==start||*p!=' '||saved_total!=total)return 0;
+    start=++p;*offset=range_number(&p);
+    if(p==start||*p!='\n'||*offset>total)return 0;
     int n=snprintf(expected,sizeof expected,"%llu %llu\n%s\n",total,*offset,name);
     return n==st.st_size&&!memcmp(rec,expected,(size_t)n);
 }
@@ -105,7 +108,7 @@ static void upload_resume(int client,char *path,const char *method,const char *i
         }
         if(errno!=ENOENT)goto done;
     }
-    if(append&&offset==0){
+    if(append&&offset==0&&length){
         made=mkdirat(parent,partial,0700)==0;
         if(!made&&errno!=EEXIST)goto done;
     }

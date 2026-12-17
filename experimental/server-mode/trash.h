@@ -70,13 +70,28 @@ done:
     if(base>=0)close(base);
     if(err)mutation_error(client,err,until);
 }
-static void trash_list(int client,long position,long long until){
+static void trash_list(int client,const char *after,long long until){
     int base=trash_base(0);
-    if(base<0){if(errno==ENOENT)plain(client,200,"OK","",until);else mutation_error(client,EIO,until);return;}
+    if(base<0){if(errno==ENOENT)plain(client,after?409:200,after?"Conflict":"OK",after?"Trash changed; reload the first page\n":"",until);else mutation_error(client,EIO,until);return;}
     DIR *entries=fdopendir(base);
     if(!entries){close(base);mutation_error(client,EIO,until);return;}
-    if(position)seekdir(entries,position);
-    char *out=malloc(16*4140+48);size_t used=0;unsigned scanned=0,count=0;int ok=out!=NULL;
+    struct stat before,latest;char start[LIST_CURSOR],cursor[LIST_CURSOR];
+    long position=0;
+    if(fstat(base,&before)<0||page_position(start,&before,0)>=(int)sizeof start){
+        closedir(entries);mutation_error(client,EIO,until);return;
+    }
+    if(after){
+        const char *offset=strrchr(after,'.');char *end=NULL;
+        errno=0;position=offset&&offset[1]?strtol(offset+1,&end,16):-1;
+        if(position<0||errno||!end||*end||strlen(after)>=LIST_CURSOR){
+            closedir(entries);plain(client,400,"Bad Request","Invalid Trash cursor\n",until);return;
+        }
+        if(page_position(cursor,&before,position)>=(int)sizeof cursor||strcmp(after,cursor)){
+            closedir(entries);plain(client,409,"Conflict","Trash changed; reload the first page\n",until);return;
+        }
+        seekdir(entries,position);
+    }
+    char *out=malloc(16*4140+LIST_CURSOR+4);size_t used=0;unsigned scanned=0,count=0;int ok=out!=NULL;
     while(ok&&count<16&&scanned<128){
         if(stop||now_ms()>=until){ok=0;break;}
         errno=0;struct dirent *e=readdir(entries);
@@ -92,8 +107,13 @@ static void trash_list(int client,long position,long long until){
     }
     if(ok&&(count==16||scanned==128)){
         long next=telldir(entries);
-        if(next<=0||next==position)ok=0;
-        else used+=(size_t)snprintf(out+used,48,">\t%ld\n",next);
+        if(next<0||next==position||page_position(cursor,&before,next)>=(int)sizeof cursor)ok=0;
+        else used+=(size_t)snprintf(out+used,LIST_CURSOR+4,">\t%s\n",cursor);
+    }
+    if(ok&&(fstat(base,&latest)<0||page_position(cursor,&latest,0)>=(int)sizeof cursor))ok=0;
+    if(ok&&strcmp(start,cursor)){
+        closedir(entries);free(out);
+        plain(client,409,"Conflict","Trash changed; reload the first page\n",until);return;
     }
     closedir(entries);
     if(ok)reply(client,200,"OK","text/plain; charset=utf-8",out,used,until);

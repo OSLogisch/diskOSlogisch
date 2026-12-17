@@ -115,6 +115,17 @@ with tempfile.TemporaryDirectory() as tmp:
         (staged/"checkpoint.new").rmdir()
         assert req("DELETE",discard,wide)[0]==204
         assert req("GET",discard,wide)[0]==404
+        # A durable last checkpoint can be committed after the previous
+        # response or final rename was interrupted, without sending bytes again.
+        recover=resume.replace("resume.flac","recover.flac")
+        assert chunk(0,b"first",recover)==(200,b"5\n")
+        (staged/"data").write_bytes(b"firstend")
+        (staged/"checkpoint").write_text("184467440737095516160 8\nrecover.flac\n")
+        assert req("GET",recover,resume_headers)[0]==409
+        (staged/"checkpoint").write_text("8 8\nrecover.flac\n")
+        assert req("GET",recover,resume_headers)==(200,b"8\n")
+        assert chunk(8,b"",recover)[0]==201
+        assert (root/"recover.flac").read_bytes()==b"firstend" and not staged.exists()
         trash="/api/trash"
         nested=root/"Trash ü"/"disc 2"
         nested.mkdir(parents=True);(nested/"song.flac").write_bytes(b"safe")
@@ -130,6 +141,23 @@ with tempfile.TemporaryDirectory() as tmp:
         (root/"Trash ü").rmdir()
         assert req("POST",trash+"?restore="+item,guard)[0]==200
         assert (nested/"song.flac").read_bytes()==b"safe"
+        assert req("GET",trash,guard)==(200,b"")
+        # Stable paging, then invalidate a cursor after a successful restore.
+        for i in range(17):
+            name=f"trashed-{i}.flac"
+            (root/name).write_bytes(b"x")
+            assert req("POST",trash+"?path="+name,guard)[0]==200
+        page=req("GET",trash,guard)[1].decode().splitlines()
+        cursor=page[-1].split("\t")[1]
+        assert page[-1].startswith(">\t") and len(page)==17
+        status,body=req("GET",trash+"?after="+cursor,guard)
+        assert status==200 and len(body.splitlines())==1
+        assert req("GET",trash+"?after=bogus",guard)[0]==400
+        for entry in page[:-1]:
+            assert req("POST",trash+"?restore="+entry.split("\t")[0],guard)[0]==200
+        assert req("GET",trash+"?after="+cursor,guard)[0]==409
+        last=req("GET",trash,guard)[1].decode().strip().split("\t")[0]
+        assert req("POST",trash+"?restore="+last,guard)[0]==200
         assert req("GET",trash,guard)==(200,b"")
         # Ambiguous framing is rejected before touching the filesystem.
         with socket.create_connection(("127.0.0.1",port),timeout=5) as s:
@@ -157,6 +185,15 @@ with tempfile.TemporaryDirectory() as tmp:
         assert (root/"foldercopy"/"Disc 2"/"next.flac").read_bytes()==b"nested"
         assert (root/"foldercopy"/song.name).read_bytes()==data
         assert op("copy",folder,"foldercopy")==409
+        # A recursively copied tree must not create children that the API
+        # cannot address due to its 1024-byte path limit.
+        prefix="/".join(["a"*240]*4)
+        (root/prefix).mkdir(parents=True)
+        (root/"long-source").mkdir()
+        (root/"long-source"/("b"*80+".flac")).write_bytes(b"safe")
+        assert op("copy","long-source",prefix+"/copy")==409
+        assert not (root/prefix/"copy").exists()
+        assert not list(root.rglob(".diskos-copy-*"))
         (song.parent/"unsafe").symlink_to(tmp,target_is_directory=True)
         assert op("copy",folder,"unsafe-copy")==409
         (song.parent/"unsafe").unlink()

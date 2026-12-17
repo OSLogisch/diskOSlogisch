@@ -409,15 +409,18 @@ PLAYLIST_DRAG_SCRIPT
 "    finally{endWrite();el('transfer').textContent=message;await browse(at)}\n"
 "    return ok;\n"
 "}\n"
-"const trashDialog=el('trashDialog');\n"
+"const trashDialog=el('trashDialog');let trashEpoch=0;\n"
 "async function showTrash(after=''){\n"
+"    const epoch=++trashEpoch;\n"
 "    const rows=el('trashRows'),notice=el('trashStatus'),next=el('trashNext');\n"
 "    rows.replaceChildren();next.hidden=true;el('trashFirst').hidden=!after;notice.textContent='Loading…';\n"
 "    const guard={'X-Server-Preview':'1'};\n"
 "    try{\n"
 "        const r=await fetch('/api/trash'+(after?'?after='+after:''),{headers:guard,cache:'no-store',redirect:'error'});\n"
+"        if(epoch!==trashEpoch)return;\n"
+"        if(r.status===409&&after){return showTrash()}\n"
 "        if(!r.ok)throw Error('Trash unavailable ('+r.status+')');\n"
-"        const body=await r.text();\n"
+"        const body=await r.text();if(epoch!==trashEpoch)return;\n"
 "        for(const line of body.split('\\n')){\n"
 "            const [id,p]=line.split('\\t');if(!p)continue;\n"
 "            if(id==='>'){next.hidden=false;next.onclick=()=>showTrash(p);continue}\n"
@@ -427,12 +430,12 @@ PLAYLIST_DRAG_SCRIPT
 "                if(!beginWrite())return;\n"
 "                restore.disabled=true;\n"
 "                try{const res=await fetch('/api/trash?restore='+id,{method:'POST',headers:guard,redirect:'error'});\n"
-"                    const detail=(await res.text()).trim();if(res.ok){row.remove();notice.textContent=detail}else notice.textContent='Cannot restore ('+res.status+'): '+detail;\n"
+"                    const detail=(await res.text()).trim();if(res.ok){await showTrash();notice.textContent=detail}else notice.textContent='Cannot restore ('+res.status+'): '+detail;\n"
 "                }catch{notice.textContent='Restore result unknown; refresh Trash'}finally{endWrite();restore.disabled=false;await browse(parts)}\n"
 "            };\n"
 "        }\n"
 "        notice.textContent=rows.children.length?'':next.hidden?'Trash page is empty':'No items on this page';\n"
-"    }catch(e){notice.textContent=e.message}\n"
+"    }catch(e){if(epoch===trashEpoch)notice.textContent=e.message}\n"
 "}\n"
 "el('trashOpen').onclick=()=>{if(writeEnabled&&!mutating){trashDialog.showModal();showTrash()}};\n"
 "el('trashFirst').onclick=()=>showTrash();el('trashClose').onclick=()=>trashDialog.close();\n"
@@ -1493,7 +1496,7 @@ static void copy_test(int client,char *src,char *dst,long long until){
     }
     if(out<0){err=errno;goto done;}
     char block[16384];
-    int ok=copy_tree(f,out,block,0,until);
+    int ok=copy_tree(f,out,block,0,strlen(dst),until);
     if(!ok&&errno==EINVAL)err=EINVAL;
     if(close(out)<0)ok=0;
     out=-1;
@@ -1606,9 +1609,7 @@ static void handle(int fd,long long end) {
         if(!write_test||!preview){plain(fd,403,"Forbidden","Write guard required\n",until);return;}
         if(have||length)goto invalid_trash;
         if(!strcmp(method,"GET")&&(!strcmp(path,"/api/trash")||!strncmp(path,"/api/trash?after=",17))){
-            unsigned long long offset=0;
-            if(path[10]&&(!upload_number(path+17,&offset)||offset>LONG_MAX))goto invalid_trash;
-            trash_list(fd,(long)offset,until);return;
+            trash_list(fd,path[10]?path+17:NULL,until);return;
         }
         if(!strcmp(method,"POST")&&!strncmp(path,"/api/trash?path=",16)){
             char decoded[PATH_LIMIT+1];
