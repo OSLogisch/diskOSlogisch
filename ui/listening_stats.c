@@ -175,12 +175,11 @@ static void period_cb(lv_event_t *e){
 static void rebuild(void){
     lv_obj_clean(list);lv_obj_scroll_to_y(list,0,LV_ANIM_OFF);
     ui_menu_list_row(list,periods[period],NULL,">",THEME_CLR_TEXT_PRIMARY,period_cb,NULL,"listening.stats.period");
-    sqlite3_int64 now=time(NULL);
-    sqlite3_int64 from=days[period]?now-(sqlite3_int64)days[period]*86400:0;
+    sqlite3_int64 from=ls_period_start(time(NULL),days[period]);
     sqlite3 *d=open_db(0);
     if(!d){line(access(LS_DB,F_OK)==0?"History unavailable":"No listening data yet",14,0);return;}
     sqlite3_stmt *s=NULL;
-    int ok=sqlite3_prepare_v2(d,"SELECT COALESCE(SUM(MS),0),COALESCE(SUM(PLAYS),0),COUNT(DISTINCT CASE WHEN MS>0 THEN PATH END),COUNT(DISTINCT CASE WHEN MS>0 THEN AT/86400 END) FROM LISTEN_LOG WHERE AT>=?",-1,&s,NULL)==SQLITE_OK;
+    int ok=sqlite3_prepare_v2(d,"SELECT COALESCE(SUM(MS),0),COALESCE(SUM(PLAYS),0),COUNT(DISTINCT CASE WHEN MS>0 THEN PATH END),COUNT(DISTINCT CASE WHEN MS>0 THEN date(AT,'unixepoch','localtime') END) FROM LISTEN_LOG WHERE AT>=?",-1,&s,NULL)==SQLITE_OK;
     if(ok){sqlite3_bind_int64(s,1,from);ok=sqlite3_step(s)==SQLITE_ROW;}
     if(ok){
         char b[72],t[40];fmt(t,sizeof t,sqlite3_column_int64(s,0));snprintf(b,sizeof b,"%s listened",t);line(b,20,1);

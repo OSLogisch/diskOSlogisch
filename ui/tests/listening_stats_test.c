@@ -2,6 +2,7 @@
 #include "../listening_stats_logic.h"
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 int main(void){
     ls_clock c={0};
     assert(!ls_advance(&c,1000,1,3,0,1));
@@ -25,5 +26,15 @@ int main(void){
     assert(ls_advance(&c,150,2,1,1250,1)==250);
     assert(!ls_counts(29999,100000));assert(ls_counts(30000,100000));
     assert(!ls_counts(4999,5000));assert(ls_counts(9000,10000));assert(!ls_counts(8999,10000));
+    assert(setenv("TZ","EST5EDT,M3.2.0,M11.1.0",1)==0);
+    tzset();
+    struct tm local={.tm_year=124,.tm_mon=2,.tm_mday=11,.tm_hour=0,.tm_isdst=-1};
+    time_t after_spring=mktime(&local);
+    assert(ls_period_start(after_spring,1)==after_spring);
+    assert(after_spring-ls_period_start(after_spring,2)==23*3600);
+    local=(struct tm){.tm_year=124,.tm_mon=10,.tm_mday=4,.tm_isdst=-1};
+    time_t after_fall=mktime(&local);
+    assert(after_fall-ls_period_start(after_fall,2)==25*3600);
+    assert(ls_period_start(after_fall,0)==0);
     puts("listening clock: fresh reports, pause, seek, gap, wrap, qualified play passed");return 0;
 }

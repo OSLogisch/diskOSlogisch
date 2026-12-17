@@ -2,6 +2,7 @@
 #ifndef DISKOS_LISTENING_STATS_LOGIC_H
 #define DISKOS_LISTENING_STATS_LOGIC_H
 #include <stdint.h>
+#include <time.h>
 typedef struct { unsigned seq,epoch,at; long pos; int valid,playing; } ls_clock;
 /* Only fresh position reports, continuous transport and monotonic time
  * can contribute. Conservative across missed reports, seeks or pauses. */
@@ -16,6 +17,17 @@ static inline unsigned ls_advance(ls_clock *c,unsigned now,unsigned seq,unsigned
     *c=(ls_clock){seq,epoch,now,pos,1,playing};
     if(elapsed>15000u || delta>(uint64_t)elapsed+1000u)return 0;
     return delta>elapsed?elapsed:(unsigned)delta;
+}
+/* Include today and the previous days-1 local calendar dates. Let mktime
+ * resolve DST at the target midnight instead of subtracting 24-hour days. */
+static inline time_t ls_period_start(time_t now,int days){
+    struct tm local;
+    if(days<=0 || !localtime_r(&now,&local))return 0;
+    local.tm_mday-=days-1;
+    local.tm_hour=local.tm_min=local.tm_sec=0;
+    local.tm_isdst=-1;
+    time_t start=mktime(&local);
+    return start<0?0:start;
 }
 static inline int ls_counts(uint64_t ms,long duration){
     return ms>=30000u || (duration>0 && ms>=5000u && ms>=(uint64_t)duration-(uint64_t)duration/10u);
