@@ -698,7 +698,7 @@ static const char *const OPT_ALBUMVIEW[] = { "List", "Cover Flow" };
 #ifdef DISKOS_SERVER_PREVIEW
 #ifdef DISKOS_SERVER_BUNDLED
 static const char *const OPT_SERVER_CONNECTION[] = { "Wi-Fi", "Hotspot" };
-static const char *const OPT_SERVER_STORAGE[SP_STORAGE_COUNT] = { "RAM", "SD Read Only", "Manage SD" };
+static const char *const OPT_SERVER_STORAGE[SP_STORAGE_COUNT] = { "RAM", "SD Read Only", "Manage SD", "Native Playlists" };
 #else
 static const char *const OPT_SERVER_CONNECTION[] = { "Wi-Fi", "Hotspot (test)" };
 #endif
@@ -761,6 +761,8 @@ static const setting_t TABLE[] = {
 #ifdef DISKOS_SERVER_BUNDLED
     { "Network", "Server Mode", "Server Storage (Wi-Fi)", ST_CHOICE, SP_STORAGE_KEY, 0,0,0,
       OPT_SERVER_STORAGE, SP_STORAGE_COUNT, NULL, NULL, SP_STORAGE_RAM },
+    { "Network", "Server Mode", "Native Playlist Page", ST_SLIDER, SP_NATIVE_PLAYLIST_PAGE, 1,SP_NATIVE_PAGES,1, NULL,0, NULL,NULL,1 },
+    { "Network", "Server Mode", "Native Track Page", ST_SLIDER, SP_NATIVE_TRACK_PAGE, 1,SP_NATIVE_PAGES,1, NULL,0, NULL,NULL,1 },
 #endif
     { "Network", "Server Mode", "Hotspot Duration", ST_CHOICE, SP_HOTSPOT_DURATION_KEY, 0,0,0,
       OPT_HOTSPOT_DURATION, SP_HOTSPOT_DURATION_COUNT, NULL, NULL, SP_HOTSPOT_DURATION_DEFAULT },

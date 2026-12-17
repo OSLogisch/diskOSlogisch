@@ -105,7 +105,7 @@ int main(void){
     capture("server-running");
     sp_sd=1;fixture_dialog_update();capture("server-running-sd");
     sp_sd_write=1;fixture_dialog_update();assert(strstr(lv_label_get_text(sp_status),"SD test / write"));capture("server-running-sd-write");sp_sd_write=0;
-    sp_sd=0;sp_native=1;fixture_dialog_update();assert(strstr(lv_label_get_text(sp_status),"Native playlist test"));capture("server-running-native");
+    sp_sd=0;sp_native=1;fixture_dialog_update();assert(strstr(lv_label_get_text(sp_status),"Native playlists"));capture("server-running-native");
     sp_native=0;sp.state=SP_IDLE;sp.pid=0;sp_network_lost=1;fixture_dialog_update();
     assert(strstr(lv_label_get_text(sp_status),"Wi-Fi lost or changed"));capture("server-network-lost");
     lv_obj_delete(sp_dialog);

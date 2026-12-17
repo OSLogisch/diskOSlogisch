@@ -4386,6 +4386,10 @@ done:
 #include <sys/vfs.h>
 #define SPS_RAM "/tmp/diskos-server-preview/music"
 #define SPS_ROOT "/tmp/sdcard/diskos-server-test"
+#define SPS_MANAGED_BASE "/tmp/diskos-server-bundled"
+#define SPS_MANAGED_RAM SPS_MANAGED_BASE "/music/.native"
+static int sps_managed;
+static const char *sps_scope(void){return sps_managed?"/tmp/sdcard":SPS_ROOT;}
 static sps_snapshot *sps_original[SPS_BATCH];
 static sps_catalog *sps_tracks;
 static unsigned sps_count_active,sps_owned,sps_art_allowed,sps_art_preview,sps_new_slots,sps_delete_slots;
@@ -4429,11 +4433,11 @@ static int sps_life_marker(int dir,unsigned i,int is_new){
     return close(fd)==0;
 }
 static int sps_ram_dir(void){
-    int fd=open(SPS_RAM,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    int fd=open(sps_managed?SPS_MANAGED_RAM:SPS_RAM,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     struct stat st;struct statfs fs;struct stat parent;
     if(fd<0)return -1;
     if(fstat(fd,&st)<0||fstatfs(fd,&fs)<0||fs.f_type!=0x01021994L||
-       stat("/tmp/diskos-server-preview",&parent)<0||st.st_dev==parent.st_dev||
+       stat(sps_managed?SPS_MANAGED_BASE:"/tmp/diskos-server-preview",&parent)<0||st.st_dev==parent.st_dev||
        st.st_uid!=geteuid()||(st.st_mode&077)||
        (sps_ram_bound&&(st.st_dev!=sps_ram_dev||st.st_ino!=sps_ram_ino))){close(fd);return -1;}
     if(!sps_ram_bound){sps_ram_bound=1;sps_ram_dev=st.st_dev;sps_ram_ino=st.st_ino;}
@@ -4459,7 +4463,7 @@ void mdb_server_native_discard(void){
         close(dir);
     }
     free(sps_tracks);sps_tracks=NULL;sps_count_active=sps_owned=sps_art_allowed=sps_art_preview=sps_new_slots=sps_delete_slots=sps_art_jpeg_marker=0;
-    sps_media_bound=sps_ram_bound=0;
+    sps_media_bound=sps_ram_bound=sps_managed=0;
 }
 static FILE *sps_new(int dir,const char *name,unsigned bit){
     int fd=openat(dir,name,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
@@ -4467,7 +4471,7 @@ static FILE *sps_new(int dir,const char *name,unsigned bit){
     sps_owned|=bit;FILE *f=fdopen(fd,"w");if(!f)close(fd);return f;
 }
 static int sps_write_path(FILE *f,const char *absolute){
-    const char *p=absolute+sizeof(SPS_ROOT);
+    const char *p=absolute+strlen(sps_scope())+1;
     return fprintf(f,"%s%s\n",(*p=='#'||*p==' ')? "./":"",p)>0;
 }
 /* Explicit cover-test sessions may edit absent or single valid PNG/JPEG art.
@@ -4532,15 +4536,29 @@ static int sps_art_matches(unsigned i,long long uid){
     if(card>=0)close(card);
     return ok;
 }
-int mdb_server_native_begin(const long *pids,unsigned count,int flags){
+int mdb_server_native_begin(const long *pids,unsigned count,int flags,unsigned playlist_page,unsigned track_page){
     int allow_art=flags&1,lifecycle=flags&2,automatic=flags&4;
     long discovered[SPS_BATCH];int partial=0;
     if(sps_count_active||(!count&&!automatic)||count>SPS_BATCH||(automatic&&count)||!sd_io_begin())return 0;
+    sps_managed=!!(flags&SP_NATIVE_MANAGED);
+    const char *root=sps_scope();
     int ok=0,dir=-1,txn=0;FILE *f=NULL;sqlite3 *d=db();
     if(!d||!sqlite3_get_autocommit(d))goto done;
     int card=sps_card_open();if(card<0)goto done;close(card);
     if(automatic){
-        if(!sps_discover(d,SPS_ROOT,discovered,SPS_BATCH-2,&count,&partial))goto done;
+        if(sps_managed){
+            if(!sps_managed_page(d,playlist_page,discovered,SPS_BATCH-2,&count,&partial))goto done;
+            unsigned kept=0;
+            sps_snapshot *probe=malloc(sizeof *probe);
+            if(!probe)goto done;
+            for(unsigned i=0;i<count;i++){
+                long pid=discovered[i];char token[33];
+                long long uid=mdb_playlist_cover_uid(pid,1);
+                if(uid>0&&pl_export_token(d,pid,uid,token)&&sps_read(d,pid,root,probe))discovered[kept++]=pid;
+                else partial=1;
+            }
+            count=kept;free(probe);
+        }else if(!sps_discover(d,root,discovered,SPS_BATCH-2,&count,&partial))goto done;
         discovered[count++]=0;discovered[count++]=0;pids=discovered;
     }
     sps_tracks=malloc(sizeof *sps_tracks);if(!sps_tracks)goto done;
@@ -4554,8 +4572,8 @@ int mdb_server_native_begin(const long *pids,unsigned count,int flags){
     }
     if(sqlite3_exec(d,"BEGIN;",NULL,NULL,NULL)!=SQLITE_OK)goto done;
     txn=1;
-    for(unsigned i=0;i<count;i++)if(pids[i]>0&&!sps_read(d,pids[i],SPS_ROOT,sps_original[i]))goto done;
-    if(!sps_catalog_read(d,SPS_ROOT,sps_tracks))goto done;
+    for(unsigned i=0;i<count;i++)if(pids[i]>0&&!sps_read(d,pids[i],root,sps_original[i]))goto done;
+    if(!sps_catalog_page(d,root,sps_managed?track_page:0,sps_tracks))goto done;
     if(sqlite3_exec(d,"ROLLBACK;",NULL,NULL,NULL)!=SQLITE_OK)goto done;
     txn=0;
     dir=sps_ram_dir();if(dir<0)goto done;
@@ -4591,11 +4609,12 @@ static int sps_live_paths(const spl_draft *next){
     int card=sps_card_open();
     struct stat base,st;int root=-1,ok=0;
     if(card<0||fstat(card,&base)<0)goto done;
-    root=openat(card,"diskos-server-test",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    root=sps_managed?dup(card):openat(card,"diskos-server-test",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     if(root<0||fstat(root,&st)<0||st.st_dev!=base.st_dev)goto done;
     for(unsigned i=0;i<next->count;i++){
-        if(!sps_path(SPS_ROOT,next->path[i]))goto done;
-        char rel[SPL_PATH];strcpy(rel,next->path[i]+sizeof(SPS_ROOT));
+        const char *scope=sps_scope();
+        if(!sps_path(scope,next->path[i]))goto done;
+        char rel[SPL_PATH];strcpy(rel,next->path[i]+strlen(scope)+1);
         int parent=dup(root);if(parent<0)goto done;
         for(char *p=rel;;){
             char *slash=strchr(p,'/');if(slash)*slash=0;
@@ -4639,6 +4658,7 @@ int mdb_server_native_finish(void){
     int result=-1,dir=sps_ram_dir(),fd=-1,txn=0;FILE *f=NULL;
     spl_draft *next=malloc(sizeof *next);sqlite3 *d=db();
     struct stat st;unsigned ticket=0;int changed=0;long long apply_uid[SPS_BATCH]={0};
+    const char *scope=sps_scope();
     if(dir<0||!next||!d||!sqlite3_get_autocommit(d)||!sps_media_bound||!sps_ram_bound)goto done;
     int card=sps_card_open();if(card<0)goto done;close(card);
     ticket=mdb_reserved_slot_claim();if(!ticket)goto done;
@@ -4648,22 +4668,22 @@ int mdb_server_native_finish(void){
         fd=openat(dir,sps_files[i],O_RDONLY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC);
         if(fd<0||fstat(fd,&st)<0||!S_ISREG(st.st_mode)||st.st_nlink!=1||st.st_size<=0||st.st_size>SP_NATIVE_DRAFT_BYTES)goto done;
         f=fdopen(fd,"r");if(!f)goto done;fd=-1;
-        int kind=0,parsed=spl_parse_kind(f,SPS_ROOT,next,SPL_MAX,1,&kind);fclose(f);f=NULL;
+        int kind=0,parsed=spl_parse_kind(f,scope,next,SPL_MAX,1,&kind);fclose(f);f=NULL;
         if(!parsed){result=0;goto done;}
         int r=0;
         if(sps_new_slots&(1u<<i)){
             if(kind==1)continue;
             if(kind||!sps_live_paths(next)){result=0;goto done;}
-            r=sps_create(d,SPS_ROOT,next,sps_tracks,sps_create_native,mdb_playlist_add_song_ex,sps_create_identity,&apply_uid[i]);
+            r=sps_create(d,scope,next,sps_tracks,sps_create_native,mdb_playlist_add_song_ex,sps_create_identity,&apply_uid[i]);
         }else if(kind==2&&(sps_delete_slots&(1u<<i))){
-            r=sps_remove(d,SPS_ROOT,sps_original[i],sps_delete_native);
+            r=sps_remove(d,scope,sps_original[i],sps_delete_native);
         }else if(!kind&&sps_live_paths(next)){
-            r=sps_apply(d,SPS_ROOT,sps_original[i],next,sps_tracks,mdb_playlist_add_song_ex,mdb_playlist_rename);
+            r=sps_apply(d,scope,sps_original[i],next,sps_tracks,mdb_playlist_add_song_ex,mdb_playlist_rename);
             if(r>0)apply_uid[i]=sps_original[i]->uid;
         }
         if(r<=0){result=r;goto done;}
         if(r==1)changed=1;
-        if(apply_uid[i]&&((sps_new_slots&(1u<<i))||(sps_original[i]&&sps_original[i]->count&&!next->count))&&
+        if(!sps_managed&&apply_uid[i]&&((sps_new_slots&(1u<<i))||(sps_original[i]&&sps_original[i]->count&&!next->count))&&
            !sps_remember_test(d,apply_uid[i]))goto done;
         if(!apply_uid[i])continue; /* deleted slot: keep original sidecar */
         unsigned char *image=NULL;size_t len=0;int art=sps_pending_art(dir,i,&image,&len);

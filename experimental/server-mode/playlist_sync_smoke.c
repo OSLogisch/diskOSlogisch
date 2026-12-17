@@ -89,5 +89,9 @@ int main(void){
     assert(sps_remember_test(db,44)&&sps_forget_test(db,9));
     assert(sqlite3_exec(db,"COMMIT;",0,0,0)==SQLITE_OK);
     assert(sps_discover(db,"/test",ids,16,&found,&partial)&&found==1&&ids[0]==7);
+    assert(sqlite3_exec(db,"INSERT INTO PLAYLIST_INFO VALUES(20,char(1)||'hidden'),(21,'Empty');",0,0,0)==SQLITE_OK);
+    assert(sps_managed_page(db,0,ids,2,&found,&partial)&&found==2&&ids[0]==7&&ids[1]==9&&partial);
+    assert(sps_managed_page(db,1,ids,2,&found,&partial)&&found==2&&ids[0]==11&&ids[1]==21&&partial);
+    assert(sps_catalog_page(db,"/test",1,&cat)&&cat.count==4&&cat.truncated);
     sqlite3_close(db);puts("PASS: native lifetime identity, exact order, subset, stale snapshot, rollback, other playlist preservation");
 }

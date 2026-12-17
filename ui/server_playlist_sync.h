@@ -26,11 +26,12 @@ static inline int sps_path(const char *root,const char *path){
     size_t n=strlen(root);
     return !strncmp(path,root,n)&&path[n]=='/'&&strlen(path+n+1)<=450&&spl_relative(path+n+1);
 }
-static inline int sps_catalog_read(sqlite3 *d,const char *root,sps_catalog *out){
+static inline int sps_catalog_page(sqlite3 *d,const char *root,unsigned page,sps_catalog *out){
     memset(out,0,sizeof *out);sqlite3_stmt *s=NULL;int ok=0,rc=SQLITE_ERROR;unsigned seen=0;
     /* Bound returned candidates and use exact prefix, never LIKE wildcards. */
-    const char *sql="SELECT PATH FROM SONG WHERE substr(PATH,1,length(?1)+1)=?1||'/' GROUP BY PATH COLLATE BINARY HAVING COUNT(*)=1 AND MAX(IFNULL(IS_CUE,0))=0 AND MAX(IFNULL(IS_ISO,0))=0 ORDER BY PATH COLLATE BINARY LIMIT ?2;";
-    if(sqlite3_prepare_v2(d,sql,-1,&s,NULL)!=SQLITE_OK||sqlite3_bind_text(s,1,root,-1,SQLITE_STATIC)!=SQLITE_OK||sqlite3_bind_int(s,2,SPS_CATALOG_MAX+1)!=SQLITE_OK)goto done;
+    const char *sql="SELECT PATH FROM SONG WHERE substr(PATH,1,length(?1)+1)=?1||'/' GROUP BY PATH COLLATE BINARY HAVING COUNT(*)=1 AND MAX(IFNULL(IS_CUE,0))=0 AND MAX(IFNULL(IS_ISO,0))=0 ORDER BY PATH COLLATE BINARY LIMIT ?2 OFFSET ?3;";
+    if(sqlite3_prepare_v2(d,sql,-1,&s,NULL)!=SQLITE_OK||sqlite3_bind_text(s,1,root,-1,SQLITE_STATIC)!=SQLITE_OK||
+       sqlite3_bind_int(s,2,SPS_CATALOG_MAX+1)!=SQLITE_OK||sqlite3_bind_int64(s,3,(sqlite3_int64)page*SPS_CATALOG_MAX)!=SQLITE_OK)goto done;
     while((rc=sqlite3_step(s))==SQLITE_ROW){
         if(seen++>=SPS_CATALOG_MAX){out->truncated=1;break;}
         char path[SPL_PATH];if(!sps_text(s,0,path,sizeof path)||!sps_path(root,path))continue;
@@ -38,6 +39,24 @@ static inline int sps_catalog_read(sqlite3 *d,const char *root,sps_catalog *out)
         strcpy(out->path[out->count++],path);
     }
     ok=rc==SQLITE_DONE||out->truncated;
+    if(ok&&page)out->truncated=1;
+done:if(sqlite3_finalize(s)!=SQLITE_OK)ok=0;return ok;
+}
+static inline int sps_catalog_read(sqlite3 *d,const char *root,sps_catalog *out){
+    return sps_catalog_page(d,root,0,out);
+}
+static inline int sps_managed_page(sqlite3 *d,unsigned page,long *pids,unsigned cap,unsigned *count,int *partial){
+    *count=0;*partial=page>0;sqlite3_stmt *s=NULL;int ok=0,rc=SQLITE_ERROR;
+    const char *sql="SELECT ID FROM PLAYLIST_INFO WHERE ID BETWEEN 1 AND 2147483647 "
+                    "AND substr(NAME,1,1)<>char(1) ORDER BY ID LIMIT ?1 OFFSET ?2;";
+    if(sqlite3_prepare_v2(d,sql,-1,&s,NULL)!=SQLITE_OK||
+       sqlite3_bind_int64(s,1,(sqlite3_int64)cap+1)!=SQLITE_OK||
+       sqlite3_bind_int64(s,2,(sqlite3_int64)page*cap)!=SQLITE_OK)goto done;
+    while((rc=sqlite3_step(s))==SQLITE_ROW){
+        if(*count==cap){*partial=1;break;}
+        pids[(*count)++]=(long)sqlite3_column_int64(s,0);
+    }
+    ok=rc==SQLITE_DONE||(rc==SQLITE_ROW&&*count==cap);
 done:if(sqlite3_finalize(s)!=SQLITE_OK)ok=0;return ok;
 }
 /* Read one explicit existing playlist. No inference from names or recyclable

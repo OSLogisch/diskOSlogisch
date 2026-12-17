@@ -2167,14 +2167,14 @@ static int server_sd_fault(void){
 static sv_evidence g_server_native_evidence;
 static uint64_t g_server_native_epoch;
 static int g_server_native_active;
-int ui_server_native_begin(const long *pids,unsigned count,int allow_art){
+int ui_server_native_begin(const long *pids,unsigned count,int allow_art,unsigned playlist_page,unsigned track_page){
     if(g_server_native_active||g_server_playlist_pending||fw_os_ver()!=257||
        ui_output_blocked()||ui_is_playing()||scanner_active()||ui_receiver_in_use()||ui_cast_phase()||
        atomic_load(&g_sd_quiesce)||power_shutdown_phase()!=PW_OFF)return 0;
     sv_evidence e=server_evidence();
     if(!e.local||!e.valid||e.mode!=8||!e.mount||!sd_io_allowed())return 0;
     uint64_t epoch=ipc_library_epoch();
-    if(!mdb_server_native_begin(pids,count,allow_art))return 0;
+    if(!mdb_server_native_begin(pids,count,allow_art,playlist_page,track_page))return 0;
     g_server_native_evidence=e;g_server_native_epoch=epoch;g_server_native_active=1;return 1;
 }
 int ui_server_native_valid(void){
