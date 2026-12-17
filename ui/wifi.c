@@ -1838,11 +1838,13 @@ static void *wifi_worker(void *unused){
             }
             pthread_mutex_unlock(&wifi_mu);
         }
-        int parked=atomic_load(&wifi_hotspot_lease)==2||wifi_hotspot_marker();
-        if(parked){
+        int own_hotspot=atomic_load(&wifi_hotspot_lease)==2;
+        if(own_hotspot||wifi_hotspot_marker()){
             hotspot_parked=1;
             struct pollfd f={wifi_pipe[0],POLLIN,0};
-            poll(&f,1,1000);
+            /* This UI pokes the worker when releasing its lease. Only a
+             * fence inherited from another UI needs periodic observation. */
+            poll(&f,1,own_hotspot?-1:1000);
             char bytes[64];while(read(wifi_pipe[0],bytes,sizeof bytes)>0){}
             continue;
         }
