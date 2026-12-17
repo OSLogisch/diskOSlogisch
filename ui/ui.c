@@ -80,6 +80,7 @@ static int fsart_art_d;
 static int fsart_mode = IMM_COVER_VINYL;
 static int fsart_metadata_visible = 1;
 static int fsart_tracking, fsart_dragging, fsart_moved, fsart_edge, fsart_anchor, fsart_seek_ready;
+static long fsart_preview_second;
 static int fsart_sx, fsart_sy, fsart_last_angle;
 static int64_t fsart_units;
 static long fsart_duration;
@@ -694,21 +695,28 @@ static void fsart_refresh_text(void){
     if(fsart_artist) ui_label_set_changed(fsart_artist, label_full_source(artist));
 }
 #ifdef DISKOS_PROFILE
-static unsigned fsart_spin_at,fsart_spin_updates;
+static uint32_t fsart_frame_at,fsart_frames,fsart_frame_last,fsart_frame_max;
+static lv_display_t *fsart_frame_display;
+static void fsart_frame_cb(lv_event_t *event){
+    lv_display_t *display=lv_event_get_target(event);
+    if(!lv_display_flush_is_last(display))return;
+    uint32_t now=lv_tick_get(),interval=now-fsart_frame_last;
+    fsart_frame_last=now;
+    if(interval>fsart_frame_max)fsart_frame_max=interval;
+    fsart_frames++;
+    uint32_t elapsed=now-fsart_frame_at;
+    if(elapsed>=5000u){
+        fprintf(stderr,"immersive: %u framebuffer updates in %u ms, longest interval %u ms\n",
+                fsart_frames,elapsed,fsart_frame_max);
+        fsart_frame_at=now;fsart_frames=fsart_frame_max=0;
+    }
+}
 #endif
 static void fsart_spin_cb(void *var, int32_t v){
     lv_obj_t *img=var;
     int32_t angle=v%3600;
     if(lv_image_get_rotation(img)==angle)return; /* avoid redundant invalidations */
     lv_image_set_rotation(img,angle);
-#ifdef DISKOS_PROFILE
-    fsart_spin_updates++;
-    unsigned elapsed=lv_tick_elaps(fsart_spin_at);
-    if(elapsed>=5000u){
-        fprintf(stderr,"immersive spin: %u changed angles in %u ms (not rendered FPS)\n",fsart_spin_updates,elapsed);
-        fsart_spin_at=lv_tick_get();fsart_spin_updates=0;
-    }
-#endif
 }
 
 void ui_np_immersive_spin(int want){
@@ -718,10 +726,18 @@ void ui_np_immersive_spin(int want){
     fsart_spinning = want;
     if(!want){
         if(fsart_img) lv_anim_delete(fsart_img, fsart_spin_cb);
+#ifdef DISKOS_PROFILE
+        if(fsart_frame_display){
+            lv_display_remove_event_cb_with_user_data(fsart_frame_display,fsart_frame_cb,NULL);
+            fsart_frame_display=NULL;
+        }
+#endif
         return;
     }
 #ifdef DISKOS_PROFILE
-    fsart_spin_at=lv_tick_get();fsart_spin_updates=0;
+    fsart_frame_display=lv_obj_get_display(fsart_img);
+    fsart_frame_at=fsart_frame_last=lv_tick_get();fsart_frames=fsart_frame_max=0;
+    lv_display_add_event_cb(fsart_frame_display,fsart_frame_cb,LV_EVENT_FLUSH_FINISH,NULL);
 #endif
     int32_t angle = lv_image_get_rotation(fsart_img);
     lv_anim_t a; lv_anim_init(&a);
@@ -862,6 +878,7 @@ void ui_np_immersive_move(int x, int y){
     if(!fsart_dragging){
         if(!fsart_moved || abs(delta) < 80) return;
         fsart_dragging = 1;
+        fsart_preview_second = -1;
         fsart_metadata_apply();
         ui_np_immersive_spin(0);
     }
@@ -872,6 +889,9 @@ void ui_np_immersive_move(int x, int y){
         lv_image_set_rotation(fsart_img, (angle_now + delta + 3600) % 3600);
     }
     long ms = (long)(fsart_units / 3600);
+    long second = ms / 1000;
+    if(second == fsart_preview_second) return;
+    fsart_preview_second = second;
     char preview[32], at[12], total[12];
     mmss(ms, at, sizeof at); mmss(fsart_duration, total, sizeof total);
     snprintf(preview, sizeof preview, "%s / %s", at, total);

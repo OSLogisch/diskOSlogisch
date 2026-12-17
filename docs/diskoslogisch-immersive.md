@@ -22,3 +22,9 @@ Tap the lower text zone (x=60–299, y=280–359) to hide or restore the title, 
 
 ## Integration review
 The overlay now receives LVGL PRESSED/PRESSING/RELEASED/PRESS_LOST directly, so a tap coalesced into a single main-loop read is not lost; the main loop swallows the visible overlay's gesture. Existing Now Playing Back geometry is retained. Automatic screensaver may cover Immersive temporarily, while other navigation closes it; gesture state is cancelled on transitions, modal interruption and screen-off. Borrowed artwork is detached on close/invalidation. Vinyl text uses dedicated fixed theme roles in all built-in palettes, avoiding the upstream check-theme violation. Both native tests are part of ui/tests/Makefile's run target. Full target compilation and physical gesture/frame-rate validation remain required.
+
+Profile builds report completed framebuffer updates and the longest interval
+between them while the cover spins. The count uses the last flush of each
+LVGL refresh. During a backspin, the position preview is formatted only when
+the displayed second changes. Angle updates and final seek precision are
+preserved. A stable 30 FPS still needs measurement on the Disc.
