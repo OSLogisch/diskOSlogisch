@@ -194,6 +194,7 @@ static int read_type(rc_store *store,const char *path,enum release_kind *kind,in
     else if(!strcasecmp(ext,".mp3"))read_release=release_mp3_read;
     else if(!strcasecmp(ext,".wav")||!strcasecmp(ext,".aif")||!strcasecmp(ext,".aiff"))
         read_release=release_chunked_id3_read;
+    else if(!strcasecmp(ext,".ape"))read_release=release_ape_read;
     else return 1;
     if(!sd_io_begin())return 0;
     if(!current()){sd_io_end();return 0;}

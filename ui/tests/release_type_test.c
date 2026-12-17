@@ -7,6 +7,21 @@
 static enum release_kind tag(const char *s){return release_tag(s,strlen(s));}
 static void le(FILE *f,uint32_t n){for(int i=0;i<4;i++)fputc((int)((n>>(8*i))&255),f);}
 static void header(FILE *f,unsigned type,unsigned n){fputc((int)type,f);fputc((int)(n>>16),f);fputc((int)((n>>8)&255),f);fputc((int)(n&255),f);}
+static FILE *ape_fixture(const char *value,unsigned n,int trailing,unsigned flags,int malformed){
+    FILE *f=tmpfile();assert(f);
+    static const char key[]="MUSICBRAINZ_ALBUMTYPE";
+    assert(fwrite("MAC ",1,4,f)==4);
+    le(f,n+(malformed?1:0));le(f,flags);
+    assert(fwrite(key,1,sizeof key,f)==sizeof key);
+    assert(fwrite(value,1,n,f)==n);
+    assert(fwrite("APETAGEX",1,8,f)==8);
+    le(f,2000);le(f,32+8+sizeof key+n);le(f,1);le(f,0);le(f,0);le(f,0);
+    if(trailing){
+        assert(fwrite("TAG",1,3,f)==3);
+        for(int i=0;i<125;i++)assert(fputc(0,f)!=EOF);
+    }
+    rewind(f);return f;
+}
 static FILE *fixture(const char *a,const char *b,int corrupt){
     FILE *f=tmpfile();assert(f);
     fwrite("fLaC",1,4,f);header(f,0,34);
@@ -149,6 +164,10 @@ int main(int argc,char **argv){
             fclose(f);
         }
     }
+    f=ape_fixture("album",5,0,0,0);assert(release_ape_read(f,&k)&&k==RELEASE_ALBUM);fclose(f);
+    f=ape_fixture("ep\0single",9,1,0,0);assert(release_ape_read(f,&k)&&k==RELEASE_CONFLICT);fclose(f);
+    f=ape_fixture("album",5,0,2,0);assert(release_ape_read(f,&k)&&k==RELEASE_UNKNOWN);fclose(f);
+    f=ape_fixture("album",5,1,0,1);assert(!release_ape_read(f,&k)&&k==RELEASE_UNKNOWN);fclose(f);
     puts("release types: explicit tags, secondary types, conflicting and malformed FLAC/ID3 metadata passed");
     return 0;
 }

@@ -29,13 +29,8 @@ enum release_kind release_merge(enum release_kind a,enum release_kind b){
     return RELEASE_CONFLICT;
 }
 static int space(char c){return c==' ' || c=='\t' || c=='\r' || c=='\n';}
-enum release_kind release_tag(const char *tag,size_t n){
-    if(!tag)return RELEASE_UNKNOWN;
-    const char *sep=memchr(tag,'=',n);
-    if(!sep)return RELEASE_UNKNOWN;
-    size_t key=(size_t)(sep-tag);
-    if(!release_key(tag,key))return RELEASE_UNKNOWN;
-    const char *p=sep+1,*end=tag+n;
+static enum release_kind release_value(const char *p,size_t n){
+    const char *end=p+n;
     enum release_kind kind=RELEASE_UNKNOWN;
     while(p<end){
         const char *q=p;
@@ -49,6 +44,11 @@ enum release_kind release_tag(const char *tag,size_t n){
         p=q<end?q+1:q;
     }
     return kind;
+}
+enum release_kind release_tag(const char *tag,size_t n){
+    const char *sep=tag?memchr(tag,'=',n):NULL;
+    if(!sep||!release_key(tag,(size_t)(sep-tag)))return RELEASE_UNKNOWN;
+    return release_value(sep+1,n-(size_t)(sep-tag)-1);
 }
 static int skip(FILE *f,uint32_t *left,uint32_t n){
     if(n>*left || fseek(f,(long)n,SEEK_CUR)!=0)return 0;
@@ -226,7 +226,7 @@ int release_mp3_read(FILE *fp,enum release_kind *out){
     return id3_release(fp,UINT32_MAX,1,out);
 }
 
-static uint32_t riff_size(const unsigned char *p){
+static uint32_t rel_le(const unsigned char *p){
     return (uint32_t)p[0]|(uint32_t)p[1]<<8|(uint32_t)p[2]<<16|(uint32_t)p[3]<<24;
 }
 
@@ -238,7 +238,7 @@ int release_chunked_id3_read(FILE *fp,enum release_kind *out){
     int wave=!memcmp(header,"RIFF",4)&&!memcmp(header+8,"WAVE",4);
     if(!wave&&(memcmp(header,"FORM",4)||
        (memcmp(header+8,"AIFF",4)&&memcmp(header+8,"AIFC",4))))return 0;
-    uint32_t extent=wave?riff_size(header+4):rel_be(header+4);
+    uint32_t extent=wave?rel_le(header+4):rel_be(header+4);
     if(extent<4||fseeko(fp,0,SEEK_END))return 0;
     off_t size=ftello(fp);
     if(size<0||(uint64_t)size<8u+(uint64_t)extent||fseeko(fp,12,SEEK_SET))return 0;
@@ -247,7 +247,7 @@ int release_chunked_id3_read(FILE *fp,enum release_kind *out){
     for(unsigned count=0;left;count++){
         unsigned char chunk[8];
         if(count>=4096||!read_bytes(fp,&left,chunk,sizeof chunk))return 0;
-        uint32_t len=wave?riff_size(chunk+4):rel_be(chunk+4);
+        uint32_t len=wave?rel_le(chunk+4):rel_be(chunk+4);
         uint64_t padded=(uint64_t)len+(len&1u);
         if(padded>left)return 0;
         if(!memcmp(chunk,"ID3 ",4)||(wave&&!memcmp(chunk,"id3 ",4))){
@@ -259,6 +259,61 @@ int release_chunked_id3_read(FILE *fp,enum release_kind *out){
         }else if(fseeko(fp,(off_t)padded,SEEK_CUR))return 0;
         left-=(uint32_t)padded;
     }
+    *out=kind;
+    return 1;
+}
+
+int release_ape_read(FILE *fp,enum release_kind *out){
+    if(!out)return 0;
+    *out=RELEASE_UNKNOWN;
+    if(!fp||fseeko(fp,0,SEEK_END))return 0;
+    off_t end=ftello(fp);
+    if(end<0)return 0;
+    if(end<32)return 1;
+    unsigned char footer[32];
+    if(fseeko(fp,end-32,SEEK_SET)||fread(footer,1,32,fp)!=32)return 0;
+    if(memcmp(footer,"APETAGEX",8)){
+        if(end<160)return 1;
+        char marker[3];
+        if(fseeko(fp,end-128,SEEK_SET)||fread(marker,1,3,fp)!=3)return 0;
+        if(memcmp(marker,"TAG",3))return 1;
+        end-=128;
+        if(fseeko(fp,end-32,SEEK_SET)||fread(footer,1,32,fp)!=32)return 0;
+        if(memcmp(footer,"APETAGEX",8))return 1;
+    }
+    uint32_t size=rel_le(footer+12),count=rel_le(footer+16);
+    uint32_t flags=rel_le(footer+20);
+    if(rel_le(footer+8)!=2000||size<32||size>1024u*1024u||size>(uint64_t)end||
+       count>512||(flags&~0x80000000u)||fseeko(fp,end-size,SEEK_SET))return 0;
+    enum release_kind kind=RELEASE_UNKNOWN;
+    uint32_t left=size-32;
+    for(uint32_t i=0;i<count;i++){
+        uint32_t len,item_flags;
+        if(!le32(fp,&left,&len)||!le32(fp,&left,&item_flags)||(item_flags&~7u))return 0;
+        char key[256];
+        size_t key_len=0;
+        for(;;){
+            unsigned char c;
+            if(!read_bytes(fp,&left,&c,1))return 0;
+            if(!c)break;
+            if(c<0x20||c>0x7e||key_len==sizeof key-1)return 0;
+            key[key_len++]=(char)c;
+        }
+        if(key_len<2||len>left)return 0;
+        if((item_flags&6u)||!release_key(key,key_len)){
+            if(!skip(fp,&left,len))return 0;
+            continue;
+        }
+        char value[256];
+        if(len>sizeof value||!read_bytes(fp,&left,value,len))return 0;
+        for(size_t at=0;at<len;){
+            const char *sep=memchr(value+at,0,len-at);
+            size_t n=sep?(size_t)(sep-(value+at)):len-at;
+            kind=release_merge(kind,release_value(value+at,n));
+            at+=n+(sep!=NULL);
+        }
+    }
+    if(left)return 0;
     *out=kind;
     return 1;
 }
