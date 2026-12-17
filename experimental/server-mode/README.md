@@ -348,3 +348,13 @@ success. The UI waits for recovery before returning storage ownership.
 An ambiguous process/radio identity or failed rollback retains the relevant
 fence rather than permitting another writer. Reboot remains the last-resort
 recovery for simultaneous watchdog/UI loss or unresolved stock ownership.
+
+### Artist portraits from the phone
+
+Manage SD includes Artist portraits and an artist-row action. Enter the exact
+artist key, view, upload/replace or remove a portrait. The phone downsizes
+JPEG/PNG and can explicitly search Wikimedia Commons, preview eligible
+images and preserve author, license and source in the Disc's DPA1 record.
+Commons needs internet on the phone; local upload and deletion do not.
+The API uses the existing authenticated SD write handoff. A deletion writes
+a tombstone to suppress legacy portraits without deleting unrelated files.
