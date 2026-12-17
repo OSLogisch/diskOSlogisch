@@ -145,8 +145,11 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         await page.locator('#filePrevious').click();await page.locator('#fileNext:enabled').waitFor({state:'visible'});
         assert.equal(await page.locator('#files li').count(),64);
         const removed=await page.locator('#files li span').first().innerText();
+        const trashMove=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().includes('/api/trash?path='));
         page.once('dialog',d=>d.accept());await page.getByLabel('Actions for '+removed,{exact:true}).selectOption('delete');
-        await page.locator('#trashOpen').click();await page.locator('#trashRows li').waitFor({state:'visible'});
+        const trashMoved=await trashMove;assert.equal(trashMoved.status(),200,await trashMoved.text());
+        assert(!fs.existsSync(path.join(many,removed)));
+        await page.locator('#trashOpen:enabled').click();await page.locator('#trashRows li').waitFor({state:'visible'});
         assert.match(await page.locator('#trashRows').innerText(),new RegExp(removed));
         await page.getByRole('button',{name:'Restore',exact:true}).click();
         await page.locator('#trashRows li').waitFor({state:'detached'});
