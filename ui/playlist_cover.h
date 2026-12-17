@@ -60,4 +60,20 @@ static inline int playlist_cover_remove_at(int dir,dev_t device,long long uid,
        unlinkat(dir,live.name,0))return 0;
     return fsync(dir)==0?1:-1;
 }
+/* Purge only exact, known retired UID names. Never follow a link and never
+ * delete an unknown file discovered by scanning the cover directory. */
+static inline int playlist_cover_purge_at(int dir,dev_t device,long long uid){
+    struct stat st;char name[32];int changed=0;
+    for(int ext=0;ext<PLAYLIST_COVER_EXTS;ext++){
+        if(!playlist_cover_format(name,sizeof name,"",uid,ext))return 0;
+        if(fstatat(dir,name,&st,AT_SYMLINK_NOFOLLOW)<0){if(errno==ENOENT)continue;return 0;}
+        if(!S_ISREG(st.st_mode)||st.st_nlink!=1||st.st_dev!=device)return 0;
+    }
+    for(int ext=0;ext<PLAYLIST_COVER_EXTS;ext++){
+        if(!playlist_cover_format(name,sizeof name,"",uid,ext))return 0;
+        if(unlinkat(dir,name,0)==0)changed=1;
+        else if(errno!=ENOENT)return 0;
+    }
+    return !changed||fsync(dir)==0;
+}
 #endif

@@ -358,3 +358,12 @@ images and preserve author, license and source in the Disc's DPA1 record.
 Commons needs internet on the phone; local upload and deletion do not.
 The API uses the existing authenticated SD write handoff. A deletion writes
 a tombstone to suppress legacy portraits without deleting unrelated files.
+
+### Local playlist cover picker
+
+The playlist menu offers Choose Cover. Copy JPEG/PNG images (up to 2 MiB,
+1200 px per side) into `PlaylistCoverImages` on the card, including from
+the phone. The Disc scans incrementally and pages the list; selecting a
+file validates it under a card lease and publishes a UID-keyed cover.
+Known retired playlist UIDs are cleaned after a committed deletion or
+registry sync, including recycled PID retirement. Unknown files are kept.

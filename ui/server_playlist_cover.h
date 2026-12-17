@@ -60,9 +60,8 @@ static inline int spl_cover_probe(int card,dev_t device,long long uid,unsigned c
  * Never replace an existing UID cover, even after DB reset. A filesystem
  * failure cannot roll back the already committed playlist; report separately.
  * 1 published+synced, 0 refused/not published, -1 published but sync uncertain. */
-static inline int spl_cover_publish(int card,dev_t device,long long uid,const unsigned char *p,size_t len){
-    uint32_t w,h,d;
-    if(uid<=0||!p||fc_png(p,len,&w,&h,&d)<0)return 0;
+static inline int spl_cover_publish_typed(int card,dev_t device,long long uid,int kind,const unsigned char *p,size_t len){
+    if(uid<=0||kind<1||kind>3||!p||!fc_cover_valid(p,len,kind>1))return 0;
     int made=mkdirat(card,"PlaylistCovers",0700)==0;
     if(!made&&errno!=EEXIST)return 0;
     int dir=openat(card,"PlaylistCovers",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
@@ -74,7 +73,7 @@ static inline int spl_cover_publish(int card,dev_t device,long long uid,const un
         snprintf(name,sizeof name,"%lld%s",uid,ext[i]);
         if(fstatat(dir,name,&st,AT_SYMLINK_NOFOLLOW)==0||errno!=ENOENT)goto done;
     }
-    snprintf(name,sizeof name,"%lld.png",uid);
+    snprintf(name,sizeof name,"%lld%s",uid,spl_cover_ext(kind));
     for(unsigned i=0;i<32;i++){
         snprintf(tmp,sizeof tmp,".diskos-playlist-cover-%ld-%u",(long)getpid(),i);
         fd=openat(dir,tmp,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
@@ -85,14 +84,27 @@ static inline int spl_cover_publish(int card,dev_t device,long long uid,const un
     while(at<len){ssize_t n=write(fd,p+at,len-at);if(n<0&&errno==EINTR)continue;if(n<=0)goto done;at+=(size_t)n;}
     if(fsync(fd)<0)goto done;
     if(close(fd)<0){fd=-1;goto done;}fd=-1;
+    /* Link is an alternative no-replace publication on filesystems without
+     * renameat2. FAT commonly lacks both: the checked absence plus exclusive
+     * Local writer contract permits ordinary rename in that case. */
+    int published=0;
 #ifdef SYS_renameat2
-    if(syscall(SYS_renameat2,dir,tmp,dir,name,1u)<0)goto done;
-    owns=0;result=fsync(dir)==0&&(!made||fsync(card)==0)?1:-1;
+    if(syscall(SYS_renameat2,dir,tmp,dir,name,1u)==0)published=1;
+    else if(errno!=ENOSYS&&errno!=EINVAL&&errno!=EOPNOTSUPP)goto done;
 #endif
+    if(!published){
+        if(fstatat(dir,name,&st,AT_SYMLINK_NOFOLLOW)==0||errno!=ENOENT||
+           renameat(dir,tmp,dir,name)<0)goto done;
+    }
+    owns=0;result=fsync(dir)==0&&(!made||fsync(card)==0)?1:-1;
 done:
     if(fd>=0)close(fd);
     if(owns)(void)unlinkat(dir,tmp,0);
     close(dir);return result;
+}
+
+static inline int spl_cover_publish(int card,dev_t device,long long uid,const unsigned char *p,size_t len){
+    return spl_cover_publish_typed(card,device,uid,1,p,len);
 }
 
 /* Only the Local owner may call this, with the exclusive writer contract. */
@@ -119,7 +131,7 @@ static inline int spl_cover_matches_typed(int card,dev_t device,long long uid,in
 /* 1 durable, 0 refused, -1 completed but sync uncertain. */
 static inline int spl_cover_update_typed(int card,dev_t device,long long uid,int kind,const unsigned char *old,size_t oldn,const unsigned char *next,size_t nextn){
     if(kind<1||kind>3)return 0;
-    if(!oldn)return kind==1&&nextn?spl_cover_publish(card,device,uid,next,nextn):0;
+    if(!oldn)return nextn?spl_cover_publish_typed(card,device,uid,kind,next,nextn):0;
     if(!old||!fc_cover_valid(old,oldn,kind>1)||(nextn&&(!next||!fc_cover_valid(next,nextn,kind>1))))return 0;
     int dir=openat(card,"PlaylistCovers",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     if(dir<0)return 0;
@@ -143,6 +155,50 @@ static inline int spl_cover_update_typed(int card,dev_t device,long long uid,int
     if(!spl_cover_dir_matches_typed(dir,device,uid,kind,old,oldn))goto done;
     if(renameat(dir,tmp,dir,name)<0)goto done;
     owns=0;result=fsync(dir)==0?1:-1;
+done:
+    if(fd>=0)close(fd);
+    if(owns)(void)unlinkat(dir,tmp,0);
+    close(dir);return result;
+}
+/* On-device picker: validate by magic, not the user-supplied source name.
+ * If a cross-format rename was interrupted, recover the valid image under
+ * its old suffix on the next selection rather than losing it. */
+static inline int spl_cover_pick_install(int card,dev_t device,long long uid,const unsigned char *next,size_t nextn){
+    int kind=fc_cover_valid(next,nextn,0)?1:fc_cover_valid(next,nextn,1)?2:0;
+    if(!kind||uid<=0)return 0;
+    int dir=openat(card,"PlaylistCovers",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    if(dir<0)return errno==ENOENT?spl_cover_publish_typed(card,device,uid,kind,next,nextn):0;
+    struct stat st,old;
+    char name[64],target[64],tmp[96];int existing=0,fd=-1,owns=0,result=0;
+    if(fstat(dir,&st)<0||st.st_dev!=device)goto done;
+    for(int k=1;k<=3;k++){
+        snprintf(target,sizeof target,"%lld%s",uid,spl_cover_ext(k));
+        if(fstatat(dir,target,&st,AT_SYMLINK_NOFOLLOW)==0){
+            if(existing||!S_ISREG(st.st_mode)||st.st_nlink!=1||st.st_dev!=device)goto done;
+            existing=k;old=st;strcpy(name,target);
+        }else if(errno!=ENOENT)goto done;
+    }
+    if(!existing){close(dir);return spl_cover_publish_typed(card,device,uid,kind,next,nextn);}
+    if(kind==2&&existing==3)kind=3;
+    snprintf(target,sizeof target,"%lld%s",uid,spl_cover_ext(kind));
+    for(unsigned i=0;i<32;i++){
+        snprintf(tmp,sizeof tmp,".diskos-playlist-pick-%ld-%u",(long)getpid(),i);
+        fd=openat(dir,tmp,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
+        if(fd>=0||errno!=EEXIST)break;
+    }
+    if(fd<0)goto done;
+    owns=1;size_t at=0;
+    while(at<nextn){ssize_t n=write(fd,next+at,nextn-at);if(n<0&&errno==EINTR)continue;if(n<=0)goto done;at+=(size_t)n;}
+    if(fsync(fd)<0)goto done;
+    if(close(fd)<0){fd=-1;goto done;}fd=-1;
+    if(fstatat(dir,name,&st,AT_SYMLINK_NOFOLLOW)<0||st.st_dev!=old.st_dev||
+       st.st_ino!=old.st_ino||st.st_size!=old.st_size||st.st_nlink!=1||
+       st.st_mtim.tv_sec!=old.st_mtim.tv_sec||st.st_mtim.tv_nsec!=old.st_mtim.tv_nsec)goto done;
+    if(kind!=existing&&(fstatat(dir,target,&st,AT_SYMLINK_NOFOLLOW)==0||errno!=ENOENT))goto done;
+    if(renameat(dir,tmp,dir,name)<0)goto done;
+    owns=0;
+    if(kind!=existing&&renameat(dir,name,dir,target)<0){result=-1;goto done;}
+    result=fsync(dir)==0?1:-1;
 done:
     if(fd>=0)close(fd);
     if(owns)(void)unlinkat(dir,tmp,0);

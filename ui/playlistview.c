@@ -10,10 +10,14 @@
 #include "local_queue_ui.h"
 #include "ui_dialog.h"
 #include "playlist_cover.h"
+#include "server_playlist_cover.h"
+#include "custom_saver_picker.h"
+#include "artcache.h"
 #include "sdio.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include <stdlib.h>
 
 /* Playlist detail (SCR_PLVIEW): opened by tapping a playlist in the Library.
@@ -25,17 +29,32 @@ static long g_pid;
 static char g_name[160];
 static lv_obj_t *g_title_lbl, *g_song_list;
 static lv_obj_t *g_play_btn, *g_shuffle_btn;   /* LV_STATE_DISABLED when the playlist is empty */
-static lv_obj_t *g_menu, *g_dialog;   /* transient popups on lv_layer_top */
+static lv_obj_t *g_menu, *g_dialog;
+static lv_obj_t *g_picker_owner;
+static csp_scan *g_picker;
+static lv_timer_t *g_picker_timer;
+static lv_obj_t *g_picker_content,*g_picker_status;
+static long g_picker_pid;
+static unsigned long g_picker_mount;
+static uint64_t g_picker_generation;
+static int g_picker_page;
+#define PL_PICK_DIR "/tmp/sdcard/PlaylistCoverImages"
+static void picker_stop(void){
+    if(g_picker_timer){lv_timer_del(g_picker_timer);g_picker_timer=NULL;}
+    if(g_picker){csp_close(g_picker);g_picker=NULL;}
+    g_picker_owner=g_picker_content=g_picker_status=NULL;
+}   /* transient popups on lv_layer_top */
 
 /* Deletes async: callers run inside LV_EVENT_CLICKED handlers on descendants of *p, so a
  * synchronous lv_obj_del here would free the very button whose click is still being
  * dispatched (UAF once the event returns). *p is cleared immediately so no path can
  * double-close while the async delete is pending. */
 static void close_pop(lv_obj_t **p){ if(*p){ lv_obj_t *o=*p; *p=NULL; lv_obj_add_flag(o,LV_OBJ_FLAG_HIDDEN); lv_obj_delete_async(o); } }
-void plview_close_transients(void){close_pop(&g_menu);close_pop(&g_dialog);}
+void plview_close_transients(void){picker_stop();close_pop(&g_menu);close_pop(&g_dialog);}
 static void popup_deleted(lv_event_t *e){
     lv_obj_t *o=lv_event_get_target(e);
     if(o==g_menu)g_menu=NULL;
+    if(o==g_picker_owner)picker_stop();
     if(o==g_dialog)g_dialog=NULL;
 }
 
@@ -246,15 +265,107 @@ static void export_cb(lv_event_t *e){   /* L37: write the playlist to /tmp/sdcar
         ui_toast(msg);
     } else ui_toast("Couldn't export playlist");
 }
+static int picker_image_kind(const char *name){
+    const char *ext=strrchr(name,'.');
+    return ext&&(!strcasecmp(ext,".jpg")||!strcasecmp(ext,".jpeg")||!strcasecmp(ext,".png"));
+}
+static int picker_current(void){
+    uint64_t gen;unsigned long mount=sd_io_mount_snapshot(&gen);
+    return g_picker&&g_picker_owner==g_dialog&&g_picker_pid==g_pid&&
+        screen_current()==SCR_PLVIEW&&mount&&mount==g_picker_mount&&gen==g_picker_generation;
+}
+static void picker_choose(lv_event_t *e){
+    if(lv_event_get_code(e)!=LV_EVENT_CLICKED||!picker_current())return;
+    int i=(int)(intptr_t)lv_event_get_user_data(e);
+    const csp_entry *entry=csp_entry_at(g_picker,i);
+    if(!entry||!picker_image_kind(entry->name)||csp_revalidate(g_picker,i)!=CSP_REV_OK){
+        ui_toast("Image changed or unavailable");return;
+    }
+    char name[CSP_NAME_MAX];snprintf(name,sizeof name,"%s",entry->name);
+    if(!sd_io_begin()){ui_toast("SD card unavailable");return;}
+    if(!sd_write_begin()){sd_io_end();ui_toast("SD card is busy");return;}
+    int card=-1,folder=-1,fd=-1,result=0;unsigned char *image=NULL;struct stat root,dir,st;
+    card=open("/tmp/sdcard",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    if(card<0||fstat(card,&root)<0)goto done;
+    folder=openat(card,"PlaylistCoverImages",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    if(folder<0||fstat(folder,&dir)<0||dir.st_dev!=root.st_dev)goto done;
+    fd=openat(folder,name,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
+    if(fd<0||fstat(fd,&st)<0||!S_ISREG(st.st_mode)||st.st_dev!=root.st_dev||
+       st.st_nlink!=1||st.st_size<=0||st.st_size>FC_MAX||st.st_size!=entry->size)goto done;
+    size_t n=(size_t)st.st_size,at=0;image=malloc(n);if(!image)goto done;
+    while(at<n){ssize_t k=read(fd,image+at,n-at);if(k<0&&errno==EINTR)continue;if(k<=0)goto done;at+=(size_t)k;}
+    if(!picker_current()||!sd_io_allowed()||(!fc_cover_valid(image,n,0)&&!fc_cover_valid(image,n,1)))goto done;
+    long long uid=mdb_playlist_cover_uid(g_picker_pid,1);
+    if(uid>0&&picker_current()&&sd_io_allowed())result=spl_cover_pick_install(card,root.st_dev,uid,image,n);
+done:
+    free(image);if(fd>=0)close(fd);if(folder>=0)close(folder);if(card>=0)close(card);
+    sd_write_end();sd_io_end();
+    if(result){
+        picker_stop();close_pop(&g_dialog);sd_io_invalidate();library_refresh();
+        ui_toast(result>0?"Playlist cover saved":"Cover saved; sync or rename uncertain");
+    }else ui_toast("Image invalid, too large or SD unavailable");
+}
+static void picker_render(void);
+static void picker_page(lv_event_t *e){
+    if(lv_event_get_code(e)!=LV_EVENT_CLICKED||!picker_current())return;
+    g_picker_page+=(int)(intptr_t)lv_event_get_user_data(e);
+    if(g_picker_page<0)g_picker_page=0;
+    picker_render();
+}
+static void picker_cancel(lv_event_t *e){
+    if(lv_event_get_code(e)==LV_EVENT_CLICKED){picker_stop();close_pop(&g_dialog);}
+}
+static void picker_render(void){
+    if(!g_picker_content||!g_picker)return;
+    /* Replace page rows asynchronously: the current callback may belong to
+     * one of them. Hide the old container before deleting it. */
+    lv_obj_t *old=lv_obj_get_child(g_picker_content,0);
+    if(old){lv_obj_add_flag(old,LV_OBJ_FLAG_HIDDEN);lv_obj_delete_async(old);}
+    lv_obj_t *rows=lv_obj_create(g_picker_content);lv_obj_remove_style_all(rows);
+    lv_obj_set_width(rows,LV_PCT(100));lv_obj_set_height(rows,LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(rows,LV_FLEX_FLOW_COLUMN);lv_obj_set_style_pad_row(rows,4,0);
+    int total=0;
+    for(int i=0;i<csp_count(g_picker);i++){
+        const csp_entry *entry=csp_entry_at(g_picker,i);
+        if(!entry||!picker_image_kind(entry->name))continue;
+        if(total>=g_picker_page*8&&total<(g_picker_page+1)*8)
+            ui_menu_list_row(rows,entry->name,NULL,NULL,THEME_CLR_TEXT_PRIMARY,picker_choose,(void*)(intptr_t)i,"playlistview.cover.pick.image");
+        total++;
+    }
+    if(g_picker_page>0)ui_menu_list_row(rows,"Previous page",NULL,NULL,THEME_CLR_TEXT_PRIMARY,picker_page,(void*)(intptr_t)-1,"playlistview.cover.pick.prev");
+    if(total>(g_picker_page+1)*8)ui_menu_list_row(rows,"Next page",NULL,NULL,THEME_CLR_TEXT_PRIMARY,picker_page,(void*)(intptr_t)1,"playlistview.cover.pick.next");
+    char msg[96];snprintf(msg,sizeof msg,total?"%d images · page %d":"Put JPG/PNG in PlaylistCoverImages",total,g_picker_page+1);
+    lv_label_set_text(g_picker_status,msg);
+}
+static void picker_tick(lv_timer_t *t){
+    (void)t;
+    if(!picker_current()){picker_stop();close_pop(&g_dialog);return;}
+    csp_state state=csp_step(g_picker,24);
+    if(state==CSP_SCANNING)return;
+    lv_timer_del(g_picker_timer);g_picker_timer=NULL;
+    if(state==CSP_READY||state==CSP_EMPTY)picker_render();
+    else lv_label_set_text(g_picker_status,"Cannot read image folder");
+}
 static void cover_file_cb(lv_event_t *e){
-    if(lv_event_get_code(e)!=LV_EVENT_CLICKED) return;
-    close_pop(&g_menu);
-    long long uid=mdb_playlist_cover_uid(g_pid,1);
-    char path[128];
-    if(!playlist_cover_path(path,sizeof path,uid,0)){ ui_toast("Library busy - try again"); return; }
-    char msg[160];
-    snprintf(msg,sizeof msg,"SD: PlaylistCovers/%lld.jpg or .png",uid);
-    ui_toast(msg);
+    if(lv_event_get_code(e)!=LV_EVENT_CLICKED)return;
+    close_pop(&g_menu);picker_stop();close_pop(&g_dialog);
+    g_picker_mount=sd_io_mount_snapshot(&g_picker_generation);
+    if(!g_picker_mount){ui_toast("SD card unavailable");return;}
+    g_picker=csp_open(PL_PICK_DIR);
+    if(!g_picker){ui_toast("Image picker unavailable");return;}
+    g_picker_pid=g_pid;g_picker_page=0;
+    ui_dialog_t d=ui_dialog_menu_create(lv_layer_top());g_dialog=g_picker_owner=d.scrim;
+    lv_obj_add_event_cb(g_dialog,popup_deleted,LV_EVENT_DELETE,NULL);
+    lv_obj_t *title=ui_dialog_label(&d,"Choose playlist cover");
+    lv_obj_set_style_text_font(title,TF(UI_18),0);
+    g_picker_status=ui_dialog_label(&d,"Reading PlaylistCoverImages...");
+    g_picker_content=lv_obj_create(d.content);lv_obj_remove_style_all(g_picker_content);
+    lv_obj_set_width(g_picker_content,LV_PCT(100));lv_obj_set_height(g_picker_content,LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(g_picker_content,LV_FLEX_FLOW_COLUMN);
+    ui_dialog_menu_button(&d,"Cancel",THEME_CLR_TEXT_SECONDARY,picker_cancel,"playlistview.cover.pick.cancel");
+    ui_dialog_finalize(&d);
+    g_picker_timer=lv_timer_create(picker_tick,30,NULL);
+    if(!g_picker_timer){picker_stop();close_pop(&g_dialog);}
 }
 static struct {
     long pid;
@@ -296,6 +407,7 @@ static void remove_cover_yes(lv_event_t *e){
     }
     if(dir>=0)close(dir);
     sd_io_end();
+    if(removed){sd_io_invalidate();library_refresh();}
     ui_toast(removed>0?"Cover removed":removed<0?"Cover removed - sync failed":"Cover changed or unavailable");
 }
 
@@ -348,7 +460,7 @@ static void open_menu_cb(lv_event_t *e){
     if(lqui_enabled())ui_menu_list_row(d.content,"Add to Queue",NULL,NULL,THEME_CLR_TEXT_PRIMARY,queue_all_cb,NULL,"playlistview.queue");
     ui_menu_list_row(d.content,"Edit Name",NULL,NULL,THEME_CLR_TEXT_PRIMARY,rename_cb,NULL,"playlistview.rename");
     ui_menu_list_row(d.content,"Export to SD",NULL,NULL,THEME_CLR_TEXT_PRIMARY,export_cb,NULL,"playlistview.export");
-    ui_menu_list_row(d.content,"Cover File",NULL,NULL,THEME_CLR_TEXT_PRIMARY,cover_file_cb,NULL,"playlistview.cover");
+    ui_menu_list_row(d.content,"Choose Cover",NULL,NULL,THEME_CLR_TEXT_PRIMARY,cover_file_cb,NULL,"playlistview.cover");
     ui_menu_list_row(d.content,"Remove Cover",NULL,NULL,THEME_CLR_TEXT_PRIMARY,remove_cover_menu,NULL,"playlistview.cover.remove");
     ui_menu_list_row(d.content,"Delete Playlist",NULL,NULL,THEME_CLR_STATUS_DANGER,del_menu_cb,NULL,"playlistview.delete");
     ui_dialog_menu_button(&d,"Cancel",THEME_CLR_TEXT_SECONDARY,menu_dismiss_cb,"playlistview.cancel");

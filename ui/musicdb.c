@@ -5,6 +5,7 @@
 #include "reserved_slot_gate.h"
 #include "sqlite3.h"
 #include "library.h"
+#include "playlist_cover.h"
 #include <stdint.h>
 #define JSMN_HEADER      /* declarations only; the implementation lives in ipc.c */
 #include "jsmn.h"
@@ -2336,6 +2337,11 @@ static long long diskos_next_export_uid(sqlite3 *d){
 static int diskos_assign_export_uid_val(sqlite3 *d, sqlite3_int64 pid, long long uid){
     if(uid <= 0) return 0;
     sqlite3_stmt *st;
+    if(sqlite3_exec(d,"CREATE TABLE IF NOT EXISTS DISKOS_PL_COVER_GC(UID INTEGER PRIMARY KEY);",0,0,0)!=SQLITE_OK)return 0;
+    if(sqlite3_prepare_v2(d,"INSERT OR IGNORE INTO DISKOS_PL_COVER_GC SELECT UID FROM DISKOS_PL_EXPORT WHERE PID=?1 AND UID<>?2;",-1,&st,NULL)!=SQLITE_OK)return 0;
+    sqlite3_bind_int64(st,1,pid);sqlite3_bind_int64(st,2,uid);
+    int retired=sqlite3_step(st)==SQLITE_DONE;sqlite3_finalize(st);
+    if(!retired)return 0;
     if(sqlite3_prepare_v2(d, "INSERT OR REPLACE INTO DISKOS_PL_EXPORT(PID,UID) VALUES(?,?);", -1, &st, NULL) != SQLITE_OK) return 0;
     sqlite3_bind_int64(st, 1, pid);
     sqlite3_bind_int64(st, 2, (sqlite3_int64)uid);
@@ -2387,6 +2393,40 @@ static int stock_index_present(sqlite3 *d){
     int ok; sqlite3_int64 n = mdb_scalar_i64(d,
         "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='CUSTOM_PLAYLIST_INDEX' COLLATE NOCASE;", &ok);
     return ok && n > 0;
+}
+/* Run after the registry transaction commits, never in an outer caller
+ * transaction. Process only known retired UID records, bounded per pass. */
+static void playlist_cover_gc(sqlite3 *d){
+    if(!d||!sqlite3_get_autocommit(d))return;
+    int stock=stock_index_present(d);
+    const char *stale=stock?
+        "INSERT OR IGNORE INTO DISKOS_PL_COVER_GC SELECT UID FROM DISKOS_PL_EXPORT e WHERE NOT EXISTS(SELECT 1 FROM PLAYLIST_INFO p WHERE p.ID=e.PID) AND NOT EXISTS(SELECT 1 FROM CUSTOM_PLAYLIST_INDEX i WHERE i.LIST_ID=e.PID);":
+        "INSERT OR IGNORE INTO DISKOS_PL_COVER_GC SELECT UID FROM DISKOS_PL_EXPORT e WHERE NOT EXISTS(SELECT 1 FROM PLAYLIST_INFO p WHERE p.ID=e.PID);";
+    if(sqlite3_exec(d,"CREATE TABLE IF NOT EXISTS DISKOS_PL_COVER_GC(UID INTEGER PRIMARY KEY);",0,0,0)!=SQLITE_OK||
+       sqlite3_exec(d,stale,0,0,0)!=SQLITE_OK)return;
+    const char *query=stock?
+        "SELECT g.UID FROM DISKOS_PL_COVER_GC g WHERE NOT EXISTS(SELECT 1 FROM DISKOS_PL_EXPORT e WHERE e.UID=g.UID AND (EXISTS(SELECT 1 FROM PLAYLIST_INFO p WHERE p.ID=e.PID) OR EXISTS(SELECT 1 FROM CUSTOM_PLAYLIST_INDEX i WHERE i.LIST_ID=e.PID))) ORDER BY g.UID LIMIT 8;":
+        "SELECT g.UID FROM DISKOS_PL_COVER_GC g WHERE NOT EXISTS(SELECT 1 FROM DISKOS_PL_EXPORT e JOIN PLAYLIST_INFO p ON p.ID=e.PID WHERE e.UID=g.UID) ORDER BY g.UID LIMIT 8;";
+    sqlite3_stmt *st=NULL;long long ids[8];unsigned n=0;int rc;
+    if(sqlite3_prepare_v2(d,query,-1,&st,NULL)!=SQLITE_OK)return;
+    while((rc=sqlite3_step(st))==SQLITE_ROW&&n<8)ids[n++]=sqlite3_column_int64(st,0);
+    sqlite3_finalize(st);
+    if(rc!=SQLITE_DONE||!n||!sd_io_begin())return;
+    int card=open("/tmp/sdcard",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC),dir=-1;
+    struct stat root,folder;int absent=0;
+    if(card<0||fstat(card,&root)<0)goto done;
+    dir=openat(card,"PlaylistCovers",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    if(dir<0){if(errno!=ENOENT)goto done;absent=1;}
+    else if(fstat(dir,&folder)<0||folder.st_dev!=root.st_dev)goto done;
+    for(unsigned i=0;i<n&&sd_io_allowed();i++){
+        if(ids[i]<=0||(!absent&&!playlist_cover_purge_at(dir,root.st_dev,ids[i])))continue;
+        char sql[256];snprintf(sql,sizeof sql,"BEGIN; DELETE FROM DISKOS_PL_EXPORT WHERE UID=%lld; DELETE FROM DISKOS_PL_COVER_GC WHERE UID=%lld; COMMIT;",ids[i],ids[i]);
+        if(sqlite3_exec(d,sql,0,0,0)!=SQLITE_OK){sqlite3_exec(d,"ROLLBACK;",0,0,0);break;}
+    }
+done:
+    if(dir>=0)close(dir);
+    if(card>=0)close(card);
+    sd_io_end();
 }
 static int hidden_playlist_name(const char *name){ return name && name[0] == 0x01; }
 /* drop a UTF-8 sequence cut short at the end of s (a copy into a fixed buffer can split an emoji) */
@@ -2518,9 +2558,9 @@ int mdb_playlist_sync_registry(void){
     if(ok && owns_txn && schema_ok && sqlite3_total_changes(d) == changes0){
         int same; sqlite3_int64 schema1 = mdb_scalar_i64(d, "PRAGMA schema_version;", &same);
         /* Nothing to publish: end the transaction without a commit, so no EXCLUSIVE lock is requested. */
-        if(same && schema1 == schema0 && sqlite3_exec(d, "ROLLBACK;", 0, 0, 0) == SQLITE_OK) return 2;
+        if(same && schema1 == schema0 && sqlite3_exec(d, "ROLLBACK;", 0, 0, 0) == SQLITE_OK){playlist_cover_gc(d);return 2;}
     }
-    if(ok && sqlite3_exec(d, "RELEASE plsync;", 0, 0, 0) == SQLITE_OK) return 2;
+    if(ok && sqlite3_exec(d, "RELEASE plsync;", 0, 0, 0) == SQLITE_OK){if(owns_txn)playlist_cover_gc(d);return 2;}
     sqlite3_exec(d, "ROLLBACK TO plsync;", 0, 0, 0);
     sqlite3_exec(d, "RELEASE plsync;", 0, 0, 0);
     if(owns_txn && !sqlite3_get_autocommit(d)) sqlite3_exec(d, "ROLLBACK;", 0, 0, 0);
@@ -3221,7 +3261,7 @@ int mdb_playlist_delete(long pid){
         sqlite3_exec(d, fq, 0, 0, 0);
     }
     /* success only if every DELETE stepped clean AND COMMIT actually succeeded */
-    if(memb_ok && info_ok && sqlite3_exec(d, "COMMIT;", 0, 0, 0) == SQLITE_OK) return changed;
+    if(memb_ok && info_ok && sqlite3_exec(d, "COMMIT;", 0, 0, 0) == SQLITE_OK){playlist_cover_gc(d);return changed;}
     sqlite3_exec(d, "ROLLBACK;", 0, 0, 0);
     return 0;
 }
@@ -4708,6 +4748,7 @@ int mdb_server_native_finish(void){
         free(image);
     }
     if(art_failed)result=3;
+    playlist_cover_gc(d);
 done:
     if(txn)sqlite3_exec(d,"ROLLBACK;",NULL,NULL,NULL);
     if(ticket)mdb_reserved_slot_release(ticket);
