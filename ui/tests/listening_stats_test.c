@@ -1,9 +1,47 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "../listening_stats_logic.h"
+#include "../listening_stats_store.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
+static sqlite3_int64 scalar(sqlite3 *db,const char *sql){
+    sqlite3_stmt *s=NULL;assert(sqlite3_prepare_v2(db,sql,-1,&s,NULL)==SQLITE_OK);
+    assert(sqlite3_step(s)==SQLITE_ROW);sqlite3_int64 n=sqlite3_column_int64(s,0);
+    sqlite3_finalize(s);return n;
+}
+static void store_test(void){
+    sqlite3 *d=NULL;assert(sqlite3_open(":memory:",&d)==SQLITE_OK);
+    assert(ls_store_schema(d));
+    /* Preserve previous schema/rows, even duplicate legacy midnight rows. */
+    assert(sqlite3_exec(d,"INSERT INTO LISTEN_LOG(AT,PATH,TITLE,ARTIST,ALBUM,MS,PLAYS) VALUES"
+        "(100,'a','t','r','b',1000,1),(100,'a','t','r','b',2000,1),(101,'a','t','r','b',3000,1)",NULL,NULL,NULL)==SQLITE_OK);
+    sqlite3_stmt *u=NULL,*i=NULL;assert(ls_store_prepare(d,&u,&i));
+    assert(sqlite3_exec(d,"BEGIN IMMEDIATE",NULL,NULL,NULL)==SQLITE_OK);
+    assert(ls_store_add(d,u,i,100,"a","t","r","b",30000,1));
+    assert(ls_store_add(d,u,i,100,"a","t","r","b",10000,0));
+    assert(ls_store_add(d,u,i,100,"a","new title","r","b",5000,0));
+    assert(ls_store_add(d,u,i,200,"a","t","r","b",9000,1));
+    assert(sqlite3_exec(d,"COMMIT",NULL,NULL,NULL)==SQLITE_OK);
+    assert(scalar(d,"SELECT COUNT(*) FROM LISTEN_LOG")==5);
+    assert(scalar(d,"SELECT SUM(MS) FROM LISTEN_LOG")==60000);
+    assert(scalar(d,"SELECT SUM(PLAYS) FROM LISTEN_LOG")==5);
+    assert(sqlite3_exec(d,"BEGIN",NULL,NULL,NULL)==SQLITE_OK);
+    assert(ls_store_add(d,u,i,200,"a","t","r","b",777,1));
+    assert(sqlite3_exec(d,"ROLLBACK",NULL,NULL,NULL)==SQLITE_OK);
+    assert(scalar(d,"SELECT SUM(MS) FROM LISTEN_LOG")==60000);
+    sqlite3_finalize(u);sqlite3_finalize(i);
+    int removed=-1;assert(ls_store_prune(d,200,&removed)&&removed==4);
+    assert(scalar(d,"SELECT SUM(MS) FROM LISTEN_LOG")==9000);
+    assert(sqlite3_exec(d,"WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<300) "
+        "INSERT INTO LISTEN_LOG(AT,PATH,MS,PLAYS) SELECT 1,'old',1,0 FROM n",NULL,NULL,NULL)==SQLITE_OK);
+    assert(ls_store_prune(d,200,&removed)&&removed==LS_PRUNE_BATCH);
+    assert(scalar(d,"SELECT COUNT(*) FROM LISTEN_LOG")==45);
+    assert(ls_store_prune(d,200,&removed)&&removed==44);
+    assert(scalar(d,"SELECT COUNT(*) FROM LISTEN_LOG")==1);
+    sqlite3_close(d);
+}
 int main(void){
+    store_test();
     ls_clock c={0};
     assert(!ls_advance(&c,1000,1,3,0,1));
     assert(!ls_advance(&c,1100,1,3,0,1));

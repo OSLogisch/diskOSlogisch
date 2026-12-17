@@ -75,8 +75,8 @@ local_queue_perf_test: local_queue_perf_test.c ../local_queue_perf.h ../local_qu
 blackjack_test: blackjack_test.c ../blackjack_game.h
 	$(CC) $(CFLAGS) -Werror $< -o $@
 
-listening_stats_test: listening_stats_test.c ../listening_stats_logic.h
-	$(CC) $(CFLAGS) -Werror $< -o $@
+listening_stats_test: listening_stats_test.c ../listening_stats_logic.h ../listening_stats_store.h
+	$(CC) $(CFLAGS) -Werror $< -lsqlite3 -o $@
 
 release_type_test: release_type_test.c ../release_type.c ../release_type.h
 	$(CC) $(CFLAGS) -Werror ../release_type.c $< -o $@
@@ -144,7 +144,7 @@ FEATURE_FONTS := $(wildcard ../font_mono_*.c ../font_dot_*.c ../font_bauh_*.c ..
 $(TOUCH_DIR)/fixture_default_palettes.h: ../theme.c ../ui.c ../lyrics.c fixture_default_palettes.py
 	@mkdir -p $(dir $@)
 	python3 fixture_default_palettes.py
-$(TOUCH_DIR)/feature_screenshots: feature_screenshots.c ../feature_contrast.h ../lyrics_backdrop.h ../lyrics_view_state.h ../lrc.h ../lyrics.c ../immersive_scrub.h ../immersive_vinyl.h ../artist_page.c ../blackjack.c ../blackjack_suits.h ../listening_stats.c ../apps.c ../theme_defs.c ../theme_presets.inc $(FEATURE_FONTS) $(TOUCH_DIR)/fixture_default_palettes.h $(TOUCH_OBJS)
+$(TOUCH_DIR)/feature_screenshots: feature_screenshots.c ../feature_contrast.h ../lyrics_backdrop.h ../lyrics_view_state.h ../lrc.h ../lyrics.c ../immersive_scrub.h ../immersive_vinyl.h ../artist_page.c ../blackjack.c ../blackjack_suits.h ../listening_stats.c ../listening_stats_store.h ../apps.c ../theme_defs.c ../theme_presets.inc $(FEATURE_FONTS) $(TOUCH_DIR)/fixture_default_palettes.h $(TOUCH_OBJS)
 	$(CC) $(TOUCH_FLAGS) -I$(TOUCH_DIR) $< ../theme_defs.c $(FEATURE_FONTS) $(TOUCH_OBJS) -Wl,--gc-sections -lm -pthread -lsqlite3 -o $@
 .PHONY: feature-screenshots
 feature-screenshots: $(TOUCH_DIR)/feature_screenshots

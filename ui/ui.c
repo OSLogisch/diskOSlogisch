@@ -739,7 +739,7 @@ static void fsart_open(int immersive){
     if(immersive && !fsart_local()) return;
     fsart_immersive = immersive;
     if(immersive) fsart_mode = immersive_cover_mode(cfg_get_int("immersive_cover_mode", IMM_COVER_VINYL));
-    fsart_metadata_visible = 1;
+    fsart_metadata_visible = !immersive || cfg_get_int("immersive_metadata", 1)!=0;
     fsart_metadata_apply();
     lv_image_set_rotation(fsart_img, 0);
     fsart_on = 1;                                      /* first: while open, the sharp cover is kept (saver.c sharp_retained) */
@@ -900,11 +900,12 @@ void ui_np_immersive_release(int x, int y, int back_swipe){
         if(immersive_metadata_hit(fsart_sx, fsart_sy) && immersive_metadata_hit(x, y)){
             fsart_metadata_visible = !fsart_metadata_visible;
             fsart_metadata_apply();
+            if(cfg_set_int("immersive_metadata",fsart_metadata_visible)!=0)ui_toast("Could not save");
         }else{
             fsart_mode = immersive_cover_next(fsart_mode);
             fsart_style();
             /* A deliberate tap, not an animation tick: one durable setting write. */
-            cfg_set_int("immersive_cover_mode", fsart_mode);
+            if(cfg_set_int("immersive_cover_mode", fsart_mode)!=0)ui_toast("Could not save");
         }
     }
     ui_np_immersive_cancel();
