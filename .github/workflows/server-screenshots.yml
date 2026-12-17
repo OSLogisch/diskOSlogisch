@@ -1,7 +1,7 @@
 name: Server Preview native screenshots
 on:
   push:
-    branches: [experimental/server-mode]
+    branches: [main]
     paths:
       - 'ui/tests/server_screenshots.c'
       - 'ui/tests/fixture_server_ui.py'
@@ -10,12 +10,18 @@ on:
       - 'ui/server_preview_ui.h'
       - 'ui/server_preview_hotspot*.h'
       - '.github/workflows/server-screenshots.yml'
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
+concurrency:
+  group: server-screenshots-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
 jobs:
   screenshots:
-    if: github.ref == 'refs/heads/experimental/server-mode'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -36,3 +42,4 @@ jobs:
           name: server-preview-native-screenshots
           path: ui/tests/screenshots/server-*.png
           if-no-files-found: error
+          retention-days: 30

@@ -1,7 +1,7 @@
 name: Server Mode experimental proof
 on:
   push:
-    branches: [experimental/server-mode]
+    branches: [main]
     paths:
       - 'experimental/server-mode/**'
       - '.github/workflows/server-preview.yml'
@@ -30,12 +30,18 @@ on:
       - 'ui/release_catalog.c'
       - 'ui/tests/release_*test.c'
       - 'ui/tests/Makefile'
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
+concurrency:
+  group: server-proof-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
 jobs:
   proof:
-    if: github.ref == 'refs/heads/experimental/server-mode'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -105,3 +111,4 @@ jobs:
           name: server-preview-standalone-unqualified
           path: /tmp/server-preview-artifact/server-preview-mipsel
           if-no-files-found: error
+          retention-days: 30

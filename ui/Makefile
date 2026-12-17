@@ -320,7 +320,7 @@ $(DEP_OUT)/$(TLS_ARCH)/objects/%.o: $(TLS_DIR)/%.c
 	$(CC) $(CFLAGS) -c $< -o $@
 
 clean:
-	rm -rf $(AP_OUT) $(BT_OUT) $(dir $(SERVER_OBJ))
+	rm -rf $(AP_OUT) $(BT_OUT) $(SV_OUT) $(dir $(SERVER_OBJ))
 	rm -f $(OBJS) $(OBJS:.o=.d) mq_ui mq_ui.debug mq_ui.manifest ipodos-ui diskos-bootprobe diskos-artdec diskos-audiodec
 	rm -f $(AUDIODEC_RAW) $(AUDIODEC_RAW).part $(AUDIODEC_OBJ) $(ARTDEC_RAW) $(ARTDEC_RAW).part $(ARTDEC_OBJ)
 -include $(OBJS:.o=.d)

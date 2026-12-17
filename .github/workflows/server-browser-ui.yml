@@ -1,18 +1,24 @@
 name: Server Preview browser UI
 on:
   push:
-    branches: [experimental/server-mode]
+    branches: [main]
     paths:
       - 'experimental/server-mode/**'
       - 'ui/server_png.h'
       - 'experimental/server-mode/browser_ui_test.js'
       - '.github/workflows/server-browser-ui.yml'
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
+concurrency:
+  group: server-browser-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
 jobs:
   browser:
-    if: github.ref == 'refs/heads/experimental/server-mode'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
@@ -43,4 +49,4 @@ jobs:
           name: server-browser-screenshots-${{ matrix.browser }}
           path: experimental/server-mode/screenshots/*.png
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: 30

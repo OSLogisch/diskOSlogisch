@@ -34,8 +34,17 @@ jobs:
   target:
     needs: gate
     uses: ./.github/workflows/target-qualification.yml
+  server-proof:
+    needs: gate
+    uses: ./.github/workflows/server-preview.yml
+  server-browser:
+    needs: gate
+    uses: ./.github/workflows/server-browser-ui.yml
+  server-screenshots:
+    needs: gate
+    uses: ./.github/workflows/server-screenshots.yml
   publish:
-    needs: [gate, native, target]
+    needs: [gate, native, target, server-proof, server-browser, server-screenshots]
     if: vars.DISKOS_OTA_RELEASE_ENABLED == 'true'
     runs-on: ubuntu-24.04
     # Configure the environment with required approval and permitted tags.
@@ -54,10 +63,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ROOT_HASH: ${{ vars.DISKOS_OTA_ROOT_SHA256 }}
+          QUALIFIED_SHA: ${{ vars.DISKOS_OTA_QUALIFIED_SHA }}
         run: |
           set -eu
           test "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" = false
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$QUALIFIED_SHA" = "$GITHUB_SHA"
+          test "$(cat target/SOURCE_COMMIT)" = "$GITHUB_SHA"
           remote=$(git ls-remote origin "refs/tags/$GITHUB_REF_NAME" "refs/tags/$GITHUB_REF_NAME^{}")
           target=$(printf '%s\n' "$remote" | awk '$2 ~ /\^\{\}$/ {print $1; found=1} NR==1 {first=$1} END {if(!found) print first}')
           test "$target" = "$GITHUB_SHA"

@@ -81,8 +81,7 @@ git tag v2.0.0
 git push origin v2.0.0
 ```
 
-The tag workflow re-runs the full native/theme and V2.57 target builds for the
-exact tagged source. Its gated publish job checks the public root fingerprint,
+The tag workflow re-runs the full native/theme and V2.57 target builds, server proof, Chromium/WebKit tests and native server screenshots for the exact tagged source. Set the protected release environment's `DISKOS_OTA_QUALIFIED_SHA` to the exact full commit SHA only after physical device acceptance. Publication fails closed if it is missing or differs from the tag. Keep signing credentials environment-scoped and prevent unqualified historical workflows from using that environment. Its gated publish job checks the public root fingerprint,
 the build artifact checksums and version monotonicity, signs the six OTA assets
 using the authorized leaf, and verifies them with payload/diskos-verify.sh.
 It uploads a draft release, downloads every asset to compare exact bytes, then
