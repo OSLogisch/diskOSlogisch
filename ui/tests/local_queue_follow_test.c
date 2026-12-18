@@ -1147,6 +1147,7 @@ int main(void){
             progress(&f);assert(lqc_poll(&c,3750)==LQC_PLAYING);
         }else confirmed(&c,&f,3500,1,"/x",LQC_PLAYING);
         assert(c.copy_back==1 && c.index==2 && c.history_cursor==1 && count(q)==(size_t)(dirty==2));
+        assert(lqc_copy_at_edge(&c,-1) && !lqc_copy_at_edge(&c,1));
         if(dirty==1){
             assert(lq_snapshot(q,&edit)==LQ_OK);
             lq_song z={.path="/a"};
@@ -1243,5 +1244,33 @@ int main(void){
             f.sends==sends+1 && f.handbacks==handbacks+1 && f.handback_intent==LQC_INTENT_KEY_STOP);
         lqc_destroy(&c);
     }
+    /* Previous at the oldest queue-history entry lazily walks back through
+     * the captured original stock order. The fixed 16-entry buffer remains
+     * bounded, and replay never consumes the persistent manual queue. */
+    reset(&f,q);
+    f.s.e.row_id=3;snprintf(f.s.path,sizeof f.s.path,"/c");
+    f.s.e.token++;f.s.e.pos_seq++;f.s.e.path_seq=f.s.e.pos_seq;
+    f.s.e.position_ms=500;f.s.duration_ms=5000;f.idle=1;
+    assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK && lqc_enable_segments(&c)==LQ_OK &&
+        lqc_set_window_end(&c,ended)==LQ_OK && lqc_enable_dynamic(&c)==LQ_OK &&
+        lqc_set_window_next(&c,idle_next)==LQ_OK && lqc_enable_history(&c)==LQ_OK);
+    assert(lqc_start_full(&c,0,1000)==LQC_PENDING);
+    assert(c.history_count==1 && c.history_origin_valid && c.history_origin==1 &&
+           !strcmp(c.history[0].song.path,"/c"));
+    confirmed(&c,&f,1500,1,"/x",LQC_WINDOW_WAIT);
+    assert(c.history_count==2 && c.history_cursor==1 && count(q)==2);
+    sched=(scheduled){0};lqr_init(&r,&c,schedule,&sched);
+    f.s.duration_ms=5000;f.idle=1;request=f.s;
+    assert(lqr_window_previous(&r,&request));complete(&r,&sched,3000);
+    confirmed(&c,&f,3250,1,"/c",LQC_WINDOW_WAIT);
+    assert(c.history_cursor==0 && c.history_count==2 && count(q)==2 &&
+           lqc_history_can_previous(&c));
+    f.s.duration_ms=5000;f.idle=1;request=f.s;
+    assert(lqr_window_previous(&r,&request));complete(&r,&sched,4500);
+    confirmed(&c,&f,4750,1,"/a",LQC_WINDOW_WAIT);
+    assert(c.history_cursor==0 && c.history_count==3 &&
+           !strcmp(c.history[0].song.path,"/a") &&
+           !lqc_history_can_previous(&c) && count(q)==2);
+    lqc_destroy(&c);
     lq_close(q);sqlite3_close(f.db);unlink(db);unlink(store);puts("full-plan and multi-window continuation tests passed");return 0;
 }

@@ -867,9 +867,10 @@ void lqui_external_navigation(unsigned after,int track_direction,uint64_t presse
     live_key.direction=0;
     int copy=lqc_copy_external_navigation(live,after);
     if(copy){
-        int at_edge=track_direction<0?live->index==live->window_first+1:
-            track_direction>0 && live->index==live->plan.n && live->status==LQC_WINDOW_WAIT;
-        if(!at_edge || live->copy_back)return;
+        /* Internal native ordinals are ACKed by the copy follower. Only
+         * retain STOP evidence at the actual edge of the copied window;
+         * copy_back changes the physical cursor without changing index. */
+        if(!lqc_copy_at_edge(live,track_direction))return;
     }else if(!lqc_editable_external_navigation(live,after))return;
     track_state_t raw;unsigned serial;uint64_t received_ms;
     lqc_sample s;
@@ -895,8 +896,7 @@ int lqui_transport_next(void){
         if(busy || live_runner.pending || live->status==LQC_PENDING){
             ui_toast("Queue is starting - try again");return -1;
         }
-        int tail_navigation=live_stock_tail && live->dynamic && live->history &&
-                            live->status==LQC_TAIL_WAIT;
+        int tail_navigation=live->dynamic && live->history && live->status==LQC_TAIL_WAIT;
         if(live->copy_back){
             if(lqc_copy_next(live,lv_tick_get(),live_copy_next))return 1;
             finish_live();ui_toast("Queue not ready - try again");return -1;
@@ -948,8 +948,7 @@ int lqui_transport_previous(void){
     /* Confirmed original-tail rows retain their history cursor, even
      * though Up Next is showing the stock suffix. The controller checks
      * the exact current occurrence again before any explicit replay. */
-    int tail_navigation=live_stock_tail && live->dynamic && live->history &&
-                        live->status==LQC_TAIL_WAIT;
+    int tail_navigation=live->dynamic && live->history && live->status==LQC_TAIL_WAIT;
     int copy_navigation=live->prefer_copy && !live->dynamic && lqr_editable(&live_runner);
     if(!copy_navigation && (!live->dynamic || (live->status!=LQC_WINDOW_WAIT && !tail_navigation))){
         lqr_cancel(&live_runner);finish_live();return 0;
@@ -960,7 +959,7 @@ int lqui_transport_previous(void){
     }
     /* Restart after three seconds, otherwise replay the previous
      * occurrence. A restart is a soft seek, not a slot rewrite. */
-    if(request.e.position_ms>=3000 || !live->history_cursor){
+    if(request.e.position_ms>=3000 || !lqc_history_can_previous(live)){
         if(ui_seek_to(0)==0)return 1;
         ui_toast("Couldn't restart song");return -1;
     }

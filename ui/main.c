@@ -5059,7 +5059,10 @@ static int sender_keys(void){
             continue;
         }
         if(ho_key_is_press(ev[i].type, ev[i].code, ev[i].value)){   /* value 0 / 2 and codes 268 / 269 never reach this */
-            ipc_note_external_transport();   /* the player toggles on its own: battery drain evidence waits QUIET */
+            /* Stock owns the toggle. The same-track soft epoch lets an
+             * acknowledged local queue rebase across pause/resume; never
+             * mirror the physical press with a second play frame. */
+            ipc_note_external_transport();   /* also restarts the battery drain QUIET clock */
             if(!dropped && !fence) beam_playpause_key();
             continue;
         }

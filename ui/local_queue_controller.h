@@ -58,7 +58,8 @@ typedef struct {
      * The main plan/cursor remain intact during one-song history windows. */
     lq_item *history;
     size_t history_count,history_cursor,replay_target;
-    int replay_active,replay_pending;
+    size_t history_origin; /* order index of the oldest retained original-stock history row */
+    int history_origin_valid,replay_active,replay_pending;
     int track_tail,verified_last_row,tail_row;
     int (*handback)(void *,const lqc_sample *,int intent);
     int (*stage_fence)(void *,const lqc_sample *); /* worker-safe revocation check */
@@ -162,8 +163,10 @@ int lqc_copy_next(lqc *c,unsigned now,int (*send_next)(void *,const lqc_sample *
 /* A physical gesture belongs to stock. For a clean native copy, continue
  * following only the exact next occurrence; do not send another command. */
 int lqc_copy_external_navigation(lqc *c,unsigned after);
+int lqc_copy_at_edge(const lqc *c,int direction); /* actual copied cursor, including copy_back */
 #define LQC_HISTORY_LIMIT 16u
 int lqc_enable_history(lqc *c);
+int lqc_history_can_previous(const lqc *c); /* includes a lazily available earlier original-stock row */
 int lqc_continue_previous_begin(lqc *c,const lqc_sample *requested);
 int lqc_continue_next_begin(lqc *c,const lqc_sample *requested);
 int lqc_continue_begin(lqc *c);

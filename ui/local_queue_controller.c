@@ -44,26 +44,58 @@ void lqc_close_owned(lqc *c){
     if(c && c->owns_queue && c->queue){lq_close(c->queue);c->queue=NULL;}
 }
 /* History records occurrences, not unique paths. A repeat of the same
- * song is a distinct step. Only seed with the verified original context
- * and append after confirmed playback/durable manual removal. */
+ * song is a distinct step. The original anchor is retained as a lazy
+ * boundary: Previous can prepend older captured stock rows on demand,
+ * without allocating a larger ring or changing the forward queue plan. */
 static void history_append(lqc *c,const lq_item *item){
     if(!c->history)return;
     if(c->history_count==LQC_HISTORY_LIMIT){
+        /* Once the bounded window has evicted its original anchor, there
+         * is no safe earlier cursor to extend into the stock snapshot. */
+        c->history_origin_valid=0;
         memmove(c->history,c->history+1,(LQC_HISTORY_LIMIT-1)*sizeof *c->history);
         c->history_count--;
     }
     c->history[c->history_count++]=*item;
     c->history_cursor=c->history_count-1;
 }
+static int history_item_from_stock(const lqb_row *row,lq_item *item){
+    if(!row || !item || row->id<=0 || !row->path)return 0;
+    size_t n=strlen(row->path);
+    if(!n || n>=LQ_PATH)return 0;
+    *item=(lq_item){.occurrence=row->id};
+    memcpy(item->song.path,row->path,n+1);
+    item->song.track=row->track;item->song.flags=row->flags;
+    return 1;
+}
 static void history_seed(lqc *c,int include_current){
-    if(!c->history || c->history_count)return;
+    if(!c->history || c->history_count || !c->original.order ||
+       !c->original.base || c->original.current>=c->original.n)return;
     size_t pos=c->original.current;
     if(include_current){if(!pos)return;pos--;}
-    const lqb_row *row=&c->original.base[c->original.order[pos]];
-    if(!row->path || strlen(row->path)>=LQ_PATH)return;
-    lq_item item={.occurrence=row->id};
-    strcpy(item.song.path,row->path);item.song.track=row->track;item.song.flags=row->flags;
+    if(pos>=c->original.n)return;
+    lq_item item;
+    if(!history_item_from_stock(&c->original.base[c->original.order[pos]],&item))return;
     history_append(c,&item);
+    c->history_origin=pos;c->history_origin_valid=1;
+}
+static int history_prepend_original(lqc *c){
+    if(!c || !c->history || !c->history_count || c->history_cursor ||
+       !c->history_origin_valid || !c->history_origin ||
+       c->history_count>=LQC_HISTORY_LIMIT || !c->original.order ||
+       !c->original.base || c->history_origin>c->original.n)return 0;
+    lq_item item;
+    if(!history_item_from_stock(&c->original.base[c->original.order[c->history_origin-1]],&item)){
+        c->history_origin_valid=0;return 0;
+    }
+    memmove(c->history+1,c->history,c->history_count*sizeof *c->history);
+    c->history[0]=item;c->history_count++;c->history_cursor=1;c->history_origin--;
+    return 1;
+}
+int lqc_history_can_previous(const lqc *c){
+    return c && c->history && c->history_count &&
+        (c->history_cursor>0 || (c->history_origin_valid && c->history_origin>0 &&
+                                 c->history_count<LQC_HISTORY_LIMIT));
 }
 /* Shared read-only preparation. No adapter callbacks or UI operations. */
 static int prepare_plan(lqc *c,const lqc_sample *before,int include_current,const lqc_sample *previous,int64_t revision){
@@ -468,18 +500,28 @@ static int window_ready(const lqc *c){
         c->index<=c->plan.n && (c->dynamic || c->track_tail || c->index<c->plan.n) &&
         (c->replay_active || c->index==c->window_first+c->window_count);
 }
-/* An acknowledged intermediate stock-tail row is also a real navigation
- * checkpoint, but only for an explicit action. Natural advance stays
- * with stock and ordinary queue edits still relinquish that copy. */
+/* The final one-row editable tail is also a confirmed navigation
+ * checkpoint. It is not a natural-end notification and never authorizes
+ * a send without the normal current-row/idle proof. */
+static int dynamic_tail_ready(const lqc *c){
+    return c && c->dynamic && c->editable_tail && c->track_tail && c->history &&
+        c->status==LQC_TAIL_WAIT && c->window_count==1 &&
+        c->index==c->plan.n && c->window_first+1==c->index &&
+        c->ack.result==LQB_STARTED;
+}
+/* An acknowledged stock-tail row is a real navigation checkpoint, but
+ * only for an explicit action. Natural advance stays with stock. */
 static int navigation_ready(const lqc *c){
-    return window_ready(c) || (c && c->dynamic && c->history &&
-        c->status==LQC_TAIL_WAIT && lqc_tail_handoff(c) &&
-        c->index>c->window_first && c->index<c->window_first+c->window_count);
+    return window_ready(c) || dynamic_tail_ready(c) ||
+        (c && c->dynamic && c->history && c->status==LQC_TAIL_WAIT &&
+         lqc_tail_handoff(c) && c->index>c->window_first &&
+         c->index<c->window_first+c->window_count);
 }
 int lqc_window_editable(const lqc *c){
     /* Every confirmed dynamic checkpoint can replan the latest queue,
-     * including a final original-tail row. No pending ACK is editable. */
-    return (window_ready(c) && c->dynamic) ||
+     * including the final one-row original-tail checkpoint. No pending ACK
+     * is editable, and a tail STOP still needs the independent key proof. */
+    return (window_ready(c) && c->dynamic) || dynamic_tail_ready(c) ||
         (c && c->prefer_copy && !c->dynamic && c->held && !c->preview &&
          (c->status==LQC_PLAYING || c->status==LQC_TAIL_WAIT || window_ready(c)));
 }
@@ -534,12 +576,13 @@ static void history_forward(lqc *c){
 int lqc_continue_previous_begin(lqc *c,const lqc_sample *requested){
     int copy=c && c->prefer_copy && !c->dynamic && lqc_window_editable(c);
     if((!copy && (!navigation_ready(c) || !c->dynamic)) || !c->window_next || !c->history ||
-       !c->history_count || !c->history_cursor || !requested ||
+       !lqc_history_can_previous(c) || !requested ||
        !memchr(requested->path,0,sizeof requested->path) || !next_anchor(requested))return LQC_REFUSED;
     if(!observe(c,&c->before))return stop(c,LQC_CANCELLED,LQ_ERROR);
     rebase_soft(c,&c->before);
     if(!epochs(c,&c->before) || c->before.mode!=0)return stop(c,LQC_CANCELLED,LQ_STALE);
     if(!next_same(requested,&c->before) || !window_proof(c,&c->before,1))return c->status;
+    if(!c->history_cursor && !history_prepend_original(c))return LQC_REFUSED;
     c->replay_target=c->history_cursor-1;c->replay_pending=1;
     if(copy){
         /* Verify the old native copy at its acknowledged current row,
@@ -565,8 +608,9 @@ int lqc_set_window_key_stop(lqc *c,int (*fn)(void *,const lqc_sample *)){
     c->window_key_stop=fn;return LQ_OK;
 }
 int lqc_editable_external_navigation(lqc *c,unsigned after){
-    if(!c || !c->dynamic || !window_ready(c) || c->window_count!=1 ||
-       c->ack.result!=LQB_STARTED || after!=c->ack.transport+1u)return 0;
+    if(!c || !c->dynamic || (!window_ready(c) && !dynamic_tail_ready(c)) ||
+       c->window_count!=1 || c->ack.result!=LQB_STARTED ||
+       after!=c->ack.transport+1u)return 0;
     /* Stock receives the event first or concurrently. Observe its result;
      * a volume-only or no-op gesture must not abandon a one-row queue. */
     c->ack.transport=after;return 1;
@@ -578,21 +622,27 @@ static int key_stop_proof(lqc *c,const lqc_sample *s){
 int lqc_continue_key_stop_begin(lqc *c,int direction,long prior_position){
     if(!c || (direction!=1 && direction!=-1) || prior_position<0 || !c->window_key_stop)
         return LQC_REFUSED;
-    int editable=c->dynamic && window_ready(c) && c->window_count==1;
-    /* The physical first row has no native predecessor for the original
-     * anchor. Continue from the verified stopped row via logical history. */
-    int first_copy=direction<0 && !c->dynamic && c->prefer_copy && lqc_window_editable(c) &&
-        c->index==c->window_first+1 && !c->copy_back;
-    int last_copy=direction>0 && !c->dynamic && c->prefer_copy && window_ready(c) &&
-        c->index==c->plan.n && !c->copy_back;
+    int editable=c->dynamic && (window_ready(c) || dynamic_tail_ready(c)) && c->window_count==1;
+    /* A stock edge STOP is followed only after its exact raw report. Use
+     * the actual copied ordinal, not the logical frontier, while replaying
+     * earlier history inside a native batch. */
+    int first_copy=direction<0 && c->prefer_copy && !c->dynamic &&
+        lqc_window_editable(c) && lqc_copy_at_edge(c,-1);
+    int last_copy=direction>0 && c->prefer_copy && !c->dynamic &&
+        lqc_window_editable(c) && lqc_copy_at_edge(c,1);
     if(!editable && !first_copy && !last_copy)return LQC_REFUSED;
     if(!observe(c,&c->before))return stop(c,LQC_CANCELLED,LQ_ERROR);
     if(!epochs(c,&c->before) || c->before.mode!=0)return stop(c,LQC_CANCELLED,LQ_STALE);
     if(!key_stop_proof(c,&c->before))return c->status;
     if(direction<0){
-        if(!c->history || c->history_cursor>=c->history_count)return LQC_REFUSED;
-        c->replay_target=c->history_cursor;
-        if(prior_position<3000 && c->replay_target)c->replay_target--;
+        if(!c->history || !c->history_count || c->history_cursor>=c->history_count)
+            return LQC_REFUSED;
+        if(prior_position<3000){
+            /* If the retained window starts at the original stock anchor,
+             * grow backwards lazily; at the true beginning restart current. */
+            if(!c->history_cursor)history_prepend_original(c);
+            c->replay_target=c->history_cursor?c->history_cursor-1:c->history_cursor;
+        }else c->replay_target=c->history_cursor;
         c->replay_pending=1;
     }else history_forward(c);
     c->continuation_key_stop=1;c->continuation_next=1;
@@ -858,10 +908,19 @@ int lqc_copy_external_navigation(lqc *c,unsigned after){
     /* A possible volume gesture may not change the track at all. Retain
      * following rather than arm a timeout or guess the direction. If
      * stock advances, the existing exact ordinal/path ACK decides it.
-     * For an edited copy at the frontier, the existing replan worker
-     * verifies the stale next row before applying the new durable order. */
+     * The UI separately watches only true window edges for a retained STOP. */
     c->ack.transport=after;c->copy_nav=1;
     return 1;
+}
+int lqc_copy_at_edge(const lqc *c,int direction){
+    if(!c || (direction!=1 && direction!=-1) || !c->prefer_copy || c->dynamic ||
+       !c->index || c->index>c->plan.n || c->copy_back>c->index-1 ||
+       !c->window_count || c->window_first>c->plan.n ||
+       c->window_count>c->plan.n-c->window_first)return 0;
+    size_t at=c->index-1-c->copy_back;
+    size_t end=c->window_first+c->window_count;
+    if(at<c->window_first || at>=end)return 0;
+    return direction<0 ? at==c->window_first : at+1==end;
 }
 int lqc_copy_next(lqc *c,unsigned now,int (*send_next)(void *,const lqc_sample *,unsigned *)){
     if(!c || !send_next || !c->held || c->preview || c->dynamic ||
