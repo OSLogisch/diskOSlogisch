@@ -123,7 +123,7 @@ void ui_set_balance(int v);
 
 static void apply_open_colorpick(int v){ (void)v; colorpick_open(); }   /* seed sliders from cfg + open */
 static void apply_debug_mode(int v){ (void)v; debug_open(); }           /* Settings -> Device -> Debug Mode */
-static void apply_artcache(int v){ ui_set_prewarm_mode(v); }   /* every mode preloads album covers; the mode picks the per-track sweep */
+static void apply_artcache(int v){ ui_set_prewarm_mode(v); albumwall_prewarm_seed(); } /* mode change restarts or releases the background seed */
 void ui_sd_quiesce_begin(void); int ui_sd_quiesce_drained(void); void ui_sd_quiesce_end(void);   /* main.c: Restart card drain */
 
 static void apply_swipe(int v){ ui_apply_swipe_thresh(v); }   /* live; persisted on slider release */

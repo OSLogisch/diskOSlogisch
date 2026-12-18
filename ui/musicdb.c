@@ -1268,7 +1268,11 @@ int mdb_albums(char names[][MDB_STR], char artists[][MDB_STR], int *counts, int 
         /* fall through to the capped copy-out */
     }
     int n = g_calb_n < cap ? g_calb_n : cap;                 /* return a cap-limited copy of the FULL cache */
-    if(n>0){ memcpy(names,g_calb,(size_t)n*MDB_STR); memcpy(artists,g_calb_ar,(size_t)n*MDB_STR); memcpy(counts,g_calb_ct,(size_t)n*sizeof(int)); }
+    if(n>0){
+        if(names)memcpy(names,g_calb,(size_t)n*MDB_STR);
+        if(artists)memcpy(artists,g_calb_ar,(size_t)n*MDB_STR);
+        if(counts)memcpy(counts,g_calb_ct,(size_t)n*sizeof(int));
+    }
     return n;
 }
 

@@ -136,9 +136,12 @@ $(TOUCH_DIR)/%.o: ../lvgl/src/%.c
 	$(CC) $(TOUCH_FLAGS) -w -c $< -o $@
 $(TOUCH_DIR)/touch_test: local_queue_touch_test.c ../local_queue_drag.h ../local_queue_perf.h $(TOUCH_OBJS)
 	$(CC) $(TOUCH_FLAGS) -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer $< $(TOUCH_OBJS) -Wl,--gc-sections -lm -pthread -o $@
+$(TOUCH_DIR)/albumwall_pose_test: albumwall_pose_test.c ../albumwall_pose.h $(TOUCH_OBJS)
+	$(CC) $(TOUCH_FLAGS) -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer $< $(TOUCH_OBJS) -Wl,--gc-sections -lm -pthread -o $@
 .PHONY: touch
-touch: $(TOUCH_DIR)/touch_test
+touch: $(TOUCH_DIR)/touch_test $(TOUCH_DIR)/albumwall_pose_test
 	./$(TOUCH_DIR)/touch_test
+	./$(TOUCH_DIR)/albumwall_pose_test
 
 FEATURE_FONTS := $(wildcard ../font_mono_*.c ../font_dot_*.c ../font_bauh_*.c ../font_blue_*.c ../font_hifi_*.c ../font_term_*.c ../font_stone_*.c ../font_zine_*.c)
 $(TOUCH_DIR)/fixture_default_palettes.h: ../theme.c ../ui.c ../lyrics.c fixture_default_palettes.py

@@ -72,7 +72,7 @@ jobs:
           python3 hotspot_proof_test.py
           sh -n resource-probe.sh
           sh resource-probe.sh 1 2 >/tmp/server-resource-samples.tsv
-          awk -F '\t' 'NF!=13{exit 1} END{if(NR!=3)exit 1}' /tmp/server-resource-samples.tsv
+          awk -F '\t' 'NF!=17{exit 1} END{if(NR!=3)exit 1}' /tmp/server-resource-samples.tsv
           if sh resource-probe.sh 0 1; then exit 1; fi
           cc -std=c11 -Os -Wall -Wextra -Werror sd_gate_smoke.c -o /tmp/sd-gate-smoke
           /tmp/sd-gate-smoke

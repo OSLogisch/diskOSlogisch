@@ -2102,6 +2102,7 @@ void ui_set_prewarm_mode(int m){                 /* 0=covers only 1=idle 2=idle&
     pthread_mutex_lock(&pwq_mu);
     if(g_prewarm_mode != m){
         g_prewarm_mode = m;
+        if(!m)pwq_head=pwq_tail=0; /* discard background only; keep demand covers */
         pwq_mode_seq++;
         pthread_cond_signal(&pwq_cv);
     }
@@ -2975,6 +2976,8 @@ static int pw_temp_dc(void){            /* battery temp, tenths-C; -1 on read fa
 static int pw_charging(void){
     /* The same answer as the Home bolt and the idle power-off hold (power.h power_charging): the stock player's
      * charging report, before the first one the gauge's current_now. Unknown counts as not charging. */
+    int report=ipc_charge_snapshot(NULL);
+    if(report==0 || report==1)return report; /* no extra fuel-gauge read with authoritative report */
     return power_charging(NULL, NULL) > 0;
 }
 /* 1 if the user-selected window currently allows background work. IDLE is mandatory
@@ -2982,11 +2985,19 @@ static int pw_charging(void){
  * (heat-/UX-safety), even on charge. m1=when idle, m2=idle AND charging. */
 int ui_prewarm_enabled(void){ return g_prewarm_mode != 0; }
 static int pw_window_open(void){
-    if(!sd_io_allowed()) return 0;
     int m=g_prewarm_mode; if(m==0) return 0;
     if(!ui_main_is_idle()) return 0;   /* screen dimmed/off required */
+    if(!sd_io_allowed()) return 0;
     if(m==2) return pw_charging();     /* idle & charging */
     return 1;                          /* m==1: when idle */
+}
+
+/* Seed only queues intent, it never decodes. Reuse status polling rather
+ * than reading current_now at the refresh/animation cadence. The worker
+ * independently checks admission before doing the actual decode. */
+int ui_prewarm_seed_window_open(void){
+    int m=g_prewarm_mode;
+    return m && ui_main_is_idle() && (m!=2 || ui_main_charging()) && sd_io_allowed();
 }
 
 /* Block until heat + the live decode allow another decode. Shared by both prewarm phases. */

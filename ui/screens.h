@@ -332,6 +332,8 @@ int  ui_prewarm_enqueue(const char *path); /* MAIN thread: queue a track path fo
 void ui_set_accent_config(int mode, int rgb);  /* 0=dynamic / 1=static(rgb); applies immediately */
 int  ui_accent_is_static(void);
 int ui_prewarm_enabled(void);
+int ui_prewarm_seed_window_open(void); /* main thread: uses existing status sample */
+int ui_main_charging(void); /* main thread: no extra fuel-gauge read */
 void ui_set_prewarm_mode(int m);          /* 0=covers only 1=+per-track sweep when idle 2=+sweep when idle & charging */
 int  ui_run_cap_bounded(const char *cmd, char *out, int cap, int timeout_ms);   /* bt.c: popen-like capture, killed at timeout */
 int  bt_radio_on(void);              /* current mode; 0 = Album Art Cache off */

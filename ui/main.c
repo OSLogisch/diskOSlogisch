@@ -205,6 +205,8 @@ int ui_press_travel(void){
  * the user isn't actively looking. Updated each main-loop iteration from bl_state.
  * _Atomic: written here (main thread), read by the prewarm worker thread. */
 static _Atomic int g_bl_idle = 0;
+static int g_charge_sample; /* main-thread, existing 3-second status poll */
+int ui_main_charging(void){return g_charge_sample;}
 int ui_main_is_idle(void){ return g_bl_idle; }
 void ui_apply_swipe_thresh(int px){   /* live, no flash write */
     if(px < 20) px = 20;
@@ -374,6 +376,7 @@ static void status_poll_cb(lv_timer_t *t){
     long cur = POWER_CURRENT_UNREADABLE; int report = -1;
     int known = power_charging(&cur, &report);
     charging = known > 0;
+    g_charge_sample=charging;
     power_battery_observe(batt, power_battery_charging_decide(known, cur));
     {   /* diskos_boot.log: one line whenever the answer or where it comes from changes (at most once per poll) */
         static int last_known = -2, last_source = -1;
@@ -2052,8 +2055,8 @@ static void library_refresh_views(void){
     library_ensure_capacity();
     library_refresh();
     search_refresh();
+    albumwall_prewarm_seed(); /* invalidate any in-progress seed after library reload */
     if(screen_current() == SCR_ALBUMWALL) albumwall_refresh();
-    else albumwall_prewarm_seed();
     g_library_refreshing = 0;
 }
 static void library_poll_changes(void){
