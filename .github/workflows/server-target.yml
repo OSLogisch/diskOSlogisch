@@ -25,6 +25,12 @@ jobs:
           sudo apt-get update && sudo apt-get install -y squashfs-tools openssl
           python3 -m pip install -r requirements.txt
           python3 ui/tools/prepare-target-inputs.py "$RUNNER_TEMP/target-inputs" --headers
+      - name: Verify integrated installer selection and trust policy
+        run: |
+          python3 -m unittest discover -s tests -p test_ui_payload.py
+          python3 -m unittest discover -s tests -p test_gui_ota.py
+          python3 -m unittest discover -s tests -p test_ota_option.py
+          python3 -m unittest discover -s tests -p test_windows_flash.py
       - uses: docker/setup-buildx-action@v3
       - uses: docker/build-push-action@v6
         with:

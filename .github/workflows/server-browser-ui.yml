@@ -1,7 +1,7 @@
 name: Server Preview browser UI
 on:
   push:
-    branches: [main]
+    branches: [main, experimental/server-mode]
     paths:
       - 'experimental/server-mode/**'
       - 'ui/server_png.h'

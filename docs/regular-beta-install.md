@@ -19,7 +19,7 @@ hotspot helper are built into the UI and require no SSH staging.
    your host, then `./diskos-installer gui`. Select the official firmware. The
    install screen and flash confirmation identify the integrated UI commit
    and digest. The installer checks the payload before building the image.
-4. Alternatively, in a matching Git checkout choose **Choose beta build…**
+4. Alternatively, in a matching Git checkout choose **Choose beta build...**
    and select the extracted `diskoslogisch-v257-beta-<commit>` artifact.
    The old upstream payload is not silently substituted. The normal CLI also
    uses the integrated UI by default in the packaged installer; explicit

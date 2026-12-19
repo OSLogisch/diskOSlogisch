@@ -46,18 +46,23 @@ class OtaOptionTests(unittest.TestCase):
     def _payload(self, path):
         real = bundle.data
         return mock.patch.object(bundle, "data",
-                                 lambda n, required=True: path if n == "diskos-root.pub.pem" else real(n, required))
+                                 lambda n, required=True: path if n == "diskoslogisch-root.pub.pem" else real(n, required))
 
     def test_default_without_a_key_is_off(self):
         with self._payload(None):
             self.assertIsNone(imagebuild.resolve_ota_config())
             self.assertTrue(imagebuild.describe_ota(None).startswith("OFF"))
 
+    def test_upstream_root_is_not_implicitly_trusted(self):
+        with self._payload(None):
+            self.assertIsNone(imagebuild.resolve_ota_config())
+            self.assertTrue(bundle.data("diskos-root.pub.pem", required=False))
+
     def test_payload_key_bakes_release_floors(self):
         with self._payload(self.payload_key):
             cfg = imagebuild.resolve_ota_config()
         self.assertEqual(cfg["epochs"],
-                         b"MIN_KEY_EPOCH=1\nMIN_UI_EPOCH=8\n")
+                         b"MIN_KEY_EPOCH=1\nMIN_UI_EPOCH=1002003\n")
 
     def test_floor_overrides_keep_their_precedence(self):
         os.environ["DISKOS_MIN_UI_EPOCH"] = "9"

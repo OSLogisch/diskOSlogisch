@@ -17,12 +17,19 @@ class GuiOtaTests(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
-    def test_enabled_gui_uses_the_shipped_release_floor(self):
-        self.assertTrue(gui.ota_key_available())
-        cfg = imagebuild.resolve_ota_config(**gui.ota_params(True, True))
-        self.assertIsNotNone(cfg)
+    def test_default_gui_does_not_trust_upstream_release_key(self):
+        self.assertFalse(gui.ota_key_available())
+        self.assertIsNone(imagebuild.resolve_ota_config(**gui.ota_params(True, False)))
+
+    def test_enabled_gui_uses_fork_release_floor(self):
+        # An explicit root is sufficient; the old shipped upstream key is not
+        # accepted implicitly. No private signing material is needed.
+        key = imagebuild.bundle.data("diskos-root.pub.pem")
+        with mock.patch.dict(os.environ, DISKOS_OTA_ROOTPUB=key):
+            self.assertTrue(gui.ota_key_available())
+            cfg = imagebuild.resolve_ota_config(**gui.ota_params(True, True))
         self.assertEqual(cfg["epochs"],
-                         b"MIN_KEY_EPOCH=1\nMIN_UI_EPOCH=8\n")
+                         b"MIN_KEY_EPOCH=1\nMIN_UI_EPOCH=1002003\n")
 
     def test_ticked_with_key_means_ota_on(self):
         self.assertEqual(gui.ota_params(True, True), {"no_ota": False})

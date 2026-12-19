@@ -87,7 +87,12 @@ class ContextProperties(unittest.TestCase):
         with mock.patch.object(ssl.SSLContext, 'load_default_certs', lambda self, *a, **k: None), \
                 mock.patch.object(ssl, 'get_default_verify_paths', return_value=defaults):
             ctx = net_tls.build_context(environ={})
-        self.assertEqual(ctx.cert_store_stats()['x509_ca'], certs)
+        # Compare the actual trust roots: OpenSSL distributions can count
+        # auxiliary or duplicate PEM entries differently.
+        expected = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        expected.load_verify_locations(cafile=certifi.where())
+        self.assertEqual(set(ctx.get_ca_certs(binary_form=True)),
+                         set(expected.get_ca_certs(binary_form=True)))
 
     def test_missing_certifi_data_fails_clearly(self):
         with mock.patch.dict(sys.modules, {'certifi': None}):

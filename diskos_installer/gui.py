@@ -162,6 +162,7 @@ class App:
     _fw_tok, _fw_ctx, _fw_busy = 0, None, False      # run token: events of older runs are dropped
     _fw_verified = _fw_filled = _fw_row = _restore_why = None   # verified path, path we filled in, checklist note
     _fw_setting = False
+    _ui_artifact = _ui_selected = None
     fw_get = fw_browse = fw_entry = fw_combo = fw_state = None
     _fw_bar = _fw_cap = None
 
@@ -526,7 +527,7 @@ class App:
             gui_theme.kicker(inner, "diskOSlogisch build").grid(row=14, column=0, sticky="w", pady=(sec, sp["s"]))
             self.ui_build_label = ttk.Label(inner, style="Panel.TLabel", wraplength=390)
             self.ui_build_label.grid(row=15, column=0, sticky="we")
-            ttk.Button(inner, text="Choose beta build…", style="Small.TButton",
+            ttk.Button(inner, text="Choose beta build...", style="Small.TButton",
                        command=self._choose_ui_build).grid(row=15, column=1, sticky="e", padx=(sp["m"], 0))
             self._refresh_ui_build()
             inner.columnconfigure(0, weight=1)

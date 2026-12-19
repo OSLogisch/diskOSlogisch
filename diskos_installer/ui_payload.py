@@ -39,7 +39,7 @@ class UiBuild:
                 "sha256": self.digest, "size": self.size}
 
     def label(self):
-        return f"V2.57 beta · {self.commit[:7]} · SHA-256 {self.digest[:12]}"
+        return f"V2.57 beta | {self.commit[:7]} | SHA-256 {self.digest[:12]}"
 
 
 def _read_text(path, limit):
