@@ -25,7 +25,7 @@ static inline int lq_boundary_track_matches(const lqc_sample *s,const lqb_row *r
 static inline int lq_boundary_forward_intent(const lqc_sample *a,const lqc_sample *b,const lqb_stock *s,int physical_next){
     if(!a || !lq_boundary_early(b) || !s || !s->base || !s->order ||
        !s->current || s->current>=s->n || a->mode<0 || a->mode>1 || a->mode!=b->mode ||
-       !a->e.local || !a->e.confirmed || a->e.provisional || !a->e.playing ||
+       !a->e.local || !a->e.confirmed || a->e.provisional || (!a->e.playing && !(physical_next && a->paused)) ||
        !a->path[0] || !memchr(a->path,0,sizeof a->path) || a->e.row_id<=0 || a->e.row_id==b->e.row_id ||
        a->e.generation!=b->e.generation || a->e.transport!=b->e.transport ||
        a->e.library!=b->e.library || a->e.media!=b->e.media || a->e.token==b->e.token ||

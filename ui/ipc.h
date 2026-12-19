@@ -106,6 +106,7 @@ int ipc_queue_start_next_guarded(const track_state_t *before,unsigned transport,
 int ipc_queue_copy_next_guarded(const track_state_t *before,unsigned transport,unsigned *after);
 /* Pause only an exact early stale row after clearing an edited copy. */
 int ipc_queue_copy_pause_guarded(const track_state_t *before,unsigned transport,unsigned *after);
+int ipc_queue_copy_restart_guarded(const track_state_t *before,unsigned transport,unsigned *after);
 /* Qualified natural-end caller only. A complete stopped A2 for the same
  * retained identity is an additional guard, not independent EOF proof. */
 int ipc_queue_start_end_guarded(const track_state_t *before,unsigned transport,unsigned *after);
@@ -125,6 +126,8 @@ int ipc_queue_start_mode_guarded(const track_state_t *before,unsigned transport,
  * Raw reply state 0=playing, 1=paused. Short replies carry have_track=0. */
 /* Raw A2 receipt time in CLOCK_MONOTONIC milliseconds, like evdev after EVIOCSCLOCKID. */
 int ipc_queue_raw_report(track_state_t *out,unsigned *serial,uint64_t *received_ms);
+/* Timestamp belongs to the exact current local A103 sequence only. */
+int ipc_queue_position_evidence(unsigned seq,uint64_t *received_ms);
 int ipc_resume_snapshot(track_state_t *out, unsigned *serial, unsigned *toggle, unsigned *after_report);
 /* Battery drain owns transport until end. Poll uses complete A2 newer than ownership and quiet after the last
  * stamped frame, toggles at most once for confirmed playing, and returns 1 only with settled stop evidence (or a

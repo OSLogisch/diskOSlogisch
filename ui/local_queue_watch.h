@@ -18,17 +18,20 @@ static inline void lqw_fence(lqw *w,unsigned generation,unsigned transport){
     if(w->pending && (w->pending_current.generation!=generation ||
                       w->pending_current.transport!=transport))w->pending=0;
 }
-static inline int lqw_valid(const lql_anchor *a){
-    return a && lql_track_known(a) && a->playing && a->mode>=0 && a->mode<=1 && a->row_id>0 &&
+static inline int lqw_key_anchor_valid(const lql_anchor *a){
+    return a && lql_track_known(a) && (a->playing || a->paused) && a->mode>=0 && a->mode<=1 && a->row_id>0 &&
         a->path[0] && memchr(a->path,0,sizeof a->path) && a->duration_ms>0 &&
         a->position_ms>=0 && a->position_ms<=a->duration_ms &&
         lql_position_fresh(a->pos_seq,a->path_seq);
 }
-/* The caller captured a confirmed playing anchor at a classified Next
+static inline int lqw_valid(const lql_anchor *a){
+    return a && a->playing && lqw_key_anchor_valid(a);
+}
+/* The caller captured a confirmed playing or paused anchor at a classified Next
  * key. Require the same epoch and a new early identity. The controller
  * must still independently verify exact adjacency in stock order. */
 static inline int lqw_key_next_candidate(const lql_anchor *a,const lql_anchor *b){
-    return lqw_valid(a) && lqw_valid(b) &&
+    return lqw_key_anchor_valid(a) && lqw_valid(b) &&
         a->generation==b->generation && a->transport==b->transport &&
         a->library==b->library && a->media==b->media && a->mode==b->mode &&
         a->token!=b->token && a->row_id!=b->row_id &&

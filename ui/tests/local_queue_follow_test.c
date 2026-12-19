@@ -1272,5 +1272,79 @@ int main(void){
            !strcmp(c.history[0].song.path,"/a") &&
            !lqc_history_can_previous(&c) && count(q)==2);
     lqc_destroy(&c);
+    /* Pausing before either ACK sample must not consume the target or
+     * abandon the session. Verify a paused row once, then wait without
+     * another stock copy or DB verification until real progress resumes. */
+    for(int verified=0;verified<2;verified++){
+        reset(&f,q);sends=f.sends;
+        f.s.soft_valid=1;f.s.soft_epoch=10;
+        assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK && lqc_enable_segments(&c)==LQ_OK &&
+            lqc_set_window_end(&c,ended)==LQ_OK && lqc_enable_dynamic(&c)==LQ_OK &&
+            lqc_set_window_next(&c,idle_next)==LQ_OK && lqc_enable_history(&c)==LQ_OK);
+        assert(lqc_start_full(&c,0,1000)==LQC_PENDING);
+        arrive(&f,1,"/x");progress(&f);
+        if(verified)assert(lqc_poll(&c,1500)==LQC_PENDING && c.ack.row==1);
+        f.s.e.transport++;f.s.soft_epoch++;f.s.e.playing=0;f.s.paused=1;
+        assert(lqc_poll(&c,2000)==LQC_PENDING && c.ack_suspended && c.ack.row==1);
+        assert(lqc_poll_begin(&c,120000)==LQC_PENDING && c.ack_suspended && count(q)==3);
+        f.s.e.transport++;f.s.soft_epoch++;f.s.e.playing=1;f.s.paused=0;progress(&f);
+        assert(lqc_poll(&c,120250)==LQC_PENDING && !c.ack_suspended);
+        progress(&f);assert(lqc_poll(&c,120500)==LQC_WINDOW_WAIT && count(q)==2);
+        assert(f.sends==sends+1 && c.history_count==2);
+        /* Two soft gestures then one hard physical Next drained together. */
+        f.s.e.transport+=3;f.s.soft_epoch+=2;
+        lqc_sample gap=f.s;gap.e.confirmed=0;
+        assert(lqc_physical_navigation(&c,&gap)==2 && c.ack.transport==f.s.e.transport &&
+               c.soft_epoch==f.s.soft_epoch);
+        f.s.e.transport+=2;f.s.soft_epoch++; /* another hard key missing from observer */
+        assert(lqc_physical_navigation(&c,&f.s)==2); /* one more known hard + soft */
+        f.s.e.transport+=2; /* two hard actions cannot be collapsed */
+        assert(!lqc_physical_navigation(&c,&f.s));
+        assert(lqc_continue_begin(&c)==LQC_CANCELLED && count(q)==2);
+        lqc_destroy(&c);
+    }
+    /* Stock Previous walks backward through a multi-row Copy-first
+     * window and then beyond its FIRST physical row via a stopped replay.
+     * Each subsequent physical Next/Previous targets the one-row copy,
+     * not the original native window, and never consumes replayed items. */
+    reset(&f,q);sends=f.sends;
+    sql(f.db,"UPDATE LIST_SONG_0 SET POS_ID=ID,SONG_TYPE=1");
+    assert(lq_snapshot(q,&edit)==LQ_OK);assert(lq_clear(q,edit.revision)==LQ_OK);lq_view_free(&edit);
+    assert(lq_snapshot(q,&edit)==LQ_OK);
+    lq_song physical_pair[2]={{.path="/x"},{.path="/y"}};
+    assert(lq_add(q,edit.revision,physical_pair,2,0)==LQ_OK);lq_view_free(&edit);
+    f.s.soft_valid=1;f.s.soft_epoch=20;
+    assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK && lqc_enable_segments(&c)==LQ_OK &&
+           lqc_set_window_end(&c,ended)==LQ_OK && lqc_set_window_key_stop(&c,ended)==LQ_OK &&
+           lqc_enable_dynamic(&c)==LQ_OK && lqc_set_window_next(&c,idle_next)==LQ_OK &&
+           lqc_enable_history(&c)==LQ_OK && lqc_enable_tail_end(&c)==LQ_OK &&
+           lqc_enable_editable_tail(&c)==LQ_OK && lqc_require_source_id(&c)==LQ_OK &&
+           lqc_prefer_copy(&c)==LQ_OK);
+    assert(lqc_start_full(&c,0,1000)==LQC_PENDING && c.window_count==4 && !c.dynamic);
+    confirmed(&c,&f,1500,1,"/x",LQC_PLAYING);
+    confirmed(&c,&f,2500,2,"/y",LQC_TAIL_WAIT);
+    f.s.e.transport+=3;f.s.soft_epoch+=2;
+    assert(lqc_physical_navigation(&c,&f.s)==1);
+    confirmed(&c,&f,3500,1,"/x",LQC_PLAYING);
+    assert(c.copy_back==1 && lqc_copy_at_edge(&c,-1));
+    sched=(scheduled){0};lqr_init(&r,&c,schedule,&sched);
+    f.s.e.transport++;assert(lqc_physical_navigation(&c,&f.s)==1);
+    f.s.e.playing=0;f.ended=1;
+    assert(lqr_key_stop(&r,-1,500));complete(&r,&sched,4500);
+    assert(c.dynamic && !c.copy_back && c.replay_active && c.window_count==4);
+    confirmed(&c,&f,5000,1,"/a",LQC_WINDOW_WAIT);
+    assert(c.history_cursor==0 && !count(q));
+    for(int step=0;step<3;step++){
+        f.s.e.transport++;
+        assert(lqc_physical_navigation(&c,&f.s)==2);
+        f.s.e.playing=0;f.ended=1;
+        int direction=step==1?-1:1;
+        assert(lqr_key_stop(&r,direction,500));
+        complete(&r,&sched,6000+step*1000);
+        confirmed(&c,&f,6250+step*1000,1,step==1?"/a":"/x",LQC_WINDOW_WAIT);
+        assert(c.history_cursor==(size_t)(step!=1) && !count(q));
+    }
+    assert(f.sends==sends+5); /* native previous did not send a second command */
+    lqc_destroy(&c);
     lq_close(q);sqlite3_close(f.db);unlink(db);unlink(store);puts("full-plan and multi-window continuation tests passed");return 0;
 }

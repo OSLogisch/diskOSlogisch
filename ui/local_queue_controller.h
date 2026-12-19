@@ -10,6 +10,7 @@ typedef struct {
     long duration_ms; /* confirmed track duration; required for natural handoff */
     unsigned soft_epoch; /* atomically observed with e.transport */
     int soft_valid;
+    int paused; /* independently reported raw A2 pause, not position inference */
 } lqc_sample;
 /* Owner callbacks run on one owner thread. The adapter must acquire exclusive reserved-slot
  * ownership, fence queue edits, exclude books/remote/output changes, and
@@ -32,7 +33,7 @@ typedef struct {
     lq_view view; lqb_stock original; lqb_plan plan; lqb_ack ack;
     int status,held,head_only,error,original_mode;
     unsigned poll_at,last_seq,soft_epoch;
-    int soft_valid;
+    int soft_valid,ack_suspended;
     uint64_t last_token;
     int follow,explicit_next,initial_end,initial_key_next;
     int preview,owns_queue;
@@ -163,6 +164,11 @@ int lqc_copy_next(lqc *c,unsigned now,int (*send_next)(void *,const lqc_sample *
 /* A physical gesture belongs to stock. For a clean native copy, continue
  * following only the exact next occurrence; do not send another command. */
 int lqc_copy_external_navigation(lqc *c,unsigned after);
+/* One classified stock key, using a combined hard/soft epoch snapshot.
+ * Returns 1 for native copy, 2 for an editable/replay physical window.
+ * The latest sample may be a metadata gap or a new row: neither is ACKed here. */
+int lqc_physical_navigation(lqc *c,const lqc_sample *observed);
+int lqc_soft_checkpoint(lqc *c,const lqc_sample *observed);
 int lqc_copy_at_edge(const lqc *c,int direction); /* actual copied cursor, including copy_back */
 #define LQC_HISTORY_LIMIT 16u
 int lqc_enable_history(lqc *c);

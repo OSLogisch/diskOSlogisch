@@ -59,6 +59,7 @@ static unsigned g_a2_serial, g_a2_playing_report;
 static unsigned g_prepare_playing_frames;
 #endif
 static int g_a2_stopped, g_a2_candidate_unloaded;
+static uint64_t g_queue_pos_received_ms; /* [g_mu] latest local A103 receipt */
 static uint64_t g_a2_report_ms;  /* [g_recov_mu] monotonic receipt time of g_a2_report */
 static int g_a2_report_unloaded; /* [g_recov_mu] g_a2_report had a present but empty song: nothing loaded */
 /* Main-thread send evidence only; no command or player-state mutation. */
@@ -1057,6 +1058,7 @@ static void parse_frame(const char*buf,int n){
         errno=0; long ms=strtol(h,0,16);
         if(errno==ERANGE || ms<0) return;        /* overflow/negative -> reject, don't publish garbage */
         pthread_mutex_lock(&g_mu); g_state.position_ms=ms; g_state.seq++; g_state.pos_seq=g_state.seq;
+        g_queue_pos_received_ms=receiver_now_ms();
         queue_trace_record("a103",&g_state,0,0);
         pthread_mutex_unlock(&g_mu);
     } else if(buf[0]==97 && buf[1]==50){ /* "a2" state/metadata JSON */
@@ -1415,6 +1417,14 @@ int ipc_resume_snapshot(track_state_t *out, unsigned *serial, unsigned *toggle, 
 }
 int ipc_queue_raw_report(track_state_t *out,unsigned *serial,uint64_t *received_ms){
     return resume_snapshot(out,serial,NULL,NULL,received_ms);
+}
+int ipc_queue_position_evidence(unsigned seq,uint64_t *received_ms){
+    if(!seq || !received_ms)return 0;
+    pthread_mutex_lock(&g_mu);
+    int ok=g_state.pos_seq==seq && g_state.pos_seq!=g_state.path_seq && g_queue_pos_received_ms;
+    if(ok)*received_ms=g_queue_pos_received_ms;
+    pthread_mutex_unlock(&g_mu);
+    return ok;
 }
 /* Serial of the last complete stopped/unloaded -> loaded playing transition.
  * Kept at receipt so two replies between UI ticks cannot hide the edge. */
@@ -1895,6 +1905,7 @@ static int queue_start_guarded(const track_state_t *before,unsigned transport,un
         unsigned generation=g_generation;
         rc=intent==3?queue_pair_send(&generation,"0201000C0001"):
             intent==4?queue_pair_send(&generation,"0201000C0000"):
+            intent==5?queue_pair_send(&generation,"0103001000000000"):
             lqm_send_start(original_mode,queue_pair_send,&generation,mode_result);
         if(rc==0)*after=lqe_read(&g_queue_epoch);
     }
@@ -1916,6 +1927,10 @@ int ipc_queue_copy_next_guarded(const track_state_t *before,unsigned transport,u
 int ipc_queue_copy_pause_guarded(const track_state_t *before,unsigned transport,unsigned *after){
     int mode_result;
     return queue_start_guarded(before,transport,after,4,0,&mode_result);
+}
+int ipc_queue_copy_restart_guarded(const track_state_t *before,unsigned transport,unsigned *after){
+    int mode_result;
+    return queue_start_guarded(before,transport,after,5,0,&mode_result);
 }
 int ipc_queue_start_end_guarded(const track_state_t *before,unsigned transport,unsigned *after){
     int mode_result;

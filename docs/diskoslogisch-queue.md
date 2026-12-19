@@ -391,3 +391,46 @@ A potential stock navigation gesture at the frontier of a dirty Copy-first batch
 Physical Previous or a changed-token restart on an already acknowledged adjacent row of a dirty native copy is distinguished from advancing to a stale next row. The worker verifies the exact native ordinal and resumes the normal two-sample history acknowledgement without staging or sending a play command. Copy-edge detection uses the actual replay cursor (including the bounded history offset), so an edge STOP can be reconciled even while the user is behind the logical frontier. At a retained STOP, the adapter requires the exact raw report after the classified key before replaying or continuing; it never injects a duplicate stock Next/Previous command.
 
 The 16-entry history now has a lazy backward extension into the captured original stock order. Pressing Previous at its oldest retained entry can prepend one exact original occurrence at a time; replay is still a one-row staged window and never deletes a saved queue entry. Once the bounded history has evicted its original anchor or reached the beginning of the captured stock order, no older target is advertised. The final one-row editable tail is also treated as a navigation checkpoint, but only with the usual generation, source-ID, raw-stop and idle proof. Physical Play/Pause remains stock-owned: its same-track soft epoch is rebased by the queue controller rather than mirrored by a second transport frame. These paths are software-tested; key-event ordering, stock STOP behavior and reserved-slot lifetime still require device qualification.
+
+### Physical transport across native-copy and replay boundaries
+
+A replay physically contains one row even when the logical plan still
+remembers the original multi-row native window. Physical Previous at its
+first copied row can enter history; further Next/Previous on that replay
+use the actual one-row copy. Leaving a native backward traversal clears
+the native offset before continuing the editable replay. Replay does not
+remove a durable manual occurrence.
+
+The owner now admits one classified physical track gesture with a combined
+hard/soft transport snapshot. Intervening same-track pause/resume
+intents can be accounted for; an unexplained second hard action still
+revokes admission. Keys are drained before a simultaneous local queue
+worker completion. A raw pause during the pending playback ACK can keep
+a verified row suspended without deleting it or repeating DB verification.
+Resume requires fresh advancing evidence; paused or stopped metadata alone
+never consumes the requested occurrence. Initial physical Next may also
+use a confirmed paused original anchor if stock subsequently starts the
+exact adjacent row.
+
+At the edge of a retained copy, the controller first observes the stock
+handler. A post-key exact retained STOP can advance or replay history. If
+stock instead rewinds the same row, an actual fresh A103 backward jump
+allows logical navigation. If stock leaves that row playing, a bounded
+1.5-second grace period plus timestamped, plausibly advancing same-row
+A103 evidence permits a logical continuation; Previous with no earlier
+target can use one guarded seek. These alternatives do not send a second
+native Next/Previous or Play/Pause frame. Missing or ambiguous evidence
+cannot authorize a copy. A soft pause during the key wait cancels the
+STOP claim while retaining the acknowledged queue checkpoint when the
+same row is still playing or paused.
+
+The existing poll/wake pipe, input fd, single worker, and 16-occurrence
+session history are retained; the restart/no-op path adds only scalar
+position receipt and key evidence, not a new timer or a background
+thread. Clean native interior navigation still uses stock's normal
+copy and exact ordinal ACK. The current experiment does not grab the
+global input device or replace mq_player; stock owns volume settings and
+the toggle. Actual STOP/restart/no-op timing, interleaved rapid physical
+gestures, native navigation beyond the retained history, and the slot
+reader lifetime still require device validation. These changes do not
+qualify production playback or alter the opt-in default.

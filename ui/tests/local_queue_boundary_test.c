@@ -9,6 +9,9 @@ int main(void){
     lqc_sample a={.e={.local=1,.confirmed=1,.playing=1,.generation=1,.transport=2,.library=3,.media=4,.token=5,.row_id=1,.pos_seq=99,.path_seq=90,.position_ms=9800},.path="/a",.mode=1,.duration_ms=10000};
     lqc_sample b=a;b.e.token++;b.e.row_id=3;b.e.path_seq=100;b.e.pos_seq=101;b.e.position_ms=200;
     assert(lq_boundary_forward(&a,&b,&stock)); /* shuffled duplicate path */
+    lqc_sample paused=a;paused.e.playing=0;paused.paused=1;
+    assert(!lq_boundary_forward(&paused,&b,&stock));
+    assert(lq_boundary_forward_intent(&paused,&b,&stock,1));
     lqc_sample x=b;
     x.e.transport++;assert(!lq_boundary_forward(&a,&x,&stock));
     x=b;x.e.generation++;assert(!lq_boundary_forward(&a,&x,&stock));

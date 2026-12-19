@@ -179,7 +179,7 @@ static int dispatch(lqc *c,const lqc_sample *fresh,unsigned now,int intent){
     c->wire_state=LQC_WIRE_ACCEPTED;c->wire_after=epoch;
     int rc=lqb_ack_arm(&c->ack,&one,&fresh->e,epoch,now);
     if(rc!=LQ_OK)return stop(c,LQC_REFUSED,rc);
-    c->soft_epoch=fresh->soft_epoch;c->soft_valid=fresh->soft_valid;
+    c->soft_epoch=fresh->soft_epoch;c->soft_valid=fresh->soft_valid;c->ack_suspended=0;
     c->poll_at=now-250u;c->status=LQC_PENDING;return c->status;
 }
 int lqc_enable_segments(lqc *c){
@@ -490,6 +490,31 @@ static int window_identity(const lqc *c,const lqc_sample *s){
         (s->e.track==c->ack.target.song.track || (s->e.track==-1 && !s->e.flags)) &&
         !strcmp(s->path,c->ack.target.song.path);
 }
+int lqc_soft_checkpoint(lqc *c,const lqc_sample *s){
+    if(!c || !s || !c->held || c->ack.result!=LQB_STARTED ||
+       (c->status!=LQC_WINDOW_WAIT && c->status!=LQC_PLAYING && c->status!=LQC_TAIL_WAIT))return 0;
+    rebase_soft(c,s);
+    return window_identity(c,s);
+}
+/* A pause/resume during the two-sample ACK is not a new playback command.
+ * Rebase only an exclusively soft epoch; the exact target/source/ordinal
+ * proof and fresh progress are still required, including after seek. */
+static int rebase_pending_soft(lqc *c,const lqc_sample *s){
+    unsigned delta=s->e.transport-c->ack.transport;
+    if(!delta || delta>=0x80000000u || !c->soft_valid || !s->soft_valid ||
+       s->soft_epoch-c->soft_epoch!=delta || !s->e.local || s->mode!=0 ||
+       s->e.generation!=c->ack.generation || s->e.library!=c->ack.library ||
+       s->e.media!=c->ack.media)return 0;
+    c->ack.transport=s->e.transport;c->soft_epoch=s->soft_epoch;
+    c->ack.sampled=0;
+    return 1;
+}
+static int ack_current(const lqc *c,const lqc_sample *s){
+    return c->ack.row && usable(s) && s->e.row_id==c->ack.row &&
+        s->e.token==c->ack.token && s->e.flags==c->ack.target.song.flags &&
+        (s->e.track==c->ack.target.song.track || (s->e.track==-1 && !s->e.flags)) &&
+        !strcmp(s->path,c->ack.target.song.path);
+}
 static int window_proof(lqc *c,const lqc_sample *s,int next){
     if(!window_identity(c,s))return 0;
     if(next)return c->window_next && next_anchor(s) && c->window_next(c->ctx,s);
@@ -607,9 +632,14 @@ int lqc_set_window_key_stop(lqc *c,int (*fn)(void *,const lqc_sample *)){
     if(!c || c->status!=LQC_READY || c->held || c->preview || !c->segmented || !fn)return LQ_INVALID;
     c->window_key_stop=fn;return LQ_OK;
 }
+/* A replay is a one-row physical copy, even when window_count still
+ * describes the saved native logical window from before replay. */
+static int editable_key_window(const lqc *c){
+    return c && c->dynamic && (c->replay_active || c->window_count==1) &&
+        (window_ready(c) || dynamic_tail_ready(c));
+}
 int lqc_editable_external_navigation(lqc *c,unsigned after){
-    if(!c || !c->dynamic || (!window_ready(c) && !dynamic_tail_ready(c)) ||
-       c->window_count!=1 || c->ack.result!=LQB_STARTED ||
+    if(!editable_key_window(c) || c->ack.result!=LQB_STARTED ||
        after!=c->ack.transport+1u)return 0;
     /* Stock receives the event first or concurrently. Observe its result;
      * a volume-only or no-op gesture must not abandon a one-row queue. */
@@ -620,9 +650,9 @@ static int key_stop_proof(lqc *c,const lqc_sample *s){
         c->window_key_stop(c->ctx,s);
 }
 int lqc_continue_key_stop_begin(lqc *c,int direction,long prior_position){
-    if(!c || (direction!=1 && direction!=-1) || prior_position<0 || !c->window_key_stop)
+    if(!c || (direction!=1 && direction!=-1) || (direction<0 && prior_position<0) || !c->window_key_stop)
         return LQC_REFUSED;
-    int editable=c->dynamic && (window_ready(c) || dynamic_tail_ready(c)) && c->window_count==1;
+    int editable=editable_key_window(c);
     /* A stock edge STOP is followed only after its exact raw report. Use
      * the actual copied ordinal, not the logical frontier, while replaying
      * earlier history inside a native batch. */
@@ -790,7 +820,7 @@ int lqc_continue_worker(lqc *c){
     }
     if(rc==LQ_OK && c->continuation_key_stop && !c->dynamic){
         c->dynamic=1;c->editable_tail=1;c->require_source_id=1;
-        c->copy_dirty=0;c->copy_nav=0;
+        c->copy_dirty=0;c->copy_nav=0;c->copy_back=0;
     }
     if(c->dynamic){
         if(rc==LQ_OK){
@@ -897,7 +927,7 @@ static int arm_next(lqc *c,unsigned now){
     a.generation=c->ack.generation;a.transport=c->ack.transport;
     a.library=c->ack.library;a.media=c->ack.media;
     a.pre_token=c->last_token;a.pre_seq=c->last_seq;a.at=now;a.result=LQB_WAIT;
-    c->ack=a;c->status=LQC_PENDING;return 1;
+    c->ack=a;c->ack_suspended=0;c->status=LQC_PENDING;return 1;
 }
 int lqc_copy_external_navigation(lqc *c,unsigned after){
     if(!c || !c->held || c->preview || c->dynamic || !c->prefer_copy ||
@@ -911,6 +941,26 @@ int lqc_copy_external_navigation(lqc *c,unsigned after){
      * The UI separately watches only true window edges for a retained STOP. */
     c->ack.transport=after;c->copy_nav=1;
     return 1;
+}
+int lqc_physical_navigation(lqc *c,const lqc_sample *s){
+    if(!c || !s || !c->held || c->ack.result!=LQB_STARTED ||
+       !s->e.local || s->mode!=0 || s->e.generation!=c->ack.generation ||
+       s->e.library!=c->ack.library || s->e.media!=c->ack.media)return 0;
+    unsigned delta=s->e.transport-c->ack.transport;
+    if(!delta || delta>=0x80000000u)return 0;
+    /* The input owner may drain pause/resume and track keys in the same
+     * iteration. Count only the one new hard track gesture; never absorb
+     * a second hard action (list change, lost input, another skip). */
+    if(delta!=1u && (!c->soft_valid || !s->soft_valid ||
+                    s->soft_epoch-c->soft_epoch!=delta-1u))return 0;
+    if(c->soft_valid && s->soft_valid && s->soft_epoch-c->soft_epoch!=delta-1u)return 0;
+    unsigned previous=c->ack.transport;
+    c->ack.transport=s->e.transport-1u;
+    int route=lqc_copy_external_navigation(c,s->e.transport)?1:
+        lqc_editable_external_navigation(c,s->e.transport)?2:0;
+    if(!route){c->ack.transport=previous;return 0;}
+    if(s->soft_valid){c->soft_epoch=s->soft_epoch;c->soft_valid=1;}
+    return route;
 }
 int lqc_copy_at_edge(const lqc *c,int direction){
     if(!c || (direction!=1 && direction!=-1) || !c->prefer_copy || c->dynamic ||
@@ -942,7 +992,25 @@ int lqc_copy_next(lqc *c,unsigned now,int (*send_next)(void *,const lqc_sample *
 }
 static int apply_ack(lqc *c,const lqc_sample *s,unsigned now){
     if(c->follow && c->index>0 && s->mode!=0)return stop(c,LQC_CANCELLED,LQ_STALE);
+    /* A verified row can remain paused for hours without a timeout or
+     * any SQLite work. Resume starts a fresh progress window. An unknown
+     * or STOP report cannot suspend an unconfirmed dispatch. */
+    if(c->ack_suspended && !ack_current(c,s)){
+        if(usable(s))return stop(c,LQC_CANCELLED,LQ_STALE);
+        if(now-c->ack.at>=LQB_ACK_MS)return stop(c,LQC_TIMEOUT,LQ_STALE);
+        return c->status;
+    }
+    if(ack_current(c,s) && s->paused){
+        c->ack_suspended=1;c->ack.at=now;c->ack.sampled=0;
+        return c->status;
+    }
+    if(c->ack_suspended){
+        c->ack_suspended=0;c->ack.at=now;c->ack.sampled=0;
+    }
     int rc=lqb_ack_poll(&c->ack,&s->e,now);
+    if(rc==LQB_WAIT && ack_current(c,s) && s->paused){
+        c->ack_suspended=1;c->ack.at=now;
+    }
     if(rc==LQB_STARTED){
         c->wire_state=LQC_WIRE_STARTED;
         if(c->prefer_copy && !c->dynamic && (c->copy_nav || c->copy_back)){
@@ -980,6 +1048,7 @@ int lqc_poll_begin(lqc *c,unsigned now){
     lqc_sample a;
     if(!observe(c,&a))return stop(c,LQC_CANCELLED,LQ_ERROR);
     if(following)rebase_soft(c,&a);
+    else rebase_pending_soft(c,&a);
     if(!epochs(c,&a))return stop(c,LQC_CANCELLED,LQ_STALE);
     if(following){
         if(a.mode!=0)return stop(c,LQC_CANCELLED,LQ_STALE);
@@ -1007,9 +1076,10 @@ int lqc_poll_begin(lqc *c,unsigned now){
         if(!arm_next(c,now))return stop(c,LQC_CANCELLED,LQ_STALE);
     }
     if(c->follow && c->index>0 && a.mode!=0)return stop(c,LQC_CANCELLED,LQ_STALE);
-    if(a.mode==0 && lqp_ack_duplicate(&c->ack,&a.e,now))return c->status;
-    if(usable(&a) && a.mode==0 && a.e.token!=c->ack.pre_token && a.e.playing &&
-       a.e.position_ms>=0 && lq_boundary_fresh(a.e.pos_seq,a.e.path_seq) && now-c->ack.at<LQB_ACK_MS){
+    if(c->ack_suspended && (!ack_current(c,&a) || a.paused))return apply_ack(c,&a,now);
+    if(!c->ack_suspended && a.mode==0 && lqp_ack_duplicate(&c->ack,&a.e,now))return c->status;
+    if(usable(&a) && a.mode==0 && a.e.token!=c->ack.pre_token && (a.e.playing || a.paused) &&
+       a.e.position_ms>=0 && lq_boundary_fresh(a.e.pos_seq,a.e.path_seq) && (c->ack_suspended || now-c->ack.at<LQB_ACK_MS)){
         c->before=a;c->before.e.path=c->before.path;
         c->verified_row=0;c->verified_wrong=0;c->verified_last_row=0;
         c->status=LQC_VERIFYING;return c->status;
@@ -1066,6 +1136,7 @@ int lqc_poll_finish(lqc *c,unsigned now){
     if(!c || c->status!=LQC_VERIFIED || !c->held)return LQC_REFUSED;
     lqc_sample fresh;
     if(!observe(c,&fresh))return stop(c,LQC_CANCELLED,LQ_ERROR);
+    if(rebase_pending_soft(c,&fresh))c->before.e.transport=fresh.e.transport;
     if(!epochs(c,&fresh))return stop(c,LQC_CANCELLED,LQ_STALE);
     if(same(&c->before,&fresh) && fresh.mode==0){
         /* A worker verified the earlier identity. Never apply that proof

@@ -52,9 +52,10 @@ static atomic_int done;
 static lv_timer_t *worker_timer;
 static int busy,cache_ok;
 static lqw boundary_watch;
-static struct {lql_anchor anchor;unsigned at,serial;int valid;uint64_t pressed_ms;} initial_key;
+static struct {lql_anchor anchor;unsigned at,serial;int valid,prior_proven;uint64_t pressed_ms;} initial_key;
 static lql_anchor key_anchor;
 static unsigned key_anchor_at;
+static uint64_t key_anchor_observed_ms;
 static int key_anchor_valid;
 static lqp_report watch_report;
 static unsigned load_attempt;
@@ -83,9 +84,9 @@ static int live_initial_key_stop;
 static int live_mode_lock; /* accepted dispatch keeps the copied order sequential */
 /* One classified physical track gesture, with the pre-stop raw A2 serial.
  * No timer/thread: inspect only during the existing queue watch. */
-static struct {unsigned epoch,serial,at;int direction;long position;uint64_t pressed_ms;} live_key;
+static struct {unsigned epoch,serial,at,position_seq;int direction;long position;uint64_t pressed_ms;} live_key;
 static struct {unsigned epoch;int direction;uint64_t pressed_ms;} save_key;
-static struct {uint64_t token;long ms;int valid;} live_position;
+static struct {uint64_t token,observed_ms;long ms;unsigned seq,at;int valid;} live_position;
 static lqb_tail_row live_forward[LQC_HISTORY_LIMIT-1];
 static size_t live_forward_count;
 int lqui_live_active(void){return live!=NULL && !live_stock_tail;}
@@ -484,7 +485,8 @@ void lqui_deliver(void){
 }
 static int submit_job(int op,int reopen){
     if(edits_blocked() || (live && op==J_PROBE)){
-        if(op!=J_READ)ui_toast("Queue is busy - try again");return 0;
+        if(op!=J_READ)ui_toast("Queue is busy - try again");
+        return 0;
     }
     /* The complete original suffix is already playing in stock order.
      * Relinquish follow for a new manual edit, never discard an unstaged
@@ -520,7 +522,8 @@ static int start_worker(void){
     /* Keep the existing 80 ms timer as a fallback for isolated hosts or
      * a failed wake pipe. Normal completion is event-driven. */
     worker_timer=lv_timer_create(worker_fallback,80,NULL);
-    if(!worker_timer){free(job.group);job.group=NULL;if(job.op!=J_CONTROLLER && job.op!=J_READ)ui_toast("Queue unavailable");return 0;}
+    if(!worker_timer){free(job.group);job.group=NULL;if(job.op!=J_CONTROLLER && job.op!=J_READ)ui_toast("Queue unavailable");
+        return 0;}
     atomic_store_explicit(&done,0,memory_order_relaxed);busy=1;
     pthread_t th;pthread_attr_t attr;
     int rc=pthread_attr_init(&attr);
@@ -531,7 +534,8 @@ static int start_worker(void){
         pthread_attr_destroy(&attr);
     }
     if(rc){busy=0;free(job.group);job.group=NULL;lv_timer_delete(worker_timer);worker_timer=NULL;
-        if(job.op!=J_CONTROLLER && job.op!=J_READ)ui_toast("Queue unavailable");return 0;}
+        if(job.op!=J_CONTROLLER && job.op!=J_READ)ui_toast("Queue unavailable");
+        return 0;}
     return 1;
 }
 /* The actual owner/worker path is exercised in read-only mode. Acquire
@@ -715,7 +719,7 @@ static void finish_live(void){
             status,live->error,live->wire_state,live->index);
     lqc_destroy(live);free(live);live=NULL;live_runner.controller=NULL;
     free(live_tail);live_tail=NULL;live_tail_count=live_tail_total=live_tail_remaining=0;live_tail_known=0;
-    live_forward_count=0;live_stock_tail=0;live_mode_lock=0;live_key.direction=0;live_initial_key_stop=0;live_position.valid=0;
+    live_forward_count=0;live_stock_tail=0;live_mode_lock=0;live_key.direction=0;save_key.direction=0;live_initial_key_stop=0;live_position.valid=0;
     if(screen_current()==SCR_UPNEXT && local())upnext_manual_changed();
     if(status<0 && local())ui_toast(error==LQS_UNSUPPORTED?
         "Queue track or order unsupported - saved songs retained":
@@ -749,6 +753,12 @@ static void live_complete(void){
         lqr_cancel(&live_runner);
     lqr_complete(&live_runner,phase,serial,lv_tick_get());
     if(phase==LQR_CONTINUE)live_key.direction=0;
+    if(!live_runner.pending && live->ack.result==LQB_STARTED && live->last_token==live->ack.token &&
+       (!live_position.valid || live_position.token!=live->last_token)){
+        live_position.token=live->last_token;live_position.ms=live->ack.position;
+        live_position.seq=live->ack.last_seq;live_position.at=lv_tick_get();
+        live_position.observed_ms=ui_wake_now();live_position.valid=1;
+    }
     if(phase==LQR_SAVE && save_key.direction){
         int direction=save_key.direction;
         save_key.direction=0;
@@ -845,10 +855,16 @@ void lqui_external_navigation(unsigned after,int track_direction,uint64_t presse
             if(key_anchor_valid && key_anchor.transport+1u==after &&
                now-key_anchor_at<=LQ_BOUNDARY_AGE_MS){
                 initial_key.anchor=key_anchor;
+                initial_key.prior_proven=pressed_ms && key_anchor_observed_ms<=pressed_ms;
                 initial_key.anchor.transport=after;
                 initial_key.valid=1;
             }else if(ui_queue_watch_anchor(&initial_key.anchor) && initial_key.anchor.transport==after &&
-                     lqw_valid(&initial_key.anchor))initial_key.valid=1;
+                     lqw_key_anchor_valid(&initial_key.anchor)){
+                uint64_t received;
+                initial_key.valid=1;
+                initial_key.prior_proven=pressed_ms &&
+                    ipc_queue_position_evidence(initial_key.anchor.pos_seq,&received) && received<=pressed_ms;
+            }
             if(initial_key.valid){
                 track_state_t raw;uint64_t received_ms;
                 initial_key.at=now;initial_key.pressed_ms=pressed_ms;
@@ -865,26 +881,31 @@ void lqui_external_navigation(unsigned after,int track_direction,uint64_t presse
     }
     if((busy && job.op==J_CONTROLLER) || live_runner.pending || live_runner.cancelled)return;
     live_key.direction=0;
-    int copy=lqc_copy_external_navigation(live,after);
-    if(copy){
-        /* Internal native ordinals are ACKed by the copy follower. Only
-         * retain STOP evidence at the actual edge of the copied window;
-         * copy_back changes the physical cursor without changing index. */
-        if(!lqc_copy_at_edge(live,track_direction))return;
-    }else if(!lqc_editable_external_navigation(live,after))return;
-    track_state_t raw;unsigned serial;uint64_t received_ms;
     lqc_sample s;
-    if(!ipc_queue_raw_report(&raw,&serial,&received_ms) ||
-       (raw.state!=0 && !(raw.state==2 && lq_key_report_after(pressed_ms,received_ms,serial,serial))) ||
-       !ui_queue_follow_sample(&s) || !s.e.confirmed || s.e.position_ms<0 ||
-       s.e.transport!=after || s.e.token!=live->last_token || s.e.row_id!=live->ack.row ||
-       s.e.generation!=live->ack.generation || s.e.library!=live->ack.library || s.e.media!=live->ack.media ||
-       raw.playback_token!=s.e.token || raw.player_generation!=s.e.generation ||
-       !raw.pos_id_valid || raw.pos_id!=s.e.row_id || strcmp(raw.path,s.path))return;
+    if(!ui_queue_follow_sample(&s) || s.e.transport!=after)return;
+    int route=lqc_physical_navigation(live,&s);
+    if(!route || (route==1 && !lqc_copy_at_edge(live,track_direction)))return;
+    /* Arm on the classified key and acknowledged epoch, even if stock
+     * has already reset the position or is between A2/A103 reports.
+     * The later STOP/restart must independently prove exact row identity. */
+    track_state_t raw;unsigned serial=0;uint64_t received_ms;
+    (void)ipc_queue_raw_report(&raw,&serial,&received_ms);
+    long prior=-1;unsigned seq=0;
+    if(live_position.valid && live_position.token==live->last_token &&
+       now-live_position.at<=LQ_BOUNDARY_AGE_MS &&
+       (!pressed_ms || live_position.observed_ms<=pressed_ms)){
+        prior=live_position.ms;seq=live_position.seq;
+    }
+    if(s.e.confirmed && !s.e.provisional && s.e.token==live->last_token &&
+       s.e.row_id==live->ack.row && s.e.position_ms>=0){
+        uint64_t pos_received;
+        /* If an A103 beat the evdev reader, do not call its reset
+         * position the pre-key position. Prefer the saved checkpoint. */
+        if(pressed_ms && ipc_queue_position_evidence(s.e.pos_seq,&pos_received) &&
+           pos_received<=pressed_ms){prior=s.e.position_ms;seq=s.e.pos_seq;}
+    }
     live_key.epoch=after;live_key.serial=serial;live_key.at=now;live_key.pressed_ms=pressed_ms;
-    live_key.direction=track_direction;
-    live_key.position=raw.state==2 && live_position.valid && live_position.token==s.e.token?
-        live_position.ms:s.e.position_ms;
+    live_key.direction=track_direction;live_key.position=prior;live_key.position_seq=seq;
 }
 
 int lqui_transport_next(void){
@@ -966,6 +987,42 @@ int lqui_transport_previous(void){
     if(lqr_window_previous(&live_runner,&request))return 1;
     finish_live();ui_toast("Queue not ready - try again");return -1;
 }
+/* At a materialized edge stock can restart the current row, or simply
+ * leave it playing. Use a timestamped A103 rewind or (after the grace
+ * period) plausible continuing progress, never a guessed timer alone.
+ * The guarded continuation sends a type-5 copy, NOT another stock skip. */
+static int live_key_playing(const lqc_sample *sample,int allow_noop){
+    uint64_t received_ms;
+    if(!sample || !sample->e.playing || !lqc_soft_checkpoint(live,sample) ||
+       !ipc_queue_position_evidence(sample->e.pos_seq,&received_ms))return 0;
+    int restarted=lq_key_restarted(live_key.pressed_ms,received_ms,live_key.position_seq,
+                                 sample->e.pos_seq,live_key.position,sample->e.position_ms);
+    if(!restarted && !(allow_noop &&
+       lq_key_noop(live_key.pressed_ms,received_ms,live_key.position_seq,sample->e.pos_seq,
+                   live_key.position,sample->e.position_ms)))return 0;
+    if(!live_window_next(NULL,sample))return 0;
+    int direction=live_key.direction;long prior=live_key.position;
+    live_key.direction=0;
+    if(direction<0){
+        if(prior<3000 && lqc_history_can_previous(live))
+            return lqr_window_previous(&live_runner,sample);
+        if(!restarted){
+            /* Stock did not restart. Seek only the guarded same row,
+             * without a second Previous or slot rewrite. */
+            track_state_t raw;unsigned tx,after;
+            if(ipc_queue_identity(&raw,&tx) && tx==sample->e.transport &&
+               raw.player_generation==sample->e.generation && raw.playback_token==sample->e.token &&
+               raw.pos_id==sample->e.row_id && raw.path_seq==sample->e.path_seq &&
+               !strcmp(raw.path,sample->path) && sample->e.library==ipc_library_epoch() &&
+               sample->e.media==sd_io_media_generation())
+                return ipc_queue_copy_restart_guarded(&raw,tx,&after)==0;
+        }
+        return 0;
+    }
+    if(live->dynamic)return lqr_window_next(&live_runner,sample);
+    if(live->copy_dirty)return lqr_copy_replan(&live_runner);
+    return 0; /* clean native copy, at the logical end */
+}
 static int submit(int op,int reopen){return submit_job(op,reopen);}
 void lqui_refresh(void){if(local() && !busy)submit(J_READ,0);}
 /* Preview only: load the saved queue on startup without visiting Up Next.
@@ -984,24 +1041,38 @@ void lqui_watch_tick(unsigned now,const track_state_t *report,int playing){
             int fresh=report && lqp_report_changed(&watch_report,
                 report->player_generation,report->seq,epoch,playing);
             if(live_key.direction && !live_initial_key_stop){
-                if(epoch==live_key.epoch && (fresh || now-live->poll_at>=250u)){
-                    lqc_sample stopped;
-                    if(ui_queue_follow_sample(&stopped) && live_window_key_stop(NULL,&stopped) &&
-                       lqr_key_stop(&live_runner,live_key.direction,live_key.position))return;
+                lqc_sample sample;
+                int have=ui_queue_follow_sample(&sample);
+                if(epoch!=live_key.epoch){
+                    /* Pause/resume after a gesture revokes its STOP
+                     * authority, but an exclusively soft same-row intent
+                     * should keep the queue rather than discard history. */
+                    if(have && (sample.e.playing || sample.paused) && lqc_soft_checkpoint(live,&sample))
+                        live_key.direction=0;
+                    else{live_key.direction=0;lqr_cancel(&live_runner);finish_live();return;}
+                }else{
+                    if(have && (fresh || now-live_key.at>=LQ_KEY_WINDOW_MS || now-live->poll_at>=250u)){
+                        if(live_window_key_stop(NULL,&sample) &&
+                           lqr_key_stop(&live_runner,live_key.direction,live_key.position))return;
+                        if(live_key_playing(&sample,now-live_key.at>=LQ_KEY_WINDOW_MS))return;
+                    }
+                    if(live_key.direction){
+                        int same=have && sample.e.confirmed && !sample.e.provisional &&
+                            sample.e.token==live->last_token && sample.e.row_id==live->ack.row;
+                        int key_state=lq_key_pending(now-live_key.at,1,same,
+                            have && (sample.e.playing || sample.paused));
+                        if(key_state==LQ_KEY_REFUSE){live_key.direction=0;lqr_cancel(&live_runner);finish_live();return;}
+                        if(key_state==LQ_KEY_CLEAR)live_key.direction=0;
+                        else if(!have || !sample.e.playing)return; /* key STOP is not EOF in ANY playback phase */
+                    }
                 }
-                int key_state=lq_key_pending(now-live_key.at,epoch==live_key.epoch,
-                    report && report->player_confirmed && !report->provisional &&
-                    report->playback_token==live->last_token && report->pos_id_valid &&
-                    report->pos_id==live->ack.row,playing);
-                if(key_state==LQ_KEY_REFUSE){live_key.direction=0;lqr_cancel(&live_runner);finish_live();return;}
-                if(key_state==LQ_KEY_CLEAR)live_key.direction=0;
-                else if(!playing && live->status==LQC_WINDOW_WAIT)return; /* key STOP is not EOF */
             }
-            if(fresh && playing && report->playback_token==live->last_token &&
+            if(fresh && !live_key.direction && playing && report->playback_token==live->last_token &&
                report->pos_id_valid && report->pos_id==live->ack.row &&
                report->position_ms>=0 && lql_position_fresh(report->pos_seq,report->path_seq)){
                 live_position.token=report->playback_token;live_position.ms=report->position_ms;
-                live_position.valid=1;
+                live_position.seq=report->pos_seq;live_position.at=now;
+                live_position.observed_ms=ui_wake_now();live_position.valid=1;
             }
             if(live->status==LQC_WINDOW_WAIT && !live->copy_dirty && !live->copy_nav){
                 if(fresh || now-live->poll_at>=250u){
@@ -1038,7 +1109,7 @@ void lqui_watch_tick(unsigned now,const track_state_t *report,int playing){
     if(!report)return;
     unsigned epoch=ipc_queue_epoch();
     int changed=lqp_report_changed(&watch_report,report->player_generation,report->seq,epoch,playing);
-    if(initial_key.valid && (epoch!=initial_key.anchor.transport || now-initial_key.at>1500u))initial_key.valid=0;
+    if(initial_key.valid && (epoch!=initial_key.anchor.transport || now-initial_key.at>LQ_BOUNDARY_AGE_MS))initial_key.valid=0;
     if(!changed && !((boundary_watch.pending || initial_key.valid) && !busy))return;
     if(initial_key.valid && report->playback_token!=initial_key.anchor.token){
         lql_anchor current;
@@ -1056,8 +1127,23 @@ void lqui_watch_tick(unsigned now,const track_state_t *report,int playing){
     lqw_fence(&boundary_watch,report->player_generation,epoch);
     lql_anchor current,previous;
     if(!ui_queue_watch_anchor(&current)){lqw_feed(&boundary_watch,NULL,now,NULL);return;}
-    if(changed && lqw_valid(&current)){
-        key_anchor=current;key_anchor_at=now;key_anchor_valid=1;
+    if(changed && lqw_key_anchor_valid(&current)){
+        key_anchor=current;key_anchor_at=now;key_anchor_observed_ms=ui_wake_now();key_anchor_valid=1;
+    }
+    /* The stock list may leave its final row playing on physical
+     * Next. Same-row progress after the bounded key window can admit
+     * the saved head without inventing an original successor. */
+    if(initial_key.valid && now-initial_key.at>=LQ_KEY_WINDOW_MS &&
+       lql_same(&initial_key.anchor,&current) && current.playing){
+        uint64_t pos_received;
+        if(initial_key.prior_proven && ipc_queue_position_evidence(current.pos_seq,&pos_received) &&
+           lq_key_noop(initial_key.pressed_ms,pos_received,initial_key.anchor.pos_seq,
+                       current.pos_seq,initial_key.anchor.position_ms,current.position_ms)){
+            if(busy)return;
+            if(drag.row)drag_reset(1);
+            if(begin_live(NULL,&current,0,0)){lqw_reset(&boundary_watch);return;}
+        }
+        initial_key.valid=0;
     }
     /* Next at the original list's final row can yield a retained STOP
      * instead of a new token. The prepare worker still proves last-row

@@ -13,9 +13,29 @@ int main(void){
     assert(!lq_key_report_after(10000,11501,4,5));
     assert(!lq_key_report_after(0,10001,5,5));
     assert(lq_key_report_after(0,10001,~0u,0));  /* serial wrap */
+    assert(lq_key_restarted(10000,10100,10,11,850,0));
+    assert(lq_key_restarted(10000,10100,~0u,1,3500,100));
+    assert(!lq_key_restarted(0,10100,10,11,850,0)); /* no monotonic key clock */
+    assert(!lq_key_restarted(10000,9999,10,11,850,0)); /* A103 predated key */
+    assert(!lq_key_restarted(10000,11501,10,11,850,0)); /* unrelated later rewind */
+    assert(!lq_key_restarted(10000,10100,10,10,850,0)); /* repeated position */
+    assert(!lq_key_restarted(10000,10100,11,10,850,0)); /* regressed seq */
+    assert(!lq_key_restarted(10000,10100,10,11,850,900)); /* still playing */
+    assert(!lq_key_restarted(10000,10100,10,11,850,750)); /* negligible jitter */
+
+    assert(lq_key_noop(10000,11500,10,11,850,2150));
+    assert(!lq_key_noop(10000,10999,10,11,850,1400));
+    assert(!lq_key_noop(10000,11500,10,11,850,0));
+    assert(!lq_key_noop(10000,11500,10,11,850,900));
+    assert(!lq_key_noop(10000,11500,10,11,850,7000));
+    assert(!lq_key_noop(10000,12501,10,11,850,2150));
+    assert(!lq_key_noop(10000,11500,10,10,850,2150));
+    assert(!lq_key_noop(0,11500,10,11,850,2150));
 
     lql_anchor a={.generation=1,.transport=2,.library=3,.media=4,.token=5,.mode=0,.row_id=1,.playing=1,.pos_seq=99,.path_seq=90,.position_ms=9800,.duration_ms=10000,.path="/a"};
     lql_anchor b=a;b.token++;b.row_id++;b.path_seq=100;b.pos_seq=101;b.position_ms=200;strcpy(b.path,"/b");
+    lql_anchor paused=a;paused.playing=0;paused.paused=1;
+    assert(lqw_key_anchor_valid(&paused) && !lqw_valid(&paused) && lqw_key_next_candidate(&paused,&b));
     lqw w={0};lql_anchor prev;
     assert(!lqw_feed(&w,&a,100,&prev));
     assert(!lqw_feed(&w,NULL,200,&prev));

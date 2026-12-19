@@ -8,7 +8,7 @@ typedef struct {
     unsigned generation,transport,pos_seq,path_seq,soft_epoch;
     int soft_valid;
     uint64_t token,library,media;
-    int mode,row_id,flags,playing,track;
+    int mode,row_id,flags,playing,track,paused;
     long position_ms,duration_ms;
     char path[LQ_PATH];
 } lql_anchor;
@@ -65,7 +65,7 @@ static inline int lql_sample(const lql_anchor *a,lqc_sample *out){
         .local=1,.confirmed=1,.playing=a->playing,.row_id=a->row_id,.track=a->flags?a->track:-1,.flags=a->flags,.position_ms=a->position_ms};
     memcpy(out->path,a->path,strlen(a->path)+1);out->e.path=out->path;
     out->mode=a->mode;out->duration_ms=a->duration_ms;
-    out->soft_epoch=a->soft_epoch;out->soft_valid=a->soft_valid;return 1;
+    out->soft_epoch=a->soft_epoch;out->soft_valid=a->soft_valid;out->paused=a->paused;return 1;
 }
 /* Incomplete reports retain only epochs. No path or row can be verified
  * and no queue occurrence can be consumed on the basis of this sample. */

@@ -2330,7 +2330,7 @@ static int queue_live_anchor(lql_anchor *out,int passive){
     out->generation=st.player_generation;out->transport=tx;out->token=st.playback_token;
     out->soft_epoch=soft;out->soft_valid=1;
     out->library=library;out->media=media;out->mode=mode;out->row_id=st.pos_id;
-    out->flags=(st.is_cue?1:0)|(st.is_sacd?2:0);out->track=st.song_subtrack;out->playing=st.state!=2 && ui_is_playing();
+    out->flags=(st.is_cue?1:0)|(st.is_sacd?2:0);out->track=st.song_subtrack;out->playing=st.state==0 || (st.state<0 && ui_is_playing());out->paused=st.state==1;
     out->pos_seq=st.pos_seq;out->path_seq=st.path_seq;
     out->position_ms=st.position_ms;out->duration_ms=st.duration_ms;
     memcpy(out->path,st.path,strlen(st.path)+1);
@@ -2360,7 +2360,7 @@ int ui_queue_follow_sample(lqc_sample *out){
        strlen(st.path)>=sizeof a.path)return 0;
     a.row_id=st.pos_id;a.pos_seq=st.pos_seq;a.path_seq=st.path_seq;
     a.flags=(st.is_cue?1:0)|(st.is_sacd?2:0);a.track=st.song_subtrack;
-    a.position_ms=st.position_ms;a.duration_ms=st.duration_ms;a.playing=st.state!=2 && ui_is_playing();
+    a.position_ms=st.position_ms;a.duration_ms=st.duration_ms;a.playing=st.state==0 || (st.state<0 && ui_is_playing());a.paused=st.state==1;
     memcpy(a.path,st.path,strlen(st.path)+1);
     return lql_sample(&a,out);
 }
@@ -5058,6 +5058,7 @@ static int sender_keys(void){
             else if(ev[i].code == SYN_REPORT) dropped = 0;
             continue;
         }
+        if(dropped)continue;
         if(ho_key_is_press(ev[i].type, ev[i].code, ev[i].value)){   /* value 0 / 2 and codes 268 / 269 never reach this */
             /* Stock owns the toggle. The same-track soft epoch lets an
              * acknowledged local queue rebase across pause/resume; never
@@ -5561,6 +5562,11 @@ int main(int argc, char **argv){
     uint32_t still_due=lv_tick_get();
     for(;;){
         delivery=ui_wake_topics(delivery|ui_wake_take());
+        /* Fence physical intents before processing a simultaneous queue
+         * worker completion. The existing wake poll already watches this fd. */
+        int volume_reader_open = -1;
+        if((delivery&UI_WAKE_QUEUE) && playback_source()==PB_SRC_LOCAL && ui_queue_slot_qualified())
+            volume_reader_open=sender_keys();
         if(delivery&UI_WAKE_SCAN){scanner_poll(NULL);delivery&=~UI_WAKE_SCAN;}
         if(delivery&UI_WAKE_NAMES){dnui_deliver();delivery&=~UI_WAKE_NAMES;}
         if(delivery&UI_WAKE_QUEUE){lqui_deliver();delivery&=~UI_WAKE_QUEUE;}
@@ -5603,7 +5609,7 @@ int main(int argc, char **argv){
          * set a volume, power OFF with the button, power ON -> should return to that volume. */
         /* Observe physical keys before idle expiry. Fall back to reports when
          * no reader is available, preserving older firmware's activity path. */
-        int volume_reader_open = sender_keys();
+        if(volume_reader_open<0)volume_reader_open=sender_keys();
         if(g_volume_keys != last_volume_key){
             last_volume_key = g_volume_keys;
             if(bl_state == 0){
