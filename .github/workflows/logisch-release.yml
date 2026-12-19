@@ -27,11 +27,19 @@ jobs:
           git merge-base --is-ancestor d49a19d132bd8840a64472839beeec3868ad92ff "$GITHUB_SHA"
           version=$(sed -n 's/^#define DISKOS_VERSION "\([^"]*\)"$/\1/p' ui/version.h)
           test "$GITHUB_REF_NAME" = "v$version"
-          # Dispatch is reserved for the explicitly authorized, one-time 1.3.0 test release.
+          # Dispatch is restricted to explicit one-time owner-authorized WLAN tests.
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            test "$GITHUB_REF" = refs/tags/v1.3.0
-            test "$(git rev-parse HEAD^)" = f675a15f0fea9159e6186811b4d7b3b2dd06ad91
-            git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/logisch-release.yml' ':!.github/workflows/logisch-test-release-130.yml' ':!tools/logisch-ota-release-guard.py' ':!tools/logisch-ota-release-guard-test.py' ':!docs/logisch-ota-release.md'
+            case "$GITHUB_REF" in
+              refs/tags/v1.3.0)
+                test "$(git rev-parse HEAD^)" = f675a15f0fea9159e6186811b4d7b3b2dd06ad91
+                git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/logisch-release.yml' ':!.github/workflows/logisch-test-release-130.yml' ':!tools/logisch-ota-release-guard.py' ':!tools/logisch-ota-release-guard-test.py' ':!docs/logisch-ota-release.md'
+                ;;
+              refs/tags/v1.3.1)
+                test "$(git rev-parse HEAD^)" = 65004e8f828d8e6d21178359b0541c73b700e073
+                git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/logisch-release.yml' ':!.github/workflows/logisch-test-release-131.yml' ':!tools/logisch-ota-release-guard.py' ':!tools/logisch-ota-release-guard-test.py' ':!docs/logisch-ota-release.md'
+                ;;
+              *) exit 1;;
+            esac
           fi
           python3 tools/logisch-ota-compat.py
           python3 -c 'import re,sys; assert re.fullmatch(r"(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})",sys.argv[1])' "$version"
@@ -53,7 +61,7 @@ jobs:
   publish:
     needs: [gate, native, target, server-proof, server-browser, server-screenshots]
     # Legacy release authorization must not enable this pipeline (or vice versa).
-    if: github.ref_type == 'tag' && vars.DISKOS_OTA_RELEASE_V2_ENABLED == 'true' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref_name == 'v1.3.0'))
+    if: github.ref_type == 'tag' && vars.DISKOS_OTA_RELEASE_V2_ENABLED == 'true' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (github.ref_name == 'v1.3.0' || github.ref_name == 'v1.3.1')))
     runs-on: ubuntu-24.04
     # Configure the environment with required approval and permitted tags.
     environment: diskoslogisch-release
@@ -72,7 +80,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ROOT_HASH: ${{ vars.DISKOS_OTA_ROOT_SHA256 }}
           QUALIFIED_SHA: ${{ vars.DISKOS_OTA_QUALIFIED_SHA }}
-          SOFTWARE_TEST_RELEASE: ${{ github.event_name == 'workflow_dispatch' && github.ref_name == 'v1.3.0' }}
+          SOFTWARE_TEST_RELEASE: ${{ github.event_name == 'workflow_dispatch' && (github.ref_name == 'v1.3.0' || github.ref_name == 'v1.3.1') }}
         run: |
           set -eu
           test "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" = false
@@ -126,8 +134,8 @@ jobs:
           set -eu
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
-              --title "diskOSlogisch 1.3.0 – software-qualified WLAN test" \
-              --notes "TEST RELEASE: Native, MIPS, OTA transport and emulated boot/rollback qualification passed. No physical Disc hardware acceptance yet. Install only if you accept testing and retain a recovery path. Published as latest solely for compatibility with the installed 1.2.3 WLAN updater." signed/diskos-ota-*
+              --title "diskOSlogisch ${GITHUB_REF_NAME#v} – software-qualified WLAN test" \
+              --notes "TEST RELEASE: Native, MIPS, OTA transport and emulated boot/rollback qualification passed. Physical Disc hardware acceptance of this build is outstanding, including hotspot and SD writes. Install only if you accept testing and retain a recovery path. Published as latest for compatibility with the installed WLAN updater." signed/diskos-ota-*
           else
             gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
               --title "diskOSlogisch ${GITHUB_REF_NAME#v}" --generate-notes signed/diskos-ota-*

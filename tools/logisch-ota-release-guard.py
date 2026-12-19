@@ -14,11 +14,11 @@ def validate(env, artifact):
     tag = env.get("GITHUB_REF_NAME", "")
     if env.get("GITHUB_REPOSITORY") != "OSLogisch/diskOSlogisch":
         raise ValueError("Wrong repository")
-    # The owner explicitly authorized only 1.3.0 as a software-qualified WLAN test.
-    # Workflow gate verifies pinned parent and release-only diff; future tags still
-    # require exact physical qualification and cannot use dispatch.
+    # The owner explicitly authorized only 1.3.0 and 1.3.1 as WLAN tests.
+    # Workflow gate verifies each pinned parent and release-only diff.
+    # All other versions require exact physical qualification.
     event = env.get("GITHUB_EVENT_NAME")
-    test_release = (event == "workflow_dispatch" and tag == "v1.3.0"
+    test_release = (event == "workflow_dispatch" and tag in ("v1.3.0", "v1.3.1")
                     and env.get("SOFTWARE_TEST_RELEASE") == "true")
     if ((event != "push" and not test_release) or
             env.get("GITHUB_REF_TYPE") != "tag" or

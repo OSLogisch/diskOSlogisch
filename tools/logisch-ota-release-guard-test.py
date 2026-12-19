@@ -38,16 +38,20 @@ for changes in (
 test_env = {**env, "GITHUB_EVENT_NAME": "workflow_dispatch",
             "GITHUB_REF_NAME": "v1.3.0", "GITHUB_REF": "refs/tags/v1.3.0",
             "QUALIFIED_SHA": "", "SOFTWARE_TEST_RELEASE": "true"}
-validate(test_env, sha + "\n")
-for changes in ({"SOFTWARE_TEST_RELEASE": "false"}, {"GITHUB_EVENT_NAME": "push"},
-                {"GITHUB_REF_NAME": "v1.3.1", "GITHUB_REF": "refs/tags/v1.3.1"},
-                {"GITHUB_REF_TYPE": "branch"}, {"GITHUB_SHA": "b" * 40}):
-    try:
-        validate({**test_env, **changes}, sha + "\n")
-    except ValueError:
-        pass
-    else:
-        raise AssertionError(changes)
+# A test release is explicitly authorized only for the two named versions.
+# A normal pushed 1.3.1 tag still requires exact physical qualification.
+for tag in ("v1.3.0", "v1.3.1"):
+    approved = {**test_env, "GITHUB_REF_NAME": tag, "GITHUB_REF": "refs/tags/" + tag}
+    validate(approved, sha + "\n")
+    for changes in ({"SOFTWARE_TEST_RELEASE": "false"}, {"GITHUB_EVENT_NAME": "push"},
+                    {"GITHUB_REF_NAME": "v1.3.2", "GITHUB_REF": "refs/tags/v1.3.2"},
+                    {"GITHUB_REF_TYPE": "branch"}, {"GITHUB_SHA": "b" * 40}):
+        try:
+            validate({**approved, **changes}, sha + "\n")
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(changes)
 for artifact in ("", sha, "b" * 40 + "\n", sha + "\nextra\n"):
     try:
         validate(env, artifact)

@@ -131,7 +131,7 @@ Re-run native, target, signature and physical-device tests.
 ### One-time 1.3.0 WLAN test (owner-authorized)
 
 The 1.3.0 software-qualified test is explicitly authorized without physical
-Disc acceptance. It is the only allowed dispatched release, and its parent
+Disc acceptance. Its parent
 must be the previously tested commit f675a15f0fea9159e6186811b4d7b3b2dd06ad91.
 Only release orchestration/checks/documentation may differ. The regular native,
 MIPS, installer, OTA and server qualification jobs still run for the tagged
@@ -139,7 +139,7 @@ commit; the enable flag, protected signing environment, enrolled root hash,
 private leaf matching, byte verification and no-overwrite checks remain required.
 The release notes and title identify it as hardware-unvalidated. It must be
 GitHub latest (not a prerelease), because the installed 1.2.3 client reads only
-the latest release endpoint. All later releases retain physical qualification.
+the latest release endpoint. Other releases retain physical qualification, except the separately authorized 1.3.1 test below.
 
 
 For v1.3.0 only, the signing-only recovery workflow can reuse the already
@@ -147,3 +147,17 @@ qualified artifact from run 50543600312 (attempt 2), without recompiling. The un
 workflow commit so the original tag-only protected environment can be used. It verifies the exact source diff, all prerequisite jobs, the artifact identity and
 digest, the enrolled key and signed bytes, and uses the original protected
 environment. Hardware acceptance remains outstanding.
+
+### One-time 1.3.1 WLAN test (owner-authorized)
+
+The owner explicitly authorized a hardware-unvalidated 1.3.1 test on 20 December
+2026 (Sydney time). The tag must be a direct child of candidate
+`65004e8f828d8e6d21178359b0541c73b700e073` with changes limited to the
+reviewed release orchestration, its guard/tests and this documentation. The
+new one-time workflow creates the 1.3.1 tag without replacing any existing tag
+and dispatches the full release qualification. All native, installer, MIPS,
+emulated boot, browser and server proof jobs must succeed for that exact tag.
+Existing root fingerprint, leaf authorization, signature verification and
+protected signing environment remain mandatory. Release notes explicitly
+identify the missing physical hotspot and SD-write acceptance. No future
+version inherits this exception.
