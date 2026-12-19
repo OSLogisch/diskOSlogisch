@@ -12,6 +12,9 @@ concurrency:
   group: server-target-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  ota-boot:
+    if: github.event_name != 'pull_request' || github.head_ref != 'experimental/server-mode'
+    uses: ./.github/workflows/ota-boot-qualification.yml
   build:
     if: github.event_name != 'pull_request' || github.head_ref != 'experimental/server-mode'
     runs-on: ubuntu-24.04
@@ -23,7 +26,7 @@ jobs:
           fetch-depth: 0   # pinned installed OTA bootstrap source
       - name: Prepare pinned V2.57 build inputs
         run: |
-          sudo apt-get update && sudo apt-get install -y squashfs-tools openssl qemu-user-static
+          sudo apt-get update && sudo apt-get install -y squashfs-tools openssl
           python3 -m pip install -r requirements.txt
           python3 ui/tools/prepare-target-inputs.py "$RUNNER_TEMP/target-inputs" --headers
       - name: Verify integrated installer selection and trust policy
@@ -67,11 +70,11 @@ jobs:
           sha256sum mq_ui mq_ui.manifest mq_ui.server-preview server-preview release-probe README.md stage-preview.sh DEVICE-TEST.md wifi-capability-probe.sh resource-probe.sh hotspot-proof.sh diskos-deploy.sh SOURCE_COMMIT > SHA256SUMS
           sha256sum -c SHA256SUMS
       - name: Verify normal UI in a complete installation image
-        run: |
-          python3 tools/logisch-install-test.py --stock "$RUNNER_TEMP/target-inputs/rootfs.squashfs" --ui "$RUNNER_TEMP/server-target/mq_ui"
-          python3 tools/logisch-ota-test.py "$RUNNER_TEMP/server-target/mq_ui"
-          python3 tools/logisch-ota-transport-test.py --candidate "$RUNNER_TEMP/server-target/mq_ui"
-          python3 tools/logisch-ota-boot-test.py --stock "$RUNNER_TEMP/target-inputs/rootfs.squashfs"
+        run: python3 tools/logisch-install-test.py --stock "$RUNNER_TEMP/target-inputs/rootfs.squashfs" --ui "$RUNNER_TEMP/server-target/mq_ui"
+      - name: Verify signed OTA assets for the MIPS binary
+        run: python3 tools/logisch-ota-test.py "$RUNNER_TEMP/server-target/mq_ui"
+      - name: Stage candidate through the installed 1.2.3 OTA client
+        run: python3 tools/logisch-ota-transport-test.py --candidate "$RUNNER_TEMP/server-target/mq_ui"
       - name: Package normal installer input (no stock firmware or private signing keys)
         run: |
           set -eu

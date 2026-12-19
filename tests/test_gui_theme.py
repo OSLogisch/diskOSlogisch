@@ -975,6 +975,9 @@ class AppFlows(unittest.TestCase):
         self.assertEqual(str(app.phase_lbl.cget("text")), "Writing diskOS to the Disc - about 20 minutes")
         self.assertIn("about 20 min left (estimate)", str(app.elapsed_lbl.cget("text")))
         self.assertTrue(str(app.elapsed_lbl.cget("text")).startswith("elapsed 0m0"))   # since the flash began
+        # Use an exact, synthetic monotonic origin: adding 1000 to an
+        # arbitrary float and subtracting it can yield 999.9999999999999.
+        app._flash_start = 10000.0
         now = app._flash_start + 1000
         self.assertEqual(app._timing_text(now), "elapsed 16m40s - about 4 min left (estimate)")
         self.assertIn("longer than the usual 20 minutes; keep waiting", app._timing_text(app._flash_start + 1300))

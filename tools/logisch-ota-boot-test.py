@@ -41,13 +41,24 @@ def main():
     with tempfile.TemporaryDirectory(prefix="ota-stock-") as tmp:
         fw = Path(tmp) / "root"
         subprocess.run(["unsquashfs", "-no-progress", "-no-xattrs", "-d", str(fw),
-                        str(stock), "bin/busybox", "lib"], check=True, timeout=120)
+                        str(stock), "bin/busybox", "lib", "usr/lib"], check=True, timeout=120)
         os.environ["DISKOS_FW_ROOT"] = str(fw)
         os.environ["DISKOS_FW_BASE"] = "257"
         sys.path.insert(0, str(REPO / "tests"))
         import test_boot_select
+        bb = fw / "bin/busybox"
         if not test_boot_select._have_fw_ash():
-            raise SystemExit("Pinned V2.57 BusyBox or QEMU unavailable; refusing skipped boot checks")
+            actual = hashlib.md5(bb.read_bytes()).hexdigest() if bb.is_file() else "missing"
+            raise SystemExit("Pinned V2.57 BusyBox or QEMU unavailable; refusing skipped boot checks "
+                             f"(BusyBox MD5: {actual})")
+        # Report loader or emulator failures distinctly from the boot tests.
+        # The firmware is already authenticated by the full rootfs SHA-256.
+        probe = subprocess.run([test_boot_select.QEMU, "-L", str(fw), str(bb),
+                                "sh", "-c", "printf '%s\n' stock-ash-ok"],
+                               capture_output=True, text=True, timeout=20)
+        if probe.returncode or probe.stdout.strip() != "stock-ash-ok":
+            raise SystemExit(f"V2.57 BusyBox ash startup failed: {probe.returncode}: {probe.stderr}")
+        print("Pinned V2.57 BusyBox shell started successfully", flush=True)
         suite = unittest.defaultTestLoader.loadTestsFromName("test_ota_boot")
         if suite.countTestCases() == 0:
             raise SystemExit("No OTA boot tests discovered")
