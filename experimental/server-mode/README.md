@@ -329,6 +329,17 @@ This is software integration; physical V2.57 handoff remains unqualified.
 
 ### Hotspot SD management
 
+The native dialog reports non-secret H-codes for Hotspot failures: H20
+(required tool/setup), H21/H35 (WLAN ownership/readiness), H22 (radio),
+H23 (supplicant), H24 (network safety), H25 (AP setup), H26 (DHCP),
+H27 (HTTP), H28 (connection lost), H29 (uncertain restoration; reboot
+before retry), H31 (AP capability), H32 (configuration snapshot), H33
+(SD handoff), H34 (timeout), H36 (helper launch), or H01 (unexpected).
+Report the code without sharing any access credentials. A cold start can
+proceed without initializing an absent station daemon only when WLAN is
+blocked, no station/DHCP daemon owns it and no unsaved configuration marker
+exists. Existing hardware and rollback checks remain mandatory.
+
 Bundled V2.57 Hotspot uses the selected Server Storage setting. Read Only
 and Full Access require paused playback
 and the same exclusive player handoff as station Wi-Fi. The AP supervisor

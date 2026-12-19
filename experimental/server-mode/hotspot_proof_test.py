@@ -146,6 +146,58 @@ else:
     sys.exit(2)
 '''
 
+def test_cold_worker_admission():
+    # Exercise the actual worker eligibility predicate with hardware probes
+    # replaced by deterministic observations, not a duplicate predicate.
+    wifi = SOURCE.parents[2] / "ui" / "wifi.c"
+    source = wifi.read_text()
+    start = source.index("int eligible=wifi_seed<0")
+    end = source.index("pthread_mutex_lock(&wifi_mu);", start)
+    gate = source[start:end]
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        code = root / "admission.c"
+        code.write_text(r'''#include <assert.h>
+#include <errno.h>
+#include <sys/stat.h>
+#include <stdio.h>
+#include <unistd.h>
+#define WIFI_ATTEMPT_MARKER "unsaved"
+struct wifi_proc {int unused;};
+static int wifi_seed=-1,g_reco_hold,g_conn_active,g_conn_dirty,g_save_pending,g_initial_reload=1,g_scanning,g_wifi_launch;
+static int want,blocked=1,radio,dhcp_absent=1;
+static int wifi_current(void){return 1;}
+static int wifi_want(void){return want;}
+static int wifi_rfkill_blocked(void){return blocked;}
+static int wifi_radio_on(void){return radio;}
+static int wifi_dhcp_absent(void){return dhcp_absent;}
+static int wifi_proc_find(const char *name,struct wifi_proc *p){(void)name;(void)p;return 0;}
+static int wifi_ipv4(void){return 0;}
+static int wifi_dhcp_idle(struct wifi_proc p,int *s){(void)p;(void)s;return 0;}
+static int wifi_proc_eq(struct wifi_proc a,struct wifi_proc b){(void)a;(void)b;return 0;}
+enum {LEASE_READY};
+static struct {int phase; struct {struct wifi_proc dhcp;} net;} g_lease;
+static int admit(void){
+    struct wifi_proc client={0},supplicant={0};int sockets=0;
+''' + gate + r'''
+    return eligible;
+}
+int main(void){
+    assert(admit()); /* boot with WLAN off and no unsaved configuration */
+    FILE *f=fopen(WIFI_ATTEMPT_MARKER,"w");assert(f);fclose(f);
+    assert(!admit()); /* uncertain outstanding save must still block */
+    assert(!unlink(WIFI_ATTEMPT_MARKER));
+    radio=1;assert(!admit());radio=0;
+    dhcp_absent=0;assert(!admit());dhcp_absent=1;
+    blocked=0;assert(!admit());blocked=1;
+    g_conn_dirty=1;assert(!admit());g_conn_dirty=0;
+    want=1;assert(!admit()); /* no initialized station */
+    puts("PASS: cold worker admission and fail-closed ownership");
+}
+''')
+        subprocess.run(["cc","-std=c11","-D_DEFAULT_SOURCE","-Wall","-Wextra","-Werror",str(code),"-o",str(root/"admission")],check=True)
+        subprocess.run([str(root/"admission")],cwd=root,check=True)
+
 def test(case, ui=False):
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
@@ -340,6 +392,11 @@ kill(){
                         password = None
                     out, err = child.communicate(timeout=25)
                     assert (child.returncode in (0,10))==success, (case,out,err)
+                    expected_error={"cold_hard_blocked":22,"cold_link_fail":22,"cold_supplicant_fail":23,
+                                    "overlap":24,"config_fail":25,"dhcp_fail":26,"cold_dhcp_fail":26,
+                                    "bad_ready":27,"restore_fail":29,"owner_lost":29,"fence_release_fail":29}
+                    if case in expected_error:
+                        assert child.returncode == expected_error[case], (case,child.returncode,out,err)
                     if case == "sd_write":
                         assert child.returncode == 10
                     if crashed:
@@ -416,6 +473,7 @@ kill(){
 
 if __name__ == "__main__":
     subprocess.run(["sh","-n",str(SOURCE)],check=True)
+    test_cold_worker_admission()
     for case in ("success","config_fail","dhcp_fail","overlap","restore_fail"):
         test(case)
     for case in ("success","configured_expiry","until_exit","managed_switch","managed_crash","sd_write","supervisor_killed","sd_crash","config_fail","dhcp_fail","overlap","restore_fail","bad_ready","owner_lost","fence_release_fail","forward_changed","v6_forward_changed",

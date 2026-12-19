@@ -11,7 +11,20 @@ stage=/tmp/diskos-server-preview
 iface=wlan0
 addr=192.168.4.1
 ssid=diskOS-Disc
-die(){ echo "ERROR: $*" >&2; exit 1; }
+# Stable, non-secret exit codes are part of the native UI contract. Raw
+# daemon output (which can contain network details) never reaches the screen.
+phase=20
+die(){
+    echo "ERROR: $*" >&2
+    case "$*" in
+        "missing dnsmasq"|*"DHCP startup failed"|"DHCP exited") exit 26;;
+        "AP not advertised") exit 31;;
+        "cannot snapshot update_config") exit 32;;
+        "SD handoff missing"|"SD handoff lost"|"SD handoff still active"|"managed SD writer failed") exit 33;;
+        "previous UI proof exists; reboot"|"hotspot ownership already held") exit 29;;
+    esac
+    exit "$phase"
+}
 [ "$(id -u)" = 0 ] || die "root on test Disc required"
 awk '$2=="/tmp" && $3=="tmpfs"{ok=1} END{exit !ok}' /proc/mounts || die "volatile /tmp required"
 for tool in wpa_cli ip dnsmasq od tr awk; do command -v "$tool" >/dev/null || die "missing $tool"; done
@@ -279,18 +292,20 @@ restore_cold(){
     return "$restored"
 }
 early_cleanup(){
+    rc=$?
     trap - EXIT
     trap '' HUP INT TERM
     rm -f "$base/password"
     state RESTORING
     if [ "$cold" = 1 ]; then
-        if [ -z "$cold_pid" ]; then stop_orphan cold || { state ERROR;exit 1; }; fi
-        restore_cold || { state ERROR;exit 1; }
-        if [ "$marker_owned" = 1 ]; then rmdir "$marker" || { state ERROR;exit 1; }; fi
+        if [ -z "$cold_pid" ]; then stop_orphan cold || { state ERROR;exit 29; }; fi
+        restore_cold || { state ERROR;exit 29; }
+        if [ "$marker_owned" = 1 ]; then rmdir "$marker" || { state ERROR;exit 29; }; fi
     fi
     state ERROR
     if [ "$ui" = 1 ]; then rm -rf "$base"; fi
-    exit 1
+    [ "$rc" -ne 0 ] || rc=1
+    exit "$rc"
 }
 trap early_cleanup EXIT
 trap 'exit 1' HUP INT TERM
@@ -305,6 +320,7 @@ if [ "$storage" != ram ] && [ "$storage" != managed ]; then
         [ "$(cat /tmp/.diskos_sd_export_intent)" = "S 0" ] || die "SD handoff missing"
 fi
 if [ "$cold" = 1 ]; then
+    phase=22
     command -v rfkill >/dev/null && command -v wpa_supplicant >/dev/null || die "missing radio tools"
     [ -z "$(pidof wpa_supplicant || :)$(pidof udhcpc || :)" ] || die "stock radio still active"
     radio=
@@ -326,6 +342,7 @@ if [ "$cold" = 1 ]; then
     radio_touched=1
     rfkill unblock wifi && ip link set dev "$iface" up || die "cannot enable WLAN for Hotspot"
     [ "$(cat "$radio/soft")" = 0 ] && [ "$(radio_flags)" = 1 ] || die "WLAN did not come up"
+    phase=23
     launched= launched_stamp=
     started=0
     start_tracked cold wpa_supplicant -i "$iface" -c "$base/ap.conf" > "$base/wpa.log" 2>&1 && started=1
@@ -339,6 +356,7 @@ if [ "$cold" = 1 ]; then
     done
     [ "$(wpa ping 2>/dev/null || :)" = PONG ] || die "Hotspot supplicant not ready"
 fi
+phase=21
 if [ "$ui" = 1 ]; then
     wpa_pid=$(pidof wpa_supplicant)
     case "$wpa_pid" in ''|*[!0-9]*) die "exactly one supplicant required";; esac
@@ -361,6 +379,7 @@ DISCONNECTED|INACTIVE|SCANNING)
     ;;
 *) die "no settled station state";;
 esac
+phase=24
 # Fail closed on an overlapping subnet or a pre-existing proof address.
 ip -4 route show > "$base/routes.before"
 if awk '
@@ -502,13 +521,14 @@ cleanup(){
     if [ "$failed" = 0 ]; then
         state OFF; echo "Station settings restored"
     fi
-    if [ "$failed" != 0 ]; then state ERROR; echo "Restoration uncertain; reboot the Disc before further tests"; rc=1; fi
+    if [ "$failed" != 0 ]; then state ERROR; echo "Restoration uncertain; reboot the Disc before further tests"; rc=29; fi
     if [ "$ui" = 1 ] && [ "$failed" = 0 ]; then rm -rf "$base"; fi
     if [ "$failed" = 0 ] && [ "$rc" = 0 ] && [ "$storage" = sd-write ] && [ "$http_result" = 10 ]; then rc=10; fi
     exit "$rc"
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
+phase=21
 if [ "$ui" = 1 ]; then
     trap 'exit 0' TERM
     # The preview worker has parked its own station operations.
@@ -550,6 +570,7 @@ if [ "$ui" = 1 ]; then
         [ "$(field "$current" ip_address)" = "$(field "$status" ip_address)" ] ||
         die "station state changed"
 fi
+phase=25
 state STARTING
 changed_update=1
 ok set update_config 0 || die "could not disable config saving"
@@ -589,6 +610,7 @@ local_only || die "IP forwarding changed during startup"
 # Add only our secondary address, never flush stock IP or routes.
 ip addr add "$addr/24" dev "$iface" || die "AP address"
 added_ip=1
+phase=26
 # Ignore global dnsmasq config; no DNS, gateway or internet advertisement.
 dhcp_logging=--log-dhcp
 [ "$duration" != until-exit ] || dhcp_logging=--quiet-dhcp
@@ -600,6 +622,7 @@ start_tracked dhcp dnsmasq --no-daemon --conf-file=/dev/null --port=0 --interfac
 dhcp=$launched
 dhcp_stamp=$launched_stamp
 [ "$started" = 1 ] || die "DHCP startup failed"
+phase=27
 if [ "$storage" != managed ]; then
 case "$storage" in
     sd-read) http_root=/tmp/sdcard; set -- --sd-library-read;;
@@ -626,7 +649,8 @@ i=0
 startup_limit=10
 [ "$storage" != sd-write ] || startup_limit=120
 while [ "$i" -lt "$startup_limit" ]; do
-    child_alive "$dhcp" "$dhcp_stamp" && child_alive "$http" "$http_stamp" || die "DHCP or HTTP startup failed"
+    child_alive "$dhcp" "$dhcp_stamp" || die "DHCP startup failed"
+    child_alive "$http" "$http_stamp" || die "HTTP startup failed"
     if http_ready; then ready=1;break;fi
     i=$((i+1));sleep 1
 done
@@ -693,6 +717,7 @@ managed_tick(){
     http=$launched;http_stamp=$launched_stamp
     [ "$started" = 1 ] || die "managed HTTP startup failed"
 }
+phase=28
 state AP_ACTIVE
 [ "$ui" = 1 ] || rm -f "$base/password"
 echo "Connect iPhone to diskOS-Disc; open http://192.168.4.1:8080/"

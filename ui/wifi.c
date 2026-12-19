@@ -1823,14 +1823,19 @@ static void *wifi_worker(void *unused){
             /* /proc inspection belongs on the worker, outside the UI submit lock. */
             struct wifi_proc supplicant={0};
             int eligible=wifi_seed<0&&wifi_current()&&!g_reco_hold&&!g_conn_active&&
-                !g_conn_dirty&&!g_save_pending&&!g_initial_reload&&!g_scanning&&
+                !g_conn_dirty&&!g_save_pending&&!g_scanning&&
                 g_wifi_launch<=0;
             if(eligible&&!wifi_want()){
                 /* The supervisor rechecks exclusive ownership, software and
                  * hardware rfkill separately before making any changes. */
-                eligible=wifi_rfkill_blocked()==1&&!wifi_radio_on()&&wifi_dhcp_absent()==1;
+                /* A cold boot has no supplicant to reload. A missing
+                 * unsaved-config marker is the existing clean-start proof;
+                 * never clear a pending marker or relax daemon ownership. */
+                struct stat pending;
+                eligible=wifi_rfkill_blocked()==1&&!wifi_radio_on()&&wifi_dhcp_absent()==1&&
+                    lstat(WIFI_ATTEMPT_MARKER,&pending)<0&&errno==ENOENT;
             }else if(eligible){
-                eligible=wifi_proc_find("wpa_supplicant",&supplicant);
+                eligible=!g_initial_reload&&wifi_proc_find("wpa_supplicant",&supplicant);
                 if(wifi_proc_find("udhcpc",&client)){
                     int has_ip=wifi_ipv4();
                     eligible=eligible&&wifi_dhcp_idle(client,&sockets)&&
