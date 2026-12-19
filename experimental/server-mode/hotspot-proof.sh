@@ -210,6 +210,17 @@ managed_writer_recorded(){
 managed_recovery_needed(){
     managed_writer_recorded && managed_writer_locked
 }
+# The address addition is a shell command; TERM or a supervisor crash may
+# occur after the kernel applied it but before the shell saw success.
+# Write the intent before the call, and restore only our exact address.
+restore_ap_address(){
+    [ -f "$base/address.intent" ] || return 0
+    ip -4 addr show dev "$iface" > "$base/recovery-addresses" || return 1
+    if grep -Fq "$addr/24" "$base/recovery-addresses"; then
+        ip addr del "$addr/24" dev "$iface" || return 1
+    fi
+    return 0
+}
 recover_radio(){
     # A valid private owner record prevents a stale watchdog from touching
     # a later session. No WLAN changes occur before fence-owned is created.
@@ -225,10 +236,7 @@ recover_radio(){
     if [ "$failed" = 0 ] && { [ "$storage" = sd-write ] || managed_recovery_needed; }; then
         "$stage/server-preview" "$addr" 8080 /tmp/sdcard --sd-recover-only >/dev/null 2>&1 || failed=1
     fi
-    ip -4 addr show dev "$iface" > "$base/recovery-addresses" || failed=1
-    if grep -Fq "$addr/" "$base/recovery-addresses"; then
-        ip addr del "$addr/24" dev "$iface" || failed=1
-    fi
+    restore_ap_address || failed=1
     if [ "$cold" = 1 ]; then
         stop_orphan cold || failed=1
         if [ -z "$(pidof wpa_supplicant || :)$(pidof udhcpc || :)" ]; then
@@ -417,7 +425,7 @@ enabled_networks(){
 # Store only numeric IDs; never copy SSIDs, BSSIDs, or passwords.
 enabled_networks > "$base/enabled" || die "cannot snapshot station networks"
 [ -z "$old" ] || grep -qx "$old" "$base/enabled" || die "cannot snapshot enabled station networks"
-ap= added_ip=0 dhcp= http= dhcp_stamp= http_stamp= changed_update=0 selected=0 ap_unknown=0
+ap= dhcp= http= dhcp_stamp= http_stamp= changed_update=0 selected=0 ap_unknown=0
 client= client_start= client_stopped=0
 client_identity(){
     [ -n "$client" ] && [ "$(pidof udhcpc)" = "$client" ] && [ -r "/proc/$client/stat" ] &&
@@ -474,7 +482,7 @@ cleanup(){
             else failed=1; fi
         else failed=1; fi
     fi
-    [ "$added_ip" = 0 ] || ip addr del "$addr/24" dev "$iface" || failed=1
+    restore_ap_address || failed=1
     if [ "$cold" = 1 ]; then
         if [ -z "$cold_pid" ]; then stop_orphan cold || failed=1; fi
         restore_cold || failed=1
@@ -558,8 +566,12 @@ if [ "$ui" = 1 ]; then
         done
         client_identity && [ "$(awk '{print $3}' "/proc/$client/stat")" = T ] || die "stock DHCP not parked"
         for procstat in /proc/[0-9]*/stat; do
-            [ -r "$procstat" ] || continue
-            parent=$(awk '{sub(/^.*\\) /,"");print $2}' "$procstat" 2>/dev/null) || continue
+            [ -e "$procstat" ] || continue
+            parent=$(awk '{if(!sub(/^.*\) /,"") || $2!~/^[0-9]+$/)exit 1;print $2}' "$procstat" 2>/dev/null) || {
+                [ -e "$procstat" ] || continue
+                die "cannot inspect stock DHCP children"
+            }
+            [ -n "$parent" ] || { [ ! -e "$procstat" ] && continue; die "cannot inspect stock DHCP children"; }
             [ "$parent" != "$client" ] || die "stock DHCP lease script still running"
         done
     fi
@@ -608,8 +620,11 @@ done
 [ "$ready" = 1 ] || die "AP did not become active"
 local_only || die "IP forwarding changed during startup"
 # Add only our secondary address, never flush stock IP or routes.
+# Recheck immediately before recording intent, not just before AP setup.
+ip -4 addr show dev "$iface" > "$base/addresses.add"
+if grep -Fq "$addr/" "$base/addresses.add"; then die "hotspot address exists"; fi
+: > "$base/address.intent"
 ip addr add "$addr/24" dev "$iface" || die "AP address"
-added_ip=1
 phase=26
 # Ignore global dnsmasq config; no DNS, gateway or internet advertisement.
 dhcp_logging=--log-dhcp

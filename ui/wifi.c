@@ -449,21 +449,40 @@ static int read_saved_radios(int *wifi, int *bt){
     return 0;
 }
 /* Wi-Fi rfkill state: 1 blocked, 0 unblocked, -1 unknown. */
-static int wifi_rfkill_blocked(void){
-    for(int i = 0; i < 12; i++){
-        char p[64]; snprintf(p, sizeof p, "/sys/class/rfkill/rfkill%d/type", i);
-        FILE *f = fopen(p, "r"); if(!f) continue;
-        char t[16] = {0}; char *r = fgets(t, sizeof t, f); fclose(f);
-        if(!r || strncmp(t, "wlan", 4) != 0) continue;
-        snprintf(p, sizeof p, "/sys/class/rfkill/rfkill%d/soft", i);
-        f = fopen(p, "r"); if(!f) return -1;
-        int soft = -1; if(fscanf(f, "%d", &soft) != 1) soft = -1; fclose(f);
-        snprintf(p, sizeof p, "/sys/class/rfkill/rfkill%d/hard", i);
-        f = fopen(p, "r"); if(!f) return -1;
-        int hard = -1; if(fscanf(f, "%d", &hard) != 1) hard = -1; fclose(f);
-        return soft == 1 || hard == 1 ? 1 : (soft == 0 && hard == 0 ? 0 : -1);
-    }
+static int wifi_rfkill_value(const char *path){
+    FILE *f=fopen(path,"r");if(!f)return -1;
+    char value[8]={0};int ok=fgets(value,sizeof value,f)!=NULL;
+    fclose(f);
+    if(!ok)return -1;
+    if(!strcmp(value,"0")||!strcmp(value,"0\n"))return 0;
+    if(!strcmp(value,"1")||!strcmp(value,"1\n"))return 1;
     return -1;
+}
+static int wifi_rfkill_blocked(void){
+    /* rfkill indices are dynamically allocated by the kernel. Never assume
+     * wlan is one of the first twelve devices or accept an ambiguous match. */
+    DIR *dir=opendir("/sys/class/rfkill");if(!dir)return -1;
+    struct dirent *entry;int found=0,result=-1;
+    for(;;){
+        errno=0;entry=readdir(dir);
+        if(!entry){if(errno)result=-1;break;}
+        const char *id=entry->d_name;
+        if(strncmp(id,"rfkill",6)||!id[6]||id[6+strspn(id+6,"0123456789")])continue;
+        char path[320],type[32]={0};
+        if(snprintf(path,sizeof path,"/sys/class/rfkill/%s/type",id)>=(int)sizeof path){result=-1;break;}
+        FILE *f=fopen(path,"r");if(!f){result=-1;break;}
+        int ok=fgets(type,sizeof type,f)!=NULL;fclose(f);
+        if(!ok){result=-1;break;}
+        if(strcmp(type,"wlan\n")&&strcmp(type,"wlan"))continue;
+        if(found++){result=-1;break;}
+        snprintf(path,sizeof path,"/sys/class/rfkill/%s/soft",id);
+        int soft=wifi_rfkill_value(path);
+        snprintf(path,sizeof path,"/sys/class/rfkill/%s/hard",id);
+        int hard=wifi_rfkill_value(path);
+        if(soft<0||hard<0){result=-1;break;}
+        result=soft||hard;
+    }
+    closedir(dir);return found==1?result:-1;
 }
 /* Effective Wi-Fi the way stock's wifi_down.sh leaves it: 0 = no supplicant AND radio rfkill-blocked, 1 = either one
  * says on, -1 = could not tell (probe failed / no rfkill switch). */
@@ -552,27 +571,45 @@ static int wifi_proc_stat(int pid, struct wifi_proc *p, int *parent){
     }
     p->pid = pid; p->start = start; return start != 0;
 }
-static int wifi_proc_match(int pid, const char *name){
-    char path[64], buf[2048]; snprintf(path, sizeof path, "/proc/%d/cmdline", pid);
-    FILE *f = fopen(path, "r"); if(!f) return errno == ENOENT ? 0 : -1;
-    size_t n = fread(buf, 1, sizeof buf - 1, f); int err = ferror(f); fclose(f); buf[n] = 0;
-    if(err || n == sizeof buf - 1) return -1;
-    if(!n) return 0;
-    const char *first = strrchr(buf, '/'); first = first ? first + 1 : buf;
-    int app = 0, iface = 0;
-    for(size_t i = 0; i < n; ){
-        const char *arg = buf + i, *base = strrchr(arg, '/'); base = base ? base + 1 : arg;
-        if((i == 0 || (i == strlen(buf) + 1 && !strcmp(first, "busybox"))) && !strcmp(base, name)) app = 1;
-        if(!strcmp(arg, "-iwlan0")) iface = 1;
-        if(!strcmp(arg, "-i") && i + strlen(arg) + 1 < n && !strcmp(arg + strlen(arg) + 1, "wlan0")) iface = 1;
-        i += strlen(arg) + 1;
+static int wifi_proc_match_ex(int pid, const char *name,int require_iface){
+    char path[64],buf[2048];snprintf(path,sizeof path,"/proc/%d/cmdline",pid);
+    FILE *f=fopen(path,"r");if(!f)return errno==ENOENT||errno==ESRCH?0:-1;
+    size_t n=fread(buf,1,sizeof buf-1,f);int err=ferror(f);fclose(f);buf[n]=0;
+    if(err)return -1;
+    if(!n)return 0;
+    int truncated=n==sizeof buf-1;
+    const char *end=memchr(buf,0,n);
+    if(!end&&truncated)return -1;
+    const char *first=strrchr(buf,'/');first=first?first+1:buf;
+    size_t i=strlen(buf)+1;
+    int app=!strcmp(first,name);
+    if(!app&&!strcmp(first,"busybox")&&i<n){
+        if(!memchr(buf+i,0,n-i)&&truncated)return -1;
+        const char *base=strrchr(buf+i,'/');base=base?base+1:buf+i;
+        app=!strcmp(base,name);
+    }else if(!app&&!strcmp(first,"busybox")&&truncated)return -1;
+    if(!app)return 0;
+    if(!require_iface)return 1;
+    /* A possible owner must have a complete command line for handoff. */
+    if(truncated)return -1;
+    for(i=1+strlen(buf);i<n;){
+        const char *arg=buf+i;
+        size_t next=i+strlen(arg)+1;
+        if(!strcmp(arg,"-iwlan0"))return 1;
+        if(!strcmp(arg,"-i")&&next<n){
+            if(!strcmp(buf+next,"wlan0"))return 1;
+        }
+        i=next;
     }
-    return app && iface;
+    return 0;
 }
+static int wifi_proc_match(int pid,const char *name){return wifi_proc_match_ex(pid,name,1);}
 static int wifi_proc_find(const char *name, struct wifi_proc *p){
     DIR *d = opendir("/proc"); if(!d) return 0;
     struct dirent *e; int count = 0, parent; struct wifi_proc found = {0};
-    while((e = readdir(d))){
+    for(;;){
+        errno=0;e=readdir(d);
+        if(!e){if(errno)count+=2;break;}
         int pid = atoi(e->d_name); if(pid <= 0) continue;
         int match = wifi_proc_match(pid, name);
         if(match < 0){ count += 2; continue; }
@@ -583,17 +620,20 @@ static int wifi_proc_find(const char *name, struct wifi_proc *p){
     closedir(d); if(count != 1) memset(p, 0, sizeof *p); return count == 1;
 }
 /* Fail closed on unreadable proc data; multiple clients also forbid startup. */
-static int wifi_dhcp_absent(void){
+static int wifi_proc_absent(const char *name,int require_iface){
     DIR *d = opendir("/proc"); if(!d) return -1;
     struct dirent *e; int absent = 1;
-    while((e = readdir(d))){
+    for(;;){
+        errno=0;e=readdir(d);
+        if(!e){if(errno)absent=-1;break;}
         int pid = atoi(e->d_name); if(pid <= 0) continue;
-        int match = wifi_proc_match(pid, "udhcpc");
+        int match = wifi_proc_match_ex(pid,name,require_iface);
         if(match < 0) absent = -1;
         else if(match){ absent = 0; break; }
     }
     closedir(d); return absent;
 }
+static int wifi_dhcp_absent(void){return wifi_proc_absent("udhcpc",1);}
 static int wifi_proc_eq(struct wifi_proc a, struct wifi_proc b){ return a.pid && a.pid == b.pid && a.start == b.start; }
 static int wifi_lease_signal_context(int sig);
 static int wifi_dhcp_signal(struct wifi_proc expected, int sig){
@@ -1638,6 +1678,31 @@ static void wifi_publish(void){
     pthread_mutex_unlock(&wifi_mu);
     if(changed)ui_notify(UI_WAKE_WIFI);
 }
+/* A failed save can outlive wifi_discard_attempt(), which only rolls back
+ * active edits. Explicit Off discards daemon RAM, but only a successful
+ * stock shutdown plus independently observed absence allows clearing its
+ * write-ahead marker. Never save configuration in this path. */
+static int wifi_off_finish(void){
+    if(!wifi_current()||wifi_want()||g_wifi_launch>0||
+       wifi_rfkill_blocked()!=1||wifi_proc_absent("wpa_supplicant",0)!=1||
+       wifi_proc_absent("udhcpc",0)!=1)return 0;
+    if(!wifi_current()||wifi_want()||!wifi_attempt_clear())return 0;
+    g_conn_active=g_conn_dirty=g_save_pending=0;
+    g_initial_reload=g_sanitize_pending=1;
+    return 1;
+}
+static int wifi_off_apply(void){
+    if(system("/usr/bin/wifi_down.sh >/dev/null 2>&1")!=0)return 0;
+    return wifi_off_finish();
+}
+#ifdef DISKOS_SERVER_PREVIEW
+static int wifi_off_hotspot_pending(void){
+    if(atomic_load(&wifi_hotspot_lease)!=1)return 0;
+    struct stat st;
+    return g_conn_dirty||g_save_pending||g_wifi_launch>0||
+        lstat(WIFI_ATTEMPT_MARKER,&st)==0||errno!=ENOENT||wifi_dhcp_absent()==0;
+}
+#endif
 static void wifi_power_apply(void){
     g_conn_active=0;
                 if(wifi_want()){
@@ -1647,7 +1712,7 @@ static void wifi_power_apply(void){
                     g_sanitize_pending=1;
                 }else{
                     g_scanning=0;wifi_scan_requested=0;wifi_discard_attempt();wifi_lease_step();
-                    system("/usr/bin/wifi_down.sh >/dev/null 2>&1");g_wifi_last_start=0;
+                    wifi_off_apply();g_wifi_last_start=0;
                 }
 
 }
@@ -1770,7 +1835,11 @@ static int wifi_worker_step(struct wifi_worker_state *state){
             if(!up && want && (!g_wifi_last_start || wifi_elapsed(g_wifi_last_start)>30000)){
                 g_sanitize_pending=1;
                 if(system("/usr/bin/wifi_up.sh >/dev/null 2>&1 &")==0)g_wifi_last_start=wifi_now();
-            }else if(!want && (up || blocked!=1))system("/usr/bin/wifi_down.sh >/dev/null 2>&1");
+            }else if(!want && (up || blocked!=1
+#ifdef DISKOS_SERVER_PREVIEW
+                               ||wifi_off_hotspot_pending()
+#endif
+                              ))wifi_off_apply();
         }
     }
     refresh|=wifi_netlink_drain();

@@ -341,7 +341,14 @@ last blocking observation: H37 (worker or radio transition busy), H38
 H41 (unsaved configuration marker), H42 (pending WLAN edit), H43 (station
 not settled), H44 (rfkill state unreadable), H45 (DHCP state unreadable).
 A transient refusal is retried while normal WLAN housekeeping continues;
-the worker parks only after all existing admission checks pass.
+the worker parks only after all existing admission checks pass. WLAN rfkill
+is discovered by type, including dynamically allocated indices; ambiguous
+or unreadable radio state still refuses admission. An explicit Off can
+discard stale in-memory edit/save markers only after stock shutdown succeeds,
+rfkill confirms blocked and all supplicant/DHCP processes are proven absent.
+A running DHCP lease script prevents station handoff even if its process
+name contains spaces. Address rollback uses a write-ahead intent to cover
+cancellation or supervisor death during the IPv4 address addition.
 Report the code without sharing any access credentials. A cold start can
 proceed without initializing an absent station daemon only when WLAN is
 blocked, no station/DHCP daemon owns it and no unsaved configuration marker
