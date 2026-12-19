@@ -8,7 +8,7 @@ private key in Git. The release process is disabled by default.
 
 Use a checkout of `experimental/server-mode`, with openssl, python3, git and the
 authenticated GitHub CLI (`gh auth login`). Create a GitHub Actions environment
-named `diskoslogisch-release-v2` in repository Settings > Environments. Restrict
+named `diskoslogisch-release` in repository Settings > Environments. Restrict
 deployment to reviewed version tags, and require an independent approval where
 the GitHub plan supports that. Restrict write access to the repository and tags.
 
@@ -25,9 +25,9 @@ git add release-keys/root.pub.pem release-keys/leafpub.pem \
 git commit -m "Enroll diskOSlogisch public OTA trust"
 git push origin experimental/server-mode
 gh secret set DISKOS_OTA_LEAF_PRIVATE --repo OSLogisch/diskOSlogisch \
-  --env diskoslogisch-release-v2 < "$HOME/diskoslogisch-ota/leaf.private.pem"
+  --env diskoslogisch-release < "$HOME/diskoslogisch-ota/leaf.private.pem"
 gh variable set DISKOS_OTA_ROOT_SHA256 --repo OSLogisch/diskOSlogisch \
-  --env diskoslogisch-release-v2 --body "$(sha256sum release-keys/root.pub.pem | cut -d' ' -f1)"
+  --env diskoslogisch-release --body "$(sha256sum release-keys/root.pub.pem | cut -d' ' -f1)"
 ```
 
 Keep the root private key backed up offline (prefer encrypted storage).
@@ -36,12 +36,11 @@ key is placed in an environment secret. Do not run the signing job on
 unreviewed commits; the job has access to that leaf key. Keep a secure backup
 of the leaf for recovery, and do not routinely regenerate either key.
 
-**Migration from the historical workflow:** delete or set the old repository
-variable `DISKOS_OTA_RELEASE_ENABLED` to `false`, and remove any signing
-secret from the old `diskoslogisch-release` environment and from repository-level
-secrets. Do not put private keys into both environments. The new workflow uses
-a separate environment and enable flag; this does not revoke permissions of
-old workflow revisions until the administrator removes their credentials.
+**Existing signing environment:** reuse the original `diskoslogisch-release`
+environment and its enrolled leaf secret and root fingerprint. Keep the old repository
+variable `DISKOS_OTA_RELEASE_ENABLED` disabled and prevent unqualified historical
+workflows from accessing signing credentials. The current release pipeline keeps
+its separate V2 enable flag and exact-source checks.
 Restrict version-tag creation and deletion with repository rules. These are
 administrative actions, not effects of committing this document.
 
@@ -136,8 +135,15 @@ Disc acceptance. It is the only allowed dispatched release, and its parent
 must be the previously tested commit f675a15f0fea9159e6186811b4d7b3b2dd06ad91.
 Only release orchestration/checks/documentation may differ. The regular native,
 MIPS, installer, OTA and server qualification jobs still run for the tagged
-commit; the enable flag, protected v2 signing environment, enrolled root hash,
+commit; the enable flag, protected signing environment, enrolled root hash,
 private leaf matching, byte verification and no-overwrite checks remain required.
 The release notes and title identify it as hardware-unvalidated. It must be
 GitHub latest (not a prerelease), because the installed 1.2.3 client reads only
 the latest release endpoint. All later releases retain physical qualification.
+
+
+For v1.3.0 only, the signing-only recovery workflow can reuse the already
+qualified artifact from run 50543600312 (attempt 2), without changing the tag
+or recompiling. It verifies all prerequisite jobs, the artifact identity and
+digest, the enrolled key and signed bytes, and uses the original protected
+environment. Hardware acceptance remains outstanding.

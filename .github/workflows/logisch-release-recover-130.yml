@@ -1,0 +1,117 @@
+name: Resume qualified 1.3.0 signing
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/logisch-release-recover-130.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: logisch-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'OSLogisch/diskOSlogisch' && github.ref == 'refs/heads/main' && vars.DISKOS_OTA_RELEASE_V2_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    environment: diskoslogisch-release
+    permissions:
+      contents: write
+      actions: read
+    env:
+      SOURCE_SHA: 6d1e08003a832b3e563a63d018cb7ca126a08124
+      SOURCE_RUN: '50543600312'
+      ARTIFACT_ID: '17333063463'
+      ARTIFACT_DIGEST: c4523edcfa8936e33ee39f3ab0d415ed1d025084ee4a06254d17ae02dcbcbbb6
+      RELEASE_TAG: v1.3.0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 6d1e08003a832b3e563a63d018cb7ca126a08124
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact qualified run, tag and artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ROOT_HASH: ${{ vars.DISKOS_OTA_ROOT_SHA256 }}
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" = false
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq .object.sha)" = "$SOURCE_SHA"
+          git merge-base --is-ancestor "$SOURCE_SHA" origin/main
+          python3 tools/logisch-ota-compat.py
+          test "$(sha256sum release-keys/root.pub.pem | cut -d' ' -f1)" = "$ROOT_HASH"
+          python3 - <<'PY'
+          import json, os, subprocess
+          repo = os.environ["GITHUB_REPOSITORY"]
+          sha, run, artifact = (os.environ[k] for k in ("SOURCE_SHA","SOURCE_RUN","ARTIFACT_ID"))
+          def get(path):
+              return json.loads(subprocess.check_output(["gh","api",f"repos/{repo}/{path}"]))
+          r = get(f"actions/runs/{run}")
+          assert r["head_sha"] == sha and r["event"] == "workflow_dispatch"
+          assert r["path"].split("@")[0] == ".github/workflows/logisch-release.yml"
+          assert r["status"] == "completed" and r["run_attempt"] == 2
+          jobs = get(f"actions/runs/{run}/jobs?filter=latest&per_page=100")["jobs"]
+          expected = {"gate","server-proof / proof","server-browser / browser (chromium)",
+                      "server-browser / browser (webkit)","target / target-build","native / native",
+                      "native / installer","server-screenshots / screenshots",
+                      "target / ota-boot / stock-ota-boot","target / stock-evidence"}
+          assert {j["name"] for j in jobs} == expected | {"publish"}, jobs
+          assert all(j["conclusion"] == "success" for j in jobs if j["name"] in expected)
+          assert next(j for j in jobs if j["name"] == "publish")["conclusion"] == "failure"
+          a = get(f"actions/artifacts/{artifact}")
+          assert not a["expired"] and a["name"] == "v257-queue-preview-" + sha
+          assert a["workflow_run"]["id"] == int(run) and a["workflow_run"]["head_sha"] == sha
+          assert a["digest"] == "sha256:" + os.environ["ARTIFACT_DIGEST"]
+          PY
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > qualified.zip
+          printf '%s  qualified.zip\n' "$ARTIFACT_DIGEST" | sha256sum -c
+          mkdir target
+          unzip -q qualified.zip -d target
+          test "$(cat target/SOURCE_COMMIT)" = "$SOURCE_SHA"
+          (cd target && sha256sum -c SHA256SUMS)
+      - name: Refuse existing releases and downgrade
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          python3 - <<'PY'
+          import json, os, re, subprocess
+          repo, tag = os.environ["GITHUB_REPOSITORY"], os.environ["RELEASE_TAG"]
+          def get(path):
+              p = subprocess.run(["gh","api",f"repos/{repo}/{path}"],text=True,capture_output=True)
+              if p.returncode == 0: return json.loads(p.stdout)
+              if "HTTP 404" in p.stderr: return None
+              raise SystemExit("GitHub release query failed")
+          assert get(f"releases/tags/{tag}") is None, "Release already exists"
+          prev = get("releases/latest")
+          if prev:
+              assert re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+",prev["tag_name"])
+              assert tuple(map(int,prev["tag_name"][1:].split("."))) < (1,3,0)
+          PY
+      - name: Sign qualified binary using existing enrolled leaf
+        env:
+          LEAF_KEY: ${{ secrets.DISKOS_OTA_LEAF_PRIVATE }}
+        run: |
+          set -eu
+          umask 077
+          test -n "$LEAF_KEY"
+          key=$(mktemp "$RUNNER_TEMP/logisch-leaf.XXXXXX")
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$LEAF_KEY" > "$key"
+          unset LEAF_KEY
+          python3 tools/logisch-ota-sign.py --ui target/mq_ui --keys release-keys --leaf "$key" --version 1.3.0 --out signed
+      - name: Verify draft bytes and publish latest WLAN test
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq .object.sha)" = "$SOURCE_SHA"
+          gh release create "$RELEASE_TAG" --draft --verify-tag --title "diskOSlogisch 1.3.0 – software-qualified WLAN test" --notes "TEST RELEASE: Native, MIPS, installer, server, OTA transport and emulated boot/rollback qualification passed. Physical Disc hardware acceptance is outstanding. Install only if you accept testing and retain a recovery path. Published as latest for compatibility with the installed 1.2.3 WLAN updater." signed/diskos-ota-*
+          mkdir downloaded
+          gh release download "$RELEASE_TAG" --dir downloaded --pattern 'diskos-ota-*'
+          for f in signed/diskos-ota-*; do cmp "$f" "downloaded/${f##*/}"; done
+          test "$(find downloaded -maxdepth 1 -type f | wc -l)" -eq 6
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq .object.sha)" = "$SOURCE_SHA"
+          gh release edit "$RELEASE_TAG" --draft=false --latest
