@@ -272,8 +272,12 @@ class AppFlows(unittest.TestCase):
         btn[0].invoke()
 
     def _finish(self):
-        self._pump(lambda: self.app.state != gui.RUNNING, "operation end")
+        # The selected firmware is verified asynchronously before the flash
+        # service starts. IDLE alone is not an operation-completion signal.
+        self._pump(lambda: self.app.worker is not None and not self.app._fw_busy
+                   and self.app.state != gui.RUNNING, "operation end")
         self.app.worker.join(5)
+        self.assertFalse(self.app.worker.is_alive())
 
     def _button(self, text):
         b = _find(self.root, "TButton", text)
@@ -468,7 +472,7 @@ class AppFlows(unittest.TestCase):
     def _controls(self):
         """Every widget the pre-slice _set_controls disabled: mode_frame + cfg descendants of the
         listed classes, plus the action button (and the Windows driver button when present)."""
-        classes = ("TRadiobutton", "TButton", "TEntry", "TCheckbutton", "Radiobutton", "Button",
+        classes = ("TRadiobutton", "TButton", "TEntry", "TCheckbutton", "TCombobox", "Radiobutton", "Button",
                    "Entry", "Checkbutton")
         out = []
 
@@ -484,7 +488,7 @@ class AppFlows(unittest.TestCase):
 
     @staticmethod
     def _disabled(w):
-        if w.winfo_class() in ("TButton", "TEntry", "TCheckbutton", "TRadiobutton"):
+        if w.winfo_class() in ("TButton", "TEntry", "TCheckbutton", "TRadiobutton", "TCombobox"):
             return w.instate(["disabled"])
         return str(w.cget("state")) == "disabled"
 
@@ -492,11 +496,12 @@ class AppFlows(unittest.TestCase):
         app = self._make()
         ctrls = self._controls()
         # install mode: Restore, Remove, (hidden) Back, Browse, entry, 2 radios, OTA checkbox, action
-        desc = sorted(w.winfo_class() + ":" + (str(w.cget("text")) if w.winfo_class() != "TEntry" else "")
+        desc = sorted(w.winfo_class() + ":" + (str(w.cget("text")) if w.winfo_class() not in ("TEntry", "TCombobox") else "")
                       for w in ctrls)
         self.assertEqual(desc, sorted([
             "TButton:Restore stock firmware...", "TButton:Remove installer data...", "TButton:Back to install",
-            "TButton:Browse...", "TButton:Get firmware", "TEntry:", "TRadiobutton:Public (recommended)", "TButton:Advanced",
+            "TButton:Browse...", "TButton:Get firmware", "TButton:Choose beta build...", "TEntry:", "TCombobox:",
+            "TRadiobutton:Public (recommended)", "TButton:Advanced",
             "TRadiobutton:Dev (root shell)", "TCheckbutton:" + gui.OTA_LABEL, "TButton:Install diskOS..."]))
         self.assertFalse(any(self._disabled(w) for w in ctrls))
         self.gate = threading.Event()
@@ -1325,6 +1330,11 @@ class AppFlows(unittest.TestCase):
 
     def test_height_budget_at_125_percent_scrolls_instead_of_clipping(self):
         app = self._make(scaling=120 / 72)
+        # Xvfb defaults to a large screen and fonts vary by platform. Exercise
+        # overflow on a short usable display rather than assuming a tall state.
+        screen = mock.patch.object(self.root, "winfo_screenheight", return_value=540)
+        screen.start()
+        self.addCleanup(screen.stop)
         scrolled = []
         for name in self._budget_states(app):
             for _ in range(4):

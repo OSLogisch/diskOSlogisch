@@ -346,7 +346,8 @@ def have_stock_image():
     try:
         if not (os.path.exists(dst) and os.path.exists(shafile)):
             return False
-        want = open(shafile).read().strip()
+        with open(shafile) as f:
+            want = f.read().strip()
         return sha256_file(dst) == want
     except OSError:
         return False

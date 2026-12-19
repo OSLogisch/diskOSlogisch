@@ -168,6 +168,7 @@ class App:
 
     def __init__(self, root, run_lock=None):
         self.root = root
+        self._after_ids = set()
         self.run_lock = run_lock           # the held installer run lock (firmware acquisition borrows it)
         self._ui_artifact = None
         self._ui_selected = None
@@ -204,9 +205,21 @@ class App:
         self._build_style()
         self._build_widgets()
         self._refresh_state_labels()
-        self.root.after(80, self._drain)
-        self.root.after(1000, self._tick_elapsed)
-        self.root.after(4000, self._tick_device)
+        self._after(80, self._drain)
+        self._after(1000, self._tick_elapsed)
+        self._after(4000, self._tick_device)
+
+    def _after(self, delay, callback):
+        """Own scheduled callbacks so destroying the window leaves no Tk timers."""
+        if self._closing:
+            return
+        def invoke():
+            self._after_ids.discard(ident)
+            if not self._closing:
+                callback()
+        ident = (self.root.after_idle(invoke) if delay is None
+                 else self.root.after(delay, invoke))
+        self._after_ids.add(ident)
 
     # ---- styling -----------------------------------------------------------
     def _build_style(self):
@@ -443,7 +456,7 @@ class App:
         self._details_open = (not self._details_open) if show is None else show
         if self._details_open:
             self.logbox.pack(fill="both", expand=True, pady=(6, 0))
-            self.root.after_idle(lambda: self.log.see("end"))
+            self._after(None, lambda: self.log.see("end"))
         else:
             self.logbox.pack_forget()
         gui_theme.set_disclosure(self.details_btn, self._details_open)
@@ -474,6 +487,9 @@ class App:
         self._on_mode()
 
     def _build_config(self):
+        if self._fw_bar is not None:
+            self._fw_bar.stop()
+            self._fw_bar = self._fw_cap = None
         for w in self.cfg.winfo_children():
             w.destroy()
         ttk = self.ttk
@@ -524,11 +540,13 @@ class App:
             tk.Label(inner, text=(OTA_HELP if self.ota_key else OTA_NO_KEY), bg=PANEL, fg=SUBFG,
                      font=self.f_sub, justify="left", wraplength=500).grid(
                 row=13, column=0, columnspan=2, sticky="w", pady=(0, 0), padx=(hang, 0))
-            gui_theme.kicker(inner, "diskOSlogisch build").grid(row=14, column=0, sticky="w", pady=(sec, sp["s"]))
-            self.ui_build_label = ttk.Label(inner, style="Panel.TLabel", wraplength=390)
-            self.ui_build_label.grid(row=15, column=0, sticky="we")
-            ttk.Button(inner, text="Choose beta build...", style="Small.TButton",
-                       command=self._choose_ui_build).grid(row=15, column=1, sticky="e", padx=(sp["m"], 0))
+            build_row = ttk.Frame(inner, style="Panel.TFrame")
+            build_row.grid(row=14, column=0, columnspan=2, sticky="we", pady=(sec, sp["s"]))
+            gui_theme.kicker(build_row, "diskOSlogisch build").pack(side="left")
+            ttk.Button(build_row, text="Choose beta build...", style="Small.TButton",
+                       command=self._choose_ui_build).pack(side="right", padx=(sp["m"], 0))
+            self.ui_build_label = ttk.Label(inner, style="Panel.TLabel", wraplength=500, justify="left")
+            self.ui_build_label.grid(row=15, column=0, columnspan=2, sticky="w")
             self._refresh_ui_build()
             inner.columnconfigure(0, weight=1)
         elif m == "restore":
@@ -627,6 +645,8 @@ class App:
         import tkinter as tk
         ttk, sp = self.ttk, gui_theme.SP
         f = self.fw_state
+        if self._fw_bar is not None:
+            self._fw_bar.stop()
         for w in f.winfo_children():
             w.destroy()
         self._fw_bar = self._fw_cap = None
@@ -1250,7 +1270,9 @@ class App:
         def walk(w):
             for c in w.winfo_children():
                 cls = c.winfo_class()
-                if cls in ("TRadiobutton", "TButton", "TEntry", "TCheckbutton",
+                if cls == "TCombobox":
+                    c.config(state="readonly" if enabled else "disabled")
+                elif cls in ("TRadiobutton", "TButton", "TEntry", "TCheckbutton",
                            "Radiobutton", "Button", "Entry", "Checkbutton"):
                     try:
                         c.config(state=st)
@@ -1276,7 +1298,7 @@ class App:
             c.destroy()
         if self.foot.winfo_manager():
             self.foot.pack_forget()
-            self.root.after_idle(self._fit_body)
+            self._after(None, self._fit_body)
         for c in self.foot.winfo_children():
             c.destroy()
         gui_theme.retitle(self.phase_lbl, self.phase_lbl.cget("text"), "h")
@@ -1330,6 +1352,13 @@ class App:
     def _on_destroy(self, event):
         if event.widget is not self.root:
             return
+        # Tk removes Python command bindings on destroy, but pending Tcl
+        # timers can survive and fire in a later window in the same process.
+        for ident in self._after_ids:
+            self.root.after_cancel(ident)
+        self._after_ids.clear()
+        if self._ready_cancel is not None:
+            self._ready_cancel.set()
         with self._confirm_lock:
             self._closing = True
             if self._confirm_pending and not self._confirm_event.is_set():
@@ -1526,7 +1555,7 @@ class App:
                     self._log(f"[ui error handling {kind}: {e}]")
         except queue.Empty:
             pass
-        self.root.after(80, self._drain)
+        self._after(80, self._drain)
 
     def _handle(self, kind, p):
         self._handle_event(kind, p)
@@ -1768,13 +1797,13 @@ class App:
     def _tick_elapsed(self):
         if self.state == RUNNING and self.start_time:
             self.elapsed_lbl.config(text=self._timing_text(time.monotonic()))
-        self.root.after(1000, self._tick_elapsed)
+        self._after(1000, self._tick_elapsed)
 
     def _tick_device(self):
         # keep the device-status line fresh, but never scan USB mid-operation
         if self.state != RUNNING:
             self._refresh_state_labels()
-        self.root.after(4000, self._tick_device)
+        self._after(4000, self._tick_device)
 
     def _on_close(self):
         from tkinter import messagebox
@@ -1794,6 +1823,9 @@ class App:
                     "An operation is still running. Close anyway?"):
                 return
         self._closing = True
+        self.bar.stop()
+        if self._fw_bar is not None:
+            self._fw_bar.stop()
         self._fw_stop()
         if self._ready_cancel is not None:
             self._ready_cancel.set()

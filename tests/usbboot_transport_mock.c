@@ -68,7 +68,11 @@ int libusb_bulk_transfer(libusb_device_handle *h, unsigned char endpoint,
     if(scenario == 5) *actual = len + 1;
     if(scenario == 17) return LIBUSB_ERROR_NO_DEVICE;
     if(scenario == 18) return 1;
-    memset(data, 'X', *actual); return 0;
+    /* A fake invalid transfer count must reach the production bounds
+       check, not corrupt the harness buffer before that check runs. */
+    if (*actual > 0 && *actual <= len && (endpoint & LIBUSB_ENDPOINT_IN))
+        memset(data, 'X', (size_t)*actual);
+    return 0;
 }
 int main(int argc, char **argv) {
     scenario = atoi(argv[1]);

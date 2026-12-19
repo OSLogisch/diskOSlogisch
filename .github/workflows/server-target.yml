@@ -23,7 +23,7 @@ jobs:
           fetch-depth: 0   # pinned installed OTA bootstrap source
       - name: Prepare pinned V2.57 build inputs
         run: |
-          sudo apt-get update && sudo apt-get install -y squashfs-tools openssl
+          sudo apt-get update && sudo apt-get install -y squashfs-tools openssl qemu-user-static
           python3 -m pip install -r requirements.txt
           python3 ui/tools/prepare-target-inputs.py "$RUNNER_TEMP/target-inputs" --headers
       - name: Verify integrated installer selection and trust policy
@@ -71,6 +71,7 @@ jobs:
           python3 tools/logisch-install-test.py --stock "$RUNNER_TEMP/target-inputs/rootfs.squashfs" --ui "$RUNNER_TEMP/server-target/mq_ui"
           python3 tools/logisch-ota-test.py "$RUNNER_TEMP/server-target/mq_ui"
           python3 tools/logisch-ota-transport-test.py --candidate "$RUNNER_TEMP/server-target/mq_ui"
+          python3 tools/logisch-ota-boot-test.py --stock "$RUNNER_TEMP/target-inputs/rootfs.squashfs"
       - name: Package normal installer input (no stock firmware or private signing keys)
         run: |
           set -eu

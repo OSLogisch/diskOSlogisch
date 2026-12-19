@@ -8,6 +8,7 @@ same hybrid loader-prefix arrangement as test_boot_select (not a chroot).
 """
 import hashlib
 import os
+import re
 from pathlib import Path
 import shlex
 import shutil
@@ -79,11 +80,15 @@ class BootEnv:
         self.man = self.root / 'manifest'
         self.man.write_text(f'SHA256={digest(self.embedded)}\nSIZE={self.embedded.stat().st_size}\n')
         text = (PAYLOAD / 'S97diskos_install').read_text()
-        for old, new in (('/opt/diskos/bin/diskos-flashstate', self.helper),
-                         ('/opt/diskos/mq_ui', self.embedded), ('/usr/data', self.data),
-                         ('/etc/diskos_manifest', self.man), ('/etc/diskos-ota', self.ro),
-                         ('/tmp/', str(self.tmp) + '/'), ('/bin/sh', self.ash)):
-            text = text.replace(old, str(new))
+        # Replace original literals in a single pass. Chained replacement
+        # rewrites newly inserted paths on hosts whose temp directory is /tmp.
+        paths = dict((old, str(new)) for old, new in (
+            ('/opt/diskos/bin/diskos-flashstate', self.helper),
+            ('/opt/diskos/mq_ui', self.embedded), ('/usr/data', self.data),
+            ('/etc/diskos_manifest', self.man), ('/etc/diskos-ota', self.ro),
+            ('/tmp/', str(self.tmp) + '/'), ('/bin/sh', self.ash)))
+        text = re.sub('|'.join(re.escape(k) for k in paths),
+                      lambda match: paths[match.group()], text)
         self.script = self.root / 'S97'
         self.script.write_text(text)
         self.script.chmod(0o755)
@@ -101,7 +106,7 @@ class BootEnv:
     def restore_verifier(self):
         self.verifier.write_bytes((PAYLOAD / 'diskos-verify.sh').read_bytes())
 
-    def bundle(self, name, epoch=2):
+    def bundle(self, name, epoch=2, version=None):
         d = self.upd / name
         d.mkdir()
         (d / 'mq_ui').write_bytes(self.elf(name.encode()))
@@ -109,7 +114,7 @@ class BootEnv:
         (d / 'keyauthz').write_text('diskos-keyauthz-v1\nkeyid=test\nkeyepoch=1\nrole=tier-a\n'
                                    f'pubkey_sha256={digest(d / "leafpub.pem")}\n')
         (d / 'update.manifest').write_text('diskos-update-v1\ncomponent=mq_ui\n'
-                                          f'epoch={epoch}\nversion={name}\nsize={(d / "mq_ui").stat().st_size}\n'
+                                          f'epoch={epoch}\nversion={version or name}\nsize={(d / "mq_ui").stat().st_size}\n'
                                           f'sha256={digest(d / "mq_ui")}\nchannel=stable\n')
         for name in ('keyauthz', 'update.manifest'):
             self.openssl('dgst', '-sha256', '-sign', self.key, '-out', d / (name + '.sig'), d / name)
@@ -353,6 +358,40 @@ class RetainedBundleTests(unittest.TestCase):
         e.fault.unlink()
         self.assertEqual(e.run(), want, e.log())
         self.assertFalse((e.upd / 'good.prev').exists())
+
+    def test_first_fork_update_can_be_kept_and_rejects_older_epoch(self):
+        e = self.make()
+        (e.ro / 'epochs').write_text('MIN_KEY_EPOCH=1\nMIN_UI_EPOCH=1002003\n')
+        pending = e.bundle('pending', epoch=1003000, version='1.3.0')
+        want = (pending / 'mq_ui').read_bytes()
+        sha = digest(pending / 'mq_ui')
+        self.assertEqual(e.run(), want, e.log())
+        self.assertTrue((e.upd / 'active').is_dir(), e.log())
+        self.assertFalse((e.upd / 'accepted').exists(), e.log())
+        proof = f'SHA256={sha}\n'
+        (e.upd / 'healthy').write_text(proof)
+        (e.upd / 'trial.launched').write_text(proof)
+        self.assertEqual(e.run(), want, e.log())
+        self.assertEqual((e.upd / 'accepted').read_text(), 'version=1.3.0\nepoch=1003000\n')
+        self.assertFalse((e.upd / 'active').exists())
+        self.assertEqual((e.upd / 'good/mq_ui').read_bytes(), want)
+        e.bundle('pending', epoch=1002004, version='1.2.4')
+        self.assertEqual(e.run(), want, e.log())
+        self.assertFalse((e.upd / 'active').exists())
+        self.assertEqual((e.upd / 'accepted').read_text(), 'version=1.3.0\nepoch=1003000\n')
+
+    def test_first_fork_update_can_go_back_to_flashed_ui(self):
+        e = self.make()
+        (e.ro / 'epochs').write_text('MIN_KEY_EPOCH=1\nMIN_UI_EPOCH=1002003\n')
+        pending = e.bundle('pending', epoch=1003000, version='1.3.0')
+        want = (pending / 'mq_ui').read_bytes()
+        proof = f'SHA256={digest(pending / "mq_ui")}\n'
+        self.assertEqual(e.run(), want, e.log())
+        (e.upd / 'revert').write_text(proof)
+        self.assertEqual(e.run(), e.embedded.read_bytes(), e.log())
+        self.assertFalse((e.upd / 'active').exists())
+        self.assertFalse((e.upd / 'accepted').exists())
+        self.assertIn('failed=1.3.0', (e.upd / 'rollback').read_text())
 
     def test_unclassified_verifier_exit_is_retryable(self):
         for status in (1, 124):

@@ -96,6 +96,10 @@ from its pinned historical source, and stages the exact candidate binary through
 the historical read-only verifier using disposable signing keys. It verifies the
 retained binary, equal-version refusal, failed transfer and cancellation. This
 checks protocol compatibility without running the target binary on a real Disc.
+The required V2.57 boot test additionally runs the stock BusyBox under QEMU
+with private test paths and exercises first-update acceptance, anti-rollback,
+explicit Go back, and retained-bundle failures; missing emulation dependencies
+fail the qualification instead of silently skipping it.
 The native release gate also runs the full installer suite with Tk and its host
 USB/SquashFS test dependencies.
 
