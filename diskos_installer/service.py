@@ -15,7 +15,7 @@ Each flow returns a result dict; raises BuildError/FlashError on failure.
 import os
 import time
 
-from . import basegate, bundle, flasher, imagebuild, state
+from . import basegate, bundle, flasher, imagebuild, state, ui_payload
 
 INSTALL_CONSEQUENCE = (
     "This replaces the Disc's system software to install diskOS. "
@@ -177,13 +177,24 @@ def do_install(params, rep, confirm):
     Extract -> save bone-stock -> build -> confirm -> flash. Returns result dict."""
     if params.get("firmware") and not params.get("stock"):
         require_firmware_dependencies()
-    ui_bin = params.get("ui_binary") or bundle.data("mq_ui", required=False)
-    if not ui_bin or not os.path.exists(ui_bin):
-        raise imagebuild.BuildError("no diskOS UI binary (bundled 'mq_ui' missing).", code="E102",
-                                   action="the install is incomplete; re-download the installer")
+    ui_bin = params.get("ui_binary")
+    build = None
+    if params.get("ui_artifact"):
+        if ui_bin:
+            raise ui_payload.refused("Choose either a beta artifact or an explicit UI binary, not both")
+        build = ui_payload.artifact_ui(params["ui_artifact"], ui_payload.source_commit())
+        if build.digest != params.get("ui_artifact_sha256"):
+            raise ui_payload.refused("Selected beta artifact changed since GUI selection")
+    elif not ui_bin:
+        build = ui_payload.bundled_ui()
+    elif not os.path.isfile(ui_bin):
+        raise ui_payload.refused("Selected UI binary is missing")
     variant = params.get("variant", "public")
 
     work = state.build_dir()
+    if build is not None:
+        ui_bin = ui_payload.stage_ui(build, work)
+        rep.log(f"Selected integrated UI: {build.label()}")
     st = state.load()
     st.update({"phase": "prepared", "variant": variant})
     state.save(st)
@@ -203,6 +214,9 @@ def do_install(params, rep, confirm):
     # firmware must leave the saved recovery image untouched.
     mver = imagebuild.validate_stock_rootfs(stock_sq, rep, allow_override=False)
     imagebuild.require_installable(mver)
+    if build is not None and mver != ui_payload.FIRMWARE:
+        raise imagebuild.BuildError("Integrated beta requires FiiO V2.57", code="E226",
+                                    action="Choose the matching official V2.57 firmware")
     if mver not in basegate.CATALOGUE:
         raise imagebuild.BuildError(f"no known firmware base for V{mver}", code="E226",
                                    action="this firmware version is not supported by this installer")
@@ -226,6 +240,8 @@ def do_install(params, rep, confirm):
                      "(kernel + recovery). The writer checks this before changing anything and stops "
                      "with nothing written if it doesn't match."),
     }
+    if build is not None:
+        summary["ui_build"] = build.label()
     if not confirm(summary):
         rep.warning("aborted before flashing (nothing written to the device).")
         return {"ok": False, "aborted": True}

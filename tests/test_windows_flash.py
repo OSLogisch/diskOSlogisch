@@ -166,7 +166,7 @@ class WindowsFlashTests(unittest.TestCase):
         stage = self.patch(service, '_stage_stock')
         flash = self.patch(flasher, 'flash')
         with flasher.windows_dev_flash(True):
-            result = service.do_install({'stock': str(self.image)}, self.rep, lambda summary: False)
+            result = service.do_install({'stock': str(self.image), 'ui_binary': str(self.image)}, self.rep, lambda summary: False)
         self.assertTrue(result['aborted'])
         stage.assert_not_called()
         flash.assert_not_called()

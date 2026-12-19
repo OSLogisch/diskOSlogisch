@@ -20,7 +20,7 @@ import threading
 import time
 
 from diskos_installer import (__version__, bundle, errors, firmware_catalogue, firmware_download, firmware_resolve,
-                              gui_theme, imagebuild, platform_probe, readiness, service, state, windows_usb)
+                              gui_theme, imagebuild, platform_probe, readiness, service, state, ui_payload, windows_usb)
 from diskos_installer.reporter import QueueReporter
 
 ACCENT, BG, FG, SUBFG = gui_theme.ACCENT, gui_theme.BG, gui_theme.TEXT, gui_theme.SECONDARY
@@ -168,6 +168,8 @@ class App:
     def __init__(self, root, run_lock=None):
         self.root = root
         self.run_lock = run_lock           # the held installer run lock (firmware acquisition borrows it)
+        self._ui_artifact = None
+        self._ui_selected = None
         self._fr = firmware_resolve        # seam: resolve / identify / check_downloads / plan_restore / browser
         self.q = queue.Queue()
         self.reporter = QueueReporter(self.q)
@@ -193,7 +195,7 @@ class App:
         self._saved_pack = []
         self._stage_start = self._flash_start = self._expect_secs = self._progress = None
 
-        root.title("diskOS Installer")
+        root.title("diskOSlogisch Installer")
         root.minsize(620, 360)
         root.protocol("WM_DELETE_WINDOW", self._on_close)
         root.bind("<Destroy>", self._on_destroy, add="+")
@@ -521,6 +523,12 @@ class App:
             tk.Label(inner, text=(OTA_HELP if self.ota_key else OTA_NO_KEY), bg=PANEL, fg=SUBFG,
                      font=self.f_sub, justify="left", wraplength=500).grid(
                 row=13, column=0, columnspan=2, sticky="w", pady=(0, 0), padx=(hang, 0))
+            gui_theme.kicker(inner, "diskOSlogisch build").grid(row=14, column=0, sticky="w", pady=(sec, sp["s"]))
+            self.ui_build_label = ttk.Label(inner, style="Panel.TLabel", wraplength=390)
+            self.ui_build_label.grid(row=15, column=0, sticky="we")
+            ttk.Button(inner, text="Choose beta build…", style="Small.TButton",
+                       command=self._choose_ui_build).grid(row=15, column=1, sticky="e", padx=(sp["m"], 0))
+            self._refresh_ui_build()
             inner.columnconfigure(0, weight=1)
         elif m == "restore":
             have = state.stock_image_exists() and self._restore_why is None   # fast; plan_restore decides at click time
@@ -552,6 +560,29 @@ class App:
                       text=("Deletes cached firmware, partial downloads, saved recovery images, installer state and owned GUI logs from THIS computer. "
                             + driver_note + "If diskOS is still on the device, "
                             "use 'Restore stock firmware' first.")).pack(anchor="w")
+
+    def _refresh_ui_build(self):
+        try:
+            selected = self._ui_selected or ui_payload.bundled_ui()
+            self.ui_build_label.config(text=selected.label())
+        except imagebuild.BuildError:
+            self.ui_build_label.config(text="No integrated beta included. Choose the matching build folder.")
+
+    def _choose_ui_build(self):
+        if self.state == RUNNING or self._fw_busy:
+            return
+        from tkinter import filedialog, messagebox
+        folder = filedialog.askdirectory(parent=self.root, title="Select extracted diskOSlogisch beta build")
+        if not folder:
+            return
+        try:
+            selected = ui_payload.artifact_ui(folder, ui_payload.source_commit())
+        except imagebuild.BuildError as exc:
+            messagebox.showerror("Build refused", str(exc), parent=self.root)
+            return
+        self._ui_artifact = folder
+        self._ui_selected = selected
+        self._refresh_ui_build()
 
     # ---- firmware: pick, download, verify -------------------------------------
     # Workers never touch Tk: they only call _fw_post(), the main thread applies it in _fw_event().
@@ -1153,6 +1184,8 @@ class App:
                 return
             params = {"firmware": fw, "variant": self.variant.get()}
             params.update(ota_params(self.ota_var.get(), self.ota_key))
+            if self._ui_artifact and self._ui_selected:
+                params.update(ui_artifact=self._ui_artifact, ui_artifact_sha256=self._ui_selected.digest)
             fn = service.do_install
         elif m == "restore":
             fw = getattr(self, "restore_fw_var", None)       # never the Install page's field
@@ -1432,6 +1465,8 @@ class App:
         th.title(body, text, level="title", wrap=inner_w).pack(anchor="w", pady=(0, th.SP["l"]))
         rows = [("Updates over Wi-Fi", summary.get("ota")), ("Duration", summary.get("duration")),
                 ("Firmware base" if destructive else "Needs", summary.get("requires"))]
+        if action == "install" and summary.get("ui_build"):
+            rows.insert(0, ("UI build", summary["ui_build"]))
         if action == "install" and summary.get("variant") == "dev":
             rows.insert(0, ("Variant", DEV_CONFIRM_NOTE))
         kv = ttk.Frame(body)

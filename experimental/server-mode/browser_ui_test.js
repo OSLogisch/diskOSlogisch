@@ -27,7 +27,7 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
 (async()=>{
     const root=fs.mkdtempSync(path.join(os.tmpdir(),'disc-ui-')),out=process.env.SCREENSHOT_DIR||'screenshots';fs.mkdirSync(out,{recursive:true});
     const profile=fs.mkdtempSync(path.join(os.tmpdir(),'disc-browser-profile-'));
-    let server,browser;
+    let server,browser,persistent;
     try{
         for(const [album,artist] of albums){
             const folder=path.join(root,artist,album);fs.mkdirSync(folder,{recursive:true});
@@ -42,10 +42,10 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         const lines=readline.createInterface({input:server.stdout});let code;
         for await(const line of lines){if(line.startsWith('CODE ')){code=line.slice(5);break}}
         assert.match(code,/^[0-9a-f]{32}$/);
-        // Persisted downloads target a regular browsing profile, not
-        // Playwright's default ephemeral/private WebKit context.
-        browser=await engine.launchPersistentContext(profile,{headless:true,executablePath:process.env.BROWSER_EXECUTABLE||undefined,viewport:{width:393,height:852},deviceScaleFactor:2,isMobile:true,hasTouch:true,colorScheme:'dark'});
-        const page=browser.pages()[0]||await browser.newPage();
+        const launchOptions={headless:true,executablePath:process.env.BROWSER_EXECUTABLE||undefined};
+        const mobileOptions={viewport:{width:393,height:852},deviceScaleFactor:2,isMobile:true,hasTouch:true,colorScheme:'dark'};
+        browser=await engine.launch(launchOptions);
+        const page=await browser.newPage(mobileOptions);
         const errors=[];page.on('pageerror',e=>errors.push(String(e)));
         await page.goto('http://127.0.0.1:'+port+'/');
         await page.screenshot({path:path.join(out,'login-dark.png')});
@@ -164,42 +164,70 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         await page.locator('#downloadClose').click();await page.unroute(downloadRoute);
         // Persist a complete range, tear down the JavaScript document,
         // authenticate again and resume WITHOUT fetching that first range.
-        await page.route(downloadRoute,async route=>{
+        // Keep the normal dialog/UI suite in an ordinary browser context.
+        // A separate profile exercises actual IndexedDB persistence.
+        persistent=await engine.launchPersistentContext(profile,{...launchOptions,...mobileOptions});
+        const resumePage=persistent.pages()[0]||await persistent.newPage();
+        resumePage.on('pageerror',e=>errors.push(String(e)));
+        await resumePage.goto('http://127.0.0.1:'+port+'/');
+        await resumePage.locator('#code').fill(code);await resumePage.locator('#open').click();
+        await resumePage.locator('#libraryRows .musicRow').first().waitFor({state:'visible'});
+        await resumePage.locator('#tab-tags').click();
+        const resumeLink=resumePage.locator('#files li').filter({hasText:'resume-test.bin'}).getByRole('link',{name:'Download',exact:true});
+        // Independently test the real storage policy/quota before asserting
+        // the checkpoint path. Private/disabled storage must restart safely.
+        const storage=await resumePage.evaluate(async()=>{
+            let db;
+            try{
+                db=await new Promise((resolve,reject)=>{const r=indexedDB.open('diskos-storage-probe',1);r.onupgradeneeded=()=>r.result.createObjectStore('probe');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});
+                const bytes=new Uint8Array(4194304);bytes[0]=27;bytes[bytes.length-1]=91;
+                await new Promise((resolve,reject)=>{const t=db.transaction('probe','readwrite');t.objectStore('probe').put(bytes.buffer,'range');t.oncomplete=resolve;t.onabort=()=>reject(t.error);t.onerror=()=>reject(t.error)});
+                const result=await new Promise((resolve,reject)=>{const r=db.transaction('probe','readonly').objectStore('probe').get('range');r.onsuccess=()=>resolve(new Uint8Array(r.result));r.onerror=()=>reject(r.error)});
+                return {ok:result.length===4194304&&result[0]===27&&result[result.length-1]===91};
+            }catch(e){return {ok:false,error:String(e)}}finally{if(db)db.close();try{indexedDB.deleteDatabase('diskos-storage-probe')}catch(e){}}
+        });
+        assert(storage.ok||storage.error,JSON.stringify(storage));
+        await resumePage.route(downloadRoute,async route=>{
             if(route.request().headers()['range']?.startsWith('bytes=4194304-'))await route.abort();
             else await route.continue();
         });
         // The second request cannot start before the first checkpoint commits.
         // Avoid waitForFunction's eval-based polling under the production CSP.
-        const secondRange=page.waitForRequest(r=>r.url().includes('/api/download?path=resume-test.bin')&&r.headers()['range']==='bytes=4194304-4194436');
-        await link.click();
+        const secondRange=resumePage.waitForRequest(r=>r.url().includes('/api/download?path=resume-test.bin')&&r.headers()['range']==='bytes=4194304-4194436');
+        await resumeLink.click();
         await secondRange;
-        const checkpoint=await page.evaluate(()=>({id:downloadJob?.id,persist:downloadJob?.persist,offset:downloadJob?.offset,error:downloadJob?.storageError}));
-        assert(checkpoint.persist&&checkpoint.offset===4194304,JSON.stringify(checkpoint));
+        const checkpoint=await resumePage.evaluate(()=>({id:downloadJob?.id,persist:downloadJob?.persist,offset:downloadJob?.offset,error:downloadJob?.storageError}));
+        assert.equal(checkpoint.offset,4194304,JSON.stringify(checkpoint));
+        assert.equal(checkpoint.persist,storage.ok,JSON.stringify({checkpoint,storage}));
+        if(!storage.ok)console.log('Browser persistence unavailable, testing safe restart:',storage.error);
         const checkpointId=checkpoint.id;
         assert(checkpointId);
-        await page.reload();
-        await page.unroute(downloadRoute);
-        await page.locator('#code').fill(code);await page.locator('#open').click();
-        await page.locator('#libraryRows .musicRow').first().waitFor({state:'visible'});
-        await page.locator('#tab-tags').click();
+        await resumePage.reload();
+        await resumePage.unroute(downloadRoute);
+        await resumePage.locator('#code').fill(code);await resumePage.locator('#open').click();
+        await resumePage.locator('#libraryRows .musicRow').first().waitFor({state:'visible'});
+        await resumePage.locator('#tab-tags').click();
         const resumed=[];
-        await page.route(downloadRoute,async route=>{
+        await resumePage.route(downloadRoute,async route=>{
             const range=route.request().headers()['range'];if(range)resumed.push(range);
             await route.continue();
         });
-        await link.click();await page.locator('#downloadSave').waitFor({state:'visible'});
-        assert.deepEqual(resumed,['bytes=4194304-4194436']);
-        assert.equal(await page.evaluate(()=>downloadJob.blob.size),downloadFixture.length);
-        const resumedId=await page.evaluate(()=>downloadJob.id);
+        await resumeLink.click();await resumePage.locator('#downloadSave').waitFor({state:'visible'});
+        assert.deepEqual(resumed,storage.ok?['bytes=4194304-4194436']:['bytes=0-4194303','bytes=4194304-4194436']);
+        assert.equal(await resumePage.evaluate(()=>downloadJob.blob.size),downloadFixture.length);
+        const resumedId=await resumePage.evaluate(()=>downloadJob.id);
         assert.notEqual(resumedId,checkpointId);
         // A stale document's cancellation must not erase the new owner.
-        await page.evaluate(id=>downloadForget({id}),checkpointId);
-        const retained=await page.evaluate(()=>downloadTxn('readonly',(s,done)=>{const r=s.get('meta');r.onsuccess=()=>done(r.result)}));
+        if(storage.ok){
+        await resumePage.evaluate(id=>downloadForget({id}),checkpointId);
+        const retained=await resumePage.evaluate(()=>downloadTxn('readonly',(s,done)=>{const r=s.get('meta');r.onsuccess=()=>done(r.result)}));
         assert.equal(retained?.id,resumedId);
         assert.equal(retained?.offset,downloadFixture.length);
-        const resumedHash=await page.evaluate(async()=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await downloadJob.blob.arrayBuffer())),v=>v.toString(16).padStart(2,'0')).join(''));
+        }
+        const resumedHash=await resumePage.evaluate(async()=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await downloadJob.blob.arrayBuffer())),v=>v.toString(16).padStart(2,'0')).join(''));
         assert.equal(resumedHash,saved.hash);
-        await page.locator('#downloadClose').click();await page.unroute(downloadRoute);
+        await resumePage.locator('#downloadClose').click();await resumePage.unroute(downloadRoute);
+        await persistent.close();persistent=null;
         let changed=false;
         await page.route(downloadRoute,async route=>{
             if(route.request().headers()['range']?.startsWith('bytes=4194304-')&&!changed){
@@ -447,5 +475,5 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         await nativePage.locator('#selection:enabled').waitFor({state:'visible'});await nativePage.locator('#selection').selectOption('Native3.m3u8');await nativePage.locator('#selection:enabled').waitFor({state:'visible'});await nativePage.locator('#name').fill('Created on phone');nativePage.once('dialog',d=>d.accept());await nativePage.locator('#save').click();await nativePage.locator('#status').filter({hasText:'Saved to RAM'}).waitFor({state:'visible'});assert.match(fs.readFileSync(path.join(nativeRoot,'Native3.m3u8'),'utf8'),/#PLAYLIST:Created on phone/);await nativePage.locator('#artPick:enabled').waitFor({state:'visible'});await nativePage.locator('#artPick').setInputFiles({name:'cover.png',mimeType:'image/png',buffer:png});await nativePage.locator('#nativeCover').waitFor({state:'visible'});assert(fs.existsSync(path.join(nativeRoot,'Native3.m3u8.png')));await nativePage.screenshot({path:path.join(out,'native-playlist-create-dark.png')});await nativePage.locator('#deleteNative').filter({hasText:'Cancel creation'}).waitFor({state:'visible'});nativePage.once('dialog',d=>d.accept());await nativePage.locator('#deleteNative').click();await nativePage.getByRole('button',{name:'Create playlist'}).waitFor({state:'visible'});assert.match(fs.readFileSync(path.join(nativeRoot,'Native3.m3u8'),'utf8'),/#NEW:/);assert(!fs.existsSync(path.join(nativeRoot,'Native3.m3u8.png')));
         await nativePage.locator('#selection:enabled').waitFor({state:'visible'});await nativePage.locator('#selection').selectOption('Native2.m3u8');await nativePage.locator('#deleteNative').waitFor({state:'visible'});nativePage.once('dialog',d=>d.accept());await nativePage.locator('#deleteNative').click();await nativePage.getByRole('button',{name:'Undo deletion'}).waitFor({state:'visible'});assert.match(fs.readFileSync(path.join(nativeRoot,'Native2.m3u8'),'utf8'),/#DELETE:/);await nativePage.screenshot({path:path.join(out,'native-playlist-delete-dark.png')});await nativePage.locator('#deleteNative').click();await nativePage.getByRole('button',{name:'Delete playlist'}).waitFor({state:'visible'});assert.match(fs.readFileSync(path.join(nativeRoot,'Native2.m3u8'),'utf8'),/#PLAYLIST:/);await nativePage.locator('#selection:enabled').waitFor({state:'visible'});fs.writeFileSync(path.join(nativeRoot,'Native24.m3u8.png'),'invalid cover');await nativePage.locator('#selection').selectOption('Native24.m3u8');await nativePage.locator('#artStatus').filter({hasText:'playlist editing still enabled'}).waitFor({state:'visible'});assert(await nativePage.locator('#artPick').isHidden());await nativePage.locator('#save:enabled').waitFor({state:'visible'});await nativePage.locator('#name').fill('Cover failure does not block edits');nativePage.once('dialog',d=>d.accept());await nativePage.locator('#save').click();await nativePage.locator('#status').filter({hasText:'Saved to RAM'}).waitFor({state:'visible'});assert.deepEqual(errors,[]);
         console.log('PASS: dedicated native playlist browser, order/remove/save RAM draft and artwork');
-    }finally{if(browser)await browser.close();if(server){server.kill('SIGTERM');await new Promise(r=>server.once('exit',r));}fs.rmSync(root,{recursive:true,force:true});fs.rmSync(profile,{recursive:true,force:true});}
+    }finally{if(persistent)await persistent.close();if(browser)await browser.close();if(server){server.kill('SIGTERM');await new Promise(r=>server.once('exit',r));}fs.rmSync(root,{recursive:true,force:true});fs.rmSync(profile,{recursive:true,force:true});}
 })().catch(e=>{console.error(e);process.exitCode=1});

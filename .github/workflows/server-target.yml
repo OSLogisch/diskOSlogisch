@@ -72,6 +72,25 @@ jobs:
           cd "$RUNNER_TEMP/regular-beta"
           sha256sum mq_ui mq_ui.manifest SOURCE_COMMIT diskos-deploy.sh INSTALL.md > SHA256SUMS
           sha256sum -c SHA256SUMS
+      - name: Package and verify graphical beta installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/gui-beta" "$RUNNER_TEMP/gui-beta-check"
+          python3 build/pack-integrated-installer.py "$RUNNER_TEMP/regular-beta" "$RUNNER_TEMP/gui-beta/diskoslogisch-installer-beta.tar.gz"
+          tar -xf "$RUNNER_TEMP/gui-beta/diskoslogisch-installer-beta.tar.gz" -C "$RUNNER_TEMP/gui-beta-check"
+          cd "$RUNNER_TEMP/gui-beta-check/diskoslogisch-beta"
+          python3 -c 'import sys; from diskos_installer import ui_payload; build=ui_payload.bundled_ui(); assert build.commit==sys.argv[1]; print(build.label())' "$GITHUB_SHA"
+          cmp payload/mq_ui "$RUNNER_TEMP/regular-beta/mq_ui"
+          cd "$RUNNER_TEMP/gui-beta"
+          sha256sum diskoslogisch-installer-beta.tar.gz > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: diskoslogisch-gui-installer-beta-${{ github.sha }}
+          path: ${{ runner.temp }}/gui-beta/
+          if-no-files-found: error
+          retention-days: 30
       - uses: actions/upload-artifact@v4
         with:
           name: diskoslogisch-v257-beta-${{ github.sha }}
