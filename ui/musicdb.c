@@ -2,6 +2,7 @@
 /* Copyright (C) 2026 diskOS contributors */
 #include "sdio.h"
 #include "musicdb.h"
+#include <stddef.h>
 #include "reserved_slot_gate.h"
 #include "sqlite3.h"
 #include "library.h"
@@ -4625,11 +4626,22 @@ int mdb_server_native_begin(const long *pids,unsigned count,int flags,unsigned p
         for(unsigned j=0;j<i;j++)if(pids[i]==pids[j])goto done;
         char token[33];long long uid=mdb_playlist_cover_uid(pids[i],0);
         if(uid<=0||!pl_export_token(d,pids[i],uid,token))goto done;
-        sps_original[i]=malloc(sizeof *sps_original[i]);if(!sps_original[i])goto done;
     }
     if(sqlite3_exec(d,"BEGIN;",NULL,NULL,NULL)!=SQLITE_OK)goto done;
     txn=1;
-    for(unsigned i=0;i<count;i++)if(pids[i]>0&&!sps_read(d,pids[i],root,sps_original[i]))goto done;
+    /* Allocate one full snapshot at a time, then retain only used path rows.
+     * Keep typical small playlists cheap even with a larger per-list limit. */
+    size_t snapshot_bytes=0;
+    for(unsigned i=0;i<count;i++)if(pids[i]>0){
+        sps_original[i]=malloc(sizeof *sps_original[i]);if(!sps_original[i])goto done;
+        if(!sps_read(d,pids[i],root,sps_original[i]))goto done;
+        size_t bytes=offsetof(sps_snapshot,path)+sps_original[i]->count*sizeof sps_original[i]->path[0];
+        if(bytes>8u*1024u*1024u-snapshot_bytes)goto done;
+        sps_snapshot *small=realloc(sps_original[i],bytes);
+        if(small)sps_original[i]=small;else bytes=sizeof(sps_snapshot);
+        snapshot_bytes+=bytes;
+        if(snapshot_bytes>8u*1024u*1024u)goto done;
+    }
     if(!sps_catalog_page(d,root,sps_managed?track_page:0,sps_tracks))goto done;
     if(sqlite3_exec(d,"ROLLBACK;",NULL,NULL,NULL)!=SQLITE_OK)goto done;
     txn=0;

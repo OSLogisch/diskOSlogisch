@@ -235,7 +235,7 @@ MANAGE_NAV_SCRIPT
 "catch{if(g===generation)status.textContent='Connection failed'}finally{busy=false}}\n"
 "el('open').onclick=()=>connect();el('nativeManage').onclick=async()=>{if(mutating||tagBusy||busy)return;if(!confirm('Open native playlists? Unsaved browser drafts will be discarded.'))return;stopLibraryIO();mutating=true;el('nativeManage').disabled=true;controls();try{await manageSwitch('native/1/1',status)}catch(err){status.textContent=err.message;mutating=false;el('nativeManage').disabled=false;controls()}};\n"
 "el('up').onclick=()=>browse(parts.slice(0,-1));el('reload').onclick=()=>browse(parts);el('filePrevious').onclick=()=>browse(parts,filePages.slice(0,-1));el('fileNext').onclick=()=>browse(parts,[...filePages,fileNext]);\n"
-"el('lock').onclick=async()=>{if(mutating)return;reset('Locking...');const g=generation;try{const r=await fetch('/api/logout',{method:'POST',headers:{'X-Server-Preview':'1'},redirect:'error'});if(g===generation)status.textContent=r.ok?'Locked':'Lock failed; stop server'}catch{if(g===generation)status.textContent='Lock failed; stop server'}};\n"
+"el('lock').onclick=async()=>{if(mutating)return;downloadTxn('readwrite',(s,done)=>{s.clear();done(true)}).catch(()=>{});reset('Locking...');const g=generation;try{const r=await fetch('/api/logout',{method:'POST',headers:{'X-Server-Preview':'1'},redirect:'error'});if(g===generation)status.textContent=r.ok?'Locked':'Lock failed; stop server'}catch{if(g===generation)status.textContent='Lock failed; stop server'}};\n"
 "\n"
 "function beginWrite(){if(mutating||!writeEnabled||!listed)return false;stopLibraryIO();libraryDirty=true;mutating=true;controls();return true}\n"
 "function endWrite(){mutating=false;controls()}\n"
@@ -1502,6 +1502,57 @@ static long long download_deadline(long long end){
     long long until=now_ms()+DOWNLOAD_IDLE_MS;
     return until<end?until:end;
 }
+/* Two read-only streams share the single HTTP process. No fork/thread,
+ * extra SD owner, or large file allocation. Writes cancel in-flight streams
+ * before changing their representation; clients can retry validated ranges. */
+#define DL_SLOTS 2
+typedef struct {
+    int used,fd,file,fast;
+    long long left,until;
+    size_t at,n;
+    char tag[256],block[16384];
+} download_stream;
+static download_stream downloads[DL_SLOTS];
+static int downloading(int fd){
+    for(unsigned i=0;i<DL_SLOTS;i++)if(downloads[i].used&&downloads[i].fd==fd)return 1;
+    return 0;
+}
+static void download_close(download_stream *d){
+    if(!d->used)return;
+    close(d->file);close(d->fd);d->used=0;
+}
+static void download_cancel_all(void){
+    for(unsigned i=0;i<DL_SLOTS;i++)download_close(&downloads[i]);
+}
+static void download_step(download_stream *d,long long end){
+    if(!d->used)return;
+    if(stop||now_ms()>=d->until){download_close(d);return;}
+    if(d->fast&&d->left>(long long)sizeof d->block){
+        long long prefix=d->left-sizeof d->block;
+        size_t want=prefix<65536?(size_t)prefix:65536;
+        ssize_t n=sendfile(d->fd,d->file,NULL,want);
+        if(n>0){d->left-=n;d->until=download_deadline(end);return;}
+        if(n<0&&(errno==EAGAIN||errno==EINTR))return;
+        if(n<0&&(errno==ENOSYS||errno==EINVAL||errno==EOPNOTSUPP))d->fast=0;
+        else{download_close(d);return;}
+    }
+    if(d->at==d->n){
+        size_t want=d->left<(long long)sizeof d->block?(size_t)d->left:sizeof d->block;
+        ssize_t n=read(d->file,d->block,want);
+        if(n<0&&errno==EINTR)return;
+        if(n<=0){download_close(d);return;}
+        d->at=0;d->n=(size_t)n;
+        if(n==d->left){
+            struct stat st;char tag[256];
+            if(fstat(d->file,&st)<0||!download_tag(tag,&st)||strcmp(tag,d->tag)){download_close(d);return;}
+        }
+    }
+    ssize_t n=send(d->fd,d->block+d->at,d->n-d->at,MSG_DONTWAIT);
+    if(n<0&&(errno==EAGAIN||errno==EINTR))return;
+    if(n<=0){download_close(d);return;}
+    d->at+=(size_t)n;d->left-=n;d->until=download_deadline(end);
+    if(!d->left)download_close(d);
+}
 static void download_file(int fd,char *path,const char *range,const char *if_range,int head,long long end) {
     long long until=head?end:download_deadline(end);
     int f=open_path(path,0);struct stat st;
@@ -1510,6 +1561,13 @@ static void download_file(int fd,char *path,const char *range,const char *if_ran
     if(!download_tag(tag,&st)){close(f);plain_method(fd,head,503,"Unavailable","Cannot identify file\n",until);return;}
     long long size=(long long)st.st_size,first=0,last=size-1;
     int partial=download_range(head||(if_range&&strcmp(if_range,tag))?NULL:range,size,&first,&last);
+    download_stream *slot=NULL;
+    if(!head&&partial>=0&&size){
+        for(unsigned i=0;i<DL_SLOTS;i++)if(!downloads[i].used){slot=&downloads[i];break;}
+        if(!slot){close(f);plain(fd,503,"Unavailable","Two downloads active; retry shortly\n",until);return;}
+        int flags=fcntl(fd,F_GETFL);
+        if(flags<0||fcntl(fd,F_SETFL,flags|O_NONBLOCK)<0){close(f);plain(fd,503,"Unavailable","Cannot configure download\n",until);return;}
+    }
     char header[1700];
     if(partial<0){
         int n=snprintf(header,sizeof header,"HTTP/1.1 416 Range Not Satisfiable\r\n"
@@ -1532,39 +1590,10 @@ static void download_file(int fd,char *path,const char *range,const char *if_ran
        "Connection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n\r\n",
        partial?"206 Partial Content":"200 OK",left,tag,content_range,encoded);
     if(n<=0||(size_t)n>=sizeof header||send_all(fd,header,(size_t)n,until)<0||head){close(f);return;}
-    char block[16384];
-    /* Keep a final buffered block for the identity check before completion.
-     * The nonblocking socket lets the fast path use the same deadline. */
-    if(left>(long long)sizeof block){
-        int flags=fcntl(fd,F_GETFL);
-        if(flags>=0&&fcntl(fd,F_SETFL,flags|O_NONBLOCK)==0){
-            while(left>(long long)sizeof block&&wait_fd(fd,POLLOUT,until)){
-                long long prefix=left-(long long)sizeof block;
-                size_t want=prefix<262144?(size_t)prefix:262144;
-                ssize_t sent=sendfile(fd,f,NULL,want);
-                if(sent>0){left-=sent;until=download_deadline(end);continue;}
-                if(sent<0&&(errno==EINTR||errno==EAGAIN))continue;
-                if(sent<0&&(errno==ENOSYS||errno==EINVAL||errno==EOPNOTSUPP))break;
-                close(f);return;
-            }
-        }
-    }
-    while(left>0&&!stop&&now_ms()<until){
-        size_t want=left<(long long)sizeof block?(size_t)left:sizeof block;
-        ssize_t k=read(f,block,want);
-        if(k<0&&errno==EINTR)continue;
-        if(k<=0)break;
-        /* A concurrent change violates the server ownership contract.
-         * Withhold the final bytes so a client cannot accept a short,
-         * changed representation as a successful full/range response. */
-        if(k==left){
-            struct stat current;char latest[256];
-            if(fstat(f,&current)<0||!download_tag(latest,&current)||strcmp(tag,latest))break;
-        }
-        if(send_all(fd,block,(size_t)k,until)<0)break;
-        left-=k;until=download_deadline(end);
-    }
-    close(f);
+    if(!slot){close(f);return;}
+    slot->used=1;slot->fd=fd;slot->file=f;slot->fast=1;slot->left=left;
+    slot->until=until;slot->at=slot->n=0;strcpy(slot->tag,tag);
+
 }
 static int cookie_ok(const char *v) {
     static const char name[]="diskos_preview=";
@@ -1880,6 +1909,8 @@ static void handle(int fd,long long end) {
         else download_file(fd,decoded,NULL,NULL,1,until);
         return;
     }
+    if((auths?authok:session)&&strcmp(method,"GET")&&strcmp(path,"/api/session"))
+        download_cancel_all();
     /* All admitted modifying requests invalidate previous download
      * validators, not just successful responses: mutations can be partial. */
     if(write_test&&preview&&(auths?authok:session)&&strcmp(method,"GET")&&
@@ -2171,11 +2202,35 @@ int main(int argc,char **argv) {
     long long start=now_ms();if(start<0){close(server);close(rootfd);return 1;}
     long long end=hotspot_until_exit?LLONG_MAX:start+15*60*1000LL;
     printf("URL http://%s/\nCODE %s\n",authority,token);fflush(stdout);
-    while(!stop&&wait_listener(server,end)){
+    while(!stop&&now_ms()<end){
+        struct pollfd pf[1+DL_SLOTS]={{server,POLLIN,0}};
+        int active=0;long long now=now_ms(),deadline=end;
+        for(unsigned i=0;i<DL_SLOTS;i++){
+            download_stream *d=&downloads[i];
+            if(d->used&&now>=d->until)download_close(d);
+            pf[i+1]=(struct pollfd){d->used?d->fd:-1,POLLOUT,0};
+            if(d->used){active=1;if(d->until<deadline)deadline=d->until;}
+        }
+        int listen_ready=0;
+        if(!active){if(!wait_listener(server,end))break;listen_ready=1;}
+        else{
+            long long ms=deadline-now;
+            int rc=poll(pf,1+DL_SLOTS,ms>1000?1000:ms>0?(int)ms:0);
+            if(rc<0){if(errno==EINTR)continue;break;}
+            if((sd_write_test||sd_library_read)&&!sd_root_current()){sd_sync_failed=1;break;}
+            for(unsigned i=0;i<DL_SLOTS;i++)if(downloads[i].used&&pf[i+1].revents){
+                if(pf[i+1].revents&POLLOUT)download_step(&downloads[i],end);
+                else download_close(&downloads[i]);
+            }
+            listen_ready=!!(pf[0].revents&POLLIN);
+        }
+        if(!listen_ready||stop)continue;
         int fd=accept(server,NULL,NULL);
-        if(fd<0){if(errno==EINTR)continue;close(server);close(rootfd);return 1;}
-        handle(fd,end);finish_connection(fd,end);close(fd);
+        if(fd<0){if(errno==EINTR)continue;download_cancel_all();close(server);close(rootfd);return 1;}
+        handle(fd,end);
+        if(!downloading(fd)){finish_connection(fd,end);close(fd);}
     }
+    download_cancel_all();
     if((sd_write_test||sd_library_read)&&!sd_root_current())sd_sync_failed=1;
     close(server);close(rootfd);return native_sync_failed||sd_sync_failed?1:session_dirty?10:0;
 }

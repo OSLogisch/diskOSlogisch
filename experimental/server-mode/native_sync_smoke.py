@@ -18,7 +18,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert req("/api/native-index",headers={})[0]==401
         assert req("/api/native-catalog")[0]==200
         page=req("/")[1]
-        assert b"TRACK_MAX=512,CATALOG_MAX=4096" in page and b"files.length>24" in page
+        assert b"TRACK_MAX=1024,CATALOG_MAX=4096" in page and b"files.length>24" in page
         assert req("/api/playlist?path=Native2.m3u8")== (200,a)
         assert req("/api/files")[0]==404
         assert req("/api/download?path=private.txt")[0]==404
@@ -26,7 +26,8 @@ with tempfile.TemporaryDirectory() as tmp:
         assert req("/api/playlist?path=Native.m3u8")== (200,a)
         assert req("/api/playlist?path=Native.m3u8",str(len(a)).encode()+b"\n"+a+b)[0]==200
         assert (root/"Native.m3u8").read_bytes()==b
-        large=b"#EXTM3U\n#PLAYLIST:Example\n"+b"".join(f"track-{i:03}.mp3\n".encode() for i in range(512))
+        large=b"#EXTM3U\n#PLAYLIST:Example\n"+b"".join((f"folder-{i:04}/"+"x"*150+"/"+"y"*150+".mp3\n").encode() for i in range(1024))
+        assert len(large)>256*1024
         too_large=large+b"extra.mp3\n"
         assert req("/api/playlist?path=Native.m3u8",str(len(b)).encode()+b"\n"+b+large)[0]==200
         assert req("/api/playlist?path=Native.m3u8")== (200,large)

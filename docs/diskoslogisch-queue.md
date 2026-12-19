@@ -446,3 +446,14 @@ overtaken, verify the newer row instead of sending another transport command.
 Unheard skipped manual occurrences are not deleted. Unknown hard actions,
 ambiguous ownership and stale copies fail closed; physical edge latency and
 stock input delivery still require device qualification.
+
+### Image-subtrack acknowledgement
+CUE/ISO follow samples with missing or zero stock song_track are treated as
+incomplete observations, not valid row identities. The controller rejects
+zero-numbered image tracks and can wait for the positive report instead of
+canceling on the initial partial report. The host follow fixture plays two
+distinct CUE tracks from one path followed by an ISO track and confirms
+each occurrence by exact row, token, track and format flags. Mixed stock
+sort groups still use the existing bounded segmented/Editable adapter when
+the desired order cannot be copied. Real stock IPC and physical playback
+of these formats remain unqualified.

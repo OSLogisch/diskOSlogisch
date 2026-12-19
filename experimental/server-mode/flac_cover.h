@@ -9,7 +9,7 @@ static int fc_front(int fd,off_t at,unsigned type,unsigned z){
 }
 static int fc_count(int fd,const ft_info *f,unsigned *count,off_t *last){
     *count=0;*last=-1;
-    for(off_t at=4;at<f->audio;){
+    for(off_t at=f->marker+4;at<f->audio;){
         unsigned char b[4];if(ft_read(fd,b,4,at)<0)return -1;
         unsigned type=b[0]&127u,z=((unsigned)b[1]<<16)|((unsigned)b[2]<<8)|b[3];
         if(at+4+z>f->audio)return -1;
@@ -38,7 +38,7 @@ static void fc_preview(int client,char *path,long long until){
     if(fd<0||fstat(fd,&st)<0){if(fd>=0)close(fd);plain(client,404,"Not Found","File unavailable\n",until);return;}
     if(ft_scan(fd,st.st_size,&f)<0){close(fd);plain(client,422,"Unprocessable Content","Invalid FLAC metadata\n",until);return;}
     int found=0;
-    for(off_t at=4;at<f.audio&&!stop&&now_ms()<until;){
+    for(off_t at=f.marker+4;at<f.audio&&!stop&&now_ms()<until;){
         unsigned char b[4];if(ft_read(fd,b,4,at)<0)break;
         unsigned type=b[0]&127u,z=((unsigned)b[1]<<16)|((unsigned)b[2]<<8)|b[3];
         off_t p=at+4,end=p+z;at=end;
@@ -85,8 +85,8 @@ static void fc_save(int client,char *path,const unsigned char *png,size_t len,lo
         if(out>=0||errno!=EEXIST)break;
     }
     if(out<0){mutation_error(client,errno,until);goto done;}
-    owns=1;int ok=ft_copy_range(in,out,0,4,until)==0;
-    for(off_t at=4;ok&&at<f.audio;){
+    owns=1;int ok=ft_copy_range(in,out,0,f.marker+4,until)==0;
+    for(off_t at=f.marker+4;ok&&at<f.audio;){
         unsigned char b[4];if(ft_read(in,b,4,at)<0){ok=0;break;}
         unsigned type=b[0]&127u,z=((unsigned)b[1]<<16)|((unsigned)b[2]<<8)|b[3];
         if(at+4+z>f.audio){ok=0;break;}

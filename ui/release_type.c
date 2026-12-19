@@ -18,13 +18,7 @@ static int eq(const char *s,size_t n,const char *word){
     }
     return 1;
 }
-/* Explicit aliases used by Vorbis comments and ID3 TXXX writers (including Picard). */
-static int release_key(const char *s,size_t n){
-    return eq(s,n,"RELEASETYPE")||eq(s,n,"RELEASE TYPE")||eq(s,n,"RELEASE_TYPE")||
-           eq(s,n,"MUSICBRAINZ_ALBUMTYPE")||eq(s,n,"MUSICBRAINZ ALBUM TYPE")||
-           eq(s,n,"MUSICBRAINZ_ALBUM_TYPE")||eq(s,n,"ALBUMTYPE")||
-           eq(s,n,"ALBUM TYPE")||eq(s,n,"ALBUM_TYPE");
-}
+#include "release_tag_key.h"
 enum release_kind release_merge(enum release_kind a,enum release_kind b){
     if(a==RELEASE_CONFLICT || b==RELEASE_CONFLICT)return RELEASE_CONFLICT;
     if(a==RELEASE_UNKNOWN)return b;

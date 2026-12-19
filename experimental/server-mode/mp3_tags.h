@@ -127,7 +127,7 @@ static int mp_special_key(const unsigned char *p,uint32_t z,int ver,unsigned cha
     if(memcmp(p,"TXXX",4))return mp_key(p,ver);
     const unsigned char *b=p+10;size_t end,n;int order;
     if(z<2||mp_descriptor(b+1,z-1,ver,b[0],&end,&order,scratch,&n)<0)return -2;
-    if((n==11&&!strncasecmp((char*)scratch,"RELEASETYPE",n))||(n==21&&!strncasecmp((char*)scratch,"MUSICBRAINZ_ALBUMTYPE",n)))return 10;
+    if(release_key((const char*)scratch,n))return 10;
     return -1;
 }
 static int mp_read_special(const unsigned char *p,uint32_t z,int ver,int k,unsigned char *out,size_t *used){

@@ -2408,6 +2408,7 @@ int ui_queue_follow_sample(lqc_sample *out){
     a.flags=(st.is_cue?1:0)|(st.is_sacd?2:0);a.track=st.song_subtrack;
     a.position_ms=st.position_ms;a.duration_ms=st.duration_ms;a.playing=st.state==0 || (st.state<0 && ui_is_playing());a.paused=st.state==1;
     memcpy(a.path,st.path,strlen(st.path)+1);
+    if(!lql_track_known(&a)){lql_gap(&a,out);return 1;}
     return lql_sample(&a,out);
 }
 

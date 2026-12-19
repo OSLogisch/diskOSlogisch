@@ -406,3 +406,32 @@ Native playlist drafts hold the reserved-slot writer ticket for their lifetime;
 track validation reuses a single prepared lookup and still rejects ambiguous
 paths and CUE/ISO. Firmware and stock ownership gates remain unchanged. These
 are software safeguards, not physical V2.57 release qualification.
+
+### Bounded concurrent downloads, persistent browser checkpoints and larger native playlists
+
+The same single HTTP process now multiplexes up to two authenticated GET file
+streams, with a bounded 16 KiB buffer per stream and a nonblocking sendfile
+fast path. HEAD, listing and session queries can run while downloads wait
+for network availability. A third download receives 503. Authenticated
+mutations/lock/suite changes cancel streams before SD writes or handoff;
+uploads and metadata writes remain serialized. No new process, SD lease,
+timer thread or file-size-proportional server memory is introduced.
+
+The browser stores one pending download per origin in IndexedDB (metadata
+and completed 4 MiB Blob chunks atomically). Reopen the same file after
+browser restart/login; a fresh HEAD must match its exact ETag and size.
+Invalidated data, cancellation, explicit lock and completed-dialog close
+discard checkpoints. Browser quota/private-mode refusal keeps same-page
+resume functional. The 128 MiB client-side bound remains; bigger files use
+the standard browser download manager. The validator deliberately changes on
+server restart or admitted writes, so those events cannot splice versions.
+
+Native drafts now accept 1,024 ordinary songs and up to 512 KiB each.
+The existing slot count, 4,096-track catalog window and 64-track ordinary
+import limit are unchanged. Original snapshots retain only populated path
+rows (aggregate retained snapshot budget 8 MiB); larger batches refuse
+rather than overcommit. Existing SD and stock ownership gates remain.
+Release-type aliases are shared by the classifier and both tag editors.
+The FLAC writer/cover reader and writer preserve valid bounded leading ID3
+tags rather than refusing such FLAC files. Original Souly files and
+physical Safari/Disc behavior still require verification.

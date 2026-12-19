@@ -169,6 +169,26 @@ with tempfile.TemporaryDirectory() as tmp:
         assert h["Content-Range"]==f"bytes {large_offset}-{large_offset+2}/{large_offset+3}"
         assert request("/api/download?path=escape",{**cookie,"Range":"bytes=1-2"})[0]==404
 
+        # Two throttled multi-GiB sparse streams must coexist without
+        # blocking the listener or allocating another file-sized buffer.
+        streams=[];responses=[]
+        try:
+            for _ in range(2):
+                c=http.client.HTTPConnection("127.0.0.1",port,timeout=8)
+                streams.append(c);c.request("GET","/api/download?path=large.bin",headers=cookie)
+                r=c.getresponse();responses.append(r);assert r.status==200 and r.read(32)==bytes(32)
+            assert request(target,cookie,method="HEAD")[0]==200
+            assert request(target,cookie)[0]==503
+        finally:
+            for r in responses:r.close()
+            for c in streams:c.close()
+        # The slots are recovered after disconnects.
+        for _ in range(10):
+            status,body,_h=request(target,{**cookie,"Range":"bytes=0-15"})
+            if status==206:break
+            import time;time.sleep(.1)
+        assert status==206 and body==content[:16]
+
         for invalid in ("../etc/passwd","%2e%2e/etc/passwd","/etc/passwd","%2Fetc","album//file","%00","%ZZ",".hidden","a%5Cb"):
             assert request("/api/download?path="+invalid,cookie)[0]==400,invalid
         for absent in ("escape","outside/passwd","pipe","hardlink",folder,folder+"/escape"):

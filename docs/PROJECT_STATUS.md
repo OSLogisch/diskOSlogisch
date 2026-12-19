@@ -9,9 +9,9 @@
 | Upstream diskOS 1.2.3 | Base on `main` | Follow upstream installation and compatibility guidance |
 | Immersive listening | Vinyl/cover rotation, touch scrubbing, metadata visibility implemented in active integration branch | Physical gestures, frame rate and battery |
 | Playlist Cover Flow | Native cover browser, List alternative and custom artwork implemented | Touch, rendering, playback identity |
-| Editable Up Next | Persistent duplicate-aware queue, Copy-first/editable navigation, bounded 128-occurrence history, verified native-copy key bursts | Physical stock-player ownership, edge gestures, gap/latency and device acceptance |
+| Editable Up Next | Persistent duplicate-aware queue, Copy-first/editable navigation, bounded 128-occurrence history, verified native-copy key bursts, CUE/ISO subtrack acknowledgement | Physical stock-player ownership, edge gestures, gap/latency and device acceptance |
 | Artist & release browsing | Artist pages, local and online portraits, FLAC/MP3 release classification and category strips implemented | Original Souly files, additional formats, device rendering |
-| Server Mode | Bundled RAM, guarded SD management, native playlist sync over Wi-Fi/hotspot, deferred post-write scan and journal recovery | Physical V2.57 handoff and durability, actual iPhone DHCP/Safari and resource tests |
+| Server Mode | Bundled RAM, guarded SD management, native playlist sync (1,024 tracks), two bounded concurrent downloads with browser checkpoints, deferred post-write scan and journal recovery | Physical V2.57 handoff and durability, actual iPhone DHCP/Safari and resource tests |
 | Wi-Fi updates | Fork-specific signing and release workflow prepared | Qualified bootstrap, explicit release authorization and hardware rollback |
 
 ## Branches

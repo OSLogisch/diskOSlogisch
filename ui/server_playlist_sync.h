@@ -161,9 +161,8 @@ static inline int sps_catalog_has(const sps_catalog *catalog,const char *path){
 static inline int sps_allowed(const sps_snapshot *old,const sps_catalog *catalog,const spl_draft *next){
     if(next->count>SPL_MAX||!sps_name(next->name))return 0;
     for(unsigned i=0;i<next->count;i++){
-        int found=0;
-        for(unsigned j=0;old&&j<old->count;j++)if(!strcmp(next->path[i],old->path[j]))found=1;
-        if(!found)found=sps_catalog_has(catalog,next->path[i]);
+        int found=sps_catalog_has(catalog,next->path[i]);
+        for(unsigned j=0;!found&&old&&j<old->count;j++)if(!strcmp(next->path[i],old->path[j]))found=1;
         if(!found)return 0;
         for(unsigned j=0;j<i;j++)if(!strcmp(next->path[i],next->path[j]))return 0;
     }

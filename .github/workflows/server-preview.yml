@@ -25,6 +25,7 @@ on:
       - 'ui/sdio.h'
       - 'ui/Makefile'
       - 'ui/release_type.*'
+      - 'ui/release_tag_key.h'
       - 'ui/albumwall*'
       - 'ui/ui.c'
       - 'ui/tests/albumwall_round_test.c'

@@ -159,6 +159,30 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         assert.equal(saved.size,downloadFixture.length);assert.equal(saved.hash,require('node:crypto').createHash('sha256').update(downloadFixture).digest('hex'));
         assert.equal(await page.locator('#downloadSave').getAttribute('download'),'resume-test.bin');
         await page.locator('#downloadClose').click();await page.unroute(downloadRoute);
+        // Persist a complete range, tear down the JavaScript document,
+        // authenticate again and resume WITHOUT fetching that first range.
+        await page.route(downloadRoute,async route=>{
+            if(route.request().headers()['range']?.startsWith('bytes=4194304-'))await route.abort();
+            else await route.continue();
+        });
+        await link.click();
+        await page.waitForFunction(()=>downloadJob?.offset===4194304 && downloadJob.persist);
+        await page.reload();
+        await page.unroute(downloadRoute);
+        await page.locator('#code').fill(code);await page.locator('#open').click();
+        await page.locator('#libraryRows .musicRow').first().waitFor({state:'visible'});
+        await page.locator('#tab-tags').click();
+        const resumed=[];
+        await page.route(downloadRoute,async route=>{
+            const range=route.request().headers()['range'];if(range)resumed.push(range);
+            await route.continue();
+        });
+        await link.click();await page.locator('#downloadSave').waitFor({state:'visible'});
+        assert.deepEqual(resumed,['bytes=4194304-4194436']);
+        assert.equal(await page.evaluate(()=>downloadJob.blob.size),downloadFixture.length);
+        const resumedHash=await page.evaluate(async()=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await downloadJob.blob.arrayBuffer())),v=>v.toString(16).padStart(2,'0')).join(''));
+        assert.equal(resumedHash,saved.hash);
+        await page.locator('#downloadClose').click();await page.unroute(downloadRoute);
         let changed=false;
         await page.route(downloadRoute,async route=>{
             if(route.request().headers()['range']?.startsWith('bytes=4194304-')&&!changed){

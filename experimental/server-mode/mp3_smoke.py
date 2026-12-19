@@ -87,6 +87,10 @@ with tempfile.TemporaryDirectory() as tmp:
         assert edit("alias.mp3","RELEASETYPE\talbum")==200
         assert b"MUSICBRAINZ_ALBUMTYPE" not in (root/"alias.mp3").read_bytes()
         assert req("alias.mp3")== (200,b"RELEASETYPE\talbum\n")
+        (root/"alias2.mp3").write_bytes(tag(frame(b"TXXX",b"\x03MUSICBRAINZ ALBUM TYPE\0single"))+audio)
+        assert req("alias2.mp3")== (200,b"RELEASETYPE\tsingle\n")
+        assert edit("alias2.mp3","RELEASETYPE\talbum")==200
+        assert req("alias2.mp3")== (200,b"RELEASETYPE\talbum\n")
         # Normalized SYLT must fit the read limit; reject instead of producing
         # a file that the editor cannot reopen. Empty short timestamps are legal.
         before=(root/"four.mp3").read_bytes()

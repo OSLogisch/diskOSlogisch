@@ -93,5 +93,13 @@ int main(void){
     assert(sps_managed_page(db,0,ids,2,&found,&partial)&&found==2&&ids[0]==7&&ids[1]==9&&partial);
     assert(sps_managed_page(db,1,ids,2,&found,&partial)&&found==2&&ids[0]==11&&ids[1]==21&&partial);
     assert(sps_catalog_page(db,"/test",1,&cat)&&cat.count==4&&cat.truncated);
+    /* Native synchronization beyond the previous 512-track ceiling,
+     * including exact reverse order and immutable UID. */
+    assert(sqlite3_exec(db,"INSERT INTO PLAYLIST_INFO VALUES(30,'Large');INSERT INTO DISKOS_PL_EXPORT VALUES(30,99,'0123456789abcdef0123456789abcdef');WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<699) INSERT INTO SONG SELECT printf('/test/large-%04d.mp3',i),0,0 FROM n;INSERT INTO CUSTOM_PLAYLIST(PLAYLIST_ID,PATH,IS_CUE,IS_ISO) SELECT 30,PATH,0,0 FROM SONG WHERE PATH LIKE '/test/large-%' ORDER BY PATH;",0,0,0)==SQLITE_OK);
+    assert(sps_read(db,30,"/test",&old)&&old.count==700&&old.uid==99);
+    memset(&next,0,sizeof next);strcpy(next.name,"Large");next.count=old.count;
+    for(unsigned i=0;i<next.count;i++)strcpy(next.path[i],old.path[next.count-1-i]);
+    assert(sps_apply(db,"/test",&old,&next,NULL,add,rename_pl)==1);
+    assert(sps_read(db,30,"/test",&now)&&now.uid==99&&now.count==700&&!strcmp(now.path[0],"/test/large-0699.mp3")&&!strcmp(now.path[699],"/test/large-0000.mp3"));
     sqlite3_close(db);puts("PASS: native lifetime identity, exact order, subset, stale snapshot, rollback, other playlist preservation");
 }

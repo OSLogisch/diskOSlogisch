@@ -19,7 +19,7 @@ static int observe(lqc *c,lqc_sample *s){
     if(!c->ops.observe(c->ctx,s) || !memchr(s->path,0,sizeof s->path))return 0;
     s->e.path=s->path;s->e.verified_row=0;return 1;
 }
-static int usable(const lqc_sample *s){return s->e.local && s->e.confirmed && !s->e.provisional && s->e.row_id>0 && s->path[0] && (s->e.track>=0 || (s->e.track==-1 && !s->e.flags));}
+static int usable(const lqc_sample *s){return s->e.local && s->e.confirmed && !s->e.provisional && s->e.row_id>0 && s->path[0] && (s->e.flags?s->e.track>0:s->e.track>=-1);}
 static int same(const lqc_sample *a,const lqc_sample *b){
     return usable(a) && usable(b) && a->mode==b->mode && a->e.generation==b->e.generation &&
         a->e.transport==b->e.transport && a->e.token==b->e.token && a->e.library==b->e.library && a->e.media==b->e.media &&

@@ -121,6 +121,21 @@ int main(void){
     confirmed(&c,&f,62000,3,"/y",LQC_DRAINED);assert(count(q)==0 && !f.held && f.sends==1);
     sqlite3_stmt *s=0;assert(sqlite3_prepare_v2(f.db,"SELECT group_concat(PATH,',') FROM (SELECT PATH FROM LIST_SONG_0 ORDER BY ID)",-1,&s,0)==SQLITE_OK);
     assert(sqlite3_step(s)==SQLITE_ROW && !strcmp((const char*)sqlite3_column_text(s,0),"/x,/x,/y,/c,/b"));sqlite3_finalize(s);lqc_destroy(&c);
+    /* Exact positive image track numbers survive duplicate paths and native
+     * format flags; same path alone cannot confirm another subtrack. */
+    lq_view img_edit={0};reset(&f,q);
+    sql(f.db,"INSERT INTO SONG(ID,PATH,TRACK,IS_CUE,IS_ISO,OFFSET,DURATION) VALUES(2001,'/image.flac',1,1,0,0,5000),(2002,'/image.flac',2,1,0,5000,5000),(2003,'/disc.iso',3,0,1,10000,5000)");
+    assert(lq_snapshot(q,&img_edit)==LQ_OK);assert(lq_clear(q,img_edit.revision)==LQ_OK);lq_view_free(&img_edit);
+    lq_song images[3]={{.path="/image.flac",.track=1,.flags=1},{.path="/image.flac",.track=2,.flags=1},{.path="/disc.iso",.track=3,.flags=2}};
+    assert(lq_snapshot(q,&img_edit)==LQ_OK);assert(lq_add(q,img_edit.revision,images,3,0)==LQ_OK);lq_view_free(&img_edit);
+    assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK && lqc_start_full(&c,0,1000)==LQC_PENDING);
+    f.s.e.track=0;f.s.e.flags=1;arrive(&f,1,"/image.flac");progress(&f);
+    f.s.e.confirmed=0;assert(lqc_poll(&c,1500)==LQC_PENDING && count(q)==3);
+    f.s.e.confirmed=1;f.s.e.track=1;progress(&f);assert(lqc_poll(&c,1750)==LQC_PENDING);
+    progress(&f);assert(lqc_poll(&c,2000)==LQC_PLAYING && count(q)==2);
+    f.s.e.track=2;confirmed(&c,&f,2500,2,"/image.flac",LQC_PLAYING);
+    f.s.e.track=3;f.s.e.flags=2;confirmed(&c,&f,3500,3,"/disc.iso",LQC_DRAINED);
+    assert(!count(q));lqc_destroy(&c);
     /* Native Next inside the already copied list does not rebuild it
      * or consume the next entry until fresh stock playback is verified. */
     reset(&f,q);int copy_sends=f.sends;
@@ -1387,5 +1402,24 @@ int main(void){
     assert(lqc_poll(&c,136750)==LQC_PLAYING);
     assert(c.copy_back==5 && c.history_cursor==122 && !count(q) && f.sends==sends+1);
     lqc_destroy(&c);
+    /* Modern stock CASE sorting groups ordinary tracks before image rows.
+     * Copy-first must fall back without losing the exact positive subtrack. */
+    reset(&f,q);sql(f.db,"UPDATE LIST_SONG_0 SET POS_ID=ID,SONG_TYPE=1");
+    assert(lq_snapshot(q,&edit)==LQ_OK);assert(lq_clear(q,edit.revision)==LQ_OK);lq_view_free(&edit);
+    assert(lq_snapshot(q,&edit)==LQ_OK);assert(lq_add(q,edit.revision,images,3,0)==LQ_OK);lq_view_free(&edit);
+    assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK && lqc_enable_segments(&c)==LQ_OK &&
+        lqc_set_window_end(&c,ended)==LQ_OK && lqc_enable_dynamic(&c)==LQ_OK &&
+        lqc_set_window_next(&c,idle_next)==LQ_OK && lqc_enable_history(&c)==LQ_OK &&
+        lqc_enable_tail_end(&c)==LQ_OK && lqc_enable_editable_tail(&c)==LQ_OK &&
+        lqc_require_source_id(&c)==LQ_OK && lqc_prefer_copy(&c)==LQ_OK);
+    assert(lqc_start_full(&c,0,1000)==LQC_PENDING && c.dynamic);
+    sched=(scheduled){0};lqr_init(&r,&c,schedule,&sched);
+    for(unsigned i=0;i<3;i++){
+        f.s.e.flags=images[i].flags;f.s.e.track=images[i].track;
+        confirmed(&c,&f,1500+i*1500,1,images[i].path,LQC_WINDOW_WAIT);
+        assert(count(q)==2-i);
+        if(i<2)next_window(&r,&sched,&f,2500+i*1500);
+    }
+    assert(c.history_count==4);lqc_destroy(&c);
     lq_close(q);sqlite3_close(f.db);unlink(db);unlink(store);puts("full-plan and multi-window continuation tests passed");return 0;
 }

@@ -67,6 +67,15 @@ with tempfile.TemporaryDirectory() as tmp:
         assert a==audio and b[0]==(0,stream) and b[2]==(6,picture) and b[3]==(1,b"\0"*100)
         vendor,tags=values(b[1][1])
         assert vendor==b"test-vendor" and tags==[b"ALBUM=Keep",b"X-UNKNOWN=\x00\xff",b"TITLE=New \xc3\xbc",b"ARTIST=One",b"ARTIST=Two"]
+        prefix=b"ID3\x04\x00\x00\x00\x00\x00\x04"+b"\x00"*4
+        alias=root/"alias.flac"
+        alias.write_bytes(prefix+b"fLaC"+block(0,stream)+block(4,comments([b"RELEASE TYPE=EP",b"MUSICBRAINZ_ALBUMTYPE=single",b"ALBUM=Keep"]),True)+audio)
+        assert b"RELEASETYPE\tEP\n" in req("alias.flac")[1]
+        assert save("alias.flac","RELEASETYPE\tAlbum")==200
+        raw=alias.read_bytes();assert raw.startswith(prefix)
+        b,a=split(raw[len(prefix):]);assert a==audio and values(b[1][1])[1]==[b"ALBUM=Keep",b"RELEASETYPE=Album"]
+        assert req("alias.flac","PUT",png,endpoint="cover")[0]==200
+        raw=alias.read_bytes();assert raw.startswith(prefix) and split(raw[len(prefix):])[1]==audio
         assert save("no.flac","ALBUM\tInserted")==200
         b,a=split((root/"no.flac").read_bytes());assert b[0]==(0,stream) and b[1][0]==4 and a==audio
         for bad in ("TITLE\t%00","TITLE\t%C0%AF","TITLE\t%ZZ","TITLE\nTITLE\tX","OTHER\tX","TITLE\t"):

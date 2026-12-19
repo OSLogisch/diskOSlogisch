@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Included by the standalone preview after its guarded file helpers. */
 #include <stdint.h>
+#include "../../ui/release_tag_key.h"
 #define FT_COMMENT_MAX (256u*1024u)
 #define FT_META_MAX (32u*1024u*1024u)
 #define FT_PATCH_MAX (64u*1024u)
@@ -9,7 +10,7 @@
 
 static const char *const ft_keys[]={"TITLE","ARTIST","ALBUMARTIST","ALBUM","DATE","GENRE","TRACKNUMBER","TRACKTOTAL","DISCNUMBER","DISCTOTAL","RELEASETYPE","TOTALTRACKS","TOTALDISCS","COMMENT","COMPOSER","LYRICS","UNSYNCEDLYRICS","SYNCEDLYRICS"};
 #define FT_KEYS (sizeof ft_keys/sizeof ft_keys[0])
-typedef struct { off_t audio,last,comment; unsigned comment_len,blocks; unsigned char lastflag; unsigned char *data; } ft_info;
+typedef struct { off_t audio,last,comment,marker; unsigned comment_len,blocks; unsigned char lastflag; unsigned char *data; } ft_info;
 typedef struct { const unsigned char *vendor; uint32_t vendor_n,count; size_t entries; } ft_view;
 typedef struct { unsigned key; char *value; size_t n; } ft_edit;
 static uint32_t ft_le(const unsigned char *p){return (uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);}
@@ -30,12 +31,26 @@ static int ft_view_parse(const unsigned char *p,size_t n,ft_view *v){
 }
 static int ft_scan(int fd,off_t size,ft_info *f){
     memset(f,0,sizeof *f);f->comment=-1;
-    unsigned char h[4];if(size<42||ft_read(fd,h,4,0)<0||memcmp(h,"fLaC",4))return -1;
-    off_t at=4;
+    unsigned char h[10];if(size<42||ft_read(fd,h,4,0)<0)return -1;
+    if(memcmp(h,"fLaC",4)){
+        if(memcmp(h,"ID3",3)||ft_read(fd,h,10,0)<0)return -1;
+        unsigned v=h[3],flags=h[5];uint32_t z=0;
+        if((v!=3&&v!=4)||h[4]==255||(flags&(v==3?0x1fu:0x0fu)))return -1;
+        for(unsigned i=6;i<10;i++){if(h[i]&128)return -1;z=(z<<7)|h[i];}
+        if(z>16u*1024u*1024u)return -1;
+        f->marker=10+(off_t)z;
+        if(v==4&&(flags&0x10)){
+            unsigned char foot[10];
+            if(ft_read(fd,foot,10,f->marker)<0||memcmp(foot,"3DI",3)||memcmp(foot+3,h+3,7))return -1;
+            f->marker+=10;
+        }
+        if(f->marker>size-42||ft_read(fd,h,4,f->marker)<0||memcmp(h,"fLaC",4))return -1;
+    }
+    off_t at=f->marker+4;
     for(unsigned i=0;i<1024;i++){
-        if(at<0||at>size-4||at>FT_META_MAX||ft_read(fd,h,4,at)<0)return -1;
+        if(at<0||at>size-4||at-f->marker>FT_META_MAX||ft_read(fd,h,4,at)<0)return -1;
         unsigned type=h[0]&127u,z=((unsigned)h[1]<<16)|((unsigned)h[2]<<8)|h[3];
-        if(type==127||(!i&&(type!=0||z!=34))||(i&&type==0)||z>(unsigned long long)(size-at-4)||at+4+z>FT_META_MAX)return -1;
+        if(type==127||(!i&&(type!=0||z!=34))||(i&&type==0)||z>(unsigned long long)(size-at-4)||at+4+z-f->marker>FT_META_MAX)return -1;
         if(type==4){if(f->comment>=0||z>FT_COMMENT_MAX)return -1;f->comment=at;f->comment_len=z;f->lastflag=h[0]&128u;}
         f->blocks=i+1;
         if(h[0]&128){f->last=at;f->audio=at+4+z;break;}
@@ -50,7 +65,7 @@ static int ft_scan(int fd,off_t size,ft_info *f){
 }
 static int ft_key(const unsigned char *p,size_t n){
     for(unsigned i=0;i<FT_KEYS;i++)if(strlen(ft_keys[i])==n&&!strncasecmp((const char*)p,ft_keys[i],n))return (int)i;
-    return -1;
+    return release_key((const char*)p,n)?10:-1;
 }
 static int ft_entry_key(const unsigned char *p,size_t n){
     const unsigned char *eq=memchr(p,'=',n);return eq?ft_key(p,(size_t)(eq-p)):-1;
