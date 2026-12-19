@@ -11,8 +11,42 @@ concurrency:
   group: logisch-release
   cancel-in-progress: false
 jobs:
+  retag:
+    if: github.event_name == 'push' && github.repository == 'OSLogisch/diskOSlogisch' && github.ref == 'refs/heads/main' && vars.DISKOS_OTA_RELEASE_V2_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Correct unpublished tag for original tag-only environment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          source=6d1e08003a832b3e563a63d018cb7ca126a08124
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          git merge-base --is-ancestor "$source" "$GITHUB_SHA"
+          git diff --exit-code "$source" "$GITHUB_SHA" -- . ':!.github/workflows/logisch-release.yml' ':!.github/workflows/logisch-release-recover-130.yml' ':!docs/logisch-ota-release.md'
+          python3 - <<'PY'
+          import os, subprocess
+          p = subprocess.run(["gh","api",f"repos/{os.environ['GITHUB_REPOSITORY']}/releases/tags/v1.3.0"],capture_output=True,text=True)
+          assert p.returncode != 0 and "HTTP 404" in p.stderr, "Existing release or API error; refusing to change tag"
+          PY
+          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v1.3.0" --jq .object.sha)
+          if [ "$current" = "$source" ]; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/v1.3.0" -f sha="$GITHUB_SHA" -F force=true
+          else
+            test "$current" = "$GITHUB_SHA"
+          fi
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v1.3.0" --jq .object.sha)" = "$GITHUB_SHA"
+          gh workflow run logisch-release-recover-130.yml --repo "$GITHUB_REPOSITORY" --ref v1.3.0
   publish:
-    if: github.repository == 'OSLogisch/diskOSlogisch' && github.ref == 'refs/heads/main' && vars.DISKOS_OTA_RELEASE_V2_ENABLED == 'true'
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'OSLogisch/diskOSlogisch' && github.ref == 'refs/tags/v1.3.0' && vars.DISKOS_OTA_RELEASE_V2_ENABLED == 'true'
     runs-on: ubuntu-24.04
     environment: diskoslogisch-release
     permissions:
@@ -38,8 +72,10 @@ jobs:
           set -eu
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           test "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" = false
-          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq .object.sha)" = "$SOURCE_SHA"
-          git merge-base --is-ancestor "$SOURCE_SHA" origin/main
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq .object.sha)" = "$GITHUB_SHA"
+          git merge-base --is-ancestor "$SOURCE_SHA" "$GITHUB_SHA"
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+          git diff --exit-code "$SOURCE_SHA" "$GITHUB_SHA" -- . ':!.github/workflows/logisch-release.yml' ':!.github/workflows/logisch-release-recover-130.yml' ':!docs/logisch-ota-release.md'
           python3 tools/logisch-ota-compat.py
           test "$(sha256sum release-keys/root.pub.pem | cut -d' ' -f1)" = "$ROOT_HASH"
           python3 - <<'PY'
@@ -107,11 +143,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq .object.sha)" = "$SOURCE_SHA"
-          gh release create "$RELEASE_TAG" --draft --verify-tag --title "diskOSlogisch 1.3.0 – software-qualified WLAN test" --notes "TEST RELEASE: Native, MIPS, installer, server, OTA transport and emulated boot/rollback qualification passed. Physical Disc hardware acceptance is outstanding. Install only if you accept testing and retain a recovery path. Published as latest for compatibility with the installed 1.2.3 WLAN updater." signed/diskos-ota-*
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq .object.sha)" = "$GITHUB_SHA"
+          gh release create "$RELEASE_TAG" --draft --verify-tag --title "diskOSlogisch 1.3.0 – software-qualified WLAN test" --notes "TEST RELEASE: Native, MIPS, installer, server, OTA transport and emulated boot/rollback qualification passed. Physical Disc hardware acceptance is outstanding. Install only if you accept testing and retain a recovery path. Published as latest for compatibility with the installed 1.2.3 WLAN updater. Qualified binary source: 6d1e08003a832b3e563a63d018cb7ca126a08124; the corrected release tag differs only in release orchestration/documentation." signed/diskos-ota-*
           mkdir downloaded
           gh release download "$RELEASE_TAG" --dir downloaded --pattern 'diskos-ota-*'
           for f in signed/diskos-ota-*; do cmp "$f" "downloaded/${f##*/}"; done
           test "$(find downloaded -maxdepth 1 -type f | wc -l)" -eq 6
-          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq .object.sha)" = "$SOURCE_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq .object.sha)" = "$GITHUB_SHA"
           gh release edit "$RELEASE_TAG" --draft=false --latest

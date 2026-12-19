@@ -143,7 +143,7 @@ the latest release endpoint. All later releases retain physical qualification.
 
 
 For v1.3.0 only, the signing-only recovery workflow can reuse the already
-qualified artifact from run 50543600312 (attempt 2), without changing the tag
-or recompiling. It verifies all prerequisite jobs, the artifact identity and
+qualified artifact from run 50543600312 (attempt 2), without recompiling. The unpublished tag is corrected once to the release-only
+workflow commit so the original tag-only protected environment can be used. It verifies the exact source diff, all prerequisite jobs, the artifact identity and
 digest, the enrolled key and signed bytes, and uses the original protected
 environment. Hardware acceptance remains outstanding.
