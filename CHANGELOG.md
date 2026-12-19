@@ -4,6 +4,23 @@ All notable changes to diskOS are documented here.
 
 Entries follow the Keep a Changelog format, with Added, Changed, and Fixed categories where applicable.
 
+## [1.3.1] - candidate
+
+### Changed
+- Server Storage now offers Read Only and Full Access, with a single authenticated
+  file, metadata and native playlist management session. Full Access is the
+  default for new settings; existing read-only settings stay read-only.
+- Removed the user-facing Temporary RAM mode and native playlist/track page settings.
+
+### Fixed
+- Allow a clean, Wi-Fi-disabled cold hotspot start without requiring a nonexistent
+  station supplicant to have reloaded its config.
+- Preserve non-secret hotspot failure codes across rollback and distinguish
+  failed supervisor recovery from a normal stop.
+
+Hardware acceptance of the hotspot and SD write path is pending. This entry
+does not claim that the candidate is published or hardware-qualified.
+
 ## [1.2.3] - 2026-11-19
 
 Adds low-battery notices with a safe turn-off at empty, sort tags, featured artists as their own
