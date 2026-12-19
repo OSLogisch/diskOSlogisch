@@ -161,3 +161,19 @@ Existing root fingerprint, leaf authorization, signature verification and
 protected signing environment remain mandatory. Release notes explicitly
 identify the missing physical hotspot and SD-write acceptance. No future
 version inherits this exception.
+
+
+### One-time 1.3.2 WLAN test (pending owner approval)
+
+The 1.3.2 test candidate is `64c9966a9f05ed3b7a1600c2b3cfef1bb1d23fc9`. Its
+direct release-only child must pass the entire existing native, installer,
+MIPS, emulated boot, browser and server-proof qualification. The version
+tag is created only once and must never overwrite an existing version.
+Physical hotspot and SD write acceptance remain outstanding. The protected
+`diskoslogisch-release` environment must be approved by OSLogisch for this
+exact run; before signing, the publish job independently checks the GitHub
+review history for an approved owner review of that environment. A missing
+or failed review check blocks signing and publication. The root fingerprint,
+leaf authorization, signed byte verification, version monotonicity and
+ordinary exact-physical-qualification policy remain unchanged. No later
+version inherits this test-only route.

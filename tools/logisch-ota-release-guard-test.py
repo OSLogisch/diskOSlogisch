@@ -52,6 +52,18 @@ for tag in ("v1.3.0", "v1.3.1"):
             pass
         else:
             raise AssertionError(changes)
+pending = {**test_env, "GITHUB_REF_NAME": "v1.3.2", "GITHUB_REF": "refs/tags/v1.3.2"}
+validate({**pending, "OWNER_TEST_APPROVED": "true"}, sha + "\n")
+for changes in ({}, {"OWNER_TEST_APPROVED": "false"},
+                {"OWNER_TEST_APPROVED": "true", "GITHUB_EVENT_NAME": "push"},
+                {"OWNER_TEST_APPROVED": "true", "SOFTWARE_TEST_RELEASE": "false"},
+                {"OWNER_TEST_APPROVED": "true", "GITHUB_REF_NAME": "v1.3.3", "GITHUB_REF": "refs/tags/v1.3.3"}):
+    try:
+        validate({**pending, **changes}, sha + "\n")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(changes)
 for artifact in ("", sha, "b" * 40 + "\n", sha + "\nextra\n"):
     try:
         validate(env, artifact)
