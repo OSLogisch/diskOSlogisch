@@ -22,6 +22,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0   # pinned installed OTA bootstrap source
       - name: Install native test dependencies
         run: sudo apt-get update && sudo apt-get install -y build-essential libsqlite3-dev
       - name: Build and run host regression tests
@@ -67,3 +68,17 @@ jobs:
           python3 tools/logisch-ota-transport-test.py
       - name: Test real boot selector and stock fallback decisions
         run: python3 tools/logisch-install-test.py
+  installer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install full installer regression dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential libusb-1.0-0-dev squashfs-tools python3-tk xvfb xauth
+          python3 -m pip install -r requirements.txt
+      - name: Run installer regressions including graphical UI
+        run: xvfb-run -a python3 -m unittest discover -s tests

@@ -63,6 +63,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0   # pinned installed OTA bootstrap source
       - name: Install extraction tools
         run: |
           sudo apt-get update && sudo apt-get install -y squashfs-tools openssl
@@ -111,7 +112,9 @@ jobs:
             grep -qx 'role=tier-a' release-keys/keyauthz
           fi
       - name: Verify signed OTA assets for the actual MIPS binary with disposable keys
-        run: python3 tools/logisch-ota-test.py "$RUNNER_TEMP/queue-target/mq_ui"
+        run: |
+          python3 tools/logisch-ota-test.py "$RUNNER_TEMP/queue-target/mq_ui"
+          python3 tools/logisch-ota-transport-test.py --candidate "$RUNNER_TEMP/queue-target/mq_ui"
       - name: Build and verify the complete V2.57 installation image (no USB or firmware upload)
         run: |
           python3 tools/logisch-install-test.py --stock "$RUNNER_TEMP/target-inputs/rootfs.squashfs" --ui "$RUNNER_TEMP/queue-target/mq_ui"

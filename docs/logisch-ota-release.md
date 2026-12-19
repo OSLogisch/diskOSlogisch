@@ -90,7 +90,16 @@ git tag v2.0.0
 git push origin v2.0.0
 ```
 
-The tag workflow re-runs the full native/theme and V2.57 target builds, server proof, Chromium/WebKit tests and native server screenshots for the exact tagged source. Set the protected release environment's `DISKOS_OTA_QUALIFIED_SHA` to the exact full commit SHA only after physical device acceptance. Publication fails closed if it is missing or differs from the tag. Keep signing credentials environment-scoped and prevent unqualified historical workflows from using that environment. Its gated publish job checks the public root fingerprint,
+The tag workflow re-runs the full native/theme and V2.57 target builds, server proof, Chromium/WebKit tests and native server screenshots for the exact tagged source.
+The MIPS build also exercises the **actual 1.2.3 bootstrap WLAN client**, built
+from its pinned historical source, and stages the exact candidate binary through
+the historical read-only verifier using disposable signing keys. It verifies the
+retained binary, equal-version refusal, failed transfer and cancellation. This
+checks protocol compatibility without running the target binary on a real Disc.
+The native release gate also runs the full installer suite with Tk and its host
+USB/SquashFS test dependencies.
+
+Set the protected release environment's `DISKOS_OTA_QUALIFIED_SHA` to the exact full commit SHA only after physical device acceptance. Publication fails closed if it is missing or differs from the tag. Keep signing credentials environment-scoped and prevent unqualified historical workflows from using that environment. Its gated publish job checks the public root fingerprint,
 the build artifact checksums and version monotonicity, signs the six OTA assets
 using the authorized leaf, and verifies them with payload/diskos-verify.sh.
 It uploads a draft release, downloads every asset to compare exact bytes, then
