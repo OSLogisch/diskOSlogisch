@@ -151,9 +151,12 @@ def test_cold_worker_admission():
     # replaced by deterministic observations, not a duplicate predicate.
     wifi = SOURCE.parents[2] / "ui" / "wifi.c"
     source = wifi.read_text()
-    start = source.index("int eligible=wifi_seed<0")
-    end = source.index("pthread_mutex_lock(&wifi_mu);", start)
+    start = source.index("static int wifi_hotspot_gate(void){")
+    end = source.index("\nstatic void wifi_hotspot_try_grant", start)
     gate = source[start:end]
+    grant_start = end + 1
+    grant_end = source.index("\n#endif", grant_start)
+    grant = source[grant_start:grant_end]
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
         code = root / "admission.c"
@@ -162,11 +165,23 @@ def test_cold_worker_admission():
 #include <sys/stat.h>
 #include <stdio.h>
 #include <unistd.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <sys/wait.h>
 #define WIFI_ATTEMPT_MARKER "unsaved"
 struct wifi_proc {int unused;};
 static int wifi_seed=-1,g_reco_hold,g_conn_active,g_conn_dirty,g_save_pending,g_initial_reload=1,g_scanning,g_wifi_launch;
-static int want,blocked=1,radio,dhcp_absent=1;
-static int wifi_current(void){return 1;}
+static int want,blocked=1,radio,dhcp_absent=1,current=1;
+static pthread_mutex_t wifi_mu=PTHREAD_MUTEX_INITIALIZER;
+static atomic_int wifi_hotspot_lease,wifi_hotspot_reason,wifi_reload_freeze;
+static int wifi_has_request;
+static unsigned wifi_hotspot_serial;
+static int wifi_current(void){return current;}
+static int cancel_during_probe;
+static int wifi_hotspot_marker(void){
+    if(cancel_during_probe){wifi_hotspot_serial+=2;cancel_during_probe=0;}
+    return 0;
+}
 static int wifi_want(void){return want;}
 static int wifi_rfkill_blocked(void){return blocked;}
 static int wifi_radio_on(void){return radio;}
@@ -177,22 +192,32 @@ static int wifi_dhcp_idle(struct wifi_proc p,int *s){(void)p;(void)s;return 0;}
 static int wifi_proc_eq(struct wifi_proc a,struct wifi_proc b){(void)a;(void)b;return 0;}
 enum {LEASE_READY};
 static struct {int phase; struct {struct wifi_proc dhcp;} net;} g_lease;
-static int admit(void){
-    struct wifi_proc client={0},supplicant={0};int sockets=0;
-''' + gate + r'''
-    return eligible;
-}
+''' + gate + "\n" + grant + r'''
 int main(void){
-    assert(admit()); /* boot with WLAN off and no unsaved configuration */
+    assert(wifi_hotspot_gate()==0); /* boot off, no unsaved configuration */
     FILE *f=fopen(WIFI_ATTEMPT_MARKER,"w");assert(f);fclose(f);
-    assert(!admit()); /* uncertain outstanding save must still block */
+    assert(wifi_hotspot_gate()==41); /* unsaved configuration still blocks */
     assert(!unlink(WIFI_ATTEMPT_MARKER));
-    radio=1;assert(!admit());radio=0;
-    dhcp_absent=0;assert(!admit());dhcp_absent=1;
-    blocked=0;assert(!admit());blocked=1;
-    g_conn_dirty=1;assert(!admit());g_conn_dirty=0;
-    want=1;assert(!admit()); /* no initialized station */
-    puts("PASS: cold worker admission and fail-closed ownership");
+    radio=1;assert(wifi_hotspot_gate()==39);radio=0;
+    dhcp_absent=0;assert(wifi_hotspot_gate()==40);dhcp_absent=1;
+    blocked=0;assert(wifi_hotspot_gate()==38);blocked=1;
+    blocked=-1;assert(wifi_hotspot_gate()==44);blocked=1;
+    dhcp_absent=-1;assert(wifi_hotspot_gate()==45);dhcp_absent=1;
+    g_conn_dirty=1;assert(wifi_hotspot_gate()==42);g_conn_dirty=0;
+    want=1;assert(wifi_hotspot_gate()==43);want=0;
+    /* A single stale observation must not kill the entire request. */
+    atomic_store(&wifi_hotspot_lease,1);
+    g_reco_hold=1;wifi_hotspot_try_grant();assert(wifi_hotspot_lease==1 && wifi_hotspot_reason==37);
+    g_reco_hold=0;g_scanning=1;wifi_hotspot_try_grant();assert(wifi_hotspot_lease==1 && wifi_hotspot_reason==37);
+    g_scanning=0;current=0;wifi_hotspot_try_grant();assert(wifi_hotspot_lease==1 && wifi_hotspot_reason==37);
+    current=1;wifi_hotspot_try_grant();assert(wifi_hotspot_lease==3 && wifi_hotspot_reason==0);
+    atomic_store(&wifi_hotspot_lease,0);wifi_hotspot_try_grant();assert(wifi_hotspot_lease==0);
+    atomic_store(&wifi_hotspot_lease,1);wifi_has_request=1;wifi_hotspot_try_grant();assert(wifi_hotspot_lease==1);
+    wifi_has_request=0;atomic_store(&wifi_reload_freeze,1);wifi_hotspot_try_grant();assert(wifi_hotspot_lease==1);
+    atomic_store(&wifi_reload_freeze,0);
+    cancel_during_probe=1;wifi_hotspot_try_grant();assert(wifi_hotspot_lease==1);
+    wifi_hotspot_try_grant();assert(wifi_hotspot_lease==3);
+    puts("PASS: cold worker admission, bounded retry and fail-closed ownership");
 }
 ''')
         subprocess.run(["cc","-std=c11","-D_DEFAULT_SOURCE","-Wall","-Wextra","-Werror",str(code),"-o",str(root/"admission")],check=True)

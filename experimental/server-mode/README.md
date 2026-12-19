@@ -335,6 +335,13 @@ H23 (supplicant), H24 (network safety), H25 (AP setup), H26 (DHCP),
 H27 (HTTP), H28 (connection lost), H29 (uncertain restoration; reboot
 before retry), H31 (AP capability), H32 (configuration snapshot), H33
 (SD handoff), H34 (timeout), H36 (helper launch), or H01 (unexpected).
+During the bounded (45 second) WLAN admission wait the dialog shows the
+last blocking observation: H37 (worker or radio transition busy), H38
+(radio still enabled), H39 (station still running), H40 (DHCP still running),
+H41 (unsaved configuration marker), H42 (pending WLAN edit), H43 (station
+not settled), H44 (rfkill state unreadable), H45 (DHCP state unreadable).
+A transient refusal is retried while normal WLAN housekeeping continues;
+the worker parks only after all existing admission checks pass.
 Report the code without sharing any access credentials. A cold start can
 proceed without initializing an absent station daemon only when WLAN is
 blocked, no station/DHCP daemon owns it and no unsaved configuration marker

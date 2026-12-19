@@ -63,6 +63,15 @@ static const char *sh_failure_reason(int code){
     case 34:return "H34: Startup timed out";
     case 35:return "H35: WLAN not ready";
     case 36:return "H36: Cannot start helper";
+    case 37:return "H37: WLAN worker busy";
+    case 38:return "H38: WLAN still enabled";
+    case 39:return "H39: Station still running";
+    case 40:return "H40: DHCP still running";
+    case 41:return "H41: Unsaved WLAN config";
+    case 42:return "H42: WLAN edit pending";
+    case 43:return "H43: Station not settled";
+    case 44:return "H44: WLAN rfkill unreadable";
+    case 45:return "H45: DHCP state unreadable";
     default:return "H01: Unexpected helper failure";
     }
 }
@@ -152,6 +161,11 @@ static void sh_tick(lv_timer_t *t){
            (uint32_t)(now-sh_recovery_since)>180000u){sh_error=29;sh_recovering=0;sh_returning=sh_result=1;sh_finish(1);return;}
         sh_label("Recovering Hotspot...");return;
     }
+    /* Admission must time out even while the asynchronous SD handoff waits. */
+    if(!sh_pid&&!sp_exiting&&(uint32_t)(now-sh_since)>45000u&&!wifi_hotspot_result()){
+        int reason=wifi_hotspot_wait_reason();
+        sh_error=reason?reason:34;sh_finish(1);return;
+    }
     if(sh_sd&&!sp_exiting){
         int locked=ui_server_sd_poll();
         if(locked<0){sh_error=33;sh_fault=1;sp_exiting=1;}
@@ -160,7 +174,12 @@ static void sh_tick(lv_timer_t *t){
     if(!sh_pid){
         if(sp_exiting){sh_finish(sh_fault);return;}
         int result=wifi_hotspot_result();
-        if(result<0||(uint32_t)(now-sh_since)>10000){sh_error=result<0?35:34;sh_finish(1);return;}
+        if(result<0){sh_error=35;sh_finish(1);return;}
+        if(!result){
+            int reason=wifi_hotspot_wait_reason();
+            char msg[96];snprintf(msg,sizeof msg,"Preparing Hotspot...\n%s",sh_failure_reason(reason?reason:37));
+            sh_label(msg);return;
+        }
         if(result>0){if(!sh_launch(result==2)){sh_error=36;sh_finish(1);return;}sh_since=now;sh_label("Starting Hotspot...");}
         return;
     }

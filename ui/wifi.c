@@ -79,7 +79,8 @@ static unsigned wifi_reload_requested,wifi_reload_player;
 #define WIFI_HOTSPOT_MARKER "/tmp/.diskos_hotspot_active"
 /* The worker grants at an iteration boundary, never while executing radio IPC.
  * The boot-scoped marker also fences a new UI after an interrupted session. */
-static atomic_int wifi_hotspot_lease;
+static atomic_int wifi_hotspot_lease,wifi_hotspot_reason;
+static unsigned wifi_hotspot_serial;
 static int wifi_hotspot_marker(void){
     struct stat s;return lstat(WIFI_HOTSPOT_MARKER,&s)==0||errno!=ENOENT;
 }
@@ -1809,6 +1810,60 @@ static int wifi_worker_step(struct wifi_worker_state *state){
     if(!g_reco_hold && wifi_want() && g_lease.phase!=LEASE_READY)wait=ui_deadline_min(wait,now,g_lease_check+g_lease_retry_ms);
     return (int)wait;
 }
+#ifdef DISKOS_SERVER_PREVIEW
+/* A pending request is a bounded wait, not ownership. The ordinary worker
+ * must finish its in-flight power/connection housekeeping before we park it.
+ * All of the previous grant checks remain necessary. */
+static int wifi_hotspot_gate(void){
+    struct wifi_proc client={0},supplicant={0};int sockets=0;
+    if(wifi_seed>=0||!wifi_current()||g_reco_hold||g_conn_active||g_scanning)return 37;
+    if(g_conn_dirty||g_save_pending)return 42;
+    /* A completed asynchronous starter is no longer an outstanding owner. */
+    if(g_wifi_launch>0){
+        pid_t reaped=waitpid(g_wifi_launch,NULL,WNOHANG);
+        if(reaped==g_wifi_launch||(reaped<0&&errno==ECHILD))g_wifi_launch=0;
+        if(g_wifi_launch>0)return 37;
+    }
+    if(!wifi_want()){
+        /* The supervisor independently rechecks exclusive ownership, software
+         * and hardware rfkill and link state before any radio mutation. */
+        int blocked=wifi_rfkill_blocked();
+        if(blocked<0)return 44;
+        if(blocked!=1)return 38;
+        if(wifi_radio_on())return 39;
+        int absent=wifi_dhcp_absent();
+        if(absent<0)return 45;
+        if(absent!=1)return 40;
+        struct stat pending;
+        if(lstat(WIFI_ATTEMPT_MARKER,&pending)==0||errno!=ENOENT)return 41;
+    }else{
+        if(g_initial_reload||!wifi_proc_find("wpa_supplicant",&supplicant))return 43;
+        if(wifi_proc_find("udhcpc",&client)){
+            int has_ip=wifi_ipv4();
+            if(!wifi_dhcp_idle(client,&sockets)||
+               !(has_ip==0||(has_ip==1&&!sockets&&g_lease.phase==LEASE_READY&&wifi_proc_eq(client,g_lease.net.dhcp))))return 43;
+        }else if(wifi_ipv4()!=0||wifi_dhcp_absent()!=1)return 43;
+    }
+    return 0;
+}
+static void wifi_hotspot_try_grant(void){
+    /* A cancellation followed by a new request cannot reuse a stale probe. */
+    pthread_mutex_lock(&wifi_mu);
+    unsigned serial=wifi_hotspot_serial;
+    int pending=atomic_load(&wifi_hotspot_lease)==1;
+    pthread_mutex_unlock(&wifi_mu);
+    if(!pending)return;
+    int want=wifi_want(),reason=wifi_hotspot_gate();
+    if(wifi_hotspot_marker())reason=37;
+    pthread_mutex_lock(&wifi_mu);
+    if(serial==wifi_hotspot_serial&&atomic_load(&wifi_hotspot_lease)==1){
+        if(wifi_has_request||atomic_load(&wifi_reload_freeze)||!wifi_current()||want!=wifi_want())reason=37;
+        atomic_store(&wifi_hotspot_reason,reason);
+        if(!reason)atomic_store(&wifi_hotspot_lease,want?2:3);
+    }
+    pthread_mutex_unlock(&wifi_mu);
+}
+#endif
 static void *wifi_worker(void *unused){
     (void)unused;
     uint32_t now=wifi_now();
@@ -1818,37 +1873,7 @@ static void *wifi_worker(void *unused){
 #endif
     for(;;){
 #ifdef DISKOS_SERVER_PREVIEW
-        if(atomic_load(&wifi_hotspot_lease)==1){
-            struct wifi_proc client={0};int sockets=0;
-            /* /proc inspection belongs on the worker, outside the UI submit lock. */
-            struct wifi_proc supplicant={0};
-            int eligible=wifi_seed<0&&wifi_current()&&!g_reco_hold&&!g_conn_active&&
-                !g_conn_dirty&&!g_save_pending&&!g_scanning&&
-                g_wifi_launch<=0;
-            if(eligible&&!wifi_want()){
-                /* The supervisor rechecks exclusive ownership, software and
-                 * hardware rfkill separately before making any changes. */
-                /* A cold boot has no supplicant to reload. A missing
-                 * unsaved-config marker is the existing clean-start proof;
-                 * never clear a pending marker or relax daemon ownership. */
-                struct stat pending;
-                eligible=wifi_rfkill_blocked()==1&&!wifi_radio_on()&&wifi_dhcp_absent()==1&&
-                    lstat(WIFI_ATTEMPT_MARKER,&pending)<0&&errno==ENOENT;
-            }else if(eligible){
-                eligible=!g_initial_reload&&wifi_proc_find("wpa_supplicant",&supplicant);
-                if(wifi_proc_find("udhcpc",&client)){
-                    int has_ip=wifi_ipv4();
-                    eligible=eligible&&wifi_dhcp_idle(client,&sockets)&&
-                        (has_ip==0||(has_ip==1&&!sockets&&g_lease.phase==LEASE_READY&&wifi_proc_eq(client,g_lease.net.dhcp)));
-                }else eligible=eligible&&wifi_ipv4()==0&&wifi_dhcp_absent()==1;
-            }
-            pthread_mutex_lock(&wifi_mu);
-            if(atomic_load(&wifi_hotspot_lease)==1){
-                eligible=eligible&&!wifi_has_request&&!atomic_load(&wifi_reload_freeze)&&wifi_current();
-                atomic_store(&wifi_hotspot_lease,eligible?(wifi_want()?2:3):-1);
-            }
-            pthread_mutex_unlock(&wifi_mu);
-        }
+        if(atomic_load(&wifi_hotspot_lease)==1)wifi_hotspot_try_grant();
         int own_hotspot=atomic_load(&wifi_hotspot_lease)>=2;
         if(own_hotspot||wifi_hotspot_marker()){
             hotspot_parked=1;
@@ -1872,6 +1897,11 @@ static void *wifi_worker(void *unused){
         }
         int wait=wifi_worker_step(&state);
         if(wait<0)continue;
+#ifdef DISKOS_SERVER_PREVIEW
+        /* Retry only during the UI's bounded admission window. Normal idle
+         * polling and battery behavior are unchanged. */
+        if(atomic_load(&wifi_hotspot_lease)==1&&wait>250)wait=250;
+#endif
         struct pollfd fds[3]={{wifi_pipe[0],POLLIN,0},{g_monitor_fd,POLLIN,0},{g_netlink_fd,POLLIN,0}};
         poll(fds,3,wait);char b[64];while(read(wifi_pipe[0],b,sizeof b)>0){}
     }
@@ -1975,17 +2005,18 @@ void wifi_supervise(void){
 int wifi_hotspot_begin(void){
     pthread_mutex_lock(&wifi_mu);
     int ok=wifi_started&&!wifi_hotspot_blocked()&&!wifi_has_request&&!atomic_load(&wifi_reload_freeze);
-    if(ok){atomic_store(&wifi_hotspot_lease,1);wifi_poke();}
+    if(ok){wifi_hotspot_serial++;atomic_store(&wifi_hotspot_reason,37);atomic_store(&wifi_hotspot_lease,1);wifi_poke();}
     pthread_mutex_unlock(&wifi_mu);return ok;
 }
 int wifi_hotspot_result(void){
     int lease=atomic_load(&wifi_hotspot_lease);
     return lease>=2?lease-1:lease==1?0:-1;
 }
+int wifi_hotspot_wait_reason(void){return atomic_load(&wifi_hotspot_reason);}
 void wifi_hotspot_end(void){
     /* The pre-AP station snapshot is no longer valid; wait for a fresh lease. */
     g_view.ready=0;g_view.online=-1;
-    pthread_mutex_lock(&wifi_mu);wifi_mail_ready=0;atomic_store(&wifi_hotspot_lease,0);wifi_poke();
+    pthread_mutex_lock(&wifi_mu);wifi_mail_ready=0;wifi_hotspot_serial++;atomic_store(&wifi_hotspot_lease,0);wifi_poke();
     pthread_mutex_unlock(&wifi_mu);
 }
 #endif
