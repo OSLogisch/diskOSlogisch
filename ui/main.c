@@ -2412,17 +2412,15 @@ int ui_queue_follow_sample(lqc_sample *out){
     return lql_sample(&a,out);
 }
 
-/* Persist the explicit queue selection. The volatile marker still lets a
- * developer choose an adapter for one UI lifetime. */
+/* A saved setting takes precedence over a developer startup probe.
+ * Live playback remains opt-in, even in the normal bundled UI. */
 static int queue_test_mode=-1;
 int ui_queue_experiment_mode(void){
     if(queue_test_mode>=0)return queue_test_mode;
-    int mode=-1;
-    if(mode<0){
-        mode=LQL_EXPERIMENT_OFF;
-        if(fw_os_ver()!=257)return queue_test_mode=mode;
-        int saved=cfg_get_int("queue_live_session",LQL_EXPERIMENT_OFF);
-        if(saved>=LQL_EXPERIMENT_OFF&&saved<=LQL_EXPERIMENT_EDITABLE)mode=saved;
+    int fw=fw_os_ver();
+    if(fw!=257)return queue_test_mode=LQL_EXPERIMENT_OFF;
+    int saved=lql_saved_mode(cfg_get_str("queue_live_session",NULL)),marker=LQL_EXPERIMENT_OFF;
+    if(saved==-1){
         int fd=open("/tmp/diskos-queue-live.enable",O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_NOFOLLOW);
         if(fd>=0){
             struct stat st;char b[16];ssize_t n=-1;
@@ -2430,16 +2428,18 @@ int ui_queue_experiment_mode(void){
                !(st.st_mode&022) && st.st_nlink==1 && st.st_size>0 &&
                st.st_size<(off_t)sizeof b)n=read(fd,b,sizeof b);
             close(fd);
-            if(n>0){int probe=lql_experiment_parse(b,(size_t)n);if(probe)mode=probe;}
+            if(n>0)marker=lql_experiment_parse(b,(size_t)n);
         }
-        if(mode)fprintf(stderr,"queue experiment: %s (unqualified stock copy assumption)\n",
-                        mode==LQL_EXPERIMENT_COPY?"copy":"editable");
     }
+    int mode=lql_start_mode(fw,saved,marker);
+    if(mode)fprintf(stderr,"queue beta: %s (unqualified stock copy assumption)\n",
+                    mode==LQL_EXPERIMENT_COPY?"copy":"editable");
     return queue_test_mode=mode;
 }
 int ui_queue_set_experiment_mode(int mode){
     if(fw_os_ver()!=257 || mode<LQL_EXPERIMENT_OFF || mode>LQL_EXPERIMENT_EDITABLE)return 0;
-    int saved=cfg_set_int("queue_live_session",mode);
+    char value[2]={(char)('0'+mode),0};
+    int saved=cfg_set_str("queue_live_session",value);
     if(saved!=0){ui_toast("Could not save queue mode");return 0;}
     queue_test_mode=mode;
     return 1;

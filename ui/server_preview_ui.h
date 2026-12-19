@@ -1,10 +1,11 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Included only by modes.c in isolated server preview builds. Scratch root
- * is on bounded tmpfs by default. Opt-in SD proofs use a disposable folder. */
+/* Included by modes.c in normal bundled and isolated diagnostic builds.
+ * Scratch is bounded tmpfs; real SD access needs the existing player lease. */
 #include "server_preview_process.h"
 #include "ui_dialog.h"
 #include "power.h"
 #include "wifi.h"
+#include "fwcaps.h"
 #include "server_preview_connection.h"
 #include "server_preview_limits.h"
 #include "server_manage_nav.h"
@@ -116,9 +117,15 @@ static int sp_prepare_bundled(void){
 }
 #endif
 static int sp_marker(const char *path){
+#ifdef DISKOS_SERVER_BUNDLED
+    /* A bundled UI is driven only by its saved settings. Test fixtures are
+     * available in the separately linked diagnostic image, never here. */
+    (void)path;return 0;
+#else
     struct stat s;
     if(lstat(path,&s)<0)return errno==ENOENT?0:-1;
     return S_ISREG(s.st_mode)&&s.st_uid==geteuid()&&!(s.st_mode&022)?1:-1;
+#endif
 }
 static int sp_binary_ready(void){
     struct statfs a;
@@ -275,9 +282,9 @@ static int sp_phase_update(uint32_t now){
     if(sp_status&&!sp_hotspot_managed){
         char msg[190];
         if(restoring)snprintf(msg,sizeof msg,"Restoring Local Playback...");
-        else if(sp_sd_error)snprintf(msg,sizeof msg,sp_sd_write?"SD write proof interrupted\nCheck files; rescan after Local return":"SD proof stopped / failed\nIf held, reboot the Disc");
+        else if(sp_sd_error)snprintf(msg,sizeof msg,sp_sd_write?"SD write interrupted\nCheck files; rescan after Local return":"SD handoff failed\nIf held, reboot the Disc");
         else if(sp_sd&&sp.pid<=0&&!sp_exiting)snprintf(msg,sizeof msg,"Waiting for player lock...");
-        else if(sp.state==SP_RUNNING)snprintf(msg,sizeof msg,"Server running\n%s\nAccess code\n%.16s\n%.16s\n%s",sp.url,sp.code,sp.code+16,sp_sd_library?(sp_sd_write?"SD library / write":"SD library / read-only"):sp_sd?(sp_sd_write?"SD test / write":"SD test / read-only"):sp_native?"Native playlists":"RAM test folder");
+        else if(sp.state==SP_RUNNING)snprintf(msg,sizeof msg,"Server running\n%s\nAccess code\n%.16s\n%.16s\n%s",sp.url,sp.code,sp.code+16,sp_sd_library?(sp_sd_write?"SD library / write":"SD library / read-only"):sp_sd?(sp_sd_write?"SD test / write":"SD test / read-only"):sp_native?"Native playlists":"Temporary RAM folder");
         else if(sp.state==SP_STARTING)snprintf(msg,sizeof msg,"Starting server...");
         else if(sp.state==SP_STOPPING)snprintf(msg,sizeof msg,"Stopping server...");
         else if(sp_network_lost)snprintf(msg,sizeof msg,"Wi-Fi lost or changed\nReconnect and reopen");
@@ -311,7 +318,7 @@ static void sp_update(lv_timer_t *t){
 }
 static void sp_mode_start(int suite_choice){
     if(!sp_ready){sp_init(&sp);sp_ready=1;}
-    if(sp.pid>0||sp_dialog||sp_timer){ui_toast("Close the server preview first");return;}
+    if(sp.pid>0||sp_dialog||sp_timer){ui_toast("Close Server Mode first");return;}
     if(!ui_server_preview_can_start()){ui_toast("UI or shutdown transition pending");return;}
     if(ui_get_source_mode()!=0||ui_detect_source_mode()!=0||ui_source_switch_pending()||ui_source_switch_failed()||
        ui_is_playing()||modes_output_busy()||modes_output_route()!=OUT_INTERNAL){ui_toast("Pause and return to Local first");return;}
@@ -333,7 +340,8 @@ static void sp_mode_start(int suite_choice){
     if(sd_write<0||(sd_write&&(!opt||scan||playlist||cover))||scan<0||playlist<0||cover<0||(playlist&&(!opt||!scan))||(cover&&!playlist)){ui_toast("Invalid scan test marker");return;}
 #ifdef DISKOS_SERVER_BUNDLED
     if(!suite&&!opt&&!native&&sd_library==0){
-        int storage=cfg_get_int(SP_STORAGE_KEY,SP_STORAGE_RAM);
+        int fw=fw_os_ver(),storage=sp_storage_value(cfg_get_str(SP_STORAGE_KEY,NULL),fw);
+        if(!sp_storage_supported(storage,fw)){ui_toast("Select supported Server Storage");return;}
         if(storage==SP_STORAGE_SD_READ||storage==SP_STORAGE_SD_MANAGE){
             opt=sd_library=1;
             sd_write=storage==SP_STORAGE_SD_MANAGE;
@@ -349,7 +357,7 @@ static void sp_mode_start(int suite_choice){
         }
     }
 #endif
-    if(opt<0||!sp_binary_ready()||(!opt&&!sp_scratch_ready())){ui_toast("Server test files not installed");return;}
+    if(opt<0||!sp_binary_ready()||(!opt&&!sp_scratch_ready())){ui_toast("Server files unavailable");return;}
     if(cfg_get_int(SP_CONNECTION_KEY,SP_CONNECTION_WIFI)!=SP_CONNECTION_WIFI){ui_toast("Select Wi-Fi in Server Connection");return;}
     if(!sp_wifi_ip(sp_ip)){ui_toast("Connect to a private Wi-Fi and wait until connected");return;}
     long pids[SP_NATIVE_SLOTS];unsigned count=0;
@@ -373,7 +381,7 @@ static void sp_mode_start(int suite_choice){
     sp_sd_recovering=sp_sd_recovery_attempted=sp_sd_recovery_failed=0;
     sp_network_lost=0;sp_exiting=sp_sd_error=sp_close_requested=0;sp_scan_test=opt>0&&scan>0?(playlist>0?(cover>0?3:2):1):0;sp_init(&sp);
     if(opt){
-        if(ui_server_sd_begin()<0){lv_timer_del(sp_timer);sp_timer=NULL;ui_toast("SD proof unavailable; reselect Local and pause");return;}
+        if(ui_server_sd_begin()<0){lv_timer_del(sp_timer);sp_timer=NULL;ui_toast("SD handoff unavailable; reselect Local and pause");return;}
         sp_sd=1;
     }else{
         int flags=(native_art?1:0)|(native_life?2:0)|(native_auto?4:0)|(managed_native?SP_NATIVE_MANAGED:0);
@@ -409,10 +417,13 @@ static void sp_choice_start(lv_event_t *e){
 }
 #include "server_preview_hotspot.h"
 static void sp_mode_open(void){
-    if(sp_choice||sp_dialog||sp_timer){ui_toast("Close the server preview first");return;}
+    if(sp_choice||sp_dialog||sp_timer){ui_toast("Close Server Mode first");return;}
     if(!ui_server_preview_can_start()){ui_toast("UI or shutdown transition pending");return;}
     if(!sp_connection_supported(cfg_get_int(SP_CONNECTION_KEY,SP_CONNECTION_WIFI))){ui_toast("Select Wi-Fi in Server Connection");return;}
 #ifdef DISKOS_SERVER_BUNDLED
+    int fw=fw_os_ver(),storage=sp_storage_value(cfg_get_str(SP_STORAGE_KEY,NULL),fw);
+    if(!sp_storage_supported(storage,fw)){ui_toast("Select supported Server Storage");return;}
+    if(storage!=SP_STORAGE_RAM&&!sp_sd_root_ready("/tmp/sdcard")){ui_toast("Insert the SD card or select temporary RAM");return;}
     if(!sp_prepare_bundled()){ui_toast("Server storage unavailable");return;}
 #endif
     if(cfg_get_int(SP_CONNECTION_KEY,SP_CONNECTION_WIFI)==SP_CONNECTION_HOTSPOT){sp_hotspot_open();return;}

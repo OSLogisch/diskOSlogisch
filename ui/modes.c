@@ -27,7 +27,11 @@ static const modeinfo_t MODES[] = {
     { 1, "USB DAC",             "Be a USB sound card for a PC" },
     { 3, "USB Storage",         "Open the card on a computer" },
 #ifdef DISKOS_SERVER_PREVIEW
-    { 0x302, "Server Mode",      "Wireless test folder" },
+#ifdef DISKOS_SERVER_BUNDLED
+    { 0x302, "Server Mode",      "Manage music over Wi-Fi or Hotspot" },
+#else
+    { 0x302, "Server Mode",      "Wireless diagnostic folder" },
+#endif
 #endif
 #ifdef DISKOS_TEST_OUTPUTS
     { SOURCE_USB_AUDIO, "USB Audio",           "Play through an external USB DAC" },   /* device-unverified: test builds only */

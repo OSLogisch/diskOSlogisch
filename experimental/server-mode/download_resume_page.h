@@ -38,7 +38,7 @@
 "                    const parts=[];let offset=0,valid=true;\n" \
 "                    while(offset<m.offset){\n" \
 "                        const at=offset,bytes=Math.min(DOWNLOAD_CHUNK,m.size-at),part=s.get(at);\n" \
-"                        part.onsuccess=()=>{if(!(part.result instanceof Blob)||part.result.size!==bytes)valid=false;else parts[at/DOWNLOAD_CHUNK]=part.result};\n" \
+"                        part.onsuccess=()=>{const value=part.result;if(value instanceof Blob&&value.size===bytes)parts[at/DOWNLOAD_CHUNK]=value;else if(value instanceof ArrayBuffer&&value.byteLength===bytes)parts[at/DOWNLOAD_CHUNK]=new Blob([value]);else valid=false};\n" \
 "                        offset+=bytes\n" \
 "                    }\n" \
 "                    const end=s.get('meta');\n" \
@@ -53,20 +53,23 @@
 "        if(!data)return;\n" \
 "        if(!downloadLive(j)){await downloadForget(j);return}\n" \
 "        j.offset=data.offset;j.parts=data.parts;j.persist=true\n" \
-"    }catch{j.persist=false}\n" \
+"    }catch(err){j.persist=false;j.storageError=err?.name||'Restore failed'}\n" \
 "}\n" \
 "async function downloadCheckpoint(j,part){\n" \
 "    if(!j.persist)return;\n" \
 "    try{\n" \
+"        /* ArrayBuffer structured clones work on WebKit stores that reject Blob\n" \
+"         * writes. Only this one 4 MiB chunk needs temporary extra phone RAM. */\n" \
+"        const bytes=await part.arrayBuffer();if(!downloadLive(j))return;\n" \
 "        const saved=await downloadTxn('readwrite',(s,done)=>{\n" \
 "            const r=s.get('meta');r.onsuccess=()=>{\n" \
 "                const m=r.result;\n" \
 "                if(!m||m.id!==j.id||m.url!==j.url||m.tag!==j.tag||m.size!==j.size||m.offset!==j.offset||!downloadLive(j)){done(false);return}\n" \
-"                s.put(part,j.offset);s.put({...m,offset:j.offset+part.size},'meta');done(true)\n" \
+"                try{s.put(bytes,j.offset);s.put({...m,offset:j.offset+part.size},'meta');done(true)}catch{s.transaction.abort()}\n" \
 "            }\n" \
 "        });\n" \
-"        if(!saved)j.persist=false\n" \
-"    }catch{j.persist=false}\n" \
+"        if(!saved){j.persist=false;j.storageError='Checkpoint ownership changed'}\n" \
+"    }catch(err){j.persist=false;j.storageError=err?.name||'Checkpoint failed'}\n" \
 "}\n" \
 "async function downloadForget(j){\n" \
 "    try{await downloadTxn('readwrite',(s,done)=>{\n" \

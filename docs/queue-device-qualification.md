@@ -73,12 +73,12 @@ The recorder does not enable live queue dispatch, alter stock DBs or prove that 
 
 ## Opt-in live playback on V2.57
 
-Select **Settings > Library > Browsing > Queue Playback (test) > Copy first (test)**.
+Select **Settings > Library > Browsing > Queue Playback (beta) > Copy first**.
 For a developer hot-deploy, writing `copy` to `/tmp/diskos-queue-live.enable`
-before the UI starts selects the same adapter. Choose **Editable (test)** or
-write `editable` to exercise single-row playback directly. The selection is
-saved when changed in Settings. Remove the marker and select Off for
-saved-only operation.
+before the UI starts selects the adapter only when no preference has been
+saved. Choose **Editable** to exercise single-row playback directly. The
+selection is saved when changed in Settings; an explicit Off takes precedence
+over any stale marker. Saved Queue is available by default without dispatch.
 
 Copy first follows the approach in
 [Disco's `play_copy` and `queue_tick`](https://github.com/zmd22/diskos-disco/blob/464b343a16dab9cb44ee2bef92d2c0736d5af016/ui/queue.c).

@@ -98,7 +98,7 @@ jobs:
               cp mq_ui mq_ui.manifest /output/
               "${CROSS}readelf" -h -A /output/mq_ui
               "${CROSS}readelf" -h -A /output/queue-slot-trace
-              python3 -c "from pathlib import Path; ui=Path(\"/output/mq_ui\").read_bytes(); server=Path(\"out/server-preview/server-preview\").read_bytes(); hotspot=Path(\"out/server-bundled/hotspot-proof.sh\").read_bytes(); assert server+hotspot in ui, \"Embedded server/hotspot mismatch\"" 
+              python3 -I -B tools/verify_server_bundle.py /output/mq_ui out/server-preview/server-preview out/server-bundled/hotspot-proof.sh
               cd /output
               sha256sum mq_ui queue-slot-trace > SHA256SUMS
             '

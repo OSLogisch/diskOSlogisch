@@ -69,16 +69,16 @@ The original diskOS interface is the visual foundation: eight themes, a circular
 
 ## Server Mode
 
-**Your phone becomes the music manager.** The experimental Server Mode is designed to let a browser on the same Wi-Fi network or the Disc's own experimental hotspot manage music and playlists through a temporary on-device web service.
+**Your phone becomes the music manager.** Server Mode is built into the regular V2.57 beta UI and lets a browser on the same Wi-Fi network or the Disc's own hotspot manage music and playlists through a temporary on-device web service.
 
 | Music library | Playlist management |
 | --- | --- |
 | Browse and search local tracks | Create, rename and delete staged playlists |
-| Upload, download and manage disposable test files | Add, remove and reorder tracks |
+| Upload, download and manage files (opt-in SD writes) | Add, remove and reorder tracks |
 | Edit FLAC and supported MP3 tags | Edit playlist artwork |
 | Edit album metadata, covers and lyrics | Save drafts and synchronize on clean exit |
 
-The native and web previews include explicit ownership checks, bounded staging and separate read-only, file and playlist sessions. Real-library writes are **not** authorized for production use. Actual device and iPhone Safari acceptance, SD durability and resource measurements remain outstanding; the preview uses unencrypted local HTTP.
+The native and web UI use explicit ownership checks, bounded staging and separate read-only, file and playlist sessions. New V2.57 settings default to SD Read Only. Real-library writes are explicit beta options, **not yet hardware-qualified for production use**. Actual device and iPhone Safari acceptance, SD durability and resource measurements remain outstanding; the preview uses unencrypted local HTTP.
 
 [Server Mode documentation](https://github.com/OSLogisch/diskOSlogisch/blob/experimental/server-mode/experimental/server-mode/README.md) · [Device qualification checklist](https://github.com/OSLogisch/diskOSlogisch/blob/experimental/server-mode/experimental/server-mode/DEVICE-TEST.md)
 
@@ -89,8 +89,8 @@ The native and web previews include explicit ownership checks, bounded staging a
 | Immersive Mode and rounded covers | Implemented in development |
 | Playlist Cover Flow and artwork | Implemented in development |
 | Artist pages and release categories | Implemented in development |
-| Editable playback queue | Experimental live playback; hardware gates remain |
-| Server Mode | Bundled RAM server, hotspot, paged files, resumable transfers and managed native playlists; device qualification pending |
+| Editable playback queue | Saved queue enabled by default, opt-in beta live playback; hardware gates remain |
+| Server Mode | Bundled SD read-only, opt-in SD management, native playlists, hotspot and resumable transfers; device qualification pending |
 | Independent Wi-Fi update pipeline | Prepared; release qualification pending |
 
 See the [development status & roadmap](docs/PROJECT_STATUS.md) for the remaining work and qualification boundaries.
@@ -107,6 +107,8 @@ See the [development status & roadmap](docs/PROJECT_STATUS.md) for the remaining
 
 > [!WARNING]
 > Installing replaces the Disc's system software. Keep a separate stock firmware backup, back up the SD card, and read the recovery instructions before flashing. Do not disconnect during a flash.
+
+For **diskOSlogisch V2.57 beta**, see the [integrated build and installation instructions](docs/regular-beta-install.md). The branch CI produces a normal installer-input artifact separately from the diagnostic build.
 
 For the **original diskOS 1.2.3**, the upstream installer supports stock firmware V2.09, V2.28, V2.40 and V2.57, with host packages for Linux, macOS and Windows. The installer requires the matching official firmware archive and builds the image locally.
 

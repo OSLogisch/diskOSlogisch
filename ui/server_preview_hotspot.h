@@ -224,9 +224,10 @@ static void sp_hotspot_open(void){
     }
     sh_storage=SP_STORAGE_RAM;sp_hotspot_managed=sp_hotspot_network=0;
 #ifdef DISKOS_SERVER_BUNDLED
-    sh_storage=cfg_get_int(SP_STORAGE_KEY,SP_STORAGE_RAM);
-    if(sh_storage<SP_STORAGE_RAM||sh_storage>=SP_STORAGE_COUNT){
-        ui_toast("Select valid Server Storage");return;
+    int fw=fw_os_ver();
+    sh_storage=sp_storage_value(cfg_get_str(SP_STORAGE_KEY,NULL),fw);
+    if(!sp_storage_supported(sh_storage,fw)){
+        ui_toast("Select supported Server Storage");return;
     }
 
 #endif

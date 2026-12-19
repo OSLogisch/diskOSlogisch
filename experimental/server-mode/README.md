@@ -418,7 +418,7 @@ uploads and metadata writes remain serialized. No new process, SD lease,
 timer thread or file-size-proportional server memory is introduced.
 
 The browser stores one pending download per origin in IndexedDB (metadata
-and completed 4 MiB Blob chunks atomically). Reopen the same file after
+and completed 4 MiB binary chunks atomically (ArrayBuffer for WebKit compatibility)). Reopen the same file after
 browser restart/login; a fresh HEAD must match its exact ETag and size.
 Invalidated data, cancellation, explicit lock and completed-dialog close
 discard checkpoints. Reopening a valid checkpoint transfers its ownership to
@@ -443,3 +443,14 @@ physical Safari/Disc behavior still require verification.
 The idle listener atomically handles termination signals in both WLAN and
 hotspot mode; unexpected listener and polling faults report failure instead
 of a successful exit. No periodic wake-up is added while idle.
+
+### Integrated normal build
+
+The ordinary `mq_ui` embeds the server and hotspot helper, verifies both at
+link time, and uses the saved storage/connection settings instead of manual
+proof markers. On V2.57 a new installation defaults to SD Read Only, while
+explicit existing preferences are retained. Manage SD and Native Playlists
+remain opt-in write-capable beta modes; all card and player-admission checks
+still apply. The isolated `server-preview-ui` build remains available for
+the diagnostic staging instructions above. See
+[the regular beta installation guide](../../docs/regular-beta-install.md).

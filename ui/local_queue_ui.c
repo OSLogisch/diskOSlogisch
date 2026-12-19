@@ -176,10 +176,10 @@ static void drag_reset(int restore){
     lqd_reset(&drag,restore);
     memset(&drag_guard,0,sizeof drag_guard);
 }
-int lqui_enabled(void){return cfg_get_int("queue_preview",0)!=0 || ui_queue_slot_qualified();}
+int lqui_enabled(void){return cfg_get_int("queue_preview",LQUI_SAVED_DEFAULT)!=0 || ui_queue_slot_qualified();}
 int lqui_experiment_mode(void){return ui_queue_experiment_mode();}
 int lqui_select_experiment(int mode){
-    if(mode==ui_queue_experiment_mode())return 1;
+    if(mode==ui_queue_experiment_mode())return ui_queue_set_experiment_mode(mode);
     if(busy || live || shadow || live_ticket){
         ui_toast("Finish playback or start another list first");return 0;
     }

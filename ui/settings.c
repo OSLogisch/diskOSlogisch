@@ -698,13 +698,13 @@ static const char *const OPT_ALBUMVIEW[] = { "List", "Cover Flow" };
 #ifdef DISKOS_SERVER_PREVIEW
 #ifdef DISKOS_SERVER_BUNDLED
 static const char *const OPT_SERVER_CONNECTION[] = { "Wi-Fi", "Hotspot" };
-static const char *const OPT_SERVER_STORAGE[SP_STORAGE_COUNT] = { "RAM", "SD Read Only", "Manage SD", "Native Playlists" };
+static const char *const OPT_SERVER_STORAGE[SP_STORAGE_COUNT] = { "Temporary RAM", "SD Read Only", "Manage SD", "Native Playlists" };
 #else
 static const char *const OPT_SERVER_CONNECTION[] = { "Wi-Fi", "Hotspot (test)" };
 #endif
 static const char *const OPT_HOTSPOT_DURATION[SP_HOTSPOT_DURATION_COUNT] = { "2 min", "5 min", "10 min", "Until Exit" };
 #endif
-static const char *const OPT_QUEUE_TEST[] = { "Off", "Copy first (test)", "Editable (test)" };
+static const char *const OPT_QUEUE_TEST[] = { "Off", "Copy first", "Editable" };
 static const char *const OPT_SAVERSTYLE[] = { "Cover", "Analog", "Minimal", "Digital", "Vinyl", "Custom" };
 static const char *const OPT_OLDTAGS[] = { "Auto", "Western", "Cyrillic" };
 static const char *const OPT_BOOTDEF[] = { "diskOS", "Stock" };
@@ -760,7 +760,8 @@ static const setting_t TABLE[] = {
       OPT_SERVER_CONNECTION, SP_CONNECTION_COUNT, NULL, NULL, SP_CONNECTION_WIFI },
 #ifdef DISKOS_SERVER_BUNDLED
     { "Network", "Server Mode", "Server Storage", ST_CHOICE, SP_STORAGE_KEY, 0,0,0,
-      OPT_SERVER_STORAGE, SP_STORAGE_COUNT, NULL, NULL, SP_STORAGE_RAM },
+      OPT_SERVER_STORAGE, SP_STORAGE_COUNT, NULL, NULL, SP_STORAGE_SD_READ,
+      "Manage SD and Native Playlists allow changes; RAM is temporary" },
     { "Network", "Server Mode", "Native Playlist Page", ST_SLIDER, SP_NATIVE_PLAYLIST_PAGE, 1,SP_NATIVE_PAGES,1, NULL,0, NULL,NULL,1 },
     { "Network", "Server Mode", "Native Track Page", ST_SLIDER, SP_NATIVE_TRACK_PAGE, 1,SP_NATIVE_PAGES,1, NULL,0, NULL,NULL,1 },
 #endif
@@ -786,10 +787,10 @@ static const setting_t TABLE[] = {
     { "Library", "Browsing", "Track Numbers", ST_TOGGLE, "track_numbers", 0,1,1, NULL, 0, NULL, apply_track_numbers, 0 },
     { "Library", "Browsing", "Album View",  ST_CYCLER, "album_view", 0,0,0, OPT_ALBUMVIEW, 2, NULL, NULL, 0 },
     { "Library", "Browsing", "Playlist View", ST_CYCLER, "playlist_view", 0,0,0, OPT_ALBUMVIEW, 2, NULL, NULL, 1 },
-    { "Library", "Browsing", "Queue Preview", ST_TOGGLE, "queue_preview", 0,1,1, NULL, 0, NULL, NULL, 0,
-      "Save and edit without live playback" },
-    { "Library", "Browsing", "Queue Playback (test)", ST_CHOICE, "queue_live_session", 0,0,0, OPT_QUEUE_TEST, 3, NULL, NULL, 0,
-      "Experimental V2.57 playback; resets on UI restart" },
+    { "Library", "Browsing", "Saved Queue", ST_TOGGLE, "queue_preview", 0,1,1, NULL, 0, NULL, NULL, LQUI_SAVED_DEFAULT,
+      "Show queue editing even when playback is off" },
+    { "Library", "Browsing", "Queue Playback (beta)", ST_CHOICE, "queue_live_session", 0,0,0, OPT_QUEUE_TEST, 3, NULL, NULL, 0,
+      "Opt-in V2.57 playback; preference is saved" },
     { "Library", "Artwork and lyrics", "Online Album Art", ST_TOGGLE, "online_art", 0,1,1, NULL, 0, NULL, apply_online_art, 0 },
     { "Library", "Artwork and lyrics", "Album Art Cache", ST_CYCLER, "artcache", 0,0,0, OPT_ARTCACHE, 3, NULL, apply_artcache, 0,
       "Loads covers in advance" },
@@ -826,6 +827,9 @@ static const setting_t TABLE[] = {
 #define N_SETTINGS ((int)(sizeof(TABLE)/sizeof(TABLE[0])))
 
 static int get_val(const setting_t *s){
+#ifdef DISKOS_SERVER_BUNDLED
+    if(s->cfg_key && !strcmp(s->cfg_key,SP_STORAGE_KEY))return sp_storage_value(cfg_get_str(SP_STORAGE_KEY,NULL),fw_os_ver());
+#endif
     if(s->cfg_key && !strcmp(s->cfg_key, "queue_live_session"))return lqui_experiment_mode();
     if(s->cfg_key && !strcmp(s->cfg_key, "bt_codec")) return mdb_sysconfig_bt_codec();
     if(s->cfg_key && !strcmp(s->cfg_key, "ota_auto"))
@@ -839,8 +843,13 @@ static void set_val(const setting_t *s, int v){
         return; /* do not persist an unsupported mode or touch the radio */
     }
 #endif
+#ifdef DISKOS_SERVER_BUNDLED
+    if(s->cfg_key && !strcmp(s->cfg_key,SP_STORAGE_KEY) && !sp_storage_supported(v,fw_os_ver())){
+        ui_toast("SD management requires V2.57");return;
+    }
+#endif
     if(s->cfg_key && !strcmp(s->cfg_key, "queue_live_session")){
-        if(lqui_select_experiment(v))ui_toast(v?"Experimental queue enabled":"Experimental queue disabled");
+        if(lqui_select_experiment(v))ui_toast(v?"Queue playback enabled (beta)":"Queue playback off");
         lv_async_call(detail_refresh_async,NULL);
         return;
     }
@@ -853,7 +862,14 @@ static void set_val(const setting_t *s, int v){
     if(s->cfg_key && strcmp(s->cfg_key, "eq_preset") && strcmp(s->cfg_key, "bt_codec") &&
        strcmp(s->cfg_key, "ota_auto") && strcmp(s->cfg_key, "work_mode")){
         cfg_begin();
-        int bad = cfg_set_int_deferred(s->cfg_key, v);
+        int bad;
+#ifdef DISKOS_SERVER_BUNDLED
+        if(!strcmp(s->cfg_key,SP_STORAGE_KEY)){
+            char value[2]={(char)('0'+v),0};
+            bad=cfg_set_str_deferred(s->cfg_key,value);
+        }else
+#endif
+            bad=cfg_set_int_deferred(s->cfg_key,v);
         int rc = cfg_commit();
         if(bad || (rc && rc != -2)){
             ui_toast("Could not save");
@@ -1166,6 +1182,9 @@ void setting_detail_refresh(void){
             int unavailable = 0;
 #ifdef DISKOS_SERVER_PREVIEW
             unavailable = !strcmp(s->cfg_key, SP_CONNECTION_KEY) && !sp_connection_supported(i);
+#endif
+#ifdef DISKOS_SERVER_BUNDLED
+            if(!strcmp(s->cfg_key,SP_STORAGE_KEY) && !sp_storage_supported(i,fw_os_ver()))unavailable=1;
 #endif
             if(unavailable){
                 lv_obj_clear_flag(row, LV_OBJ_FLAG_CLICKABLE);

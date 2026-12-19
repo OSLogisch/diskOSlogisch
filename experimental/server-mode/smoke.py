@@ -56,7 +56,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 conn.close()
         auth={"Authorization":"Bearer "+code}
         status,body,h=request("/")
-        assert status==200 and b"Server Preview" in body and h["Cache-Control"]=="no-store"
+        assert status==200 and b"diskOSlogisch Server Mode" in body and h["Cache-Control"]=="no-store"
         assert code.encode() not in body
         assert request("/api/files")[0]==401
         assert request("/api/capabilities",auth)[1]==b"read-only\n"

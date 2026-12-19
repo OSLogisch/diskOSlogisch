@@ -39,16 +39,15 @@ jobs:
             -v "$PWD:/repo" -w /repo/ui -v "$RUNNER_TEMP/target-inputs:/inputs:ro" \
             -v "$RUNNER_TEMP/server-target:/output" diskos-ui-builder sh -euxc '
               make -j2 CROSS="$CROSS" HB_CROSS="$HB_CROSS" STOCK_AV_HEADERS=/inputs/ffmpeg-4.2.2.tar.xz STOCK_SYSROOT=/inputs/stock-v257 DEP_OUT=/repo/ui/.build-deps mq_ui server-preview-ui
-              cp mq_ui /output/
+              cp mq_ui mq_ui.manifest /output/
               cp out/server-preview/mq_ui.server-preview out/server-preview/server-preview out/server-preview/release-probe /output/
               "${CROSS}readelf" -h -A /output/mq_ui
               "${CROSS}readelf" -h -A /output/release-probe
               "${CROSS}readelf" -h -A /output/mq_ui.server-preview
               "${CROSS}readelf" -h -A /output/server-preview
-              # The linker may merge input sections into .rodata; verify bytes instead.
-              python3 -c "from pathlib import Path; ui=Path(\"/output/mq_ui\").read_bytes(); server=Path(\"/output/server-preview\").read_bytes(); hotspot=Path(\"out/server-bundled/hotspot-proof.sh\").read_bytes(); assert server+hotspot in ui, \"Embedded server/hotspot mismatch\""
+              python3 -I -B tools/verify_server_bundle.py /output/mq_ui /output/server-preview out/server-bundled/hotspot-proof.sh
               cd /output
-              sha256sum mq_ui mq_ui.server-preview server-preview release-probe > SHA256SUMS
+              sha256sum mq_ui mq_ui.manifest mq_ui.server-preview server-preview release-probe > SHA256SUMS
             '
           cp experimental/server-mode/README.md experimental/server-mode/stage-preview.sh experimental/server-mode/DEVICE-TEST.md experimental/server-mode/wifi-capability-probe.sh experimental/server-mode/resource-probe.sh experimental/server-mode/hotspot-proof.sh tools/diskos-deploy.sh "$RUNNER_TEMP/server-target/"
           sh -n "$RUNNER_TEMP/server-target/stage-preview.sh"
@@ -58,8 +57,27 @@ jobs:
           bash -n "$RUNNER_TEMP/server-target/diskos-deploy.sh"
           printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/server-target/SOURCE_COMMIT"
           cd "$RUNNER_TEMP/server-target"
-          sha256sum mq_ui mq_ui.server-preview server-preview release-probe README.md stage-preview.sh DEVICE-TEST.md wifi-capability-probe.sh resource-probe.sh hotspot-proof.sh diskos-deploy.sh SOURCE_COMMIT > SHA256SUMS
+          sha256sum mq_ui mq_ui.manifest mq_ui.server-preview server-preview release-probe README.md stage-preview.sh DEVICE-TEST.md wifi-capability-probe.sh resource-probe.sh hotspot-proof.sh diskos-deploy.sh SOURCE_COMMIT > SHA256SUMS
           sha256sum -c SHA256SUMS
+      - name: Verify normal UI in a complete installation image
+        run: |
+          python3 tools/logisch-install-test.py --stock "$RUNNER_TEMP/target-inputs/rootfs.squashfs" --ui "$RUNNER_TEMP/server-target/mq_ui"
+          python3 tools/logisch-ota-test.py "$RUNNER_TEMP/server-target/mq_ui"
+      - name: Package normal installer input (no stock firmware or private signing keys)
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/regular-beta"
+          cp "$RUNNER_TEMP/server-target/"{mq_ui,mq_ui.manifest,SOURCE_COMMIT,diskos-deploy.sh} "$RUNNER_TEMP/regular-beta/"
+          cp docs/regular-beta-install.md "$RUNNER_TEMP/regular-beta/INSTALL.md"
+          cd "$RUNNER_TEMP/regular-beta"
+          sha256sum mq_ui mq_ui.manifest SOURCE_COMMIT diskos-deploy.sh INSTALL.md > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: diskoslogisch-v257-beta-${{ github.sha }}
+          path: ${{ runner.temp }}/regular-beta/
+          if-no-files-found: error
+          retention-days: 30
       - uses: actions/upload-artifact@v4
         with:
           name: server-preview-v257-unqualified-${{ github.sha }}

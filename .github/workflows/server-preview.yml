@@ -61,6 +61,7 @@ jobs:
         run: |
           cc -std=c11 -Os -Wall -Wextra -Werror server.c -o server-preview
           python3 smoke.py ./server-preview
+          python3 -B ../../ui/tests/server_bundle_test.py
           cc -std=c11 -Os -Wall -Wextra -Werror listener_smoke.c -o /tmp/server-listener-smoke
           /tmp/server-listener-smoke
           python3 write_smoke.py ./server-preview

@@ -4,8 +4,9 @@
 #include "lvgl/lvgl.h"
 #include "musicdb.h"
 #include "ipc.h"
+#define LQUI_SAVED_DEFAULT 1
 int lqui_enabled(void);
-/* Session-only experimental selection; never persisted in config. */
+/* Explicit live playback preference persists; default remains saved-only. */
 int lqui_experiment_mode(void);
 int lqui_select_experiment(int mode);
 /* 0: ordinary stock Next; 1: admitted async queue Next; -1: refused.

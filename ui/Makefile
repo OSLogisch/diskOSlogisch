@@ -172,6 +172,7 @@ AUDIODEC_OBJ := $(APP)/audio_stock_image.o
 ARTDEC_RAW := $(APP)/artdec_image.raw
 ARTDEC_OBJ := $(APP)/artdec_image.o
 SERVER_OBJ := $(APP)/out/server-bundled/payload.o
+SERVER_VERIFY := $(APP)/tools/verify_server_bundle.py
 SERVER_HOTSPOT := $(APP)/out/server-bundled/hotspot-proof.sh
 
 # The isolated image keeps the manual qualification modes. The normal UI
@@ -235,13 +236,14 @@ check-server-preview-syntax:
 	cc $(filter-out -MMD -MP -static,$(CFLAGS)) -DDISKOS_SERVER_PREVIEW -fsyntax-only $(APP)/albumwall.c $(APP)/ui.c $(APP)/wifi.c $(APP)/settings.c $(APP)/modes.c $(APP)/main.c $(APP)/release_catalog.c $(APP)/release_type.c $(APP)/sdio.c $(APP)/musicdb.c
 	cc $(filter-out -MMD -MP -static,$(CFLAGS)) -DDISKOS_SERVER_PREVIEW -DDISKOS_SERVER_BUNDLED -fsyntax-only $(APP)/modes.c $(APP)/main.c $(APP)/wifi.c $(APP)/settings.c $(APP)/musicdb.c
 
-mq_ui: $(SENDER_LIBS) $(OBJS) $(AUDIODEC_OBJ) $(ARTDEC_OBJ) $(SERVER_OBJ) $(HB_LIB) $(DEP_OUT)/mipsel/libfreetype.a $(TLS_LIBS) $(SB_LIB)
+mq_ui: $(SENDER_LIBS) $(OBJS) $(AUDIODEC_OBJ) $(ARTDEC_OBJ) $(SERVER_OBJ) $(SERVER_VERIFY) $(HB_LIB) $(DEP_OUT)/mipsel/libfreetype.a $(TLS_LIBS) $(SB_LIB)
 	@$(MAKE) --no-print-directory check-theme
 	$(CC) $(LDFLAGS) -o $@ $(OBJS) $(AUDIODEC_OBJ) $(ARTDEC_OBJ) $(SERVER_OBJ) $(LDLIBS)
 	cp -f $@ $@.debug                 # unstripped twin for crash symbolication (not shipped)
 	$(CROSS)strip $@ || true
 	python3 -I -B $(AUDIODEC_TOOL) verify $@ diskos-audiodec $(AUDIODEC_RAW) || { rm -f $@; exit 1; }
 	python3 -I -B $(AUDIODEC_TOOL) verify --kind artdec $@ diskos-artdec $(ARTDEC_RAW) || { rm -f $@; exit 1; }
+	python3 -I -B $(SERVER_VERIFY) $@ $(SV_OUT)/server-preview $(SERVER_HOTSPOT) || { rm -f $@ $@.manifest; exit 1; }
 	@ls -l $@
 	@{ echo "artifact: $(notdir $@)"; \
 	   echo "md5: $$(md5sum $@ | cut -d' ' -f1)"; \
