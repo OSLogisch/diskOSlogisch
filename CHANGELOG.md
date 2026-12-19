@@ -4,6 +4,20 @@ All notable changes to diskOS are documented here.
 
 Entries follow the Keep a Changelog format, with Added, Changed, and Fixed categories where applicable.
 
+## [1.3.2] - candidate
+
+### Fixed
+- Retry transient WLAN ownership checks for up to 45 seconds before reporting
+  a precise hotspot admission error.
+- Recover stale WLAN edit/save state only after verified stock radio shutdown.
+- Discover dynamically numbered WLAN rfkill devices and distinguish unrelated
+  long process arguments from uncertain WLAN owners.
+- Refuse running stock DHCP lease scripts and restore the exact temporary AP
+  address after cancellation or supervisor death.
+
+Software qualification is required before release. Physical hotspot, SD write
+and device acceptance are still pending; this is a WLAN test candidate.
+
 ## [1.3.1] - candidate
 
 ### Changed
