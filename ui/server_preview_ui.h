@@ -50,6 +50,7 @@ static uint32_t sp_last_probe;
 static int sp_network_lost;
 static int sp_ready=0,sp_sd=0,sp_exiting=0,sp_sd_error=0,sp_close_requested=0,sp_scan_test=0,sp_native=0,sp_native_ok=0,sp_sd_write=0,sp_sd_clean=0,sp_sd_return_started=0;
 static int sp_sd_library;
+static int sp_sd_recovering,sp_sd_recovery_attempted,sp_sd_recovery_failed;
 static int sp_managed,sp_switch_pending;
 static smn_view sp_next;
 static char sp_managed_code[33];
@@ -158,7 +159,7 @@ static int sp_context_valid(void){
         !ui_source_switch_pending()&&!ui_is_playing()&&screen_current()==SCR_WORKMODE;
 }
 static void sp_dialog_deleted(lv_event_t *e){
-    (void)e;sp_dialog=sp_status=NULL;sp_switch_pending=0;sp_exiting=1;sp_stop(&sp,lv_tick_get());
+    (void)e;sp_dialog=sp_status=NULL;sp_switch_pending=0;sp_exiting=1;if(!sp_sd_recovering)sp_stop(&sp,lv_tick_get());
 }
 static void sp_exit_cb(lv_event_t *e){
     (void)e;
@@ -168,7 +169,7 @@ static void sp_exit_cb(lv_event_t *e){
     if(sp_close_requested)return;
     if(sp_native&&(sp_exiting||sp.state!=SP_RUNNING||!sp_context_valid()||!ui_server_native_valid()))sp_native_ok=0;
     if(sp_sd_write&&(sp_exiting||sp.state!=SP_RUNNING||!sp_context_valid()||ui_server_sd_poll()!=1))sp_sd_clean=0;
-    sp_close_requested=1;sp_exiting=1;sp_stop(&sp,lv_tick_get());
+    sp_close_requested=1;sp_exiting=1;if(!sp_sd_recovering)sp_stop(&sp,lv_tick_get());
     /* Keep the dialog visible during asynchronous player restoration. */
     if(!sp_timer&&sp_dialog)lv_obj_delete(sp_dialog);
 }
@@ -176,6 +177,7 @@ static void sp_exit_cb(lv_event_t *e){
  * phases. Never run native DB writes while the card is handed to HTTP. */
 static int sp_managed_start(uint32_t now){
     sp_sd_library=sp_sd_write=sp_sd_clean=sp_sd_return_started=sp_scan_test=0;
+    sp_sd_recovering=sp_sd_recovery_attempted=sp_sd_recovery_failed=0;
     sp_exiting=sp_close_requested=sp_sd_error=0;sp_init(&sp);sp_last_probe=now;
     if(sp_next.mode==SMN_FILES){
         if(ui_server_sd_begin()<0)return 0;
@@ -192,6 +194,14 @@ static int sp_managed_start(uint32_t now){
     sp_switch_pending=0;return 1;
 }
 static int sp_phase_update(uint32_t now){
+    if(sp_sd_recovering){
+        sp_tick(&sp,now,sp_ip);
+        if(sp.pid>0){if(sp_status)lv_label_set_text(sp_status,"Recovering SD journal...");return 0;}
+        sp_sd_recovering=0;
+        sp_sd_recovery_failed=sp.state!=SP_IDLE||sp_album_recovery_needed();
+        sp.changed=1; /* rescan after recovering an interrupted write */
+        if(sp_sd_recovery_failed)sp_sd_error=1;
+    }
     if(power_shutdown_phase()!=PW_OFF){sp_switch_pending=0;sp_exiting=1;sp_native_ok=sp_sd_clean=0;}
     if((uint32_t)(now-sp_last_probe)>=1000){
         sp_last_probe=now;
@@ -227,6 +237,20 @@ static int sp_phase_update(uint32_t now){
     }
     int restoring=0;
     if(sp_sd&&sp_exiting&&!sp_worker_live()){
+        /* Station Wi-Fi has no AP supervisor to recover a dead writer.
+         * Only run recovery before starting Local return and while the
+         * exact card/player lock is still independently proven. */
+        if(!sp_hotspot_managed&&sp_sd_library&&sp_sd_write&&!sp_sd_return_started&&
+           !sp_sd_recovery_attempted&&sp_album_recovery_needed()){
+            sp_sd_recovery_attempted=1;sp_switch_pending=0;
+            if(ui_server_sd_poll()==1&&sp_sd_root_ready("/tmp/sdcard")&&
+               sp_start_mode(&sp,SP_BINARY,"/tmp/sdcard",sp_ip,now,SP_SD_RECOVER_ONLY)==0){
+                sp_sd_recovering=1;
+                if(sp_status)lv_label_set_text(sp_status,"Recovering SD journal...");
+                return 0;
+            }
+            sp_sd_recovery_failed=sp_sd_error=1;
+        }
         if(!sp_sd_return_started){
             sp_sd_return_started=1;
             /* Recheck while still in the locked phase, before returning Local.
@@ -236,12 +260,14 @@ static int sp_phase_update(uint32_t now){
             }
         }
         int request_scan=sp_sd_write?(sp.changed&&(sp_sd_library||sp_sd_clean)?1:0):sp_scan_test;
-        int recovery=sp_sd_library&&sp_sd_write&&(sp_album_recovery_needed()||
+        int recovery=sp_sd_library&&sp_sd_write&&(sp_sd_recovery_failed||sp_album_recovery_needed()||
             (sp_hotspot_managed&&!sp_hotspot_network&&sp_hotspot_held()));
         /* Like the original AP writer, request a scan on uncertain radio
          * exit once the supervisor drained HTTP and the journal is clean. */
         int ap_interrupted=sp_hotspot_managed&&!sp_hotspot_network&&!sp_hotspot_held();
-        int done=ui_server_sd_end(recovery?-1:ap_interrupted?(sp_sd_write&&(sp.changed||sp.state==SP_FAILED)):
+        int station_interrupted=!sp_hotspot_managed&&sp_sd_library&&sp_sd_write&&
+            (sp.state==SP_FAILED||sp_sd_recovery_attempted);
+        int done=ui_server_sd_end(recovery?-1:station_interrupted?1:ap_interrupted?(sp_sd_write&&(sp.changed||sp.state==SP_FAILED)):
             !sp_sd_error&&sp.state==SP_IDLE&&(sp_sd_library||(sp_close_requested&&sp.requested_stop))?request_scan:0);
         if(done==0)restoring=1;
         else{sp_sd=0;if(done<0)sp_sd_error=1;}
@@ -267,8 +293,9 @@ static int sp_phase_update(uint32_t now){
             sp_native=sp_native_ok=0;
         }
         if(sp_switch_pending&&!sp_sd_error&&sp.state==SP_IDLE&&sp_context_valid()){
-            if(ui_server_manage_scan_active()){if(sp_status)lv_label_set_text(sp_status,"Scanning library before switching…");return 0;}
-            if(sp_managed_start(now))return 0;
+            int scan=ui_server_manage_scan_active();
+            if(scan>0){if(sp_status)lv_label_set_text(sp_status,"Scanning library before switching…");return 0;}
+            if((!scan||!sp_sd_library)&&sp_managed_start(now))return 0;
             sp_sd_error=1;if(sp_status)lv_label_set_text(sp_status,"Management switch failed");
         }
         sp_switch_pending=sp_managed=0;memset(sp_managed_code,0,sizeof sp_managed_code);
@@ -343,6 +370,7 @@ static void sp_mode_start(int suite_choice){
     sp_last_probe=now;sp_timer=lv_timer_create(sp_update,100,NULL);
     if(!sp_timer){ui_toast("Server timer unavailable");return;}
     sp_sd_library=sd_library>0;sp_sd_write=sd_write>0;sp_sd_clean=sp_sd_write;sp_sd_return_started=0;
+    sp_sd_recovering=sp_sd_recovery_attempted=sp_sd_recovery_failed=0;
     sp_network_lost=0;sp_exiting=sp_sd_error=sp_close_requested=0;sp_scan_test=opt>0&&scan>0?(playlist>0?(cover>0?3:2):1):0;sp_init(&sp);
     if(opt){
         if(ui_server_sd_begin()<0){lv_timer_del(sp_timer);sp_timer=NULL;ui_toast("SD proof unavailable; reselect Local and pause");return;}

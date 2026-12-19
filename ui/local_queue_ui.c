@@ -85,7 +85,7 @@ static int live_mode_lock; /* accepted dispatch keeps the copied order sequentia
 /* One classified physical track gesture, with the pre-stop raw A2 serial.
  * No timer/thread: inspect only during the existing queue watch. */
 static struct {unsigned epoch,serial,at,position_seq;int direction;long position;uint64_t pressed_ms;} live_key;
-static struct {unsigned epoch;int direction;uint64_t pressed_ms;} save_key;
+static struct {unsigned epoch,count;int direction;uint64_t pressed_ms;} save_key;
 static struct {uint64_t token,observed_ms;long ms;unsigned seq,at;int valid;} live_position;
 static lqb_tail_row live_forward[LQC_HISTORY_LIMIT-1];
 static size_t live_forward_count;
@@ -110,7 +110,7 @@ static int publish_forward(void){
     }
     int changed=n!=live_forward_count;
     for(size_t i=0;i<n;i++){
-        const lq_song *song=&live->history[live->history_cursor+1+i].song;
+        const lq_song *song=&lqc_history_at(live,live->history_cursor+1+i)->song;
         lqb_tail_row row={0};
         const char *base=strrchr(song->path,'/');base=base?base+1:song->path;
         snprintf(row.title,sizeof row.title,"%s",song->title[0]?song->title:base);
@@ -142,6 +142,7 @@ int lqui_live_tail(mdb_qrow_t *out,int cap,int *more){
     return (int)n;
 }
 static void finish_live(void);
+static void external_navigation_count(unsigned after,int track_direction,uint64_t pressed_ms,unsigned known_keys);
 static void live_complete(void);
 static int edits_blocked(void){
     return busy || (live && (live_runner.pending ||
@@ -719,7 +720,7 @@ static void finish_live(void){
             status,live->error,live->wire_state,live->index);
     lqc_destroy(live);free(live);live=NULL;live_runner.controller=NULL;
     free(live_tail);live_tail=NULL;live_tail_count=live_tail_total=live_tail_remaining=0;live_tail_known=0;
-    live_forward_count=0;live_stock_tail=0;live_mode_lock=0;live_key.direction=0;save_key.direction=0;live_initial_key_stop=0;live_position.valid=0;
+    live_forward_count=0;live_stock_tail=0;live_mode_lock=0;live_key.direction=0;save_key.direction=0;save_key.count=0;live_initial_key_stop=0;live_position.valid=0;
     if(screen_current()==SCR_UPNEXT && local())upnext_manual_changed();
     if(status<0 && local())ui_toast(error==LQS_UNSUPPORTED?
         "Queue track or order unsupported - saved songs retained":
@@ -751,6 +752,12 @@ static void live_complete(void){
        (phase==LQR_PREPARE && live->status==LQC_PREPARED &&
         (!cache_ok || !lqp_view_equal(&cache,&live->view))))
         lqr_cancel(&live_runner);
+    if(phase==LQR_VERIFY&&save_key.direction){
+        /* This worker performed reads only. Invalidate its stale sample
+         * and let the owner re-verify the final native-copy ordinal. */
+        live->verification_keys=save_key.count;
+        save_key.direction=0;save_key.count=0;
+    }
     lqr_complete(&live_runner,phase,serial,lv_tick_get());
     if(phase==LQR_CONTINUE)live_key.direction=0;
     if(!live_runner.pending && live->ack.result==LQB_STARTED && live->last_token==live->ack.token &&
@@ -760,10 +767,10 @@ static void live_complete(void){
         live_position.observed_ms=ui_wake_now();live_position.valid=1;
     }
     if(phase==LQR_SAVE && save_key.direction){
-        int direction=save_key.direction;
-        save_key.direction=0;
+        int direction=save_key.direction;unsigned keys=save_key.count;
+        save_key.direction=0;save_key.count=0;
         if(save_key.epoch==ipc_queue_epoch())
-            lqui_external_navigation(save_key.epoch,direction,save_key.pressed_ms);
+            external_navigation_count(save_key.epoch,direction,save_key.pressed_ms,keys);
     }
     if(!live_runner.pending && live->held){
         /* Keep stock rendering through transient final-tail ACK reports.
@@ -841,6 +848,9 @@ static int live_copy_next(void *ctx,const lqc_sample *s,unsigned *after){
     return ipc_queue_copy_next_guarded(&raw,tx,after)==0;
 }
 void lqui_external_navigation(unsigned after,int track_direction,uint64_t pressed_ms){
+    external_navigation_count(after,track_direction,pressed_ms,1);
+}
+static void external_navigation_count(unsigned after,int track_direction,uint64_t pressed_ms,unsigned known_keys){
     /* A store-only edit worker never owns the controller. Keep the
      * physical navigation epoch even while it publishes the new queue;
      * otherwise a simultaneous button press cancels the whole session.
@@ -875,7 +885,8 @@ void lqui_external_navigation(unsigned after,int track_direction,uint64_t presse
         key_anchor_valid=0;
         return;
     }
-    if(live_runner.pending==LQR_SAVE){
+    if(live_runner.pending==LQR_SAVE||live_runner.pending==LQR_VERIFY){
+        if(save_key.count<=LQC_KEY_BURST_LIMIT)save_key.count++;
         save_key.epoch=after;save_key.direction=track_direction;save_key.pressed_ms=pressed_ms;
         return;
     }
@@ -883,7 +894,9 @@ void lqui_external_navigation(unsigned after,int track_direction,uint64_t presse
     live_key.direction=0;
     lqc_sample s;
     if(!ui_queue_follow_sample(&s) || s.e.transport!=after)return;
-    int route=lqc_physical_navigation(live,&s);
+    int route=lqc_physical_navigation_count(live,&s,known_keys);
+    if(!route&&lqc_pending_copy_keys(live,&s,known_keys,now))return;
+    if(route)live->poll_at=now-250u;
     if(!route || (route==1 && !lqc_copy_at_edge(live,track_direction)))return;
     /* Arm on the classified key and acknowledged epoch, even if stock
      * has already reset the position or is between A2/A103 reports.

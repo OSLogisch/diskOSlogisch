@@ -392,3 +392,17 @@ to 128 MiB; Standard download remains available for files of any size and
 uses the browser's native download manager. Resume state is held only in the
 open page; no cross-session or reload persistence is claimed. The Disc uses
 its existing streaming sender without additional whole-file buffering.
+
+### SD return and native sync hardening
+
+On a confirmed SD return, a one-shot post-write scan is tied to the original
+card mount, media and player generation. Transient idle/worker admission failures
+retry once per second for up to one minute; a card change, shutdown or expired
+request cancels it. A managed view switch waits for the scan's result rather
+than staging native playlist drafts against a stale catalogue. An interrupted
+station writer with an album journal is drained and repaired by a recovery-only
+child under the original confirmed SD lock, never a second HTTP listener.
+Native playlist drafts hold the reserved-slot writer ticket for their lifetime;
+track validation reuses a single prepared lookup and still rejects ambiguous
+paths and CUE/ISO. Firmware and stock ownership gates remain unchanged. These
+are software safeguards, not physical V2.57 release qualification.

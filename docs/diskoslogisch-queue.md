@@ -434,3 +434,15 @@ the toggle. Actual STOP/restart/no-op timing, interleaved rapid physical
 gestures, native navigation beyond the retained history, and the slot
 reader lifetime still require device validation. These changes do not
 qualify production playback or alter the opt-in default.
+
+### Rapid transport and bounded history
+
+The session history grows from 16 to at most 128 acknowledged occurrences and
+uses a ring so eviction does not shift the full array. Lazy original-stock
+Previous can extend the earlier anchor while capacity remains. Classified
+physical key bursts in a native copy are reconciled against the hard/soft
+epoch counts and exact copied ordinal; if an in-flight read-only verifier was
+overtaken, verify the newer row instead of sending another transport command.
+Unheard skipped manual occurrences are not deleted. Unknown hard actions,
+ambiguous ownership and stale copies fail closed; physical edge latency and
+stock input delivery still require device qualification.

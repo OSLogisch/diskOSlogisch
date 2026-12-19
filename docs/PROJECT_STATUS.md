@@ -2,16 +2,16 @@
 
 [← Project home](../README.md)
 
-**Snapshot: 17 December 2026.** This is a source-development overview, not a release announcement. Host tests, screenshot fixtures, cross-compilation and real hardware acceptance are different milestones.
+**Snapshot: 19 December 2026.** This is a source-development overview, not a release announcement. Host tests, screenshot fixtures, cross-compilation and real hardware acceptance are different milestones.
 
 | Area | Current state | Remaining qualification |
 | --- | --- | --- |
 | Upstream diskOS 1.2.3 | Base on `main` | Follow upstream installation and compatibility guidance |
 | Immersive listening | Vinyl/cover rotation, touch scrubbing, metadata visibility implemented in active integration branch | Physical gestures, frame rate and battery |
 | Playlist Cover Flow | Native cover browser, List alternative and custom artwork implemented | Touch, rendering, playback identity |
-| Editable Up Next | Persistent duplicate-aware queue, ordering, editing and opt-in live copy/editable adapters | Safe stock-player ownership, physical controls, transition correctness and device acceptance |
+| Editable Up Next | Persistent duplicate-aware queue, Copy-first/editable navigation, bounded 128-occurrence history, verified native-copy key bursts | Physical stock-player ownership, edge gestures, gap/latency and device acceptance |
 | Artist & release browsing | Artist pages, local and online portraits, FLAC/MP3 release classification and category strips implemented | Original Souly files, additional formats, device rendering |
-| Server Mode | Bundled RAM server, offline hotspot, paged file browser, resumable uploads, Trash, playlist drafts and metadata editing | Productive SD access, native playlist handoff, actual iPhone DHCP/Safari, SD durability and device resource tests |
+| Server Mode | Bundled RAM, guarded SD management, native playlist sync over Wi-Fi/hotspot, deferred post-write scan and journal recovery | Physical V2.57 handoff and durability, actual iPhone DHCP/Safari and resource tests |
 | Wi-Fi updates | Fork-specific signing and release workflow prepared | Qualified bootstrap, explicit release authorization and hardware rollback |
 
 ## Branches

@@ -169,6 +169,24 @@ static inline int sps_allowed(const sps_snapshot *old,const sps_catalog *catalog
     }
     return 1;
 }
+/* Reuse a prepared statement across the whole draft. One indexed lookup
+ * proves both path uniqueness and that the unique song is not CUE/ISO. */
+static inline int sps_validate_tracks(sqlite3 *d,const spl_draft *next){
+    if(!next->count)return 1;
+    sqlite3_stmt *s=NULL;int result=-1;
+    const char *q="SELECT COUNT(*),COUNT(CASE WHEN IFNULL(IS_CUE,0)=0 AND IFNULL(IS_ISO,0)=0 THEN 1 END) FROM SONG WHERE PATH=? COLLATE BINARY;";
+    if(sqlite3_prepare_v2(d,q,-1,&s,NULL)!=SQLITE_OK)goto done;
+    for(unsigned i=0;i<next->count;i++){
+        if(sqlite3_bind_text(s,1,next->path[i],-1,SQLITE_STATIC)!=SQLITE_OK||sqlite3_step(s)!=SQLITE_ROW)goto done;
+        int valid=sqlite3_column_int(s,0)==1&&sqlite3_column_int(s,1)==1;
+        if(sqlite3_step(s)!=SQLITE_DONE||sqlite3_reset(s)!=SQLITE_OK||sqlite3_clear_bindings(s)!=SQLITE_OK)goto done;
+        if(!valid){result=0;goto done;}
+    }
+    result=1;
+done:
+    if(sqlite3_finalize(s)!=SQLITE_OK)result=-1;
+    return result;
+}
 /* 1 changed, 2 unchanged, 0 stale/unsupported, -1 database failure.
  * Membership replacement is transactional and preserves playlist identity,
  * UID. A rename uses the stock registry adapter. Occurrence row IDs may change; no active queue is modified. */
@@ -179,14 +197,9 @@ static inline int sps_apply(sqlite3 *d,const char *root,const sps_snapshot *old,
     if(!now)goto done;
     if(!sps_read(d,old->pid,root,now)||!sps_equal(old,now)){result=0;goto done;}
     int same=next->count==old->count;
-    for(unsigned i=0;i<next->count;i++){
-        if(strcmp(next->path[i],old->path[i]))same=0;
-        int n=0;
-        if(!spl_count(d,"SELECT COUNT(*) FROM SONG WHERE PATH=? COLLATE BINARY;",next->path[i],&n))goto done;
-        if(n!=1){result=0;goto done;}
-        if(!spl_count(d,"SELECT COUNT(*) FROM SONG WHERE PATH=? COLLATE BINARY AND IFNULL(IS_CUE,0)=0 AND IFNULL(IS_ISO,0)=0;",next->path[i],&n))goto done;
-        if(n!=1){result=0;goto done;}
-    }
+    for(unsigned i=0;same&&i<next->count;i++)if(strcmp(next->path[i],old->path[i]))same=0;
+    int tracks=sps_validate_tracks(d,next);
+    if(tracks!=1){result=tracks;goto done;}
     int renamed=strcmp(old->name,next->name)!=0;
     if(renamed){
         int n=0;if(!sps_name_conflict(d,old->pid,next->name,&n))goto done;
@@ -215,12 +228,7 @@ static inline int sps_create(sqlite3 *d,const char *root,const spl_draft *next,c
     int n=0;
     if(!sps_name_conflict(d,0,next->name,&n))return -1;
     if(n)return 0;
-    for(unsigned i=0;i<next->count;i++){
-        if(!spl_count(d,"SELECT COUNT(*) FROM SONG WHERE PATH=? COLLATE BINARY;",next->path[i],&n))return -1;
-        if(n!=1)return 0;
-        if(!spl_count(d,"SELECT COUNT(*) FROM SONG WHERE PATH=? COLLATE BINARY AND IFNULL(IS_CUE,0)=0 AND IFNULL(IS_ISO,0)=0;",next->path[i],&n))return -1;
-        if(n!=1)return 0;
-    }
+    int tracks=sps_validate_tracks(d,next);if(tracks!=1)return tracks;
     long pid=create(next->name);if(pid<=0||!identity(pid))return -1;
     for(unsigned i=0;i<next->count;i++){int hard=0;if(!add(pid,next->path[i],&hard)||hard||sqlite3_changes(d)!=1)return -1;}
     sps_snapshot *now=malloc(sizeof *now);if(!now)return -1;

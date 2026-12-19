@@ -38,6 +38,18 @@ int main(void){
     assert(svg_cancel_lock(&s,&e,699)==0);
     assert(svg_cancel_lock(&s,&e,700)==1);
     e.change++;assert(svg_cancel_lock(&s,&e,701)==-1);
-    puts("PASS: generation, mount, fresh source evidence, quiet window and ownership loss");
+    svg_scan req={0};s.phase=SVG_RETURN;
+    svg_scan_request(&req,&s,1,UINT32_MAX-500);
+    assert(svg_scan_step(&req,UINT32_MAX-500,7,3,42,1,1,0,0,0)==SVG_SCAN_WAIT);
+    assert(svg_scan_step(&req,498,7,3,42,1,1,1,0,0)==SVG_SCAN_WAIT);
+    assert(svg_scan_step(&req,499,7,3,42,1,1,1,0,0)==SVG_SCAN_START);
+    assert(svg_scan_step(&req,1499,7,3,42,1,1,1,0,0)==SVG_SCAN_START); /* transient start refused */
+    assert(svg_scan_step(&req,2499,7,4,42,1,1,1,0,0)==SVG_SCAN_DROP && !req.kind);
+    svg_scan_request(&req,&s,1,0);
+    assert(svg_scan_step(&req,60000,7,3,42,1,1,1,0,0)==SVG_SCAN_DROP);
+    svg_scan_request(&req,&s,1,0);
+    assert(svg_scan_step(&req,1,7,3,42,1,1,1,0,1)==SVG_SCAN_DROP);
+    s.phase=SVG_FAILED;svg_scan_request(&req,&s,1,0);assert(!req.kind);
+    puts("PASS: generation, mount, fresh source evidence, quiet window, ownership loss and bounded scan retry");
     return 0;
 }

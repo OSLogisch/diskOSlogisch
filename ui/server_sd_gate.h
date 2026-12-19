@@ -41,6 +41,24 @@ static inline int svg_cancel_lock(sv_gate *s,const sv_evidence *e,uint32_t now){
 static inline int svg_scan_allowed(const sv_gate *s,int requested,int local,int allowed,int idle,int scan_active,int shutting_down){
     return s->phase==SVG_RETURN&&requested&&local&&allowed&&idle&&!scan_active&&!shutting_down;
 }
+/* One deferred post-write scan, bound to the returned card and player.
+ * No polling work outside an outstanding request. Timer arithmetic wraps. */
+#define SVG_SCAN_RETRY_MS 1000u
+#define SVG_SCAN_DEADLINE_MS 60000u
+typedef struct {int kind;unsigned gen;uint64_t media;unsigned long mount;uint32_t since,next;} svg_scan;
+enum { SVG_SCAN_WAIT=0,SVG_SCAN_START=1,SVG_SCAN_DROP=-1 };
+static inline void svg_scan_request(svg_scan *r,const sv_gate *s,int kind,uint32_t now){
+    *r=(svg_scan){.kind=s->phase==SVG_RETURN?kind:0,.gen=s->gen,.media=s->media,.mount=s->mount,.since=now,.next=now};
+}
+static inline int svg_scan_step(svg_scan *r,uint32_t now,unsigned gen,uint64_t media,unsigned long mount,
+                                int local,int allowed,int idle,int active,int stopping){
+    if(!r->kind)return SVG_SCAN_WAIT;
+    if(!mount||mount!=r->mount||media!=r->media||gen!=r->gen||stopping||
+       (uint32_t)(now-r->since)>=SVG_SCAN_DEADLINE_MS){r->kind=0;return SVG_SCAN_DROP;}
+    if((int32_t)(now-r->next)<0)return SVG_SCAN_WAIT;
+    r->next=now+SVG_SCAN_RETRY_MS;
+    return local&&allowed&&idle&&!active?SVG_SCAN_START:SVG_SCAN_WAIT;
+}
 static inline int svg_locked(const sv_gate *s,const sv_evidence *e){
     return svg_same(s,e)&&e->valid&&e->mode==2&&e->change==s->change&&e->quiet&&e->drained;
 }

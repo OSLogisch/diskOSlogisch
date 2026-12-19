@@ -84,6 +84,12 @@ int main(int argc,char **argv){
     assert(write(fd,script,sizeof script-1)==(ssize_t)(sizeof script-1));assert(!fchmod(fd,0700));assert(!close(fd));
     assert(!sp_start(&p,fake,argv[2],"127.0.0.1",tick()));
     until(&p,SP_FAILED,"127.0.0.1");assert(!p.pid&&p.start_failed);assert(!unlink(fake));
-    puts("PASS: process startup/readback, single instance, graceful stop, address loss, exec failure");
+    /* Recovery is an exit-status-only child: no URL, no listener and
+     * independent of the now possibly disconnected station address. */
+    assert(!sp_start_mode(&p,"/bin/true",argv[2],"127.0.0.1",tick(),SP_SD_RECOVER_ONLY));
+    until(&p,SP_IDLE,NULL);assert(!p.pid&&!p.changed&&p.recovery_only);
+    assert(!sp_start_mode(&p,"/bin/false",argv[2],"127.0.0.1",tick(),SP_SD_RECOVER_ONLY));
+    until(&p,SP_FAILED,NULL);assert(!p.pid&&!p.changed);
+    puts("PASS: process startup/readback, single instance, graceful stop, address loss, exec failure and recovery child");
     return 0;
 }

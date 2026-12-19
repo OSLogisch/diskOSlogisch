@@ -19,10 +19,10 @@
 #include <arpa/inet.h>
 
 enum sp_state { SP_IDLE, SP_STARTING, SP_RUNNING, SP_STOPPING, SP_FAILED };
-enum sp_access { SP_READ_ONLY, SP_RAM_WRITE, SP_NATIVE_PLAYLIST, SP_SD_TEST_WRITE, SP_SD_LIBRARY_READ, SP_SD_LIBRARY_WRITE, SP_MANAGED_FILES, SP_MANAGED_NATIVE };
+enum sp_access { SP_READ_ONLY, SP_RAM_WRITE, SP_NATIVE_PLAYLIST, SP_SD_TEST_WRITE, SP_SD_LIBRARY_READ, SP_SD_LIBRARY_WRITE, SP_MANAGED_FILES, SP_MANAGED_NATIVE, SP_SD_RECOVER_ONLY };
 typedef struct {
     pid_t pid;int fd;enum sp_state state;uint32_t since;
-    int changed,requested_stop,start_failed,drain_writes;
+    int changed,requested_stop,start_failed,drain_writes,recovery_only;
     size_t used;char output[160],url[64],code[33];
 } sp_process;
 static int sp_private_ip(const char *ip){
@@ -52,6 +52,7 @@ static int sp_start_session(sp_process *p,const char *binary,const char *root,co
         [SP_SD_TEST_WRITE]="--sd-write-test", [SP_SD_LIBRARY_READ]="--sd-library-read",
         [SP_SD_LIBRARY_WRITE]="--sd-library-write",
         [SP_MANAGED_FILES]="--managed-files",[SP_MANAGED_NATIVE]="--managed-native",
+        [SP_SD_RECOVER_ONLY]="--sd-recover-only",
     };
     if((unsigned)access>=sizeof flags/sizeof flags[0]||p->pid>0||!sp_private_ip(ip))return -1;
     sp_init(p);
@@ -77,7 +78,7 @@ static int sp_start_session(sp_process *p,const char *binary,const char *root,co
            sigaction(SIGHUP,&sa,NULL)<0)_exit(126);
         sigset_t mask;sigemptyset(&mask);
         if(sigprocmask(SIG_SETMASK,&mask,NULL)<0)_exit(126);
-        int parent_signal=access==SP_SD_TEST_WRITE||access==SP_SD_LIBRARY_WRITE||access==SP_MANAGED_FILES?SIGTERM:SIGKILL;
+        int parent_signal=access==SP_SD_TEST_WRITE||access==SP_SD_LIBRARY_WRITE||access==SP_MANAGED_FILES||access==SP_SD_RECOVER_ONLY?SIGTERM:SIGKILL;
         if(prctl(PR_SET_PDEATHSIG,parent_signal)<0||getppid()!=parent)_exit(126);
         close(pipefd[0]);
         if(dup2(pipefd[1],STDOUT_FILENO)<0)_exit(126);
@@ -93,7 +94,8 @@ static int sp_start_session(sp_process *p,const char *binary,const char *root,co
         _exit(127);
     }
     close(pipefd[1]);p->pid=child;p->fd=pipefd[0];p->since=now;p->state=SP_STARTING;
-    p->drain_writes=access==SP_SD_TEST_WRITE||access==SP_SD_LIBRARY_WRITE||access==SP_MANAGED_FILES;
+    p->recovery_only=access==SP_SD_RECOVER_ONLY;
+    p->drain_writes=access==SP_SD_TEST_WRITE||access==SP_SD_LIBRARY_WRITE||access==SP_MANAGED_FILES||p->recovery_only;
     return 0;
 fail:p->state=SP_FAILED;return -1;
 }
@@ -104,10 +106,13 @@ static void sp_tick(sp_process *p,uint32_t now,const char *expected_ip){
     int status=0;pid_t r=waitpid(p->pid,&status,WNOHANG);
     if(r==p->pid||(r<0&&errno==ECHILD)){
         int code=r>0&&WIFEXITED(status)?WEXITSTATUS(status):-1;
-        int clean=(code==0||code==10)&&p->state!=SP_STARTING&&!p->start_failed;
+        int clean=p->recovery_only?code==0&&!p->start_failed:(code==0||code==10)&&p->state!=SP_STARTING&&!p->start_failed;
         p->changed=clean&&code==10;
         p->pid=0;sp_close_pipe(p);sp_clear_secrets(p);p->state=clean?SP_IDLE:SP_FAILED;return;
     }
+    /* The recovery-only child has no listener or readiness output. It
+     * owns a bounded journal transaction, not a network session. */
+    if(p->recovery_only)return;
     if(p->state==SP_STOPPING){
         if(!p->drain_writes&&(uint32_t)(now-p->since)>=2500)(void)kill(p->pid,SIGKILL);
         return;

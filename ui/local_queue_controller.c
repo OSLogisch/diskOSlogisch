@@ -47,16 +47,30 @@ void lqc_close_owned(lqc *c){
  * song is a distinct step. The original anchor is retained as a lazy
  * boundary: Previous can prepend older captured stock rows on demand,
  * without allocating a larger ring or changing the forward queue plan. */
+const lq_item *lqc_history_at(const lqc *c,size_t at){
+    if(!c || !c->history || !c->history_capacity || at>=c->history_count)return NULL;
+    return &c->history[(c->history_head+at)%c->history_capacity];
+}
+static int history_grow(lqc *c){
+    if(c->history_count<c->history_capacity)return 1;
+    if(c->history_capacity>=LQC_HISTORY_LIMIT)return 0;
+    size_t cap=c->history_capacity*2;
+    if(cap>LQC_HISTORY_LIMIT)cap=LQC_HISTORY_LIMIT;
+    lq_item *next=calloc(cap,sizeof *next);
+    if(!next)return 0;
+    for(size_t i=0;i<c->history_count;i++)next[i]=*lqc_history_at(c,i);
+    free(c->history);c->history=next;c->history_capacity=cap;c->history_head=0;
+    return 1;
+}
 static void history_append(lqc *c,const lq_item *item){
     if(!c->history)return;
-    if(c->history_count==LQC_HISTORY_LIMIT){
-        /* Once the bounded window has evicted its original anchor, there
-         * is no safe earlier cursor to extend into the stock snapshot. */
+    if(!history_grow(c)){
+        /* Eviction invalidates the lazy original-stock anchor. */
         c->history_origin_valid=0;
-        memmove(c->history,c->history+1,(LQC_HISTORY_LIMIT-1)*sizeof *c->history);
+        c->history_head=(c->history_head+1)%c->history_capacity;
         c->history_count--;
     }
-    c->history[c->history_count++]=*item;
+    c->history[(c->history_head+c->history_count++)%c->history_capacity]=*item;
     c->history_cursor=c->history_count-1;
 }
 static int history_item_from_stock(const lqb_row *row,lq_item *item){
@@ -88,8 +102,9 @@ static int history_prepend_original(lqc *c){
     if(!history_item_from_stock(&c->original.base[c->original.order[c->history_origin-1]],&item)){
         c->history_origin_valid=0;return 0;
     }
-    memmove(c->history+1,c->history,c->history_count*sizeof *c->history);
-    c->history[0]=item;c->history_count++;c->history_cursor=1;c->history_origin--;
+    if(!history_grow(c))return 0;
+    c->history_head=(c->history_head+c->history_capacity-1)%c->history_capacity;
+    c->history[c->history_head]=item;c->history_count++;c->history_cursor=1;c->history_origin--;
     return 1;
 }
 int lqc_history_can_previous(const lqc *c){
@@ -142,7 +157,7 @@ static int check_queue(lqc *c){
 static int target_at(const lqc *c,lq_item *target,int64_t *revision){
     if(c->replay_active){
         if(!c->history || c->replay_target>=c->history_count)return 0;
-        *target=c->history[c->replay_target];*revision=c->view.revision;
+        *target=*lqc_history_at(c,c->replay_target);*revision=c->view.revision;
         return target->occurrence>0;
     }
     if(c->index>=c->plan.n)return 0;
@@ -235,7 +250,8 @@ int lqc_set_copy_pause(lqc *c,int (*pause)(void *,const lqc_sample *)){
 }
 int lqc_enable_history(lqc *c){
     if(!c || c->status!=LQC_READY || c->held || c->preview || !c->dynamic || c->history)return LQ_INVALID;
-    c->history=calloc(LQC_HISTORY_LIMIT,sizeof *c->history);
+    c->history=calloc(LQC_HISTORY_INITIAL,sizeof *c->history);
+    if(c->history)c->history_capacity=LQC_HISTORY_INITIAL;
     return c->history?LQ_OK:LQ_ERROR;
 }
 int lqc_set_window_next(lqc *c,int (*fn)(void *,const lqc_sample *)){
@@ -758,7 +774,7 @@ static int replan_window(lqc *c,const lqb_stock *guard){
 typedef struct {lqb_row row;size_t order;lqb_stock stock;lqb_ref ref;lqb_plan plan;lq_view empty;} replay_view;
 static int replay_view_at(const lqc *c,size_t at,replay_view *v){
     if(!c->history || at>=c->history_count)return 0;
-    const lq_song *s=&c->history[at].song;
+    const lq_song *s=&lqc_history_at(c,at)->song;
     memset(v,0,sizeof *v);
     v->row=(lqb_row){.id=1,.track=s->track,.flags=s->flags,.path=(char*)s->path};
     v->stock=(lqb_stock){.n=1,.base=&v->row,.order=&v->order};
@@ -792,7 +808,7 @@ int lqc_continue_worker(lqc *c){
     if(rc==LQ_OK && c->copy_replan && c->copy_advanced && c->copy_nav &&
        c->index>c->window_first && guard.current<c->window_count){
         size_t cur=c->index-c->window_first-1;
-        if(guard.current<=cur && cur-guard.current<=1 &&
+        if(guard.current<=cur && cur-guard.current<=(size_t)c->copy_nav &&
            cur-guard.current<c->history_count &&
            lqb_verify_segment(&c->plan,&c->view,&c->original,&guard,
                c->window_first,c->window_count,guard.current)==c->before.e.row_id){
@@ -922,7 +938,7 @@ static int arm_next(lqc *c,unsigned now){
        (c->copy_nav && c->index==c->plan.n))){
         if(!c->history_count || c->copy_back>=c->history_count)return 0;
         size_t at=c->history_count-1-(c->copy_back?c->copy_back-1:0);
-        a.target=c->history[at];a.revision=c->view.revision;
+        a.target=*lqc_history_at(c,at);a.revision=c->view.revision;
     }else if(!target_at(c,&a.target,&a.revision))return 0;
     a.generation=c->ack.generation;a.transport=c->ack.transport;
     a.library=c->ack.library;a.media=c->ack.media;
@@ -939,28 +955,54 @@ int lqc_copy_external_navigation(lqc *c,unsigned after){
      * following rather than arm a timeout or guess the direction. If
      * stock advances, the existing exact ordinal/path ACK decides it.
      * The UI separately watches only true window edges for a retained STOP. */
-    c->ack.transport=after;c->copy_nav=1;
+    if((unsigned)c->copy_nav>=LQC_KEY_BURST_LIMIT)return 0;
+    c->ack.transport=after;c->copy_nav++;
     return 1;
 }
 int lqc_physical_navigation(lqc *c,const lqc_sample *s){
+    return lqc_physical_navigation_count(c,s,1);
+}
+int lqc_physical_navigation_count(lqc *c,const lqc_sample *s,unsigned known_keys){
     if(!c || !s || !c->held || c->ack.result!=LQB_STARTED ||
        !s->e.local || s->mode!=0 || s->e.generation!=c->ack.generation ||
        s->e.library!=c->ack.library || s->e.media!=c->ack.media)return 0;
     unsigned delta=s->e.transport-c->ack.transport;
-    if(!delta || delta>=0x80000000u)return 0;
-    /* The input owner may drain pause/resume and track keys in the same
-     * iteration. Count only the one new hard track gesture; never absorb
-     * a second hard action (list change, lost input, another skip). */
-    if(delta!=1u && (!c->soft_valid || !s->soft_valid ||
-                    s->soft_epoch-c->soft_epoch!=delta-1u))return 0;
-    if(c->soft_valid && s->soft_valid && s->soft_epoch-c->soft_epoch!=delta-1u)return 0;
+    if(!known_keys || known_keys>LQC_KEY_BURST_LIMIT || delta<known_keys || delta>=0x80000000u)return 0;
+    /* Only classified physical keys may explain extra hard epochs. */
+    if(delta!=known_keys && (!c->soft_valid || !s->soft_valid ||
+                    s->soft_epoch-c->soft_epoch!=delta-known_keys))return 0;
+    if(c->soft_valid && s->soft_valid && s->soft_epoch-c->soft_epoch!=delta-known_keys)return 0;
+    if(known_keys>1 && (c->dynamic || !c->prefer_copy ||
+       (unsigned)c->copy_nav+known_keys>LQC_KEY_BURST_LIMIT))return 0;
     unsigned previous=c->ack.transport;
     c->ack.transport=s->e.transport-1u;
     int route=lqc_copy_external_navigation(c,s->e.transport)?1:
         lqc_editable_external_navigation(c,s->e.transport)?2:0;
     if(!route){c->ack.transport=previous;return 0;}
+    if(route==1)c->copy_nav+=(int)known_keys-1;
     if(s->soft_valid){c->soft_epoch=s->soft_epoch;c->soft_valid=1;}
     return route;
+}
+/* A read-only ACK can become obsolete while stock handles more keys.
+ * Restart only the verification, not playback. We never credit an ordinal
+ * past the next unconsumed manual occurrence (poll_worker checks this). */
+int lqc_pending_copy_keys(lqc *c,const lqc_sample *s,unsigned known_keys,unsigned now){
+    if(!c||!s||!c->held||!c->prefer_copy||c->dynamic||c->copy_dirty||!c->index||
+       c->wire_state!=LQC_WIRE_STARTED||c->ack.result!=LQB_WAIT||
+       (c->status!=LQC_PENDING&&c->status!=LQC_VERIFIED)||c->ack.pre_token!=c->last_token||
+       !s->e.local||s->mode!=0||s->e.generation!=c->ack.generation||
+       s->e.library!=c->ack.library||s->e.media!=c->ack.media||!known_keys||
+       known_keys>LQC_KEY_BURST_LIMIT||(unsigned)c->copy_nav+known_keys>LQC_KEY_BURST_LIMIT)return 0;
+    unsigned delta=s->e.transport-c->ack.transport;
+    if(delta<known_keys||delta>=0x80000000u)return 0;
+    if(delta!=known_keys&&(!c->soft_valid||!s->soft_valid))return 0;
+    if(c->soft_valid&&s->soft_valid&&s->soft_epoch-c->soft_epoch!=delta-known_keys)return 0;
+    c->copy_nav+=(int)known_keys;
+    c->ack.transport=s->e.transport;
+    if(s->soft_valid){c->soft_epoch=s->soft_epoch;c->soft_valid=1;}
+    if(!arm_next(c,now)){stop(c,LQC_CANCELLED,LQ_STALE);return 0;}
+    c->poll_at=now-250u;
+    return 1;
 }
 int lqc_copy_at_edge(const lqc *c,int direction){
     if(!c || (direction!=1 && direction!=-1) || !c->prefer_copy || c->dynamic ||
@@ -1098,19 +1140,20 @@ int lqc_poll_worker(lqc *c){
             lqb_stock_free(&actual);return c->status=LQC_VERIFIED;
         }
         if(c->prefer_copy && !c->dynamic && (c->copy_nav || c->copy_back)){
-            /* Stock owns the gesture. Only the same, preceding, or
-             * following exact ordinal of this unchanged copy is valid.
-             * Replayed rows are not durable manual queue targets. */
+            /* Stock owns the gestures. Bound displacement by the known
+             * burst; exact copy verification still excludes skipped
+             * unacknowledged manual occurrences. */
             size_t abs=c->window_first+actual.current;
             size_t cur=c->index-1-c->copy_back;
-            int allowed=abs==cur+1 || (c->copy_nav && (abs==cur || (cur>0 && abs==cur-1)));
+            size_t distance=abs>cur?abs-cur:cur-abs;
+            int allowed=abs==cur+1 || (c->copy_nav && distance<=(size_t)c->copy_nav);
             int row=allowed?lqb_verify_segment(&c->plan,&c->view,&c->original,&actual,
                        c->window_first,c->window_count,actual.current):0;
             if(row && abs<c->index && c->index-1-abs<c->history_count){
                 size_t back=c->index-1-abs;
                 if(!c->ack.row){
                     c->copy_target_back=(int)back;
-                    c->ack.target=c->history[c->history_count-1-back];
+                    c->ack.target=*lqc_history_at(c,c->history_count-1-back);
                 }
                 if(c->copy_target_back==(int)back)c->verified_row=row;
             }else if(row && abs==c->index && !c->copy_dirty && c->copy_target_back==-1)
@@ -1136,6 +1179,8 @@ int lqc_poll_finish(lqc *c,unsigned now){
     if(!c || c->status!=LQC_VERIFIED || !c->held)return LQC_REFUSED;
     lqc_sample fresh;
     if(!observe(c,&fresh))return stop(c,LQC_CANCELLED,LQ_ERROR);
+    unsigned keys=c->verification_keys;c->verification_keys=0;
+    if(keys&&lqc_pending_copy_keys(c,&fresh,keys,now))return c->status;
     if(rebase_pending_soft(c,&fresh))c->before.e.transport=fresh.e.transport;
     if(!epochs(c,&fresh))return stop(c,LQC_CANCELLED,LQ_STALE);
     if(same(&c->before,&fresh) && fresh.mode==0){

@@ -1,5 +1,7 @@
 name: Server Preview full MIPS build
 on:
+  push:
+    branches: [experimental/server-mode]
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
@@ -11,6 +13,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build:
+    if: github.event_name != 'pull_request' || github.head_ref != 'experimental/server-mode'
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:

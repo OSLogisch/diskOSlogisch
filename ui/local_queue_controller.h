@@ -48,7 +48,8 @@ typedef struct {
     int prefer_copy; /* native batch first, strict windows on unsupported order */
     int copy_dirty,copy_replan,copy_advanced,copy_eof,copy_origin_status;
     size_t copy_back; /* acknowledged native history distance from the logical frontier */
-    int copy_nav,copy_target_back; /* observed stock gesture; -1 means a new occurrence */
+    int copy_nav,copy_target_back;
+    unsigned verification_keys; /* owner-captured keys while a read-only verifier was running */ /* observed stock gesture; -1 means a new occurrence */
     int (*copy_pause)(void *,const lqc_sample *);
     int editable_tail; /* retain a replan checkpoint at every original-tail song */
     int require_source_id,source_id; /* committed V2.57 one-row source identity */
@@ -58,7 +59,7 @@ typedef struct {
     /* Bounded session history; replay is never a durable manual occurrence.
      * The main plan/cursor remain intact during one-song history windows. */
     lq_item *history;
-    size_t history_count,history_cursor,replay_target;
+    size_t history_count,history_cursor,replay_target,history_capacity,history_head;
     size_t history_origin; /* order index of the oldest retained original-stock history row */
     int history_origin_valid,replay_active,replay_pending;
     int track_tail,verified_last_row,tail_row;
@@ -168,9 +169,14 @@ int lqc_copy_external_navigation(lqc *c,unsigned after);
  * Returns 1 for native copy, 2 for an editable/replay physical window.
  * The latest sample may be a metadata gap or a new row: neither is ACKed here. */
 int lqc_physical_navigation(lqc *c,const lqc_sample *observed);
+int lqc_physical_navigation_count(lqc *c,const lqc_sample *s,unsigned known_keys);
+int lqc_pending_copy_keys(lqc *c,const lqc_sample *s,unsigned known_keys,unsigned now);
 int lqc_soft_checkpoint(lqc *c,const lqc_sample *observed);
 int lqc_copy_at_edge(const lqc *c,int direction); /* actual copied cursor, including copy_back */
-#define LQC_HISTORY_LIMIT 16u
+#define LQC_HISTORY_INITIAL 16u
+#define LQC_HISTORY_LIMIT 128u
+#define LQC_KEY_BURST_LIMIT 16u
+const lq_item *lqc_history_at(const lqc *c,size_t at);
 int lqc_enable_history(lqc *c);
 int lqc_history_can_previous(const lqc *c); /* includes a lazily available earlier original-stock row */
 int lqc_continue_previous_begin(lqc *c,const lqc_sample *requested);

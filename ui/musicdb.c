@@ -4445,6 +4445,7 @@ static int sps_managed;
 static const char *sps_scope(void){return sps_managed?"/tmp/sdcard":SPS_ROOT;}
 static sps_snapshot *sps_original[SPS_BATCH];
 static sps_catalog *sps_tracks;
+static unsigned sps_ticket;
 static unsigned sps_count_active,sps_owned,sps_art_allowed,sps_art_preview,sps_new_slots,sps_delete_slots;
 static unsigned char *sps_art_original[SPS_BATCH];
 static unsigned sps_art_kind[SPS_BATCH],sps_art_jpeg_marker;
@@ -4517,6 +4518,7 @@ void mdb_server_native_discard(void){
     }
     free(sps_tracks);sps_tracks=NULL;sps_count_active=sps_owned=sps_art_allowed=sps_art_preview=sps_new_slots=sps_delete_slots=sps_art_jpeg_marker=0;
     sps_media_bound=sps_ram_bound=sps_managed=0;
+    if(sps_ticket){mdb_reserved_slot_release(sps_ticket);sps_ticket=0;}
 }
 static FILE *sps_new(int dir,const char *name,unsigned bit){
     int fd=openat(dir,name,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
@@ -4593,6 +4595,8 @@ int mdb_server_native_begin(const long *pids,unsigned count,int flags,unsigned p
     int allow_art=flags&1,lifecycle=flags&2,automatic=flags&4;
     long discovered[SPS_BATCH];int partial=0;
     if(sps_count_active||(!count&&!automatic)||count>SPS_BATCH||(automatic&&count)||!sd_io_begin())return 0;
+    sps_ticket=mdb_reserved_slot_claim();
+    if(!sps_ticket){sd_io_end();return 0;}
     sps_managed=!!(flags&SP_NATIVE_MANAGED);
     const char *root=sps_scope();
     int ok=0,dir=-1,txn=0;FILE *f=NULL;sqlite3 *d=db();
@@ -4710,11 +4714,11 @@ int mdb_server_native_finish(void){
     if(!sps_count_active||!sd_io_begin()){mdb_server_native_discard();return -1;}
     int result=-1,dir=sps_ram_dir(),fd=-1,txn=0;FILE *f=NULL;
     spl_draft *next=malloc(sizeof *next);sqlite3 *d=db();
-    struct stat st;unsigned ticket=0;int changed=0;long long apply_uid[SPS_BATCH]={0};
+    struct stat st;int changed=0;long long apply_uid[SPS_BATCH]={0};
     const char *scope=sps_scope();
     if(dir<0||!next||!d||!sqlite3_get_autocommit(d)||!sps_media_bound||!sps_ram_bound)goto done;
     int card=sps_card_open();if(card<0)goto done;close(card);
-    ticket=mdb_reserved_slot_claim();if(!ticket)goto done;
+    if(!mdb_reserved_slot_held(sps_ticket))goto done;
     if(sqlite3_exec(d,"BEGIN IMMEDIATE;",NULL,NULL,NULL)!=SQLITE_OK)goto done;
     txn=1;
     for(unsigned i=0;i<sps_count_active;i++){
@@ -4764,7 +4768,6 @@ int mdb_server_native_finish(void){
     playlist_cover_gc(d);
 done:
     if(txn)sqlite3_exec(d,"ROLLBACK;",NULL,NULL,NULL);
-    if(ticket)mdb_reserved_slot_release(ticket);
     if(f)fclose(f);
     if(fd>=0)close(fd);
     if(dir>=0)close(dir);

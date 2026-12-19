@@ -162,6 +162,8 @@ static int g_library_check = 0, g_library_reload = 0, g_library_refreshing = 0;
 static int g_library_views_dirty = 0;
 #ifdef DISKOS_SERVER_PREVIEW
 static int g_server_playlist_pending;
+static int g_server_scan_running,g_server_scan_failed;
+static uint32_t g_server_reload_since,g_server_reload_next;
 static uint64_t g_server_playlist_media;
 static unsigned long g_server_playlist_mount;
 #endif
@@ -2101,6 +2103,19 @@ static void scanner_poll(lv_timer_t *t){
         else                 snprintf(b, sizeof b, "No music found");
         ui_toast(b);
 #ifdef DISKOS_SERVER_PREVIEW
+        if(g_server_scan_running&&!scanner_active()){
+            g_server_scan_running=0;
+            uint64_t media=0;unsigned long mount=sd_io_mount_snapshot(&media);
+            g_server_scan_failed=oc!=SCAN_OUT_COMMITTED||!mount||
+                mount!=g_server_playlist_mount||media!=g_server_playlist_media;
+            if(!g_server_scan_failed&&(g_library_reload||mdb_load_failed())){
+                if(g_server_playlist_pending)g_server_scan_failed=1; /* legacy disposable import */
+                else{
+                    g_server_scan_running=2; /* scanner committed; catalogue reload is still pending */
+                    g_server_reload_since=g_server_reload_next=lv_tick_get();
+                }
+            }
+        }
         if(g_server_playlist_pending&&!scanner_active()){
             int with_cover=g_server_playlist_pending==3;
             g_server_playlist_pending=0;
@@ -2146,6 +2161,7 @@ const char *ui_output_blocked(void){
  * left in an unrecognized phase after an interrupted handoff: storage_init
  * then refuses admission until a reboot instead of assuming Local ownership. */
 static sv_gate g_svg;
+static svg_scan g_server_scan;
 static sv_evidence server_evidence(void){
     ipc_source_evidence e;ipc_source_snapshot(&e);
     uint64_t media=0;unsigned long mount=sd_io_mount_snapshot(&media);
@@ -2171,7 +2187,7 @@ static sv_evidence g_server_native_evidence;
 static uint64_t g_server_native_epoch;
 static int g_server_native_active;
 int ui_server_native_begin(const long *pids,unsigned count,int allow_art,unsigned playlist_page,unsigned track_page){
-    if(g_server_native_active||g_server_playlist_pending||fw_os_ver()!=257||
+    if(g_server_native_active||g_server_scan.kind||g_server_scan_running||g_server_playlist_pending||fw_os_ver()!=257||
        ui_output_blocked()||ui_is_playing()||scanner_active()||ui_receiver_in_use()||ui_cast_phase()||
        atomic_load(&g_sd_quiesce)||power_shutdown_phase()!=PW_OFF)return 0;
     sv_evidence e=server_evidence();
@@ -2187,7 +2203,39 @@ int ui_server_native_valid(void){
     sv_evidence e=server_evidence(),a=g_server_native_evidence;
     return e.local&&e.valid&&e.mode==8&&e.gen==a.gen&&e.change==a.change&&e.mount==a.mount&&e.media==a.media&&sd_io_allowed();
 }
-int ui_server_manage_scan_active(void){return scanner_active();}
+int ui_server_manage_scan_active(void){
+    return (g_server_scan.kind||g_server_scan_running||scanner_active())?1:g_server_scan_failed?-1:0;
+}
+static void server_scan_tick(uint32_t now){
+    if(g_server_scan_running==2){
+        if((int32_t)(now-g_server_reload_next)<0)return;
+        g_server_reload_next=now+2000u;
+        uint64_t media=0;unsigned long mount=sd_io_mount_snapshot(&media);
+        if(!mount||mount!=g_server_playlist_mount||media!=g_server_playlist_media||
+           ipc_generation()!=g_server_scan.gen||atomic_load(&g_sd_quiesce)||
+           power_shutdown_phase()!=PW_OFF||now-g_server_reload_since>=SVG_SCAN_DEADLINE_MS){
+            g_server_scan_running=0;g_server_scan_failed=1;ui_toast("Library refresh unavailable");return;
+        }
+        library_poll_changes();
+        if(!g_library_reload&&!mdb_load_failed()){g_server_scan_running=0;ui_toast("Library updated");}
+        return;
+    }
+    if(!g_server_scan.kind||(int32_t)(now-g_server_scan.next)<0)return;
+    uint64_t media=0;unsigned long mount=sd_io_mount_snapshot(&media);
+    int step=svg_scan_step(&g_server_scan,now,ipc_generation(),media,mount,
+        ui_local_playback_allowed(),sd_io_allowed(),!ui_is_playing()&&!ui_output_blocked(),
+        scanner_active(),atomic_load(&g_sd_quiesce)||power_shutdown_phase()!=PW_OFF);
+    if(step==SVG_SCAN_DROP){
+        g_server_scan_failed=1;ui_toast("Library update pending - rescan manually");return;
+    }
+    if(step!=SVG_SCAN_START)return;
+    int kind=g_server_scan.kind;
+    if(scanner_start()!=0)return; /* transient worker/lease failure, retry */
+    g_server_scan.kind=0;g_server_scan_running=1;
+    g_server_playlist_pending=kind>=2?kind:0;
+    g_server_playlist_media=media;g_server_playlist_mount=mount;
+    ui_toast("Scanning library after Server Mode...");
+}
 int ui_server_native_end(int commit){
     int valid=commit&&ui_server_native_valid();
     g_server_native_active=0;
@@ -2211,24 +2259,21 @@ static int server_sd_resume(int request_scan){
         atomic_store(&g_sd_writable,1);
     }
     atomic_store(&g_server_owns_sd,0);
-    int scan=returned&&svg_scan_allowed(&g_svg,request_scan,ui_local_playback_allowed(),sd_io_allowed(),!ui_is_playing(),scanner_active(),atomic_load(&g_sd_quiesce)||power_shutdown_phase()!=PW_OFF);
+    int scan=returned&&request_scan>0;
+    if(scan){
+        g_server_scan_failed=0;svg_scan_request(&g_server_scan,&g_svg,request_scan,lv_tick_get());
+    }
     g_svg.phase=SVG_IDLE;
     fprintf(stderr,"server-sd: local ownership restored; scan_requested=%d\n",scan);
     if(!atomic_load(&g_sd_quiesce)){
         ui_library_check();
-        if(scan){
-            if(scanner_start()==0){
-                g_server_playlist_pending=request_scan>=2?request_scan:0;
-                g_server_playlist_media=g_svg.media;g_server_playlist_mount=g_svg.mount;
-                ui_toast("Scanning library after Server Mode...");
-            }else ui_toast("Scan unavailable - rescan manually");
-        }
+        if(scan)server_scan_tick(lv_tick_get());
         else albumwall_prewarm_seed();
     }
     return 0;
 }
 int ui_server_sd_begin(void){
-    if(atomic_load(&g_server_owns_sd)||g_server_playlist_pending||g_svg.phase==SVG_FAILED||fw_os_ver()!=257||!fw_beam_interlock()||
+    if(atomic_load(&g_server_owns_sd)||g_server_scan.kind||g_server_scan_running||g_server_playlist_pending||g_svg.phase==SVG_FAILED||fw_os_ver()!=257||!fw_beam_interlock()||
        ui_output_blocked()||ui_is_playing()||ui_receiver_in_use()||ui_cast_phase()||
        modes_output_busy()||modes_output_route()!=OUT_INTERNAL||ui_source_switch_pending()||
        scanner_active()||atomic_load(&g_sd_quiesce)||power_shutdown_phase()!=PW_OFF||
@@ -2238,6 +2283,7 @@ int ui_server_sd_begin(void){
      * mode report exists, rather than interpreting missing evidence as Local. */
     if(!e.local||!e.valid||e.mode!=8||!e.mount)return -1;
     if(!storage_mark('S',0))return -1;
+    g_server_scan_failed=0;
     atomic_store(&g_server_owns_sd,1);sd_io_hold();atomic_store(&g_sd_writable,0);
     art_cancel();route_loss_invalidate_seek();
     g_svg=(sv_gate){.phase=SVG_DRAIN,.gen=e.gen,.seq=e.seq,.change=e.change,.media=e.media, .mount=e.mount,.since=lv_tick_get()};
@@ -5035,6 +5081,7 @@ static int sender_keys(void){
     if(g_key_fd < 0) return 0;
     /* The device kernel uses the 32-bit timeval ABI, independent of musl time_t. */
     struct { uint32_t sec, usec; uint16_t type, code; int32_t value; } ev[16];
+    for(unsigned batch=0;batch<4;batch++){
     ssize_t n = read(g_key_fd, ev, sizeof ev);
     if(n < 0 && errno == EAGAIN){ fence = 0; return 1; }
     if(n < 0 && errno == EINTR) return 1;
@@ -5088,6 +5135,8 @@ static int sender_keys(void){
             if(rc < 0) sender_notice(PB_CMD_VOLUME);
             if(ui_screen_backlight_on()) ui_show_volume(0);
         }
+    }
+    if((size_t)n<sizeof ev)break;
     }
     return 1;
 }
@@ -5642,6 +5691,9 @@ int main(int argc, char **argv){
         beam_unlock_retry();
         if(!sender_dispatch(&st, playing) && !AP_PROOF_OWNED(&st, playing)) ho_tick(&st, playing);   /* Cast handoff: one early return while nothing is casting; the AirPlay proof build may own the loop instead */
         lqui_watch_tick(lv_tick_get(),&st,playing);
+#ifdef DISKOS_SERVER_PREVIEW
+        if(g_server_scan.kind||g_server_scan_running==2)server_scan_tick(lv_tick_get());
+#endif
         track_state_t vs; playback_display_state(&vs, &st);   /* 15a: what Now Playing / Home / saver draw (a copy of st while LOCAL) */
         if(!ui_receiver_in_use()) ui_record_play(&vs);
         listening_stats_tick(playback_source()==PB_SRC_LOCAL && !ui_receiver_in_use() && !shutdown_input_blocked()?&st:NULL,

@@ -637,7 +637,7 @@ int main(void){
             assert(c.history_count==7 && !count(q));
             next_window(&r,&sched,&f,14000);
             confirmed(&c,&f,14250,1,"/b",LQC_WINDOW_WAIT);
-            assert(c.history_count==8 && !strcmp(c.history[7].song.path,"/b") &&
+            assert(c.history_count==8 && !strcmp((*lqc_history_at(&c,7)).song.path,"/b") &&
                    f.sends==sends+8);
             f.s.e.playing=0;f.ended=1;
             assert(lqr_continue(&r));complete(&r,&sched,16000);
@@ -646,8 +646,8 @@ int main(void){
         }
         confirmed(&c,&f,8500,3,"/b",LQC_WINDOW_WAIT);
         assert(c.history_count==7 && c.history_cursor==6 && lqc_tail_handoff(&c));
-        assert(!strcmp(c.history[5].song.path,"/x") &&
-               !strcmp(c.history[6].song.path,"/b") && f.sends==sends+4);
+        assert(!strcmp((*lqc_history_at(&c,5)).song.path,"/x") &&
+               !strcmp((*lqc_history_at(&c,6)).song.path,"/b") && f.sends==sends+4);
         f.s.duration_ms=10000;f.idle=1;request=f.s;
         assert(lqr_window_previous(&r,&request));complete(&r,&sched,10000);
         confirmed(&c,&f,10250,1,"/x",LQC_WINDOW_WAIT);
@@ -1256,7 +1256,7 @@ int main(void){
         lqc_set_window_next(&c,idle_next)==LQ_OK && lqc_enable_history(&c)==LQ_OK);
     assert(lqc_start_full(&c,0,1000)==LQC_PENDING);
     assert(c.history_count==1 && c.history_origin_valid && c.history_origin==1 &&
-           !strcmp(c.history[0].song.path,"/c"));
+           !strcmp((*lqc_history_at(&c,0)).song.path,"/c"));
     confirmed(&c,&f,1500,1,"/x",LQC_WINDOW_WAIT);
     assert(c.history_count==2 && c.history_cursor==1 && count(q)==2);
     sched=(scheduled){0};lqr_init(&r,&c,schedule,&sched);
@@ -1269,7 +1269,7 @@ int main(void){
     assert(lqr_window_previous(&r,&request));complete(&r,&sched,4500);
     confirmed(&c,&f,4750,1,"/a",LQC_WINDOW_WAIT);
     assert(c.history_cursor==0 && c.history_count==3 &&
-           !strcmp(c.history[0].song.path,"/a") &&
+           !strcmp((*lqc_history_at(&c,0)).song.path,"/a") &&
            !lqc_history_can_previous(&c) && count(q)==2);
     lqc_destroy(&c);
     /* Pausing before either ACK sample must not consume the target or
@@ -1345,6 +1345,47 @@ int main(void){
         assert(c.history_cursor==(size_t)(step!=1) && !count(q));
     }
     assert(f.sends==sends+5); /* native previous did not send a second command */
+    lqc_destroy(&c);
+    /* Grow and wrap the real history, then replay across two native keys
+     * without consuming a queued occurrence or sending another command. */
+    reset(&f,q);sends=f.sends;
+    sql(f.db,"UPDATE LIST_SONG_0 SET POS_ID=ID,SONG_TYPE=1");
+    assert(lq_snapshot(q,&edit)==LQ_OK);assert(lq_clear(q,edit.revision)==LQ_OK);lq_view_free(&edit);
+    lq_song *many=calloc(132,sizeof *many);assert(many);
+    sql(f.db,"WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<131) INSERT INTO SONG(ID,PATH,TRACK,IS_CUE,IS_ISO,DURATION) SELECT 1000+i,printf('/history-%03d',i),0,0,0,5000 FROM n");
+    for(unsigned i=0;i<132;i++)snprintf(many[i].path,sizeof many[i].path,"/history-%03u",i);
+    assert(lq_snapshot(q,&edit)==LQ_OK);assert(lq_add(q,edit.revision,many,132,0)==LQ_OK);lq_view_free(&edit);free(many);
+    f.s.soft_valid=1;f.s.soft_epoch=20;
+    assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK && lqc_enable_segments(&c)==LQ_OK &&
+        lqc_set_window_end(&c,ended)==LQ_OK && lqc_enable_dynamic(&c)==LQ_OK &&
+        lqc_set_window_next(&c,idle_next)==LQ_OK && lqc_enable_history(&c)==LQ_OK &&
+        lqc_enable_tail_end(&c)==LQ_OK && lqc_enable_editable_tail(&c)==LQ_OK &&
+        lqc_require_source_id(&c)==LQ_OK && lqc_prefer_copy(&c)==LQ_OK);
+    assert(c.history_capacity==LQC_HISTORY_INITIAL);
+    assert(lqc_start_full(&c,0,1000)==LQC_PENDING && !c.dynamic);
+    for(unsigned i=0;i<132;i++){
+        char path[32];snprintf(path,sizeof path,"/history-%03u",i);
+        confirmed(&c,&f,2000+i*1000,(int)i+1,path,i==131?LQC_TAIL_WAIT:LQC_PLAYING);
+    }
+    assert(c.history_count==LQC_HISTORY_LIMIT && c.history_capacity==LQC_HISTORY_LIMIT &&
+        !c.history_origin_valid && lqc_history_at(&c,0)->occurrence<lqc_history_at(&c,127)->occurrence);
+    assert(!count(q));
+    f.s.e.transport+=2;
+    assert(lqc_physical_navigation_count(&c,&f.s,2)==1);
+    confirmed(&c,&f,135000,130,"/history-129",LQC_PLAYING);
+    assert(c.copy_back==2 && c.history_cursor==125 && !count(q) && f.sends==sends+1);
+    f.s.e.transport++;assert(lqc_physical_navigation(&c,&f.s)==1);
+    arrive(&f,129,"/history-128");progress(&f);
+    assert(lqc_poll_begin(&c,136000)==LQC_VERIFYING);
+    assert(lqc_poll_worker(&c)==LQC_VERIFIED);
+    /* Two real keys while verification was in flight. The old proof
+     * cannot be used to confirm the now different row. */
+    f.s.e.transport+=2;arrive(&f,127,"/history-126");progress(&f);
+    c.verification_keys=2;
+    assert(lqc_poll_finish(&c,136250)==LQC_PENDING);
+    assert(lqc_poll(&c,136500)==LQC_PENDING);progress(&f);
+    assert(lqc_poll(&c,136750)==LQC_PLAYING);
+    assert(c.copy_back==5 && c.history_cursor==122 && !count(q) && f.sends==sends+1);
     lqc_destroy(&c);
     lq_close(q);sqlite3_close(f.db);unlink(db);unlink(store);puts("full-plan and multi-window continuation tests passed");return 0;
 }
