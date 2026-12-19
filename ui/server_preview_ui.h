@@ -327,8 +327,6 @@ static void sp_mode_start(int suite_choice){
     int scan=sp_marker(SP_SCAN_OPT);
     int playlist=sp_marker(SP_PLAYLIST_OPT),cover=sp_marker(SP_COVER_OPT),native=sp_marker(SP_NATIVE_OPT),native_art=sp_marker(SP_NATIVE_ART),native_life=sp_marker(SP_NATIVE_LIFE),native_auto=sp_marker(SP_NATIVE_AUTO);
     int suite=sp_marker(SP_SUITE);
-    int managed_native=0;
-    unsigned playlist_page=0,track_page=0;
     if(suite<0||(!suite&&suite_choice)||(suite&&(!suite_choice||opt||sd_write||sd_library||scan||playlist||cover||native||native_art||native_life||native_auto))){
         ui_toast("Invalid server suite staging");return;
     }
@@ -342,26 +340,15 @@ static void sp_mode_start(int suite_choice){
     if(!suite&&!opt&&!native&&sd_library==0){
         int fw=fw_os_ver(),storage=sp_storage_value(cfg_get_str(SP_STORAGE_KEY,NULL),fw);
         if(!sp_storage_supported(storage,fw)){ui_toast("Select supported Server Storage");return;}
-        if(storage==SP_STORAGE_SD_READ||storage==SP_STORAGE_SD_MANAGE){
-            opt=sd_library=1;
-            sd_write=storage==SP_STORAGE_SD_MANAGE;
-        }else if(storage==SP_STORAGE_NATIVE){
-            const char *drafts=SP_ROOT "/.native";
-            if(!sp_scratch_ready()||(mkdir(drafts,0700)<0&&errno!=EEXIST)||!sp_secure_path(drafts,1)){
-                ui_toast("Playlist staging unavailable");return;
-            }
-            managed_native=1;native=native_art=native_life=native_auto=1;
-            int lp=cfg_get_int(SP_NATIVE_PLAYLIST_PAGE,1),tp=cfg_get_int(SP_NATIVE_TRACK_PAGE,1);
-            if(lp>=1&&lp<=SP_NATIVE_PAGES)playlist_page=(unsigned)(lp-1);
-            if(tp>=1&&tp<=SP_NATIVE_PAGES)track_page=(unsigned)(tp-1);
-        }
+        opt=sd_library=1;
+        sd_write=storage==SP_STORAGE_FULL;
     }
 #endif
     if(opt<0||!sp_binary_ready()||(!opt&&!sp_scratch_ready())){ui_toast("Server files unavailable");return;}
     if(cfg_get_int(SP_CONNECTION_KEY,SP_CONNECTION_WIFI)!=SP_CONNECTION_WIFI){ui_toast("Select Wi-Fi in Server Connection");return;}
     if(!sp_wifi_ip(sp_ip)){ui_toast("Connect to a private Wi-Fi and wait until connected");return;}
     long pids[SP_NATIVE_SLOTS];unsigned count=0;
-    if(native&&suite_choice!=2&&!managed_native){
+    if(native&&suite_choice!=2){
         FILE *f=fopen(SP_NATIVE_OPT,"r");long pid;int rc=0,ok=f!=NULL;
         while(ok&&(rc=fscanf(f,"%ld",&pid))==1){
             if(count>=sizeof pids/sizeof pids[0]||pid<0||(!pid&&!native_life)||pid>2147483647L){ok=0;break;}
@@ -371,7 +358,7 @@ static void sp_mode_start(int suite_choice){
         if(f)fclose(f);
         if(!ok||rc!=EOF||(!count&&!native_auto)||(count&&native_auto)){ui_toast("Invalid native playlist IDs");return;}
     }
-    sp_managed=managed_native||(sd_library>0&&sd_write>0&&!suite&&sp_marker(SP_SD_OPT)==0);
+    sp_managed=(sd_library>0&&sd_write>0&&!suite&&sp_marker(SP_SD_OPT)==0);
     sp_switch_pending=0;memset(sp_managed_code,0,sizeof sp_managed_code);
     if(sp_managed){smn_view stale;if(smn_take(&stale)<0){ui_toast("Management request unavailable");return;}}
     uint32_t now=lv_tick_get();
@@ -384,10 +371,10 @@ static void sp_mode_start(int suite_choice){
         if(ui_server_sd_begin()<0){lv_timer_del(sp_timer);sp_timer=NULL;ui_toast("SD handoff unavailable; reselect Local and pause");return;}
         sp_sd=1;
     }else{
-        int flags=(native_art?1:0)|(native_life?2:0)|(native_auto?4:0)|(managed_native?SP_NATIVE_MANAGED:0);
-        if(native&&!ui_server_native_begin(pids,count,flags,playlist_page,track_page)){lv_timer_del(sp_timer);sp_timer=NULL;ui_toast("Native playlists unavailable");return;}
+        int flags=(native_art?1:0)|(native_life?2:0)|(native_auto?4:0);
+        if(native&&!ui_server_native_begin(pids,count,flags,0,0)){lv_timer_del(sp_timer);sp_timer=NULL;ui_toast("Native playlists unavailable");return;}
         sp_native=sp_native_ok=native>0;
-        if(sp_start_session(&sp,SP_BINARY,managed_native?SP_ROOT "/.native":SP_ROOT,sp_ip,now,managed_native?SP_MANAGED_NATIVE:native?SP_NATIVE_PLAYLIST:SP_RAM_WRITE,NULL,playlist_page+1,track_page+1)<0){if(sp_native)ui_server_native_end(0);sp_native=sp_native_ok=0;lv_timer_del(sp_timer);sp_timer=NULL;ui_toast("Server start failed");return;}
+        if(sp_start_session(&sp,SP_BINARY,SP_ROOT,sp_ip,now,native?SP_NATIVE_PLAYLIST:SP_RAM_WRITE,NULL,1,1)<0){if(sp_native)ui_server_native_end(0);sp_native=sp_native_ok=0;lv_timer_del(sp_timer);sp_timer=NULL;ui_toast("Server start failed");return;}
     }
     power_set_hold(POWER_HOLD_SERVER,1);
     const ui_dialog_cfg_t cfg={.width=248,.margin=6,.scrim=1,.actions=1,.fit_width=0};
@@ -423,7 +410,7 @@ static void sp_mode_open(void){
 #ifdef DISKOS_SERVER_BUNDLED
     int fw=fw_os_ver(),storage=sp_storage_value(cfg_get_str(SP_STORAGE_KEY,NULL),fw);
     if(!sp_storage_supported(storage,fw)){ui_toast("Select supported Server Storage");return;}
-    if(storage!=SP_STORAGE_RAM&&!sp_sd_root_ready("/tmp/sdcard")){ui_toast("Insert the SD card or select temporary RAM");return;}
+    if(storage!=SP_STORAGE_RAM&&!sp_sd_root_ready("/tmp/sdcard")){ui_toast("Insert the SD card");return;}
     if(!sp_prepare_bundled()){ui_toast("Server storage unavailable");return;}
 #endif
     if(cfg_get_int(SP_CONNECTION_KEY,SP_CONNECTION_WIFI)==SP_CONNECTION_HOTSPOT){sp_hotspot_open();return;}

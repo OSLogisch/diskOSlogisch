@@ -32,15 +32,21 @@ int main(int argc,char **argv){
     assert(sp_connection_supported(SP_CONNECTION_HOTSPOT));
     assert(!sp_connection_supported(-1));
     assert(!sp_connection_supported(SP_CONNECTION_COUNT));
-    assert(sp_storage_value(NULL,257)==SP_STORAGE_SD_READ);
-    assert(sp_storage_value("0",257)==SP_STORAGE_RAM);
+    assert(sp_storage_value(NULL,257)==SP_STORAGE_FULL);
+    assert(sp_storage_value("0",257)==SP_STORAGE_SD_READ);
+    assert(sp_storage_value("1",257)==SP_STORAGE_SD_READ);
+    assert(sp_storage_value("2",257)==SP_STORAGE_FULL);
+    assert(sp_storage_value("3",257)==SP_STORAGE_FULL);
+    assert(sp_storage_value("",257)==-1&&sp_storage_value("4",257)==-1);
     assert(sp_storage_value("2garbage",257)==-1&&sp_storage_value("-1",257)==-1);
-    assert(sp_storage_default(257)==SP_STORAGE_SD_READ);
-    assert(sp_storage_default(240)==SP_STORAGE_RAM&&sp_storage_default(0)==SP_STORAGE_RAM);
     for(int storage=0;storage<SP_STORAGE_COUNT;storage++){
         assert(sp_storage_supported(storage,257));
-        assert(sp_storage_supported(storage,240)==(storage==SP_STORAGE_RAM));
+        assert(!sp_storage_supported(storage,240)&&!sp_storage_supported(storage,0));
+        assert(sp_storage_value(sp_storage_config(storage),257)==storage);
     }
+    assert(!strcmp(sp_storage_config(SP_STORAGE_SD_READ),"1"));
+    assert(!strcmp(sp_storage_config(SP_STORAGE_FULL),"2"));
+    assert(!sp_storage_supported(SP_STORAGE_RAM,257)&&!sp_storage_config(SP_STORAGE_RAM));
     assert(!sp_storage_supported(-1,257)&&!sp_storage_supported(SP_STORAGE_COUNT,257));
     const unsigned up=IFF_UP|IFF_RUNNING;
     assert(sp_lan_ready(1,up,"192.168.1.24"));

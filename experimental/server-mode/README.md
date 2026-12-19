@@ -280,7 +280,7 @@ handoff and checks the mounted root before serving requests. The browser index
 scans the whole card without a fixed track or folder count. It still reports
 unreadable or excessively deep trees as partial.
 
-Bundled V2.57 builds also offer **Manage SD** under **Server Storage (Wi-Fi)**.
+Bundled V2.57 builds also offer **Full Access** under **Server Storage**.
 This uses the player handoff before exposing the card. A clean helper exit
 after a change requests a library scan after returning ownership to Local.
 Album edits use a synced journal and reserved backup names so they can recover
@@ -314,7 +314,7 @@ separate from production music until the target filesystem is qualified.
 
 ### Unified Wi-Fi management navigation
 
-In bundled Manage SD or Native Playlists, the authenticated phone can switch
+In bundled Full Access, the authenticated phone can switch
 between music/files and native playlists without changing Disc settings or
 entering a new access code. The UI reaps the HTTP worker before transferring
 storage ownership, applies saved native drafts before changing pages or modes,
@@ -329,16 +329,15 @@ This is software integration; physical V2.57 handoff remains unqualified.
 
 ### Hotspot SD management
 
-Bundled V2.57 Hotspot uses the selected Server Storage setting. RAM keeps
-local playback available; SD Read Only and Manage SD require paused playback
+Bundled V2.57 Hotspot uses the selected Server Storage setting. Read Only
+and Full Access require paused playback
 and the same exclusive player handoff as station Wi-Fi. The AP supervisor
 passes the guarded SD capability to the HTTP worker, drains SD writes before
 radio restoration, and recovers interrupted album journals before returning
 Local. A write session requests a scan on return (also on uncertain exit when
 ownership and the journal are clean).
 
-Manage SD and Native Playlists now start the same managed browser session on
-the Hotspot. Switch between files, native playlists and playlist/track pages
+Full Access starts a unified managed browser session on the Hotspot. Switch between files, native playlists and playlist/track pages
 without restarting the AP, DHCP service or browser authentication. Each switch
 reaps the current HTTP worker, returns SD ownership (and waits for any scan),
 then stages native playlist drafts or reacquires the exclusive file handoff.
@@ -363,7 +362,7 @@ recovery for simultaneous watchdog/UI loss or unresolved stock ownership.
 
 ### Artist portraits from the phone
 
-Manage SD includes Artist portraits and an artist-row action. Enter the exact
+Full Access includes Artist portraits and an artist-row action. Enter the exact
 artist key, view, upload/replace or remove a portrait. The phone downsizes
 JPEG/PNG and can explicitly search Wikimedia Commons, preview eligible
 images and preserve author, license and source in the Disc's DPA1 record.
@@ -448,9 +447,10 @@ of a successful exit. No periodic wake-up is added while idle.
 
 The ordinary `mq_ui` embeds the server and hotspot helper, verifies both at
 link time, and uses the saved storage/connection settings instead of manual
-proof markers. On V2.57 a new installation defaults to SD Read Only, while
-explicit existing preferences are retained. Manage SD and Native Playlists
-remain opt-in write-capable beta modes; all card and player-admission checks
-still apply. The isolated `server-preview-ui` build remains available for
+proof markers. On V2.57 a new installation defaults to Full Access. Existing
+SD Read Only and Temporary RAM preferences resolve to Read Only; Manage SD and
+Native Playlists preferences resolve to Full Access. Writes remain a beta
+feature; all card and player-admission checks still apply. RAM-only sessions
+remain available in the diagnostic preview build. The isolated `server-preview-ui` build remains available for
 the diagnostic staging instructions above. See
 [the regular beta installation guide](../../docs/regular-beta-install.md).

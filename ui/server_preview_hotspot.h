@@ -61,7 +61,7 @@ static int sh_launch(int cold){
         closed=syscall(SYS_close_range,3u,~0u,0u)==0;
 #endif
         if(!closed)for(int fd=3;fd<maxfd;fd++)close(fd);
-        const char *storage=sp_hotspot_managed?"managed":sh_storage==SP_STORAGE_SD_MANAGE?"sd-write":sh_storage==SP_STORAGE_SD_READ?"sd-read":"ram";
+        const char *storage=sp_hotspot_managed?"managed":sh_storage==SP_STORAGE_FULL?"sd-write":sh_storage==SP_STORAGE_SD_READ?"sd-read":"ram";
         execl("/bin/sh","sh",SH_HELPER,cold?"ui-off":"ui",duration,storage,(char*)NULL);_exit(127);
     }
     sh_pid=child;return 1;
@@ -84,7 +84,7 @@ static void sh_finish(int failed){
         if(!sh_returning)sh_result=failed||sh_fault;
         sh_returning=1;
         int done=ui_server_sd_end(fenced||sp_album_recovery_needed()?-1:
-            sh_storage==SP_STORAGE_SD_MANAGE?1:0);
+            sh_storage==SP_STORAGE_FULL?1:0);
         if(!done){sh_label("Restoring Local Playback...");return;}
         if(done<0)sh_result=1;
         sh_sd=0;failed=sh_result;
@@ -234,14 +234,11 @@ static void sp_hotspot_open(void){
     if(sh_storage!=SP_STORAGE_RAM&&(!sp_sd_root_ready("/tmp/sdcard")||ui_is_playing())){
         ui_toast("Pause playback and insert the SD card");return;
     }
-    int managed=sh_storage==SP_STORAGE_NATIVE||sh_storage==SP_STORAGE_SD_MANAGE;
+    int managed=sh_storage==SP_STORAGE_FULL;
     if(managed){
         smn_view stale;
         if(smn_take(&stale)<0){ui_toast("Management request unavailable");return;}
-        int lp=cfg_get_int(SP_NATIVE_PLAYLIST_PAGE,1),tp=cfg_get_int(SP_NATIVE_TRACK_PAGE,1);
-        sp_next=(smn_view){sh_storage==SP_STORAGE_NATIVE?SMN_NATIVE:SMN_FILES,
-            sh_storage==SP_STORAGE_NATIVE&&lp>=1&&lp<=SP_NATIVE_PAGES?(unsigned)lp:1,
-            sh_storage==SP_STORAGE_NATIVE&&tp>=1&&tp<=SP_NATIVE_PAGES?(unsigned)tp:1};
+        sp_next=(smn_view){SMN_FILES,1,1};
         sp_init(&sp);sp_sd=sp_native=sp_native_ok=sp_switch_pending=sp_close_requested=sp_sd_error=0;
         sp_managed=1;memset(sp_managed_code,0,sizeof sp_managed_code);
         snprintf(sp_ip,sizeof sp_ip,"192.168.4.1");

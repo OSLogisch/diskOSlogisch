@@ -78,7 +78,7 @@ The original diskOS interface is the visual foundation: eight themes, a circular
 | Edit FLAC and supported MP3 tags | Edit playlist artwork |
 | Edit album metadata, covers and lyrics | Save drafts and synchronize on clean exit |
 
-The native and web UI use explicit ownership checks, bounded staging and separate read-only, file and playlist sessions. New V2.57 settings default to SD Read Only. Real-library writes are explicit beta options, **not yet hardware-qualified for production use**. Actual device and iPhone Safari acceptance, SD durability and resource measurements remain outstanding; the preview uses unencrypted local HTTP.
+The native and web UI use explicit ownership checks, bounded staging and separate read-only, file and playlist sessions. V2.57 offers Read Only and Full Access (the default for new settings). Existing read-only preferences stay read-only. Real-library writes are a beta feature, **not yet hardware-qualified for production use**. Actual device and iPhone Safari acceptance, SD durability and resource measurements remain outstanding; the preview uses unencrypted local HTTP.
 
 [Server Mode documentation](https://github.com/OSLogisch/diskOSlogisch/blob/experimental/server-mode/experimental/server-mode/README.md) · [Device qualification checklist](https://github.com/OSLogisch/diskOSlogisch/blob/experimental/server-mode/experimental/server-mode/DEVICE-TEST.md)
 

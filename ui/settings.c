@@ -698,7 +698,7 @@ static const char *const OPT_ALBUMVIEW[] = { "List", "Cover Flow" };
 #ifdef DISKOS_SERVER_PREVIEW
 #ifdef DISKOS_SERVER_BUNDLED
 static const char *const OPT_SERVER_CONNECTION[] = { "Wi-Fi", "Hotspot" };
-static const char *const OPT_SERVER_STORAGE[SP_STORAGE_COUNT] = { "Temporary RAM", "SD Read Only", "Manage SD", "Native Playlists" };
+static const char *const OPT_SERVER_STORAGE[SP_STORAGE_COUNT] = { "Read Only", "Full Access" };
 #else
 static const char *const OPT_SERVER_CONNECTION[] = { "Wi-Fi", "Hotspot (test)" };
 #endif
@@ -760,10 +760,8 @@ static const setting_t TABLE[] = {
       OPT_SERVER_CONNECTION, SP_CONNECTION_COUNT, NULL, NULL, SP_CONNECTION_WIFI },
 #ifdef DISKOS_SERVER_BUNDLED
     { "Network", "Server Mode", "Server Storage", ST_CHOICE, SP_STORAGE_KEY, 0,0,0,
-      OPT_SERVER_STORAGE, SP_STORAGE_COUNT, NULL, NULL, SP_STORAGE_SD_READ,
-      "Manage SD and Native Playlists allow changes; RAM is temporary" },
-    { "Network", "Server Mode", "Native Playlist Page", ST_SLIDER, SP_NATIVE_PLAYLIST_PAGE, 1,SP_NATIVE_PAGES,1, NULL,0, NULL,NULL,1 },
-    { "Network", "Server Mode", "Native Track Page", ST_SLIDER, SP_NATIVE_TRACK_PAGE, 1,SP_NATIVE_PAGES,1, NULL,0, NULL,NULL,1 },
+      OPT_SERVER_STORAGE, SP_STORAGE_COUNT, NULL, NULL, SP_STORAGE_FULL,
+      "Full Access manages files, tags and playlists (beta)" },
 #endif
     { "Network", "Server Mode", "Hotspot Duration", ST_CHOICE, SP_HOTSPOT_DURATION_KEY, 0,0,0,
       OPT_HOTSPOT_DURATION, SP_HOTSPOT_DURATION_COUNT, NULL, NULL, SP_HOTSPOT_DURATION_DEFAULT },
@@ -865,8 +863,7 @@ static void set_val(const setting_t *s, int v){
         int bad;
 #ifdef DISKOS_SERVER_BUNDLED
         if(!strcmp(s->cfg_key,SP_STORAGE_KEY)){
-            char value[2]={(char)('0'+v),0};
-            bad=cfg_set_str_deferred(s->cfg_key,value);
+            bad=cfg_set_str_deferred(s->cfg_key,sp_storage_config(v));
         }else
 #endif
             bad=cfg_set_int_deferred(s->cfg_key,v);

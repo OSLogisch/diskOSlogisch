@@ -37,13 +37,13 @@ Do not bypass flash refusals or disconnect during flashing.
   live playback, use Settings → Library → Browsing → Queue Playback (beta) →
   Copy first (recommended for the beta) or Editable. The latter preference
   persists; choose Off to disable live dispatch. No SSH marker is required.
-- **Server:** On V2.57, the initial storage choice is SD Read Only. Existing
-  explicitly saved choices are retained. Settings → Network → Server Mode
-  allows Wi-Fi or Hotspot and the storage choices:
-  SD Read Only, Manage SD, Native Playlists or Temporary RAM. Manage SD and
-  Native Playlists are explicit write-capable beta options. Temporary RAM
-  is not permanent storage. Start from Audio Source → Server Mode after
-  pausing Local Playback and connecting Wi-Fi or selecting Hotspot.
+- **Server:** On V2.57, Settings → Network → Server Mode offers Wi-Fi or
+  Hotspot and two storage choices: Read Only and Full Access (default for new
+  settings). Full Access combines file, metadata and native playlist management
+  in one authenticated browser session. Legacy SD Read Only and Temporary RAM
+  choices resolve to Read Only; legacy Manage SD and Native Playlists resolve
+  to Full Access. Write access remains a hardware-unqualified beta feature.
+  Pause local playback before starting Audio Source → Server Mode.
 - **Access:** Use the address and access code shown on the Disc. Use only
   a trusted private network. The service uses local unencrypted HTTP.
 - **Exit:** Exit Server Mode on the Disc and allow ownership return and any

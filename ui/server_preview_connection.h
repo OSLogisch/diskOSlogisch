@@ -9,23 +9,27 @@ static inline int sp_connection_supported(int mode){
 }
 #define SP_HOTSPOT_DURATION_KEY "server_hotspot_duration"
 #define SP_STORAGE_KEY "server_storage"
-enum { SP_STORAGE_RAM, SP_STORAGE_SD_READ, SP_STORAGE_SD_MANAGE, SP_STORAGE_NATIVE, SP_STORAGE_COUNT };
-/* The signed UI exposes real read-only SD browsing by default on V2.57.
- * Never silently downgrade a saved write/playlist request to temporary RAM.
- * The existing native/SD lease still performs its independent admission. */
-static inline int sp_storage_default(int firmware){
-    return firmware==257?SP_STORAGE_SD_READ:SP_STORAGE_RAM;
-}
+/* Public choices are indices; legacy config values remain stable on disk.
+ * RAM stays available to internal preview builds, never as a user choice. */
+enum { SP_STORAGE_RAM=-2, SP_STORAGE_SD_READ=0, SP_STORAGE_FULL=1, SP_STORAGE_COUNT=2 };
 static inline int sp_storage_value(const char *saved,int firmware){
-    if(!saved)return sp_storage_default(firmware);
-    if(saved[0]>='0'&&saved[0]<'0'+SP_STORAGE_COUNT&&!saved[1])return saved[0]-'0';
-    return -1;
+    (void)firmware;
+    if(!saved)return SP_STORAGE_FULL;
+    if(!saved[0]||saved[1])return -1;
+    switch(saved[0]){
+    case '0': /* old temporary RAM: migrate without granting write access */
+    case '1': return SP_STORAGE_SD_READ;
+    case '2': /* old Manage SD */
+    case '3': return SP_STORAGE_FULL; /* old Native Playlists */
+    default: return -1;
+    }
+}
+static inline const char *sp_storage_config(int storage){
+    return storage==SP_STORAGE_SD_READ?"1":storage==SP_STORAGE_FULL?"2":0;
 }
 static inline int sp_storage_supported(int storage,int firmware){
-    return storage==SP_STORAGE_RAM||(firmware==257&&storage>SP_STORAGE_RAM&&storage<SP_STORAGE_COUNT);
+    return firmware==257&&(storage==SP_STORAGE_SD_READ||storage==SP_STORAGE_FULL);
 }
-#define SP_NATIVE_PLAYLIST_PAGE "server_playlist_page"
-#define SP_NATIVE_TRACK_PAGE "server_track_page"
 #define SP_NATIVE_PAGES 256
 enum { SP_HOTSPOT_DURATION_COUNT=4, SP_HOTSPOT_DURATION_DEFAULT=2 };
 static inline const char *sp_hotspot_duration_seconds(int choice){
