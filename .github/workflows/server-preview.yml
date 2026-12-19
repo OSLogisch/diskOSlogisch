@@ -85,6 +85,7 @@ jobs:
           trap 'rm -rf "$managed"' EXIT
           cc -std=c11 -Os -Wall -Wextra -Werror "-DSMN_BASE=\"$managed\"" server.c -o /tmp/server-manage-smoke
           python3 manage_nav_smoke.py /tmp/server-manage-smoke "$managed"
+          python3 manage_nav_smoke.py /tmp/server-manage-smoke "$managed" --hotspot-until-exit
           cc -std=c11 -Os -Wall -Wextra -Werror playlist_cover_smoke.c -o /tmp/playlist-cover-smoke
           /tmp/playlist-cover-smoke
           sh -n stage-preview.sh

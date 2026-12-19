@@ -8,8 +8,10 @@ import subprocess
 import sys
 
 root = pathlib.Path(sys.argv[2])
+hotspot = sys.argv[3:] == ["--hotspot-until-exit"]
+assert len(sys.argv)==3 or hotspot
 draft = root / "music" / ".native"
-draft.mkdir(parents=True)
+draft.mkdir(parents=True, exist_ok=True)
 (draft / "Native.m3u8").write_text("#EXTM3U\n#PLAYLIST:Example\none.mp3\n")
 (draft / "NativeIndex.txt").write_text("Native.m3u8\n")
 (draft / "NativeCatalog.txt").write_text("one.mp3\n")
@@ -23,7 +25,7 @@ def start(view, code=None):
     if code:
         env["DISKOS_MANAGE_CODE"] = code
     p = subprocess.Popen([sys.argv[1], "127.0.0.1", str(port), str(draft),
-                          "--managed-native"], stdout=subprocess.PIPE, text=True, env=env)
+                          "--managed-native"]+(["--hotspot-until-exit"] if hotspot else []), stdout=subprocess.PIPE, text=True, env=env)
     try:
         assert p.stdout.readline().startswith("URL ")
         token = p.stdout.readline().split()[1]
@@ -88,8 +90,9 @@ try:
     assert req("/api/manage-switch?view=files/1/1", "POST", guard)[0] == 202
     assert p.wait(timeout=6) == 0
     assert (root / "manage-switch").read_text() == "files/1/1"
+    (root / "manage-switch").unlink()
 finally:
     if p.poll() is None:
         p.terminate()
         p.wait(timeout=6)
-print("PASS: managed navigation, auth, page validation, child restart, apply and cookie continuity")
+print("PASS: managed navigation, auth, page validation, child restart, apply and cookie continuity ("+("hotspot" if hotspot else "station")+")")

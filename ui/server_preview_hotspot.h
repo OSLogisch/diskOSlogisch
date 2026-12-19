@@ -3,13 +3,12 @@
 #include "server_preview_hotspot_view.h"
 #include "fwcaps.h"
 #define SH_HELPER SP_BASE "/hotspot-proof.sh"
-#define SH_BASE "/tmp/diskos-hotspot-ui"
-#define SH_FENCE "/tmp/.diskos_hotspot_active"
 static pid_t sh_pid;
 static unsigned sh_generation;
 static uint32_t sh_since;
 static int sh_session,sh_stopping,sh_active,sh_close,sh_fault;
 static int sh_storage,sh_sd,sh_returning,sh_result,sh_radio_done,sh_recovering;
+static int sh_managed_started,sh_managed_done;
 static uint32_t sh_recovery_since;
 static lv_obj_t *sh_content,*sh_qr;
 static char sh_password[25],sh_code[33];
@@ -62,13 +61,21 @@ static int sh_launch(int cold){
         closed=syscall(SYS_close_range,3u,~0u,0u)==0;
 #endif
         if(!closed)for(int fd=3;fd<maxfd;fd++)close(fd);
-        const char *storage=sh_storage==SP_STORAGE_SD_MANAGE?"sd-write":sh_storage==SP_STORAGE_SD_READ?"sd-read":"ram";
+        const char *storage=sp_hotspot_managed?"managed":sh_storage==SP_STORAGE_SD_MANAGE?"sd-write":sh_storage==SP_STORAGE_SD_READ?"sd-read":"ram";
         execl("/bin/sh","sh",SH_HELPER,cold?"ui-off":"ui",duration,storage,(char*)NULL);_exit(127);
     }
     sh_pid=child;return 1;
 }
 static void sh_finish(int failed){
     sh_clear();
+    if(sp_hotspot_managed&&sh_managed_started&&!sh_managed_done){
+        /* The supervisor and its watchdog have finished or retained the fence.
+         * A lost radio must never authorize importing unconfirmed drafts. */
+        sp_hotspot_network=0;sp_switch_pending=0;sp_exiting=1;sp_native_ok=sp_sd_clean=0;
+        if(sp_worker_live()){sp.state=SP_FAILED;sp_clear_secrets(&sp);}
+        if(!sp_phase_update(lv_tick_get())){sh_label("Restoring Local Playback...");return;}
+        sh_managed_done=1;failed|=sp_sd_error||sp.state==SP_FAILED;
+    }
     if(!sh_radio_done){wifi_hotspot_end();sh_radio_done=1;}
     if(sh_sd){
         /* No SD return while the AP supervisor may still own its HTTP writer. */
@@ -82,7 +89,7 @@ static void sh_finish(int failed){
         if(done<0)sh_result=1;
         sh_sd=0;failed=sh_result;
     }
-    lv_timer_del(sp_timer);sp_timer=NULL;sh_session=0;power_set_hold(POWER_HOLD_SERVER,0);mark_selected();
+    lv_timer_del(sp_timer);sp_timer=NULL;sh_session=sp_hotspot_managed=sp_hotspot_network=0;power_set_hold(POWER_HOLD_SERVER,0);mark_selected();
     if(sh_close&&!failed&&sp_dialog){lv_obj_delete(sp_dialog);return;}
     sh_label(failed?"Hotspot stopped / failed\nIf WLAN does not recover, reboot":"Hotspot stopped\nWi-Fi restoring");
 }
@@ -90,7 +97,16 @@ static void sh_deleted(lv_event_t *e){
     (void)e;sp_dialog=sp_status=sh_content=sh_qr=NULL;sp_exiting=1;
 }
 static void sh_exit(lv_event_t *e){
-    (void)e;sh_close=1;sp_exiting=1;
+    (void)e;sh_close=1;
+    if(sp_hotspot_managed&&sh_managed_started&&!sh_managed_done){
+        if(sp_switch_pending){sp_switch_pending=0;sp_exiting=1;}
+        else if(!sp_close_requested){
+            if(sp_native&&(sp_exiting||sp.state!=SP_RUNNING||!sp_context_valid()||!ui_server_native_valid()))sp_native_ok=0;
+            if(sp_sd_write&&(sp_exiting||sp.state!=SP_RUNNING||!sp_context_valid()||ui_server_sd_poll()!=1))sp_sd_clean=0;
+            sp_close_requested=1;
+        }
+    }
+    sp_exiting=1;
     if(sp_timer)lv_timer_ready(sp_timer);
     if(!sp_timer&&sp_dialog)lv_obj_delete(sp_dialog);
 }
@@ -103,9 +119,9 @@ static void sh_tick(lv_timer_t *t){
     if(sh_recovering){
         struct stat st;int fenced=lstat(SH_FENCE,&st)==0||errno!=ENOENT;
         char state[32]={0};
-        if(!fenced){sh_recovering=0;sh_finish(0);return;}
+        if(!fenced){sh_recovering=0;sh_result=sp_hotspot_managed;sh_returning=1;sh_finish(sh_result);return;}
         if((sh_read(SH_BASE "/state",state,sizeof state)&&!strcmp(state,"ERROR\n"))||
-           (uint32_t)(now-sh_recovery_since)>180000u){sh_recovering=0;sh_finish(1);return;}
+           (uint32_t)(now-sh_recovery_since)>180000u){sh_recovering=0;sh_returning=sh_result=1;sh_finish(1);return;}
         sh_label("Recovering Hotspot...");return;
     }
     if(sh_sd&&!sp_exiting){
@@ -129,7 +145,43 @@ static void sh_tick(lv_timer_t *t){
             sh_recovering=1;sh_recovery_since=now;sh_clear();lv_timer_set_period(sp_timer,250);
             sh_label("Recovering Hotspot...");return;
         }
-        sh_finish(sh_fault||fenced||r<0||!WIFEXITED(status)||(WEXITSTATUS(status)!=0&&WEXITSTATUS(status)!=10));return;
+        sh_result=sh_fault||fenced||r<0||!WIFEXITED(status)||(WEXITSTATUS(status)!=0&&WEXITSTATUS(status)!=10);
+        sh_returning=1;sh_finish(sh_result);return;
+    }
+    if(sp_hotspot_managed&&!sh_stopping){
+        char state[32]={0};
+        int ap=sh_read(SH_BASE "/state",state,sizeof state)&&!strcmp(state,"AP_ACTIVE\n");
+        if(ap){
+            sp_hotspot_network=1;
+            if(!sh_managed_started&&!sp_exiting){
+                sh_active=sh_managed_started=1;
+                if(!sp_managed_start(now)){sh_fault=sp_exiting=1;sh_managed_done=1;}
+            }
+            if(sh_managed_started&&!sh_managed_done){
+                if(sp_phase_update(now)){
+                    sh_managed_done=1;sh_fault|=sp_sd_error||sp.state==SP_FAILED;sp_exiting=1;
+                }else{
+                    if(sp.state==SP_RUNNING&&sh_hex(sp.code,32)){
+                        if(!sh_password[0]&&sh_credentials()){
+                            if(sh_content)sh_qr=sp_hotspot_make_qr(sh_content,sh_password);
+                            mark_selected_mode(mode_row(0x302));
+                        }
+                        if(sh_hex(sh_password,24)){
+                            char msg[240];
+                            if(sh_qr)sp_hotspot_text(msg,sizeof msg,sh_password,sp.code);
+                            else snprintf(msg,sizeof msg,"Hotspot active\ndiskOS-Disc\nPassword\n%.12s\n%.12s\nhttp://192.168.4.1:8080/\nAccess code\n%.16s\n%.16s",sh_password,sh_password+12,sp.code,sp.code+16);
+                            sh_label(msg);memset(msg,0,sizeof msg);
+                        }
+                    }else if(sp_exiting)sh_label(sp_switch_pending?"Switching management view...":"Restoring Local Playback...");
+                    else sh_label("Preparing management view...");
+                    lv_timer_set_period(sp_timer,sp.state==SP_RUNNING&&!sp_exiting?1000:250);
+                    return;
+                }
+            }
+        }else if(sh_managed_started&&!sh_managed_done){
+            sp_hotspot_network=0;sp_native_ok=sp_sd_clean=0;sp_switch_pending=0;sp_exiting=1;
+            sh_label("Restoring Wi-Fi...");return;
+        }
     }
     if(!sh_active&&!sh_stopping&&(uint32_t)(now-sh_since)>45000){sp_exiting=1;sh_fault=1;}
     if(sp_exiting&&!sh_stopping){
@@ -170,21 +222,35 @@ static void sp_hotspot_open(void){
        sp_marker(SP_NATIVE_AUTO)!=0){
         ui_toast("Hotspot storage unavailable");return;
     }
-    sh_storage=SP_STORAGE_RAM;
+    sh_storage=SP_STORAGE_RAM;sp_hotspot_managed=sp_hotspot_network=0;
 #ifdef DISKOS_SERVER_BUNDLED
     sh_storage=cfg_get_int(SP_STORAGE_KEY,SP_STORAGE_RAM);
-    if(sh_storage!=SP_STORAGE_RAM&&sh_storage!=SP_STORAGE_SD_READ&&sh_storage!=SP_STORAGE_SD_MANAGE){
-        ui_toast("Select RAM or SD storage for Hotspot");return;
+    if(sh_storage<SP_STORAGE_RAM||sh_storage>=SP_STORAGE_COUNT){
+        ui_toast("Select valid Server Storage");return;
     }
+
 #endif
     if(sh_storage!=SP_STORAGE_RAM&&(!sp_sd_root_ready("/tmp/sdcard")||ui_is_playing())){
         ui_toast("Pause playback and insert the SD card");return;
     }
+    int managed=sh_storage==SP_STORAGE_NATIVE||sh_storage==SP_STORAGE_SD_MANAGE;
+    if(managed){
+        smn_view stale;
+        if(smn_take(&stale)<0){ui_toast("Management request unavailable");return;}
+        int lp=cfg_get_int(SP_NATIVE_PLAYLIST_PAGE,1),tp=cfg_get_int(SP_NATIVE_TRACK_PAGE,1);
+        sp_next=(smn_view){sh_storage==SP_STORAGE_NATIVE?SMN_NATIVE:SMN_FILES,
+            sh_storage==SP_STORAGE_NATIVE&&lp>=1&&lp<=SP_NATIVE_PAGES?(unsigned)lp:1,
+            sh_storage==SP_STORAGE_NATIVE&&tp>=1&&tp<=SP_NATIVE_PAGES?(unsigned)tp:1};
+        sp_init(&sp);sp_sd=sp_native=sp_native_ok=sp_switch_pending=sp_close_requested=sp_sd_error=0;
+        sp_managed=1;memset(sp_managed_code,0,sizeof sp_managed_code);
+        snprintf(sp_ip,sizeof sp_ip,"192.168.4.1");
+    }
     if(!wifi_hotspot_begin()){ui_toast("Wi-Fi is busy. Try again shortly");return;}
+    sp_hotspot_managed=managed;sh_managed_started=sh_managed_done=0;
     sp_exiting=sh_stopping=sh_active=sh_close=sh_fault=sh_returning=sh_result=sh_radio_done=sh_sd=sh_recovering=0;sh_pid=0;sh_generation=ipc_generation();sh_since=lv_tick_get();
     sp_timer=lv_timer_create(sh_tick,250,NULL);
-    if(!sp_timer){wifi_hotspot_end();ui_toast("Hotspot timer unavailable");return;}
-    if(sh_storage!=SP_STORAGE_RAM){
+    if(!sp_timer){sp_hotspot_managed=0;wifi_hotspot_end();ui_toast("Hotspot timer unavailable");return;}
+    if(sh_storage!=SP_STORAGE_RAM&&!managed){
         if(ui_server_sd_begin()<0){lv_timer_del(sp_timer);sp_timer=NULL;wifi_hotspot_end();ui_toast("SD handoff unavailable");return;}
         sh_sd=1;
     }

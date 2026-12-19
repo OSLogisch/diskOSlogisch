@@ -124,10 +124,18 @@ elif name == "wpa_supplicant":
     time.sleep(120)
 elif name == "server-preview":
     if "--sd-recover-only" in a:
-        assert case in ("sd_write", "sd_crash")
+        assert case in ("sd_write", "sd_crash", "managed_crash")
         (p.parent/"sd-recovered").touch()
         sys.exit(0)
-    assert ("--hotspot-until-exit" in a) == (case == "until_exit")
+    assert ("--hotspot-until-exit" in a) == (case == "until_exit" or "managed_" in case)
+    if "managed_" in case:
+        view = os.environ["DISKOS_MANAGE_VIEW"]
+        assert a[-2] == ("--managed-native" if view.startswith("native/") else "--managed-files"), a
+        with (p.parent/"worker-views").open("a") as f:
+            f.write(view+"\n")
+        code = os.environ.get("DISKOS_MANAGE_CODE")
+        assert code is None if view=="native/1/1" else code=="a"*32, (view,code)
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(10))
     if case in ("sd_write", "sd_crash"):
         assert a[-1] == "--sd-library-write" and a[-2] == "/tmp/sdcard"
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(10))
@@ -158,9 +166,10 @@ def test(case, ui=False):
         cold = case.startswith("cold_")
         offline = case.startswith("offline") or cold
         parks_dhcp = not offline or case == "offline_dhcp_running"
-        crashed = case in ("supervisor_killed", "sd_crash")
+        crashed = case in ("supervisor_killed", "sd_crash", "managed_crash")
+        managed = "managed_" in case
         sd_session = case in ("sd_write", "sd_crash")
-        success = case in ("sd_write", "success", "configured_expiry", "until_exit", "offline_scan", "offline_disconnected", "offline_inactive", "offline_dhcp_running", "router_lost", "cold_success")
+        success = case in ("cold_managed_switch", "managed_switch", "sd_write", "success", "configured_expiry", "until_exit", "offline_scan", "offline_disconnected", "offline_inactive", "offline_dhcp_running", "router_lost", "cold_success")
         if offline:
             initial.update(selected=None, radio_state="SCANNING")
             if case == "offline_disconnected":
@@ -214,10 +223,10 @@ def test(case, ui=False):
             # Redirect only test fixture paths; intercept only the fake stock PID.
             source = source.replace("/tmp/diskos-hotspot-ui", str(ui_base))
             source = source.replace("/tmp/.diskos_hotspot_active", str(fence))
-            if sd_session:
+            if sd_session or managed:
                 source = source.replace("/tmp/diskos-server-bundled",str(stage))
                 handoff = root/"handoff"
-                handoff.write_text("S 0\n")
+                if sd_session: handoff.write_text("S 0\n")
                 source = source.replace("/tmp/.diskos_sd_export_intent",str(handoff))
             source = source.replace("/proc/$client/", str(proc)+"/$client/")
             source = source.replace("/proc/$wpa_pid/", str(proc)+"/$wpa_pid/")
@@ -252,6 +261,8 @@ kill(){
                     args.append("until-exit")
                 if sd_session:
                     args.extend(("600","sd-write"))
+                if managed:
+                    args.extend(("until-exit","managed"))
                 child = subprocess.Popen(["sh",str(script),*args],env=env,
                                          stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
                 try:
@@ -273,7 +284,36 @@ kill(){
                             assert (radio/"soft").read_text().strip()=="0"
                             assert (root/"flags").read_text().strip()=="0x1"
                         password = (ui_base/"password").read_text().strip()
-                        assert len(password)==24 and (ui_base/"http.private").read_text().startswith("URL http://192.168.4.1:8080/\nCODE ")
+                        assert len(password)==24
+                        if managed:
+                            def wait_file(name, expected):
+                                deadline = time.monotonic()+10
+                                path = ui_base/name
+                                while time.monotonic()<deadline and child.poll() is None:
+                                    if path.exists() and path.read_text()==expected: return
+                                    time.sleep(.03)
+                                raise AssertionError((case,name,child.poll()))
+                            def request(view):
+                                tmp=ui_base/"worker.request.ui"
+                                tmp.write_text(view);tmp.rename(ui_base/"worker.request")
+                                wait_file("http.private","URL http://192.168.4.1:8080/\nCODE "+"a"*32+"\n")
+                                assert (ui_base/"password").read_text().strip()==password
+                                assert (ui_base/"state").read_text()=="AP_ACTIVE\n" and fence.is_dir()
+                            def stop_worker():
+                                (ui_base/"worker.stop").write_text("stop\n")
+                                wait_file("worker.result","10\n")
+                                assert not (ui_base/"http.proc").exists()
+                                (ui_base/"worker.result").unlink()
+                            request("native/1/1");stop_worker()
+                            request("native/2/3");stop_worker()
+                            handoff.write_text("S 0\n")
+                            request("files/1/1")
+                            if not crashed:
+                                stop_worker();handoff.unlink()
+                                request("native/3/2");stop_worker()
+                            assert (root/"worker-views").read_text().splitlines()==(["native/1/1","native/2/3","files/1/1"]+(["native/3/2"] if not crashed else []))
+                        else:
+                            assert (ui_base/"http.private").read_text().startswith("URL http://192.168.4.1:8080/\nCODE ")
                         if case=="owner_lost":
                             (supp/"stat").write_text((supp/"stat").read_text().replace("777","888"))
                         elif case=="forward_changed":
@@ -307,7 +347,7 @@ kill(){
                         while time.monotonic()<deadline and (fence.exists() or ui_base.exists()):
                             time.sleep(.03)
                         assert not fence.exists() and not ui_base.exists(), (case,"watchdog recovery failed")
-                        if sd_session:
+                        if sd_session or managed:
                             assert (root/"sd-recovered").exists()
                     if password: assert password not in out+err
                     assert (stock/"stat").read_text().split()[2]=="S"
@@ -378,8 +418,8 @@ if __name__ == "__main__":
     subprocess.run(["sh","-n",str(SOURCE)],check=True)
     for case in ("success","config_fail","dhcp_fail","overlap","restore_fail"):
         test(case)
-    for case in ("success","configured_expiry","until_exit","sd_write","supervisor_killed","sd_crash","config_fail","dhcp_fail","overlap","restore_fail","bad_ready","owner_lost","fence_release_fail","forward_changed","v6_forward_changed",
+    for case in ("success","configured_expiry","until_exit","managed_switch","managed_crash","sd_write","supervisor_killed","sd_crash","config_fail","dhcp_fail","overlap","restore_fail","bad_ready","owner_lost","fence_release_fail","forward_changed","v6_forward_changed",
                  "offline_scan","offline_disconnected","offline_inactive","offline_dhcp_running",
                  "offline_dhcp_fail","offline_bad_snapshot","router_lost","wrong_interface",
-                 "cold_success","cold_dhcp_fail","cold_hard_blocked","cold_link_fail","cold_supplicant_fail"):
+                 "cold_managed_switch","cold_success","cold_dhcp_fail","cold_hard_blocked","cold_link_fail","cold_supplicant_fail"):
         test(case, ui=True)

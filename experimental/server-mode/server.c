@@ -2122,11 +2122,11 @@ static int random_hex(char out[33]) {
 }
 int main(int argc,char **argv) {
     hotspot_until_exit=argc==6&&!strcmp(argv[5],"--hotspot-until-exit")&&
-        (!strcmp(argv[4],"--write-test")||!strcmp(argv[4],"--sd-library-read")||!strcmp(argv[4],"--sd-library-write"));
+        (!strcmp(argv[4],"--write-test")||!strcmp(argv[4],"--sd-library-read")||!strcmp(argv[4],"--sd-library-write")||!strcmp(argv[4],"--managed-files")||!strcmp(argv[4],"--managed-native"));
     int recovery_only=argc==5&&!strcmp(argv[4],"--sd-recover-only");
     sd_library_read=(argc==5||hotspot_until_exit)&&!strcmp(argv[4],"--sd-library-read");
-    int managed_native=argc==5&&!strcmp(argv[4],"--managed-native");
-    int managed_files=argc==5&&!strcmp(argv[4],"--managed-files");
+    int managed_native=(argc==5||hotspot_until_exit)&&!strcmp(argv[4],"--managed-native");
+    int managed_files=(argc==5||hotspot_until_exit)&&!strcmp(argv[4],"--managed-files");
     managed_navigation=managed_native||managed_files;
     sd_library_write=managed_files||recovery_only||((argc==5||hotspot_until_exit)&&!strcmp(argv[4],"--sd-library-write"));
     if(!managed_navigation&&!hotspot_until_exit&&!sd_library_read&&!sd_library_write&&argc!=4&&(argc!=5||(strcmp(argv[4],"--write-test")&&strcmp(argv[4],"--native-playlist-test")&&strcmp(argv[4],"--sd-write-test")))){

@@ -53,6 +53,11 @@ static int sp_sd_library;
 static int sp_managed,sp_switch_pending;
 static smn_view sp_next;
 static char sp_managed_code[33];
+/* Hotspot supervisor owns the HTTP children; the UI owns storage phases. */
+#define SH_BASE "/tmp/diskos-hotspot-ui"
+#define SH_FENCE "/tmp/.diskos_hotspot_active"
+static int sp_hotspot_managed,sp_hotspot_network;
+#include "server_preview_hotspot_worker.h"
 static int sp_secure_path(const char *path,int dir){
     struct stat s;return lstat(path,&s)==0&&s.st_uid==geteuid()&&!(s.st_mode&022)&&
         (dir?S_ISDIR(s.st_mode):S_ISREG(s.st_mode)&&(s.st_mode&0100));
@@ -143,6 +148,7 @@ static int sp_wifi_ip(char out[INET_ADDRSTRLEN]){
     close(fd);return ok;
 }
 static int sp_network_valid(void){
+    if(sp_hotspot_managed)return sp_hotspot_network&&cfg_get_int(SP_CONNECTION_KEY,SP_CONNECTION_WIFI)==SP_CONNECTION_HOTSPOT;
     if(cfg_get_int(SP_CONNECTION_KEY,SP_CONNECTION_WIFI)!=SP_CONNECTION_WIFI)return 0;
     char ip[INET_ADDRSTRLEN];
     return sp_wifi_ip(ip)&&!strcmp(ip,sp_ip);
@@ -179,14 +185,13 @@ static int sp_managed_start(uint32_t now){
         if(!sp_scratch_ready()||(mkdir(drafts,0700)<0&&errno!=EEXIST)||!sp_secure_path(drafts,1)||
            !ui_server_native_begin(NULL,0,7|SP_NATIVE_MANAGED,sp_next.playlists-1,sp_next.tracks-1))return 0;
         sp_native=sp_native_ok=1;
-        if(sp_start_session(&sp,SP_BINARY,drafts,sp_ip,now,SP_MANAGED_NATIVE,sp_managed_code,sp_next.playlists,sp_next.tracks)<0){
+        if(sp_worker_start(drafts,now,SP_MANAGED_NATIVE,sp_managed_code,sp_next.playlists,sp_next.tracks)<0){
             ui_server_native_end(0);sp_native=sp_native_ok=0;return 0;
         }
     }
     sp_switch_pending=0;return 1;
 }
-static void sp_update(lv_timer_t *t){
-    (void)t;uint32_t now=lv_tick_get();
+static int sp_phase_update(uint32_t now){
     if(power_shutdown_phase()!=PW_OFF){sp_switch_pending=0;sp_exiting=1;sp_native_ok=sp_sd_clean=0;}
     if((uint32_t)(now-sp_last_probe)>=1000){
         sp_last_probe=now;
@@ -196,20 +201,20 @@ static void sp_update(lv_timer_t *t){
     if(sp_sd&&!sp_exiting){
         int locked=ui_server_sd_poll();
         if(locked<0){sp_exiting=1;sp_sd_error=1;}
-        else if(locked==1&&sp.pid<=0&&sp.state==SP_IDLE){
+        else if(locked==1&&!sp_worker_live()&&sp.state==SP_IDLE){
             const char *root=sp_sd_library?"/tmp/sdcard":SP_SD_ROOT;
             enum sp_access access=sp_managed?SP_MANAGED_FILES:sp_sd_library?(sp_sd_write?SP_SD_LIBRARY_WRITE:SP_SD_LIBRARY_READ):
                                               sp_sd_write?SP_SD_TEST_WRITE:SP_READ_ONLY;
             if(!sp_network_valid()){sp_network_lost=1;sp_sd_clean=0;sp_exiting=1;}
-            else if(!sp_sd_root_ready(root)||sp_start_session(&sp,SP_BINARY,root,sp_ip,now,access,sp_managed_code,1,1)<0){sp_exiting=1;sp_sd_error=1;}
+            else if(!sp_sd_root_ready(root)||sp_worker_start(root,now,access,sp_managed_code,1,1)<0){sp_exiting=1;sp_sd_error=1;}
         }
     }
     if(sp_native&&sp_exiting&&!sp_close_requested)sp_native_ok=0;
     if(sp_sd_write&&sp_exiting&&!sp_close_requested)sp_sd_clean=0;
-    if(sp_exiting)sp_stop(&sp,now);
+    if(sp_exiting)sp_worker_stop(now);
     if(sp_managed&&sp.state==SP_RUNNING&&smn_code_ok(sp.code))memcpy(sp_managed_code,sp.code,sizeof sp_managed_code);
-    enum sp_state before=sp.state;sp_tick(&sp,now,sp_ip);
-    if(before!=SP_IDLE&&sp.pid<=0){
+    enum sp_state before=sp.state;sp_worker_tick(now);
+    if(before!=SP_IDLE&&!sp_worker_live()){
         if(sp_managed){
             smn_view request;int got=smn_take(&request);
             if(got==1&&sp.state==SP_IDLE&&!sp_exiting&&!sp_close_requested&&sp_context_valid()&&smn_code_ok(sp_managed_code)){
@@ -221,7 +226,7 @@ static void sp_update(lv_timer_t *t){
            (sp_sd_write&&!sp_sd_library&&sp.changed&&(!sp_sd_clean||!sp_close_requested||!sp.requested_stop))))sp_sd_error=1;
     }
     int restoring=0;
-    if(sp_sd&&sp_exiting&&sp.pid<=0){
+    if(sp_sd&&sp_exiting&&!sp_worker_live()){
         if(!sp_sd_return_started){
             sp_sd_return_started=1;
             /* Recheck while still in the locked phase, before returning Local.
@@ -231,13 +236,17 @@ static void sp_update(lv_timer_t *t){
             }
         }
         int request_scan=sp_sd_write?(sp.changed&&(sp_sd_library||sp_sd_clean)?1:0):sp_scan_test;
-        int recovery=sp_sd_library&&sp_sd_write&&sp_album_recovery_needed();
-        int done=ui_server_sd_end(recovery?-1:
+        int recovery=sp_sd_library&&sp_sd_write&&(sp_album_recovery_needed()||
+            (sp_hotspot_managed&&!sp_hotspot_network&&sp_hotspot_held()));
+        /* Like the original AP writer, request a scan on uncertain radio
+         * exit once the supervisor drained HTTP and the journal is clean. */
+        int ap_interrupted=sp_hotspot_managed&&!sp_hotspot_network&&!sp_hotspot_held();
+        int done=ui_server_sd_end(recovery?-1:ap_interrupted?(sp_sd_write&&(sp.changed||sp.state==SP_FAILED)):
             !sp_sd_error&&sp.state==SP_IDLE&&(sp_sd_library||(sp_close_requested&&sp.requested_stop))?request_scan:0);
         if(done==0)restoring=1;
         else{sp_sd=0;if(done<0)sp_sd_error=1;}
     }
-    if(sp_status){
+    if(sp_status&&!sp_hotspot_managed){
         char msg[190];
         if(restoring)snprintf(msg,sizeof msg,"Restoring Local Playback...");
         else if(sp_sd_error)snprintf(msg,sizeof msg,sp_sd_write?"SD write proof interrupted\nCheck files; rescan after Local return":"SD proof stopped / failed\nIf held, reboot the Disc");
@@ -250,22 +259,28 @@ static void sp_update(lv_timer_t *t){
         if(strcmp(lv_label_get_text(sp_status),msg))lv_label_set_text(sp_status,msg);
         if(before!=SP_RUNNING&&sp.state==SP_RUNNING)mark_selected_mode(mode_row(0x302));
     }
-    if(sp.pid<=0&&!sp_sd){
+    if(!sp_worker_live()&&!sp_sd){
         if(sp_native){
             int apply=sp_native_ok&&sp_close_requested&&sp.changed&&sp.state==SP_IDLE&&(sp.requested_stop||sp_switch_pending)&&sp_context_valid();
             int ok=ui_server_native_end(apply);
-            if(sp_switch_pending&&sp.changed&&(!apply||!ok)){sp_switch_pending=0;sp_sd_error=1;}
+            if(sp.changed&&((sp_switch_pending&&!apply)||(apply&&!ok))){sp_switch_pending=0;sp_sd_error=1;}
             sp_native=sp_native_ok=0;
         }
         if(sp_switch_pending&&!sp_sd_error&&sp.state==SP_IDLE&&sp_context_valid()){
-            if(ui_server_manage_scan_active()){if(sp_status)lv_label_set_text(sp_status,"Scanning library before switching…");return;}
-            if(sp_managed_start(now))return;
+            if(ui_server_manage_scan_active()){if(sp_status)lv_label_set_text(sp_status,"Scanning library before switching…");return 0;}
+            if(sp_managed_start(now))return 0;
             sp_sd_error=1;if(sp_status)lv_label_set_text(sp_status,"Management switch failed");
         }
         sp_switch_pending=sp_managed=0;memset(sp_managed_code,0,sizeof sp_managed_code);
-        lv_timer_del(sp_timer);sp_timer=NULL;power_set_hold(POWER_HOLD_SERVER,0);mark_selected();
-        if(sp_close_requested&&!sp_sd_error&&sp.state!=SP_FAILED&&sp_dialog)lv_obj_delete(sp_dialog);
+        return 1;
     }
+    return 0;
+}
+static void sp_update(lv_timer_t *t){
+    (void)t;
+    if(!sp_phase_update(lv_tick_get()))return;
+    lv_timer_del(sp_timer);sp_timer=NULL;power_set_hold(POWER_HOLD_SERVER,0);mark_selected();
+    if(sp_close_requested&&!sp_sd_error&&sp.state!=SP_FAILED&&sp_dialog)lv_obj_delete(sp_dialog);
 }
 static void sp_mode_start(int suite_choice){
     if(!sp_ready){sp_init(&sp);sp_ready=1;}

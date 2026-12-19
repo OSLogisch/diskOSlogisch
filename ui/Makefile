@@ -198,7 +198,7 @@ server-preview-ui: check-theme $(SV_OUT)/mq_ui.server-preview $(SV_OUT)/server-p
 $(SV_OUT)/release-probe: $(APP)/../experimental/server-mode/release-probe.c $(APP)/release_type.c $(APP)/release_type.h $(APP)/sqlite3.o
 	mkdir -p $(dir $@)
 	$(CC) -std=gnu11 -Os -Wall -Wextra -Werror -static -pthread -D_GNU_SOURCE $< $(APP)/release_type.c $(APP)/sqlite3.o -lm -ldl -o $@
-$(SV_MODE): $(APP)/modes.c $(APP)/server_preview_ui.h $(APP)/server_preview_process.h $(APP)/server_preview_connection.h $(APP)/server_preview_limits.h $(APP)/server_preview_hotspot.h $(APP)/server_preview_hotspot_view.h $(APP)/server_manage_nav.h
+$(SV_MODE): $(APP)/modes.c $(APP)/server_preview_ui.h $(APP)/server_preview_process.h $(APP)/server_preview_connection.h $(APP)/server_preview_limits.h $(APP)/server_preview_hotspot.h $(APP)/server_preview_hotspot_worker.h $(APP)/server_preview_hotspot_view.h $(APP)/server_manage_nav.h
 	mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -DDISKOS_SERVER_PREVIEW -c $< -o $@
 $(SV_SETTINGS): $(APP)/settings.c $(APP)/server_preview_connection.h

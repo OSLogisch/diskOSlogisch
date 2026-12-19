@@ -335,8 +335,20 @@ and the same exclusive player handoff as station Wi-Fi. The AP supervisor
 passes the guarded SD capability to the HTTP worker, drains SD writes before
 radio restoration, and recovers interrupted album journals before returning
 Local. A write session requests a scan on return (also on uncertain exit when
-ownership and the journal are clean). Native playlist editing still requires
-station Wi-Fi. Physical SD and radio acceptance remains outstanding.
+ownership and the journal are clean).
+
+Manage SD and Native Playlists now start the same managed browser session on
+the Hotspot. Switch between files, native playlists and playlist/track pages
+without restarting the AP, DHCP service or browser authentication. Each switch
+reaps the current HTTP worker, returns SD ownership (and waits for any scan),
+then stages native playlist drafts or reacquires the exclusive file handoff.
+Native create, rename, delete, track add/remove/reorder and cover edits use the
+same UI-owned SQLite transactions as station Wi-Fi. A clean apply/switch or
+explicit Disc Exit commits confirmed drafts; radio loss or forced termination
+discards unconfirmed drafts. The AP duration covers the whole session, not
+each child. The supervisor tracks only one HTTP worker at a time; the watchdog
+drains writers and recovers album journals before releasing its fence.
+Physical SD and radio acceptance remains outstanding.
 
 The UI Hotspot supervisor launches an independent volatile watchdog before
 radio changes. HTTP, DHCP and the temporary supplicant cannot exec until

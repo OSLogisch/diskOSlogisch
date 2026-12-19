@@ -41,10 +41,10 @@ ui=0 cold=0 storage=ram
 marker=/tmp/.diskos_hotspot_active
 case "${1:-}" in
 ui|ui-off)
-    [ "$#" -le 3 ] || die "usage: $0 ui|ui-off [seconds|until-exit] [ram|sd-read|sd-write]"
+    [ "$#" -le 3 ] || die "usage: $0 ui|ui-off [seconds|until-exit] [ram|sd-read|sd-write|managed]"
     ui_duration=${2-600}
     storage=${3-ram}
-    case "$storage" in ram|sd-read|sd-write) ;; *) die "invalid storage";; esac
+    case "$storage" in ram|sd-read|sd-write|managed) ;; *) die "invalid storage";; esac
     [ "$ui_duration" = until-exit ] || check_duration "$ui_duration"
     [ "$1" = ui ] || cold=1
     ui=1
@@ -129,7 +129,7 @@ stop_orphan(){
     while [ "$i" -lt 120 ]; do
         i=$((i+1))
         [ "$(proc_stamp "$pid")" = "$stamp" ] || return 0
-        if [ "$1:$storage" != http:sd-write ] && [ "$i" -ge 4 ]; then
+        if [ "$1:$storage" != http:sd-write ] && [ "$1:$storage" != http:managed ] && [ "$i" -ge 4 ]; then
             kill -KILL "$pid" 2>/dev/null || :
         fi
         sleep 1
@@ -186,6 +186,17 @@ recover_client(){
     client_identity || return 1
     kill -CONT "$client"
 }
+# The UI retains exclusive SD ownership until the tracked worker exits.
+managed_writer_locked(){
+    [ "$storage" = managed ] && [ -f /tmp/.diskos_sd_export_intent ] &&
+        [ "$(cat /tmp/.diskos_sd_export_intent)" = "S 0" ]
+}
+managed_writer_recorded(){
+    [ "$storage" = managed ] && [ -f "$base/managed.writer" ]
+}
+managed_recovery_needed(){
+    managed_writer_recorded && managed_writer_locked
+}
 recover_radio(){
     # A valid private owner record prevents a stale watchdog from touching
     # a later session. No WLAN changes occur before fence-owned is created.
@@ -197,7 +208,8 @@ recover_radio(){
     failed=0
     stop_orphan http || failed=1
     stop_orphan dhcp || failed=1
-    if [ "$storage" = sd-write ] && [ "$failed" = 0 ]; then
+    if managed_writer_recorded && ! managed_writer_locked; then failed=1; fi
+    if [ "$failed" = 0 ] && { [ "$storage" = sd-write ] || managed_recovery_needed; }; then
         "$stage/server-preview" "$addr" 8080 /tmp/sdcard --sd-recover-only >/dev/null 2>&1 || failed=1
     fi
     ip -4 addr show dev "$iface" > "$base/recovery-addresses" || failed=1
@@ -288,7 +300,7 @@ case "$password" in *[!0-9a-f]*) die "invalid prepared password";; esac
 [ -x "$stage/server-preview" ] && [ ! -L "$stage/server-preview" ] && [ ! -L "$stage/music" ] || die "stage RAM server first"
 awk -v p="$stage/music" '$2==p && $3=="tmpfs"{ok=1} END{exit !ok}' /proc/mounts || die "RAM scratch mount required"
 [ ! -e "$stage/use-sd-test" ] && [ ! -e "$stage/suite-test" ] && [ ! -e "$stage/native-playlist-pid" ] || die "unrelated stage markers"
-if [ "$storage" != ram ]; then
+if [ "$storage" != ram ] && [ "$storage" != managed ]; then
     [ "$ui" = 1 ] && [ -f /tmp/.diskos_sd_export_intent ] &&
         [ "$(cat /tmp/.diskos_sd_export_intent)" = "S 0" ] || die "SD handoff missing"
 fi
@@ -409,7 +421,7 @@ cleanup(){
     if child_alive "$dhcp" "$dhcp_stamp"; then kill "$dhcp" 2>/dev/null; fi
     # SD publication/rollback must drain. Never forcibly kill a card writer.
     [ -z "$http$dhcp" ] || sleep 1
-    if [ "$storage" != sd-write ] && child_alive "$http" "$http_stamp"; then kill -KILL "$http" 2>/dev/null; fi
+    if [ "$storage" != sd-write ] && [ "$storage" != managed ] && child_alive "$http" "$http_stamp"; then kill -KILL "$http" 2>/dev/null; fi
     if child_alive "$dhcp" "$dhcp_stamp"; then kill -KILL "$dhcp" 2>/dev/null; fi
     http_result=0
     if [ -n "$http" ]; then wait "$http" 2>/dev/null; http_result=$?; fi
@@ -423,13 +435,25 @@ cleanup(){
         if [ -f "$base/http.proc" ]; then http_result=1; fi
     fi
     if [ -z "$dhcp" ]; then stop_orphan dhcp || failed=1; fi
-    if [ "$storage" = sd-write ] && [ "$failed" = 0 ]; then
+    if [ "$failed" = 0 ] && [ "$storage" = sd-write ]; then
         case "$http_result" in 0|10) ;; *)
             # The server may have died during album publication. Recover the
             # journal under the same storage handoff before returning Local.
             "$stage/server-preview" "$addr" 8080 /tmp/sdcard --sd-recover-only >/dev/null 2>&1 || failed=1
             ;;
         esac
+    fi
+    if managed_writer_recorded; then
+        # The UI still holds the card: never recover after it has returned Local.
+        if [ "$failed" = 0 ] && managed_recovery_needed; then
+            # Track recovery as well. A supervisor death here must not permit
+            # the watchdog to start a second concurrent recovery process.
+            rm -f "$base/http.proc"
+            launched= launched_stamp=
+            if start_tracked http "$stage/server-preview" "$addr" 8080 /tmp/sdcard --sd-recover-only >/dev/null 2>&1; then
+                wait "$launched" || failed=1
+            else failed=1; fi
+        else failed=1; fi
     fi
     [ "$added_ip" = 0 ] || ip addr del "$addr/24" dev "$iface" || failed=1
     if [ "$cold" = 1 ]; then
@@ -576,6 +600,7 @@ start_tracked dhcp dnsmasq --no-daemon --conf-file=/dev/null --port=0 --interfac
 dhcp=$launched
 dhcp_stamp=$launched_stamp
 [ "$started" = 1 ] || die "DHCP startup failed"
+if [ "$storage" != managed ]; then
 case "$storage" in
     sd-read) http_root=/tmp/sdcard; set -- --sd-library-read;;
     sd-write) http_root=/tmp/sdcard; set -- --sd-library-write;;
@@ -587,12 +612,14 @@ start_tracked http "$stage/server-preview" "$addr" 8080 "$http_root" "$@" > "$ba
 http=$launched
 http_stamp=$launched_stamp
 [ "$started" = 1 ] || die "HTTP startup failed"
+fi
 http_ready(){
     awk -v url="URL http://$addr:8080/" '
     NR==1 { if($0!=url) bad=1 }
     NR==2 { if($1!="CODE" || length($2)!=32 || $2~/[^0-9a-f]/ || NF!=2) bad=1 }
     END { exit (bad || NR!=2) }' "$base/http.private"
 }
+if [ "$storage" != managed ]; then
 ready=0
 i=0
 # SD album recovery may have to finish before the listener is ready.
@@ -604,6 +631,68 @@ while [ "$i" -lt "$startup_limit" ]; do
     i=$((i+1));sleep 1
 done
 [ "$ready" = 1 ] || die "HTTP readiness missing or malformed"
+else
+    child_alive "$dhcp" "$dhcp_stamp" || die "DHCP startup failed"
+fi
+# Managed mode keeps the AP/DHCP alive while the UI alternates exclusive
+# SD-file access and RAM-staged native playlist access. Only this supervisor
+# launches/reaps workers, so the independent watchdog can always drain them.
+managed_code=
+managed_published=0
+managed_tick(){
+    if [ -n "$http" ]; then
+        # Capture readiness even if the browser switched before our next poll.
+        if [ "$managed_published" = 0 ] && http_ready; then
+            code=$(awk 'NR==2{print $2}' "$base/http.private")
+            [ -z "$managed_code" ] || [ "$code" = "$managed_code" ] || die "worker code changed"
+            managed_code=$code;managed_published=1
+        fi
+        if [ -f "$base/worker.stop" ]; then
+            rm -f "$base/worker.stop"
+            if child_alive "$http" "$http_stamp"; then kill "$http" 2>/dev/null || :; fi
+        fi
+        if child_alive "$http" "$http_stamp"; then return 0; fi
+        result=0
+        wait "$http" 2>/dev/null || result=$?
+        http= http_stamp=
+        rm -f "$base/http.proc" "$base/http.private" "$base/worker.stop"
+        if [ "$managed_published" = 0 ]; then result=1; fi
+        if managed_writer_recorded; then
+            managed_writer_locked || die "SD handoff lost"
+            # A failed writer ends the AP session. Cleanup repairs the journal
+            # under the existing lock and the watchdog guards that recovery.
+            case "$result" in 0|10) ;; *) die "managed SD writer failed";; esac
+        fi
+        rm -f "$base/managed.writer"
+        printf '%s\n' "$result" > "$base/worker.result.new"
+        mv "$base/worker.result.new" "$base/worker.result"
+        return 0
+    fi
+    [ -f "$base/worker.request" ] || return 0
+    [ ! -e "$base/worker.result" ] || die "previous worker result not consumed"
+    view=$(cat "$base/worker.request")
+    rm -f "$base/worker.request"
+    case "$view" in
+        files/1/1)
+            managed_writer_locked || die "SD handoff missing"
+            : > "$base/managed.writer"
+            http_root=/tmp/sdcard; flag=--managed-files;;
+        native/*)
+            printf '%s\n' "$view" | awk -F/ 'NF==3 && $1=="native" && $2~/^[1-9][0-9]*$/ && $3~/^[1-9][0-9]*$/ && $2<=4294967295 && $3<=4294967295 {ok=1} END{exit !ok}' || die "invalid native view"
+            [ ! -e /tmp/.diskos_sd_export_intent ] || die "SD handoff still active"
+            http_root=$stage/music/.native; flag=--managed-native;;
+        *) die "invalid management view";;
+    esac
+    managed_published=0
+    launched= launched_stamp=;started=0
+    if [ -n "$managed_code" ]; then
+        DISKOS_MANAGE_CODE=$managed_code DISKOS_MANAGE_VIEW=$view start_tracked http "$stage/server-preview" "$addr" 8080 "$http_root" "$flag" --hotspot-until-exit > "$base/http.private" 2>"$base/http.log" && started=1
+    else
+        DISKOS_MANAGE_VIEW=$view start_tracked http "$stage/server-preview" "$addr" 8080 "$http_root" "$flag" --hotspot-until-exit > "$base/http.private" 2>"$base/http.log" && started=1
+    fi
+    http=$launched;http_stamp=$launched_stamp
+    [ "$started" = 1 ] || die "managed HTTP startup failed"
+}
 state AP_ACTIVE
 [ "$ui" = 1 ] || rm -f "$base/password"
 echo "Connect iPhone to diskOS-Disc; open http://192.168.4.1:8080/"
@@ -619,7 +708,9 @@ while [ "$duration" = until-exit ] || [ "$duration" -gt 0 ]; do
     local_only || die "IP forwarding changed"
     ap_ready || die "AP mode lost"
     ip -4 addr show dev "$iface" | grep -Fq "$addr/24" || die "AP address lost"
-    child_alive "$dhcp" "$dhcp_stamp" && child_alive "$http" "$http_stamp" || die "DHCP or HTTP exited"
+    child_alive "$dhcp" "$dhcp_stamp" || die "DHCP exited"
+    if [ "$storage" = managed ]; then managed_tick
+    else child_alive "$http" "$http_stamp" || die "HTTP exited"; fi
     sleep 2
     [ "$duration" = until-exit ] || duration=$((duration-2))
 done

@@ -90,7 +90,7 @@ The native and web previews include explicit ownership checks, bounded staging a
 | Playlist Cover Flow and artwork | Implemented in development |
 | Artist pages and release categories | Implemented in development |
 | Editable playback queue | Experimental live playback; hardware gates remain |
-| Server Mode | Bundled RAM server, hotspot, paged files and resumable transfers; production SD access pending |
+| Server Mode | Bundled RAM server, hotspot, paged files, resumable transfers and managed native playlists; device qualification pending |
 | Independent Wi-Fi update pipeline | Prepared; release qualification pending |
 
 See the [development status & roadmap](docs/PROJECT_STATUS.md) for the remaining work and qualification boundaries.
