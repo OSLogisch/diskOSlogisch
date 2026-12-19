@@ -421,7 +421,9 @@ The browser stores one pending download per origin in IndexedDB (metadata
 and completed 4 MiB Blob chunks atomically). Reopen the same file after
 browser restart/login; a fresh HEAD must match its exact ETag and size.
 Invalidated data, cancellation, explicit lock and completed-dialog close
-discard checkpoints. Browser quota/private-mode refusal keeps same-page
+discard checkpoints. Reopening a valid checkpoint transfers its ownership to
+the new browser document, preventing a stale cancellation from deleting it.
+Browser quota/private-mode refusal keeps same-page
 resume functional. The 128 MiB client-side bound remains; bigger files use
 the standard browser download manager. The validator deliberately changes on
 server restart or admitted writes, so those events cannot splice versions.
@@ -430,8 +432,14 @@ Native drafts now accept 1,024 ordinary songs and up to 512 KiB each.
 The existing slot count, 4,096-track catalog window and 64-track ordinary
 import limit are unchanged. Original snapshots retain only populated path
 rows (aggregate retained snapshot budget 8 MiB); larger batches refuse
-rather than overcommit. Existing SD and stock ownership gates remain.
+rather than overcommit. Managed pages now include at most 14 existing playlists
+plus two creation slots, ensuring the maximum-size snapshots fit the budget.
+Existing SD and stock ownership gates remain.
 Release-type aliases are shared by the classifier and both tag editors.
 The FLAC writer/cover reader and writer preserve valid bounded leading ID3
 tags rather than refusing such FLAC files. Original Souly files and
 physical Safari/Disc behavior still require verification.
+
+The idle listener atomically handles termination signals in both WLAN and
+hotspot mode; unexpected listener and polling faults report failure instead
+of a successful exit. No periodic wake-up is added while idle.

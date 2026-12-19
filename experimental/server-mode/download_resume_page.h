@@ -32,6 +32,7 @@
 "        const data=await downloadTxn('readwrite',(s,done)=>{\n" \
 "            const r=s.get('meta');\n" \
 "            r.onsuccess=()=>{\n" \
+"                if(!downloadLive(j)){done(null);return}\n" \
 "                const m=r.result;\n" \
 "                if(m&&m.url===j.url&&m.tag===j.tag&&m.size===j.size&&Number.isSafeInteger(m.offset)&&m.offset>=0&&m.offset<=j.size&&(m.offset===j.size||m.offset%DOWNLOAD_CHUNK===0)){\n" \
 "                    const parts=[];let offset=0,valid=true;\n" \
@@ -42,13 +43,14 @@
 "                    }\n" \
 "                    const end=s.get('meta');\n" \
 "                    end.onsuccess=()=>{\n" \
-"                        if(valid){done({id:m.id,offset:m.offset,parts});return}\n" \
-"                        s.clear();s.put({id:j.id,url:j.url,tag:j.tag,size:j.size,offset:0},'meta');done({id:j.id,offset:0,parts:[]})\n" \
+"                        if(!downloadLive(j)){done(null);return}\n" \
+"                        if(valid){s.put({...m,id:j.id},'meta');done({offset:m.offset,parts});return}\n" \
+"                        s.clear();s.put({id:j.id,url:j.url,tag:j.tag,size:j.size,offset:0},'meta');done({offset:0,parts:[]})\n" \
 "                    };\n" \
-"                }else{s.clear();s.put({id:j.id,url:j.url,tag:j.tag,size:j.size,offset:0},'meta');done({id:j.id,offset:0,parts:[]})}\n" \
+"                }else{s.clear();s.put({id:j.id,url:j.url,tag:j.tag,size:j.size,offset:0},'meta');done({offset:0,parts:[]})}\n" \
 "            }\n" \
 "        });\n" \
-"        j.id=data.id;\n" \
+"        if(!data)return;\n" \
 "        if(!downloadLive(j)){await downloadForget(j);return}\n" \
 "        j.offset=data.offset;j.parts=data.parts;j.persist=true\n" \
 "    }catch{j.persist=false}\n" \
@@ -59,7 +61,7 @@
 "        const saved=await downloadTxn('readwrite',(s,done)=>{\n" \
 "            const r=s.get('meta');r.onsuccess=()=>{\n" \
 "                const m=r.result;\n" \
-"                if(!m||m.id!==j.id||m.offset!==j.offset||!downloadLive(j)){done(false);return}\n" \
+"                if(!m||m.id!==j.id||m.url!==j.url||m.tag!==j.tag||m.size!==j.size||m.offset!==j.offset||!downloadLive(j)){done(false);return}\n" \
 "                s.put(part,j.offset);s.put({...m,offset:j.offset+part.size},'meta');done(true)\n" \
 "            }\n" \
 "        });\n" \

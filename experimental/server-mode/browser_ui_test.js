@@ -165,8 +165,13 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
             if(route.request().headers()['range']?.startsWith('bytes=4194304-'))await route.abort();
             else await route.continue();
         });
+        // The second request cannot start before the first checkpoint commits.
+        // Avoid waitForFunction's eval-based polling under the production CSP.
+        const secondRange=page.waitForRequest(r=>r.url().includes('/api/download?path=resume-test.bin')&&r.headers()['range']==='bytes=4194304-4194436');
         await link.click();
-        await page.waitForFunction(()=>downloadJob?.offset===4194304 && downloadJob.persist);
+        await secondRange;
+        const checkpointId=await page.evaluate(()=>downloadJob?.persist&&downloadJob.offset===4194304?downloadJob.id:null);
+        assert(checkpointId);
         await page.reload();
         await page.unroute(downloadRoute);
         await page.locator('#code').fill(code);await page.locator('#open').click();
@@ -180,6 +185,13 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         await link.click();await page.locator('#downloadSave').waitFor({state:'visible'});
         assert.deepEqual(resumed,['bytes=4194304-4194436']);
         assert.equal(await page.evaluate(()=>downloadJob.blob.size),downloadFixture.length);
+        const resumedId=await page.evaluate(()=>downloadJob.id);
+        assert.notEqual(resumedId,checkpointId);
+        // A stale document's cancellation must not erase the new owner.
+        await page.evaluate(id=>downloadForget({id}),checkpointId);
+        const retained=await page.evaluate(()=>downloadTxn('readonly',(s,done)=>{const r=s.get('meta');r.onsuccess=()=>done(r.result)}));
+        assert.equal(retained?.id,resumedId);
+        assert.equal(retained?.offset,downloadFixture.length);
         const resumedHash=await page.evaluate(async()=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await downloadJob.blob.arrayBuffer())),v=>v.toString(16).padStart(2,'0')).join(''));
         assert.equal(resumedHash,saved.hash);
         await page.locator('#downloadClose').click();await page.unroute(downloadRoute);

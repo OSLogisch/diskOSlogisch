@@ -88,20 +88,36 @@ static int wait_fd(int fd, short event, long long until) {
     }
     return 0;
 }
+/* 1 = ready, 0 = intentional stop/expiry, -1 = broken listener.
+ * Unblock termination signals atomically with ppoll so an idle Wi-Fi
+ * session cannot miss SIGTERM between the stop check and its long wait. */
 static int wait_listener(int fd,long long until){
-    if(!hotspot_until_exit)return wait_fd(fd,POLLIN,until);
     sigset_t signals,previous,waiting;
     sigemptyset(&signals);sigaddset(&signals,SIGINT);sigaddset(&signals,SIGTERM);
-    if(sigprocmask(SIG_BLOCK,&signals,&previous)<0)return 0;
+    if(sigprocmask(SIG_BLOCK,&signals,&previous)<0)return -1;
     waiting=previous;sigdelset(&waiting,SIGINT);sigdelset(&waiting,SIGTERM);
     struct pollfd p={fd,POLLIN,0};
-    int rc=0;
+    int result=0;
     while(!stop){
-        rc=ppoll(&p,1,NULL,&waiting);
-        if(rc>=0||errno!=EINTR)break;
+        struct timespec timeout,*limit=NULL;
+        if(!hotspot_until_exit){
+            long long now=now_ms();
+            if(now<0){result=-1;break;}
+            long long left=until-now;
+            if(left<=0)break;
+            timeout=(struct timespec){left/1000,(left%1000)*1000000};
+            limit=&timeout;
+        }
+        int rc=ppoll(&p,1,limit,&waiting);
+        if(stop)break;
+        if(rc<0){if(errno==EINTR)continue;result=-1;break;}
+        if(!rc)break;
+        if(p.revents&(POLLERR|POLLHUP|POLLNVAL)){result=-1;break;}
+        if(p.revents&POLLIN){result=1;break;}
+        result=-1;break;
     }
-    if(sigprocmask(SIG_SETMASK,&previous,NULL)<0)return 0;
-    return !stop&&rc>0&&(p.revents&POLLIN);
+    if(sigprocmask(SIG_SETMASK,&previous,NULL)<0)return -1;
+    return stop?0:result;
 }
 static int send_all(int fd,const char *s,size_t n,long long until) {
     while(n && wait_fd(fd,POLLOUT,until)) {
@@ -2202,9 +2218,12 @@ int main(int argc,char **argv) {
     long long start=now_ms();if(start<0){close(server);close(rootfd);return 1;}
     long long end=hotspot_until_exit?LLONG_MAX:start+15*60*1000LL;
     printf("URL http://%s/\nCODE %s\n",authority,token);fflush(stdout);
-    while(!stop&&now_ms()<end){
+    int loop_failed=0;
+    while(!stop){
         struct pollfd pf[1+DL_SLOTS]={{server,POLLIN,0}};
         int active=0;long long now=now_ms(),deadline=end;
+        if(now<0){loop_failed=1;break;}
+        if(now>=end)break;
         for(unsigned i=0;i<DL_SLOTS;i++){
             download_stream *d=&downloads[i];
             if(d->used&&now>=d->until)download_close(d);
@@ -2212,11 +2231,12 @@ int main(int argc,char **argv) {
             if(d->used){active=1;if(d->until<deadline)deadline=d->until;}
         }
         int listen_ready=0;
-        if(!active){if(!wait_listener(server,end))break;listen_ready=1;}
+        if(!active){int rc=wait_listener(server,end);if(rc<=0){loop_failed=rc<0;break;}listen_ready=1;}
         else{
             long long ms=deadline-now;
             int rc=poll(pf,1+DL_SLOTS,ms>1000?1000:ms>0?(int)ms:0);
-            if(rc<0){if(errno==EINTR)continue;break;}
+            if(rc<0){if(errno==EINTR)continue;loop_failed=1;break;}
+            if(pf[0].revents&(POLLERR|POLLHUP|POLLNVAL)){loop_failed=1;break;}
             if((sd_write_test||sd_library_read)&&!sd_root_current()){sd_sync_failed=1;break;}
             for(unsigned i=0;i<DL_SLOTS;i++)if(downloads[i].used&&pf[i+1].revents){
                 if(pf[i+1].revents&POLLOUT)download_step(&downloads[i],end);
@@ -2232,5 +2252,5 @@ int main(int argc,char **argv) {
     }
     download_cancel_all();
     if((sd_write_test||sd_library_read)&&!sd_root_current())sd_sync_failed=1;
-    close(server);close(rootfd);return native_sync_failed||sd_sync_failed?1:session_dirty?10:0;
+    close(server);close(rootfd);return loop_failed||native_sync_failed||sd_sync_failed?1:session_dirty?10:0;
 }

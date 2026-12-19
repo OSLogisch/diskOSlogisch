@@ -10,6 +10,8 @@ typedef struct {
     long pid;long long uid;char token[33],name[SPL_NAME];
     unsigned count;sqlite3_int64 row[SPL_MAX];char path[SPL_MAX][SPL_PATH];
 } sps_snapshot;
+_Static_assert(SP_NATIVE_MANAGED_PAGE_EXISTING+2<=SPS_BATCH,"managed page plus create slots");
+_Static_assert(sizeof(sps_snapshot)*SP_NATIVE_MANAGED_PAGE_EXISTING<=SP_NATIVE_SNAPSHOT_BUDGET,"full managed page must fit snapshot budget");
 static inline int sps_text(sqlite3_stmt *s,int col,char *out,size_t cap){
     const unsigned char *p=sqlite3_column_text(s,col);int n=sqlite3_column_bytes(s,col);
     if(!p||n<=0||(size_t)n>=cap||memchr(p,0,(size_t)n))return 0;

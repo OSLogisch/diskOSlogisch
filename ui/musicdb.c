@@ -4605,7 +4605,7 @@ int mdb_server_native_begin(const long *pids,unsigned count,int flags,unsigned p
     int card=sps_card_open();if(card<0)goto done;close(card);
     if(automatic){
         if(sps_managed){
-            if(!sps_managed_page(d,playlist_page,discovered,SPS_BATCH-2,&count,&partial))goto done;
+            if(!sps_managed_page(d,playlist_page,discovered,SP_NATIVE_MANAGED_PAGE_EXISTING,&count,&partial))goto done;
             unsigned kept=0;
             sps_snapshot *probe=malloc(sizeof *probe);
             if(!probe)goto done;
@@ -4636,11 +4636,11 @@ int mdb_server_native_begin(const long *pids,unsigned count,int flags,unsigned p
         sps_original[i]=malloc(sizeof *sps_original[i]);if(!sps_original[i])goto done;
         if(!sps_read(d,pids[i],root,sps_original[i]))goto done;
         size_t bytes=offsetof(sps_snapshot,path)+sps_original[i]->count*sizeof sps_original[i]->path[0];
-        if(bytes>8u*1024u*1024u-snapshot_bytes)goto done;
+        if(bytes>SP_NATIVE_SNAPSHOT_BUDGET-snapshot_bytes)goto done;
         sps_snapshot *small=realloc(sps_original[i],bytes);
         if(small)sps_original[i]=small;else bytes=sizeof(sps_snapshot);
         snapshot_bytes+=bytes;
-        if(snapshot_bytes>8u*1024u*1024u)goto done;
+        if(snapshot_bytes>SP_NATIVE_SNAPSHOT_BUDGET)goto done;
     }
     if(!sps_catalog_page(d,root,sps_managed?track_page:0,sps_tracks))goto done;
     if(sqlite3_exec(d,"ROLLBACK;",NULL,NULL,NULL)!=SQLITE_OK)goto done;

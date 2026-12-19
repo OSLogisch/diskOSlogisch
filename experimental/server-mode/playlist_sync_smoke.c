@@ -101,5 +101,14 @@ int main(void){
     for(unsigned i=0;i<next.count;i++)strcpy(next.path[i],old.path[next.count-1-i]);
     assert(sps_apply(db,"/test",&old,&next,NULL,add,rename_pl)==1);
     assert(sps_read(db,30,"/test",&now)&&now.uid==99&&now.count==700&&!strcmp(now.path[0],"/test/large-0699.mp3")&&!strcmp(now.path[699],"/test/large-0000.mp3"));
+    /* All managed pages are navigable even at worst-case snapshot sizes. */
+    assert(sqlite3_exec(db,"WITH RECURSIVE seq(i) AS (VALUES(100) UNION ALL SELECT i+1 FROM seq WHERE i<129) INSERT INTO PLAYLIST_INFO SELECT i,'Page fixture' FROM seq;",0,0,0)==SQLITE_OK);
+    long last=0;unsigned total=0;
+    for(unsigned page=0;page<4;page++){
+        assert(sps_managed_page(db,page,ids,SP_NATIVE_MANAGED_PAGE_EXISTING,&found,&partial));
+        assert(found==(page<2?SP_NATIVE_MANAGED_PAGE_EXISTING:page==2?35-2*SP_NATIVE_MANAGED_PAGE_EXISTING:0));
+        for(unsigned i=0;i<found;i++){assert(ids[i]>last);last=ids[i];total++;}
+    }
+    assert(total==35&&last==129);
     sqlite3_close(db);puts("PASS: native lifetime identity, exact order, subset, stale snapshot, rollback, other playlist preservation");
 }
