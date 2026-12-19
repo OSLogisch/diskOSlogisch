@@ -1,0 +1,39 @@
+name: Authorize one-time 1.3.0 WLAN test
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/logisch-test-release-130.yml']
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: logisch-test-release-130
+  cancel-in-progress: false
+jobs:
+  tag-and-dispatch:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify pinned source and explicit release enablement
+        env:
+          RELEASE_ENABLED: ${{ vars.DISKOS_OTA_RELEASE_V2_ENABLED }}
+        run: |
+          set -eu
+          test "$GITHUB_REPOSITORY" = OSLogisch/diskOSlogisch
+          test "$GITHUB_REF" = refs/heads/main
+          test "$RELEASE_ENABLED" = true
+          test "$(git rev-parse HEAD^)" = f675a15f0fea9159e6186811b4d7b3b2dd06ad91
+          git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/logisch-release.yml' ':!.github/workflows/logisch-test-release-130.yml' ':!tools/logisch-ota-release-guard.py' ':!tools/logisch-ota-release-guard-test.py' ':!docs/logisch-ota-release.md'
+          python3 tools/logisch-ota-compat.py
+          python3 tools/logisch-ota-release-guard-test.py
+      - name: Tag reviewed main and dispatch full signed release qualification
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref=refs/tags/v1.3.0 -f sha="$GITHUB_SHA"
+          gh workflow run logisch-release.yml --repo "$GITHUB_REPOSITORY" --ref v1.3.0

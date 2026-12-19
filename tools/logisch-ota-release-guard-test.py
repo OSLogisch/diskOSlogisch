@@ -35,6 +35,19 @@ for changes in (
         pass
     else:
         raise AssertionError(changes)
+test_env = {**env, "GITHUB_EVENT_NAME": "workflow_dispatch",
+            "GITHUB_REF_NAME": "v1.3.0", "GITHUB_REF": "refs/tags/v1.3.0",
+            "QUALIFIED_SHA": "", "SOFTWARE_TEST_RELEASE": "true"}
+validate(test_env, sha + "\n")
+for changes in ({"SOFTWARE_TEST_RELEASE": "false"}, {"GITHUB_EVENT_NAME": "push"},
+                {"GITHUB_REF_NAME": "v1.3.1", "GITHUB_REF": "refs/tags/v1.3.1"},
+                {"GITHUB_REF_TYPE": "branch"}, {"GITHUB_SHA": "b" * 40}):
+    try:
+        validate({**test_env, **changes}, sha + "\n")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(changes)
 for artifact in ("", sha, "b" * 40 + "\n", sha + "\nextra\n"):
     try:
         validate(env, artifact)

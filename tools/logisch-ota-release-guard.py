@@ -14,13 +14,19 @@ def validate(env, artifact):
     tag = env.get("GITHUB_REF_NAME", "")
     if env.get("GITHUB_REPOSITORY") != "OSLogisch/diskOSlogisch":
         raise ValueError("Wrong repository")
-    if (env.get("GITHUB_EVENT_NAME") != "push" or
+    # The owner explicitly authorized only 1.3.0 as a software-qualified WLAN test.
+    # Workflow gate verifies pinned parent and release-only diff; future tags still
+    # require exact physical qualification and cannot use dispatch.
+    event = env.get("GITHUB_EVENT_NAME")
+    test_release = (event == "workflow_dispatch" and tag == "v1.3.0"
+                    and env.get("SOFTWARE_TEST_RELEASE") == "true")
+    if ((event != "push" and not test_release) or
             env.get("GITHUB_REF_TYPE") != "tag" or
             not TAG.fullmatch(tag) or env.get("GITHUB_REF") != "refs/tags/" + tag):
         raise ValueError("Release requires a canonical pushed version tag")
     if tuple(map(int, tag[1:].split("."))) <= (1, 2, 3):
         raise ValueError("Release must exceed initial bootstrap")
-    if not SHA.fullmatch(sha) or env.get("QUALIFIED_SHA") != sha:
+    if not SHA.fullmatch(sha) or (not test_release and env.get("QUALIFIED_SHA") != sha):
         raise ValueError("Exact commit has not been authorized for release")
     if artifact != sha + "\n":
         raise ValueError("Artifact source commit does not match release")

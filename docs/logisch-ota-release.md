@@ -128,3 +128,16 @@ Use a separate upstream integration branch and preserve the fork-specific OTA
 URL, public trust, version scheme and release workflow. Merge only after
 reviewing conflicts, especially IPC, playback/queue, UI and installer changes.
 Re-run native, target, signature and physical-device tests.
+
+### One-time 1.3.0 WLAN test (owner-authorized)
+
+The 1.3.0 software-qualified test is explicitly authorized without physical
+Disc acceptance. It is the only allowed dispatched release, and its parent
+must be the previously tested commit f675a15f0fea9159e6186811b4d7b3b2dd06ad91.
+Only release orchestration/checks/documentation may differ. The regular native,
+MIPS, installer, OTA and server qualification jobs still run for the tagged
+commit; the enable flag, protected v2 signing environment, enrolled root hash,
+private leaf matching, byte verification and no-overwrite checks remain required.
+The release notes and title identify it as hardware-unvalidated. It must be
+GitHub latest (not a prerelease), because the installed 1.2.3 client reads only
+the latest release endpoint. All later releases retain physical qualification.
