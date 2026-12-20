@@ -697,7 +697,7 @@ static const char *const OPT_FONTSIZE[] = { "Small", "Medium", "Large" };
 static const char *const OPT_ALBUMVIEW[] = { "List", "Cover Flow" };
 #ifdef DISKOS_SERVER_PREVIEW
 #ifdef DISKOS_SERVER_BUNDLED
-static const char *const OPT_SERVER_CONNECTION[] = { "Wi-Fi", "Hotspot (paused)" };
+static const char *const OPT_SERVER_CONNECTION[] = { "Wi-Fi", "Hotspot (beta)" };
 static const char *const OPT_SERVER_STORAGE[SP_STORAGE_COUNT] = { "Read Only", "Full Access" };
 #else
 static const char *const OPT_SERVER_CONNECTION[] = { "Wi-Fi", "Hotspot (test)" };

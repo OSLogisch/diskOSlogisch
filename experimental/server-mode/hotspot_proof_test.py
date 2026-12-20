@@ -32,7 +32,7 @@ elif name == "pidof":
         if not pathlib.Path("/proc",pid,"stat").exists(): sys.exit(1)
         print(pid)
         sys.exit(0)
-    if a == ["udhcpc"] and case.startswith("offline") and case != "offline_dhcp_running":
+    if a == ["udhcpc"] and (case.startswith("offline") and case != "offline_dhcp_running" or case == "warm_no_lease"):
         sys.exit(1)
     print(4243 if a==["wpa_supplicant"] else 4242)
 elif name == "sleep":
@@ -69,15 +69,20 @@ elif name == "wpa_cli":
     elif cmd == "status":
         if s["selected"] is None:
             print("wpa_state=" + s["radio_state"])
+            if case == "offline_state_shift" and not (p.parent/"shifted").exists():
+                (p.parent/"shifted").touch()
+                s["radio_state"]="INACTIVE"; save()
         else:
             mode = "AP" if s["selected"] == 7 else "station"
-            print("id=%s\nmode=%s\nwpa_state=COMPLETED\nfreq=2437\nip_address=192.168.1.20" % (s["selected"], mode))
+            print("id=%s\nmode=%s\nwpa_state=COMPLETED\nfreq=2437" % (s["selected"], mode))
+            if case != "warm_no_lease" or mode == "AP": print("ip_address=192.168.1.20")
     elif cmd == "get_capability":
         print("IBSS AP")
     elif cmd == "get":
         print(s["update"])
     elif cmd == "set":
-        s["update"] = int(a[2]); reply()
+        if case != "config_saving_ignored" or a[2] != "0": s["update"] = int(a[2])
+        reply()
     elif cmd == "list_networks":
         if case == "offline_bad_snapshot":
             print("FAIL")
@@ -86,11 +91,13 @@ elif name == "wpa_cli":
         for i in ([0, 1, 2, 7] if s["ap"] else [0, 1, 2]):
             print("%s\tmock\tany\t%s" % (i, "[CURRENT]" if i == s["selected"] else "" if i in s["enabled"] else "[DISABLED]"))
     elif cmd == "add_network":
-        s["ap"] = True; reply("7")
+        assert s["update"] == 0, "attempted AP with config saving enabled"
+        s["ap"] = True; reply("FAIL" if case == "add_reply_lost" else "7")
     elif cmd == "set_network":
         reply("FAIL" if case == "config_fail" and a[2] == "frequency" else "OK")
     elif cmd == "select_network":
         n = int(a[1])
+        if n == 0 and case in ("config_fail","add_reply_lost","config_saving_ignored"): raise AssertionError("unnecessary station reselection")
         if n == 0 and case == "restore_fail": reply("FAIL")
         else:
             s["selected"] = n; s["enabled"] = [n]
@@ -171,9 +178,8 @@ def test_cold_worker_admission():
 #include <stdatomic.h>
 #include <sys/wait.h>
 #define WIFI_ATTEMPT_MARKER "unsaved"
-struct wifi_proc {int unused;};
-static int wifi_seed=-1,g_reco_hold,g_conn_active,g_conn_dirty,g_save_pending,g_initial_reload=1,g_scanning,g_wifi_launch;
-static int want,blocked=1,radio,dhcp_absent=1,current=1;
+static int wifi_seed=-1,g_reco_hold,g_conn_active,g_conn_dirty,g_save_pending,g_scanning,g_wifi_launch;
+static int want,ready,current=1;
 static pthread_mutex_t wifi_mu=PTHREAD_MUTEX_INITIALIZER;
 static atomic_int wifi_hotspot_lease,wifi_hotspot_reason,wifi_reload_freeze;
 static int wifi_has_request;
@@ -185,28 +191,20 @@ static int wifi_hotspot_marker(void){
     return 0;
 }
 static int wifi_want(void){return want;}
-static int wifi_rfkill_blocked(void){return blocked;}
-static int wifi_radio_on(void){return radio;}
-static int wifi_dhcp_absent(void){return dhcp_absent;}
-static int wifi_proc_find(const char *name,struct wifi_proc *p){(void)name;(void)p;return 0;}
-static int wifi_ipv4(void){return 0;}
-static int wifi_dhcp_idle(struct wifi_proc p,int *s){(void)p;(void)s;return 0;}
-static int wifi_proc_eq(struct wifi_proc a,struct wifi_proc b){(void)a;(void)b;return 0;}
-enum {LEASE_READY};
-static struct {int phase; struct {struct wifi_proc dhcp;} net;} g_lease;
+static int wpa_ready(void){return ready;}
 ''' + gate + "\n" + grant + r'''
 int main(void){
     assert(wifi_hotspot_gate()==0); /* boot off, no unsaved configuration */
     FILE *f=fopen(WIFI_ATTEMPT_MARKER,"w");assert(f);fclose(f);
     assert(wifi_hotspot_gate()==41); /* unsaved configuration still blocks */
     assert(!unlink(WIFI_ATTEMPT_MARKER));
-    radio=1;assert(wifi_hotspot_gate()==39);radio=0;
-    dhcp_absent=0;assert(wifi_hotspot_gate()==40);dhcp_absent=1;
-    blocked=0;assert(wifi_hotspot_gate()==38);blocked=1;
-    blocked=-1;assert(wifi_hotspot_gate()==44);blocked=1;
-    dhcp_absent=-1;assert(wifi_hotspot_gate()==45);dhcp_absent=1;
+    ready=1;assert(wifi_hotspot_gate()==39);ready=0;
     g_conn_dirty=1;assert(wifi_hotspot_gate()==42);g_conn_dirty=0;
-    want=1;assert(wifi_hotspot_gate()==43);want=0;
+    want=1;assert(wifi_hotspot_gate()==43);
+    ready=1;assert(wifi_hotspot_gate()==0); /* no DHCP/rfkill dependency */
+    f=fopen(WIFI_ATTEMPT_MARKER,"w");assert(f);fclose(f);
+    assert(wifi_hotspot_gate()==41);assert(!unlink(WIFI_ATTEMPT_MARKER));
+    want=0;ready=0;
     /* A single stale observation must not kill the entire request. */
     atomic_store(&wifi_hotspot_lease,1);
     g_reco_hold=1;wifi_hotspot_try_grant();assert(wifi_hotspot_lease==1 && wifi_hotspot_reason==37);
@@ -274,12 +272,12 @@ int main(void){
         subprocess.run(["cc","-std=c11","-Wall","-Wextra","-Werror","-Wno-sign-compare",str(code),"-o",str(root/"station")],check=True)
         subprocess.run([str(root/"station")],cwd=root,check=True)
 
-def test_bundled_hotspot_quarantine():
+def test_bundled_hotspot_admission():
     source=(SOURCE.parents[2]/"ui"/"wifi.c").read_text()
     begin=source[source.index("int wifi_hotspot_begin(void){"):source.index("int wifi_hotspot_result(void){")]
     header=SOURCE.parents[2]/"ui"/"server_preview_connection.h"
     with tempfile.TemporaryDirectory() as td:
-        root=Path(td);code=root/"quarantine.c"
+        root=Path(td);code=root/"bundled_admission.c"
         code.write_text(r'''#include <assert.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -289,18 +287,21 @@ static int wifi_started=1,wifi_has_request;
 static atomic_int wifi_reload_freeze,wifi_hotspot_lease,wifi_hotspot_reason;
 static unsigned wifi_hotspot_serial;
 static int wifi_hotspot_blocked(void){return 0;}
-static void wifi_poke(void){assert(0);}
+static int pokes;
+static void wifi_poke(void){++pokes;}
 ''' +begin+r'''
 int main(void){
     assert(sp_connection_supported(SP_CONNECTION_WIFI));
-    assert(!sp_connection_supported(SP_CONNECTION_HOTSPOT));
-    assert(!wifi_hotspot_begin());
-    assert(!wifi_hotspot_lease);
+    assert(sp_connection_supported(SP_CONNECTION_HOTSPOT));
+    assert(!sp_connection_supported(99));
+    wifi_has_request=1;assert(!wifi_hotspot_begin());assert(!wifi_hotspot_lease);
+    wifi_has_request=0;assert(wifi_hotspot_begin());
+    assert(wifi_hotspot_lease==1 && pokes==1);
 }
 ''')
-        subprocess.run(["cc","-std=c11","-Wall","-Wextra","-Werror","-pthread","-DDISKOS_SERVER_BUNDLED","-I",str(header.parent),str(code),"-o",str(root/"quarantine")],check=True)
-        subprocess.run([str(root/"quarantine")],cwd=root,check=True)
-        print("PASS: bundled Hotspot disabled before worker lease")
+        subprocess.run(["cc","-std=c11","-Wall","-Wextra","-Werror","-pthread","-DDISKOS_SERVER_BUNDLED","-I",str(header.parent),str(code),"-o",str(root/"bundled_admission")],check=True)
+        subprocess.run([str(root/"bundled_admission")],cwd=root,check=True)
+        print("PASS: bundled Hotspot obeys worker lease")
 
 def test(case, ui=False):
     with tempfile.TemporaryDirectory() as td:
@@ -321,11 +322,11 @@ def test(case, ui=False):
         initial = dict(selected=0, update=1, enabled=[0,1], ip=False, ap=False)
         cold = case.startswith("cold_")
         offline = case.startswith("offline") or cold
-        parks_dhcp = not offline or case == "offline_dhcp_running"
+        parks_dhcp = (not offline and case != "warm_no_lease") or case == "offline_dhcp_running"
         crashed = case in ("supervisor_killed", "sd_crash", "managed_crash")
         managed = "managed_" in case
         sd_session = case in ("sd_write", "sd_crash")
-        success = case in ("cancel_address_add","cold_managed_switch", "managed_switch", "sd_write", "success", "configured_expiry", "until_exit", "offline_scan", "offline_disconnected", "offline_inactive", "offline_dhcp_running", "router_lost", "cold_success")
+        success = case in ("cancel_address_add","cold_managed_switch", "managed_switch", "sd_write", "success", "configured_expiry", "until_exit", "offline_scan", "offline_disconnected", "offline_inactive", "offline_dhcp_running", "router_lost", "cold_success", "warm_no_lease", "offline_state_shift")
         if offline:
             initial.update(selected=None, radio_state="SCANNING")
             if case == "offline_disconnected":
@@ -502,7 +503,7 @@ kill(){
                     assert (child.returncode in (0,10))==success, (case,out,err)
                     expected_error={"cold_hard_blocked":22,"cold_link_fail":22,"cold_supplicant_fail":23,
                                     "overlap":24,"config_fail":25,"dhcp_fail":26,"cold_dhcp_fail":26,
-                                    "bad_ready":27,"dhcp_child_running":21,"restore_fail":29,"owner_lost":29,"fence_release_fail":29}
+                                    "bad_ready":27,"dhcp_child_running":21,"config_saving_ignored":25,"add_reply_lost":25,"restore_fail":29,"owner_lost":29,"fence_release_fail":29}
                     if case in expected_error:
                         assert child.returncode == expected_error[case], (case,child.returncode,out,err)
                     if case == "sd_write":
@@ -583,11 +584,12 @@ if __name__ == "__main__":
     subprocess.run(["sh","-n",str(SOURCE)],check=True)
     test_cold_worker_admission()
     test_station_rfkill_regression()
-    test_bundled_hotspot_quarantine()
+    test_bundled_hotspot_admission()
     for case in ("success","config_fail","dhcp_fail","overlap","restore_fail"):
         test(case)
     for case in ("success","configured_expiry","until_exit","managed_switch","managed_crash","sd_write","supervisor_killed","sd_crash","config_fail","dhcp_fail","overlap","restore_fail","bad_ready","owner_lost","fence_release_fail","forward_changed","v6_forward_changed",
                  "offline_scan","offline_disconnected","offline_inactive","offline_dhcp_running",
                  "offline_dhcp_fail","offline_bad_snapshot","router_lost","wrong_interface","dhcp_child_running","cancel_address_add",
+                 "warm_no_lease","offline_state_shift","config_saving_ignored","add_reply_lost",
                  "cold_managed_switch","cold_success","cold_dhcp_fail","cold_hard_blocked","cold_link_fail","cold_supplicant_fail"):
         test(case, ui=True)

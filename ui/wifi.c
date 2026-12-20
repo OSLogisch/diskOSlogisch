@@ -1813,37 +1813,25 @@ static int wifi_worker_step(struct wifi_worker_state *state){
 #ifdef DISKOS_SERVER_PREVIEW
 /* A pending request is a bounded wait, not ownership. The ordinary worker
  * must finish its in-flight power/connection housekeeping before we park it.
- * All of the previous grant checks remain necessary. */
+ * Hardware ownership checks are performed independently by the AP helper. */
 static int wifi_hotspot_gate(void){
-    struct wifi_proc client={0},supplicant={0};int sockets=0;
     if(wifi_seed>=0||!wifi_current()||g_reco_hold||g_conn_active||g_scanning)return 37;
     if(g_conn_dirty||g_save_pending)return 42;
-    /* A completed asynchronous starter is no longer an outstanding owner. */
+    /* The marker, rather than first-run sanitation bookkeeping, is the
+     * durable evidence of an unfinished network edit. Check it in BOTH modes. */
+    struct stat pending;
+    if(lstat(WIFI_ATTEMPT_MARKER,&pending)==0||errno!=ENOENT)return 41;
     if(g_wifi_launch>0){
         pid_t reaped=waitpid(g_wifi_launch,NULL,WNOHANG);
         if(reaped==g_wifi_launch||(reaped<0&&errno==ECHILD))g_wifi_launch=0;
         if(g_wifi_launch>0)return 37;
     }
-    if(!wifi_want()){
-        /* The supervisor independently rechecks exclusive ownership, software
-         * and hardware rfkill and link state before any radio mutation. */
-        int blocked=wifi_rfkill_blocked();
-        if(blocked<0)return 44;
-        if(blocked!=1)return 38;
-        if(wifi_radio_on())return 39;
-        int absent=wifi_dhcp_absent();
-        if(absent<0)return 45;
-        if(absent!=1)return 40;
-        struct stat pending;
-        if(lstat(WIFI_ATTEMPT_MARKER,&pending)==0||errno!=ENOENT)return 41;
-    }else{
-        if(g_initial_reload||!wifi_proc_find("wpa_supplicant",&supplicant))return 43;
-        if(wifi_proc_find("udhcpc",&client)){
-            int has_ip=wifi_ipv4();
-            if(!wifi_dhcp_idle(client,&sockets)||
-               !(has_ip==0||(has_ip==1&&!sockets&&g_lease.phase==LEASE_READY&&wifi_proc_eq(client,g_lease.net.dhcp))))return 43;
-        }else if(wifi_ipv4()!=0||wifi_dhcp_absent()!=1)return 43;
-    }
+    /* C only grants ownership of our worker. The helper independently
+     * checks the actual station/radio/client, after the worker is parked.
+     * Do not depend on the station DHCP lease, unrelated /proc entries or
+     * the station rfkill index limit to admit the proven AP transition. */
+    if(wifi_want()&&!wpa_ready())return 43;
+    if(!wifi_want()&&wpa_ready())return 39;
     return 0;
 }
 static void wifi_hotspot_try_grant(void){
@@ -1886,7 +1874,8 @@ static void *wifi_worker(void *unused){
         }
         if(hotspot_parked){
             hotspot_parked=0;wifi_monitor_lost();
-            g_lease.phase=LEASE_NONE;wifi_lease_retry_reset();
+            memset(&g_lease,0,sizeof g_lease);wifi_lease_retry_reset();
+            state.control_failed=0;
             state.health=state.reco=wifi_now();
         }
 #endif
@@ -2003,11 +1992,6 @@ void wifi_supervise(void){
 }
 #ifdef DISKOS_SERVER_PREVIEW
 int wifi_hotspot_begin(void){
-#ifdef DISKOS_SERVER_BUNDLED
-    /* Quarantine unvalidated AP switching. Normal station networking has
-     * priority; the separate staged preview remains available for debugging. */
-    return 0;
-#endif
     pthread_mutex_lock(&wifi_mu);
     int ok=wifi_started&&!wifi_hotspot_blocked()&&!wifi_has_request&&!atomic_load(&wifi_reload_freeze);
     if(ok){wifi_hotspot_serial++;atomic_store(&wifi_hotspot_reason,37);atomic_store(&wifi_hotspot_lease,1);wifi_poke();}

@@ -49,7 +49,7 @@ static const char *sh_failure_reason(int code){
     switch(code){
     case 20:return "H20: Required tool or setup missing";
     case 21:return "H21: WLAN ownership refused";
-    case 22:return "H22: Radio enable failed";
+    case 22:return "H22: Radio not safely available";
     case 23:return "H23: Supplicant start failed";
     case 24:return "H24: Network safety check failed";
     case 25:return "H25: AP setup failed";
@@ -69,7 +69,7 @@ static const char *sh_failure_reason(int code){
     case 40:return "H40: DHCP still running";
     case 41:return "H41: Unsaved WLAN config";
     case 42:return "H42: WLAN edit pending";
-    case 43:return "H43: Station not settled";
+    case 43:return "H43: WLAN control not ready";
     case 44:return "H44: WLAN rfkill unreadable";
     case 45:return "H45: DHCP state unreadable";
     default:return "H01: Unexpected helper failure";
@@ -126,7 +126,9 @@ static void sh_finish(int failed){
     if(failed){
         char msg[128];
         snprintf(msg,sizeof msg,"%s\n%s",sh_failure_reason(sh_error),
-            sh_error==29?"Reboot before retry":"If WLAN does not recover, reboot");
+            sh_error==29?"Reboot before retry":
+            sh_error==22||sh_error==23||sh_error==43?"Enable Wi-Fi and retry":
+            "WLAN control released");
         sh_label(msg);
     }else sh_label("Hotspot stopped\nWi-Fi restoring");
 }

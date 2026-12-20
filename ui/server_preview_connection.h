@@ -5,11 +5,7 @@
 #define SP_CONNECTION_KEY "server_connection"
 enum { SP_CONNECTION_WIFI=0, SP_CONNECTION_HOTSPOT=1, SP_CONNECTION_COUNT=2 };
 static inline int sp_connection_supported(int mode){
-#ifdef DISKOS_SERVER_BUNDLED
-    return mode==SP_CONNECTION_WIFI; /* AP temporarily disabled in OTA builds */
-#else
     return mode==SP_CONNECTION_WIFI||mode==SP_CONNECTION_HOTSPOT;
-#endif
 }
 #define SP_HOTSPOT_DURATION_KEY "server_hotspot_duration"
 #define SP_STORAGE_KEY "server_storage"

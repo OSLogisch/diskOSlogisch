@@ -9,12 +9,18 @@ Entries follow the Keep a Changelog format, with Added, Changed, and Fixed categ
 ### Fixed
 - Restore the previously working 1.3.1 station Wi-Fi radio, process and
   power handling; an unrelated unreadable rfkill entry must not block DHCP.
-- Temporarily disable the experimental Hotspot in bundled firmware while
-  preserving normal Wi-Fi and the Wi-Fi server mode.
-- Add station lease regression and bundled Hotspot quarantine tests.
+- Re-enable Hotspot as a beta using the existing supplicant AP transaction
+  proven in the December 16 SSH session; isolate radio ownership checks
+  from the normal WLAN worker and support association without a station
+  DHCP lease.
+- Verify config-save protection before allocating the AP, and recover
+  partially allocated temporary networks without changing saved networks
+  or needlessly reselecting the station.
+- Keep normal station radio/proc/DHCP code unchanged; add targeted admission,
+  station lease and AP rollback regressions.
 
-Physical WLAN recovery is not yet validated. No signing or update trust
-changes.
+Physical WLAN recovery and the integrated Hotspot are not yet validated.
+No signing or update trust changes.
 
 ## [1.3.2] - candidate
 

@@ -27,7 +27,7 @@ die(){
 }
 [ "$(id -u)" = 0 ] || die "root on test Disc required"
 awk '$2=="/tmp" && $3=="tmpfs"{ok=1} END{exit !ok}' /proc/mounts || die "volatile /tmp required"
-for tool in wpa_cli ip dnsmasq od tr awk; do command -v "$tool" >/dev/null || die "missing $tool"; done
+for tool in wpa_cli ip dnsmasq od tr awk pidof cmp; do command -v "$tool" >/dev/null || die "missing $tool"; done
 wpa_pid= wpa_start=
 wpa_dir=
 wpa_owner(){
@@ -167,12 +167,18 @@ recover_station(){
     if [ ! -s "$base/ids.before" ]; then extra=$(cat "$base/ids.live"); fi
     while IFS= read -r id; do grep -qx "$id" "$base/ids.live" || return 1; done < "$base/ids.before"
     case "$extra" in ''|*[!0-9]*) [ -z "$extra" ] || return 1;; esac
+    # An unrelated new profile is not ours unless ADD_NETWORK was attempted.
+    [ -z "$extra" ] || [ -f "$base/station.add" ] || return 1
     if [ -f "$base/ap.id" ] && [ -n "$extra" ]; then
         [ "$(cat "$base/ap.id")" = "$extra" ] || return 1
     fi
     [ -z "$extra" ] || ok remove_network "$extra" || return 1
-    if [ -n "$old" ]; then ok select_network "$old" || return 1
-    else ok disconnect || return 1
+    # A failed SET_NETWORK before SELECT_NETWORK never left the station.
+    # Do not cause a needless disconnect/reselect merely to undo a disabled AP.
+    if [ -f "$base/station.select" ]; then
+        if [ -n "$old" ]; then ok select_network "$old" || return 1
+        else ok disconnect || return 1
+        fi
     fi
     enabled_networks > "$base/enabled.live" || return 1
     while IFS= read -r id; do
@@ -181,15 +187,21 @@ recover_station(){
     while IFS= read -r id; do
         grep -qx "$id" "$base/enabled.live" || ok enable_network "$id" || return 1
     done < "$base/enabled"
-    if [ -z "$old" ] && [ "$old_state" != DISCONNECTED ]; then ok reconnect || return 1; fi
-    ok set update_config "$update" || return 1
-    [ "$(wpa get update_config)" = "$update" ] || return 1
+    if [ -f "$base/station.select" ] && [ -z "$old" ] && [ "$old_state" != DISCONNECTED ]; then ok reconnect || return 1; fi
     network_ids > "$base/ids.after" || return 1
     cmp -s "$base/ids.before" "$base/ids.after" || return 1
     enabled_networks > "$base/enabled.after" || return 1
     cmp -s "$base/enabled" "$base/enabled.after" || return 1
     s=$(wpa status) || return 1
-    [ "$(field "$s" mode)" != AP ]
+    case "$(field "$s" wpa_state)" in
+        DISCONNECTED|INACTIVE|SCANNING|ASSOCIATING|ASSOCIATED|4WAY_HANDSHAKE|GROUP_HANDSHAKE|COMPLETED) ;;
+        *) return 1;;
+    esac
+    [ "$(field "$s" mode)" != AP ] || return 1
+    # Keep persistent saving disabled until exact IDs, enabled set and
+    # non-AP mode have been verified.
+    ok set update_config "$update" || return 1
+    [ "$(wpa get update_config)" = "$update" ]
 }
 recover_client(){
     [ -f "$base/client.proc" ] || return 0
@@ -246,7 +258,7 @@ recover_radio(){
         else failed=1
         fi
     else
-        recover_station || failed=1
+        if [ -f "$base/station.mutate" ]; then recover_station || failed=1; fi
         recover_client || failed=1
     fi
     rm -f "$base/password" "$base/http.private"
@@ -330,15 +342,29 @@ fi
 if [ "$cold" = 1 ]; then
     phase=22
     command -v rfkill >/dev/null && command -v wpa_supplicant >/dev/null || die "missing radio tools"
-    [ -z "$(pidof wpa_supplicant || :)$(pidof udhcpc || :)" ] || die "stock radio still active"
-    radio=
-    for entry in /sys/class/rfkill/rfkill*; do
-        [ "$(cat "$entry/type" 2>/dev/null || :)" = wlan ] || continue
-        [ -z "$radio" ] || die "ambiguous WLAN rfkill"
-        radio=$entry
+    # Stock shutdown may still be settling after the UI worker is parked.
+    # Read-only polling; never kill a stock daemon or guess an rfkill index.
+    cold_ready=0
+    for tries in 1 2 3 4 5; do
+        radio=
+        for entry in /sys/class/rfkill/rfkill*; do
+            [ "$(cat "$entry/type" 2>/dev/null || :)" = wlan ] || continue
+            [ -z "$radio" ] || die "ambiguous WLAN rfkill"
+            radio=$entry
+        done
+        if [ -n "$radio" ] && [ "$(cat "$radio/hard" 2>/dev/null || :)" = 1 ]; then
+            die "WLAN hardware blocked"
+        fi
+        if [ -z "$(pidof wpa_supplicant || :)$(pidof udhcpc || :)" ] &&
+           [ -n "$radio" ] && [ "$(cat "$radio/soft" 2>/dev/null || :)" = 1 ] &&
+           [ "$(cat "$radio/hard" 2>/dev/null || :)" = 0 ] &&
+           [ "$(radio_flags 2>/dev/null || :)" = 0 ]; then
+            cold_ready=1
+            break
+        fi
+        sleep 1
     done
-    [ -n "$radio" ] && [ "$(cat "$radio/soft")" = 1 ] && [ "$(cat "$radio/hard")" = 0 ] || die "WLAN not soft-blocked"
-    [ "$(radio_flags)" = 0 ] || die "WLAN interface is not down"
+    [ "$cold_ready" = 1 ] || die "WLAN shutdown or rfkill not verified"
     ip -4 addr show dev "$iface" > "$base/cold-addresses" || die "inspect WLAN addresses"
     if grep -qw inet "$base/cold-addresses"; then die "disabled WLAN has an IPv4 address"; fi
     wpa_dir=$base/wpa
@@ -379,7 +405,8 @@ case "$old_state" in
 COMPLETED)
     case "$old" in ''|*[!0-9]*) die "invalid station network ID";; esac
     [ "$(field "$status" mode)" = station ] || die "station mode required"
-    [ -n "$(field "$status" ip_address)" ] || die "station IPv4 required"
+    # AP setup does not depend on a successful station DHCP transaction.
+    # The exclusive stock-client check below protects the transition.
     ;;
 DISCONNECTED|INACTIVE|SCANNING)
     [ "$ui" = 1 ] && [ -z "$old" ] && [ -z "$(field "$status" ip_address)" ] ||
@@ -486,6 +513,8 @@ cleanup(){
     if [ "$cold" = 1 ]; then
         if [ -z "$cold_pid" ]; then stop_orphan cold || failed=1; fi
         restore_cold || failed=1
+    elif [ "$ui" = 1 ]; then
+        if [ "$changed_update" = 1 ]; then recover_station || failed=1; fi
     else
     removed=1
     if [ "$ap_unknown" = 1 ]; then removed=0; failed=1; fi
@@ -550,7 +579,7 @@ if [ "$ui" = 1 ]; then
     fi
     client=$(pidof udhcpc || :)
     if [ "$cold" = 1 ]; then [ -z "$client" ] || die "stock DHCP started"; fi
-    if [ -n "$old$client" ]; then
+    if [ -n "$client" ]; then
         case "$client" in ''|*[!0-9]*) die "exactly one stock DHCP client required";; esac
         client_start=$(awk '{print $22}' "/proc/$client/stat")
         [ -n "$client_start" ] && client_identity || die "stock DHCP identity"
@@ -577,15 +606,36 @@ if [ "$ui" = 1 ]; then
     fi
     # Recheck after fencing and DHCP inspection, before touching the network list.
     current=$(wpa status)
-    [ "$(field "$current" wpa_state)" = "$old_state" ] &&
-        [ "$(field "$current" id)" = "$old" ] &&
+    current_state=$(field "$current" wpa_state)
+    [ "$(field "$current" id)" = "$old" ] &&
         [ "$(field "$current" ip_address)" = "$(field "$status" ip_address)" ] ||
-        die "station state changed"
+        die "station identity or address changed"
+    case "$old_state:$current_state" in
+        SCANNING:INACTIVE|INACTIVE:SCANNING)
+            # The idle supplicant may naturally alternate these two states.
+            [ -z "$old" ] || die "station state changed";;
+        *)
+            [ "$current_state" = "$old_state" ] || die "station state changed";;
+    esac
+    [ "$(field "$current" mode)" = "$(field "$status" mode)" ] || die "station mode changed"
+    [ "$(pidof udhcpc || :)" = "$client" ] || die "stock DHCP ownership changed"
+    if [ "$cold" = 0 ]; then
+        network_ids > "$base/ids.check" && cmp -s "$base/ids.before" "$base/ids.check" ||
+            die "station network IDs changed"
+        enabled_networks > "$base/enabled.check" && cmp -s "$base/enabled" "$base/enabled.check" ||
+            die "enabled station networks changed"
+        [ "$(wpa get update_config)" = "$update" ] || die "station config-save state changed"
+    fi
 fi
 phase=25
 state STARTING
+# This is written before the first potentially mutating request, so the
+# independent crash watchdog knows whether station rollback is necessary.
+if [ "$ui" = 1 ] && [ "$cold" = 0 ]; then : > "$base/station.mutate"; fi
 changed_update=1
 ok set update_config 0 || die "could not disable config saving"
+[ "$(wpa get update_config)" = 0 ] || die "config saving not disabled"
+if [ "$ui" = 1 ] && [ "$cold" = 0 ]; then : > "$base/station.add"; fi
 ap_unknown=1
 ap=$(wpa add_network)
 case "$ap" in ''|*[!0-9]*) ap=; die "add_network failed";; esac
@@ -601,6 +651,7 @@ ok set_network "$ap" pairwise CCMP || die "CCMP"
 ok set_network "$ap" group CCMP || die "group CCMP"
 ok set_network "$ap" psk "\"$password\"" || die "PSK"
 unset password
+if [ "$ui" = 1 ] && [ "$cold" = 0 ]; then : > "$base/station.select"; fi
 selected=1
 ok select_network "$ap" || die "select AP"
 ap_ready(){

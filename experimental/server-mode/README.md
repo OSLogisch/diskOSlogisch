@@ -336,22 +336,36 @@ H27 (HTTP), H28 (connection lost), H29 (uncertain restoration; reboot
 before retry), H31 (AP capability), H32 (configuration snapshot), H33
 (SD handoff), H34 (timeout), H36 (helper launch), or H01 (unexpected).
 During the bounded (45 second) WLAN admission wait the dialog shows the
-last blocking observation: H37 (worker or radio transition busy), H38
-(radio still enabled), H39 (station still running), H40 (DHCP still running),
-H41 (unsaved configuration marker), H42 (pending WLAN edit), H43 (station
-not settled), H44 (rfkill state unreadable), H45 (DHCP state unreadable).
-A transient refusal is retried while normal WLAN housekeeping continues;
-the worker parks only after all existing admission checks pass. The 1.3.3
-recovery candidate temporarily disables Hotspot in bundled firmware and
-restores the 1.3.1 station WLAN radio/proc/power path, because 1.3.2 could
-scan networks but refuse DHCP when an unrelated rfkill entry was unreadable.
-The isolated staged preview retains its launch diagnostics and the supervisor's
-DHCP-child and address rollback protection. Real-device acceptance remains
-outstanding. Do not use Hotspot in the recovery build.
-Report the code without sharing any access credentials. A cold start can
-proceed without initializing an absent station daemon only when WLAN is
-blocked, no station/DHCP daemon owns it and no unsaved configuration marker
-exists. Existing hardware and rollback checks remain mandatory.
+last blocking observation: H37 (worker or radio transition busy), H39
+(station still running), H41 (unsaved configuration marker), H42 (pending
+WLAN edit), or H43 (station control socket not ready). The 1.3.3 recovery
+candidate retains the 1.3.1 station radio/proc/power/DHCP implementation.
+The normal WLAN worker never needs to qualify a Hotspot; its AP-specific
+gate only hands off at a clean iteration boundary, blocks in-progress or
+unsaved network edits, and checks the existing supplicant control socket.
+The AP supervisor independently validates actual daemon identities, DHCP
+child ownership, station configuration and cold radio state before
+mutating anything. Association without a DHCP lease and idle/scanning
+stations are eligible; DHCP success on a router is not required.
+Cold startup checks the discovered WLAN rfkill node and interface, and
+waits briefly for stock shutdown. It never guesses an index or changes
+the driver/firmware; if off-state ownership cannot be proved, enable
+ordinary Wi-Fi, then retry Hotspot without connecting to a router.
+
+The AP transaction follows the Dec 16 on-device SSH proof: a temporary
+WPA2 network in the same station supplicant, select AP, remove it and
+restore the saved station candidates. Verify config saving is disabled
+before allocating the AP. A partial or lost ADD reply can be recovered
+using the exact pre-session set of network IDs, and a failed AP setup
+before selection does not unnecessarily reselect the station. Re-enable
+config saving only after the AP is absent and the station IDs, enabled
+set and non-AP mode are verified. Release the stock DHCP client and
+resume the unchanged station worker; reset only pre-AP lease evidence.
+Uncertain restoration still retains the fence and requests a reboot.
+The historical SSH evidence confirms AP mode and reconnect, not this
+integrated supervisor or the current cold-start behavior.
+Hotspot is exposed as a beta candidate, not as hardware-qualified.
+Report the H-code without sharing access credentials.
 
 Bundled V2.57 Hotspot uses the selected Server Storage setting. Read Only
 and Full Access require paused playback
