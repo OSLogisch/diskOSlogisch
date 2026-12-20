@@ -4,6 +4,18 @@ All notable changes to diskOS are documented here.
 
 Entries follow the Keep a Changelog format, with Added, Changed, and Fixed categories where applicable.
 
+## [1.3.3] - WLAN recovery candidate
+
+### Fixed
+- Restore the previously working 1.3.1 station Wi-Fi radio, process and
+  power handling; an unrelated unreadable rfkill entry must not block DHCP.
+- Temporarily disable the experimental Hotspot in bundled firmware while
+  preserving normal Wi-Fi and the Wi-Fi server mode.
+- Add station lease regression and bundled Hotspot quarantine tests.
+
+Physical WLAN recovery is not yet validated. No signing or update trust
+changes.
+
 ## [1.3.2] - candidate
 
 ### Fixed

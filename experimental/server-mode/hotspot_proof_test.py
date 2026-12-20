@@ -225,95 +225,82 @@ int main(void){
         subprocess.run(["cc","-std=c11","-D_DEFAULT_SOURCE","-Wall","-Wextra","-Werror",str(code),"-o",str(root/"admission")],check=True)
         subprocess.run([str(root/"admission")],cwd=root,check=True)
 
-def test_off_completion():
+def test_station_rfkill_regression():
+    # The ordinary WLAN list accepts unknown radio state, but the lease
+    # refuses it. A valid first WLAN rfkill node must not be invalidated
+    # by an unrelated disappearing device. Use the real station observer.
     source=(SOURCE.parents[2]/"ui"/"wifi.c").read_text()
-    start=source.index("static int wifi_off_finish(void){")
-    end=source.index("\nstatic int wifi_off_apply",start)
-    helper=source[start:end]
+    start=source.find("static int wifi_rfkill_value(")
+    if start<0:start=source.index("static int wifi_rfkill_blocked(")
+    radio=source[start:source.index("/* Effective Wi-Fi")].replace("/sys/class/rfkill","rfkill")
+    obs=source[source.index("static void wifi_lease_observe("):source.index("static int wifi_lease_matches(")]
     with tempfile.TemporaryDirectory() as td:
         root=Path(td)
-        code=root/"off.c"
-        code.write_text(r'''#include <assert.h>
-#include <string.h>
-#include <stdio.h>
-#include <unistd.h>
-static int current=1,want,blocked=1,wpa=1,dhcp=1,clear_ok=1;
-static int g_wifi_launch,g_conn_active=1,g_conn_dirty=1,g_save_pending=1,g_initial_reload,g_sanitize_pending;
-static int wifi_current(void){return current;}
-static int wifi_want(void){return want;}
-static int wifi_rfkill_blocked(void){return blocked;}
-static int wifi_proc_absent(const char *name,int require_iface){
-    assert(!require_iface);
-    return !strcmp(name,"wpa_supplicant")?wpa:dhcp;
-}
-static int wifi_attempt_clear(void){return clear_ok && unlink("unsaved")==0;}
-''' +helper+r'''
-int main(void){
-    FILE *f=fopen("unsaved","w");assert(f);fclose(f);
-    wpa=0;assert(!wifi_off_finish());wpa=1;
-    dhcp=-1;assert(!wifi_off_finish());dhcp=1;
-    blocked=0;assert(!wifi_off_finish());blocked=1;
-    g_wifi_launch=123;assert(!wifi_off_finish());g_wifi_launch=0;
-    want=1;assert(!wifi_off_finish());want=0;
-    current=0;assert(!wifi_off_finish());current=1;
-    clear_ok=0;assert(!wifi_off_finish());clear_ok=1;
-    assert(g_conn_dirty && g_save_pending && access("unsaved",F_OK)==0);
-    assert(wifi_off_finish());
-    assert(!g_conn_active && !g_conn_dirty && !g_save_pending);
-    assert(g_initial_reload && g_sanitize_pending && access("unsaved",F_OK)<0);
-    puts("PASS: off cleanup clears stale edits only after confirmed radio shutdown");
-}
-''')
-        subprocess.run(["cc","-std=c11","-Wall","-Wextra","-Werror",str(code),"-o",str(root/"off")],check=True)
-        subprocess.run([str(root/"off")],cwd=root,check=True)
-
-def test_radio_probes():
-    source=(SOURCE.parents[2]/"ui"/"wifi.c").read_text()
-    radio=source[source.index("static int wifi_rfkill_value("):source.index("/* Effective Wi-Fi")].replace("/sys/class/rfkill","rfkill")
-    proc=source[source.index("static int wifi_proc_match_ex("):source.index("static int wifi_proc_match(int")].replace("/proc/%d/cmdline","%d/cmdline")
-    with tempfile.TemporaryDirectory() as td:
-        root=Path(td)
-        code=root/"probes.c"
+        code=root/"station.c"
         code.write_text(r'''#include <assert.h>
 #include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
-''' +radio+proc+r'''
+struct wifi_proc {int pid;};
+struct wifi_obs {struct wifi_proc wpa,dhcp; int id,ip,idle,sockets,allowed; char ssid[64];};
+static int g_reco_hold;
+static int wifi_want(void){return 1;}
+static int wifi_ipv4(void){return 1;}
+static int wifi_proc_find(const char *name,struct wifi_proc *p){p->pid=!strcmp(name,"udhcpc")?22:21;return 1;}
+static int wifi_dhcp_idle(struct wifi_proc p,int *s){(void)p;*s=0;return 1;}
+static int wifi_ssid_decode(const char *s,size_t n,char *out,size_t cap){
+    if(n>=cap)return -1;
+    memcpy(out,s,n);out[n]=0;return (int)n;
+}
+''' +radio+obs+r'''
 int main(void){
-    assert(wifi_rfkill_blocked()==1); /* WLAN rfkill index 17 */
-    FILE *f=fopen("rfkill/rfkill17/soft","w");assert(f);fputs("0\n",f);fclose(f);
-    assert(wifi_rfkill_blocked()==0);
-    f=fopen("rfkill/rfkill17/hard","w");assert(f);fputs("bad\n",f);fclose(f);
-    assert(wifi_rfkill_blocked()==-1);
-    f=fopen("rfkill/rfkill17/hard","w");assert(f);fputs("0\n",f);fclose(f);
-    assert(rename("rfkill/second","rfkill/rfkill22")==0);
-    assert(wifi_rfkill_blocked()==-1); /* ambiguous WLAN device */
-    assert(wifi_proc_match_ex(1,"udhcpc",1)==0); /* unrelated long argv */
-    assert(wifi_proc_match_ex(2,"udhcpc",1)==-1); /* truncated owner must not be granted */
-    assert(wifi_proc_match_ex(3,"udhcpc",1)==-1); /* truncated possible owner */
-    assert(wifi_proc_match_ex(3,"udhcpc",0)==1); /* known executable */
-    assert(wifi_proc_match_ex(4,"udhcpc",1)==1); /* busybox applet */
-    assert(wifi_proc_match_ex(5,"udhcpc",1)==0); /* another interface */
-    assert(wifi_proc_match_ex(5,"udhcpc",0)==1);
-    assert(wifi_proc_match_ex(6,"udhcpc",1)==0); /* process exited */
-    puts("PASS: dynamic rfkill and bounded process identification");
+    struct wifi_obs o;
+    wifi_lease_observe(&o,"wpa_state=COMPLETED\nid=1\nssid=Test\n");
+    assert(o.allowed && o.wpa.pid && o.dhcp.pid);
+    FILE *f=fopen("rfkill/rfkill0/soft","w");assert(f);fputs("1\n",f);fclose(f);
+    wifi_lease_observe(&o,"wpa_state=COMPLETED\nid=1\nssid=Test\n");
+    assert(!o.allowed);
+    puts("PASS: station DHCP accepts valid unblocked rfkill and rejects blocked radio");
 }
 ''')
-        for name, typ in (("rfkill0","bluetooth"),("rfkill17","wlan"),("second","wlan")):
-            d=root/"rfkill"/name
-            d.mkdir(parents=True)
-            (d/"type").write_text(typ+"\n")
-            (d/"soft").write_text("1\n")
-            (d/"hard").write_text("0\n")
-        for pid, argv in enumerate((b"music-player\0"+b"a"*3000, b"udhcpc\0-i\0wlan0\0"+b"a"*3000,
-                                    b"udhcpc\0"+b"a"*3000,b"/bin/busybox\0udhcpc\0-iwlan0\0",
-                                    b"udhcpc\0-i\0eth0\0"),1):
-            d=root/str(pid)
-            d.mkdir()
-            (d/"cmdline").write_bytes(argv)
-        subprocess.run(["cc","-std=c11","-Wall","-Wextra","-Werror",str(code),"-o",str(root/"probes")],check=True)
-        subprocess.run([str(root/"probes")],cwd=root,check=True)
+        d=root/"rfkill"/"rfkill0"
+        d.mkdir(parents=True)
+        (d/"type").write_text("wlan\n")
+        (d/"soft").write_text("0\n")
+        (d/"hard").write_text("0\n")
+        (root/"rfkill"/"rfkill1").mkdir() # unrelated incomplete node
+        subprocess.run(["cc","-std=c11","-Wall","-Wextra","-Werror","-Wno-sign-compare",str(code),"-o",str(root/"station")],check=True)
+        subprocess.run([str(root/"station")],cwd=root,check=True)
+
+def test_bundled_hotspot_quarantine():
+    source=(SOURCE.parents[2]/"ui"/"wifi.c").read_text()
+    begin=source[source.index("int wifi_hotspot_begin(void){"):source.index("int wifi_hotspot_result(void){")]
+    header=SOURCE.parents[2]/"ui"/"server_preview_connection.h"
+    with tempfile.TemporaryDirectory() as td:
+        root=Path(td);code=root/"quarantine.c"
+        code.write_text(r'''#include <assert.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include "server_preview_connection.h"
+static pthread_mutex_t wifi_mu=PTHREAD_MUTEX_INITIALIZER;
+static int wifi_started=1,wifi_has_request;
+static atomic_int wifi_reload_freeze,wifi_hotspot_lease,wifi_hotspot_reason;
+static unsigned wifi_hotspot_serial;
+static int wifi_hotspot_blocked(void){return 0;}
+static void wifi_poke(void){assert(0);}
+''' +begin+r'''
+int main(void){
+    assert(sp_connection_supported(SP_CONNECTION_WIFI));
+    assert(!sp_connection_supported(SP_CONNECTION_HOTSPOT));
+    assert(!wifi_hotspot_begin());
+    assert(!wifi_hotspot_lease);
+}
+''')
+        subprocess.run(["cc","-std=c11","-Wall","-Wextra","-Werror","-pthread","-DDISKOS_SERVER_BUNDLED","-I",str(header.parent),str(code),"-o",str(root/"quarantine")],check=True)
+        subprocess.run([str(root/"quarantine")],cwd=root,check=True)
+        print("PASS: bundled Hotspot disabled before worker lease")
 
 def test(case, ui=False):
     with tempfile.TemporaryDirectory() as td:
@@ -595,8 +582,8 @@ kill(){
 if __name__ == "__main__":
     subprocess.run(["sh","-n",str(SOURCE)],check=True)
     test_cold_worker_admission()
-    test_off_completion()
-    test_radio_probes()
+    test_station_rfkill_regression()
+    test_bundled_hotspot_quarantine()
     for case in ("success","config_fail","dhcp_fail","overlap","restore_fail"):
         test(case)
     for case in ("success","configured_expiry","until_exit","managed_switch","managed_crash","sd_write","supervisor_killed","sd_crash","config_fail","dhcp_fail","overlap","restore_fail","bad_ready","owner_lost","fence_release_fail","forward_changed","v6_forward_changed",
