@@ -59,27 +59,47 @@ jobs:
           cache: false
           update: true
           install: >-
-            gcc make patch tar gzip bzip2 zlib-devel curl
-            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-pkgconf
-      - name: Authenticate and install exact runtime package
+            make patch tar gzip bzip2 curl binutils
+            mingw-w64-ucrt-x86_64-binutils mingw-w64-ucrt-x86_64-pkgconf
+      - name: Authenticate exact toolchain and runtime package versions
         shell: msys2 {0}
         run: |
           set -euo pipefail
           pacman -Qkk msys2-keyring
           pacman-key --list-keys
-          if [[ "$(pacman -Q msys2-runtime)" != 'msys2-runtime 3.6.10-6' || "$(pacman -Q msys2-runtime-devel)" != 'msys2-runtime-devel 3.6.10-6' ]]; then
-            packages=(msys2-runtime-3.6.10-6-x86_64.pkg.tar.zst msys2-runtime-devel-3.6.10-6-x86_64.pkg.tar.zst)
-            cd "$(cygpath -u "$RUNNER_TEMP")"
-            for pkg in "${packages[@]}"; do
-              for name in "$pkg" "$pkg.sig"; do
-                curl --fail --location --proto '=https' --proto-redir '=https' -o "$name" "https://repo.msys2.org/msys/x86_64/$name"
-              done
-              status=$(/usr/bin/gpg --no-options --batch --no-auto-key-retrieve --homedir /etc/pacman.d/gnupg --status-fd=1 --verify "$pkg.sig" "$pkg")
-              printf '%s\n' "$status"
-              awk '$2=="VALIDSIG"{v++} $2=="TRUST_FULLY"||$2=="TRUST_ULTIMATE"{t++} $2~/^(BADSIG|ERRSIG|EXPSIG|EXPKEYSIG|REVKEYSIG|NO_PUBKEY)$/{b++} END{exit !(v==1&&t==1&&!b)}' <<< "$status"
+          cd "$(cygpath -u "$RUNNER_TEMP")"
+          # These fixed versions are required by the existing release-inventory
+          # audit and the corresponding-source/license notice set.
+          msys_packages=(
+            msys2-runtime-3.6.10-6-x86_64.pkg.tar.zst
+            msys2-runtime-devel-3.6.10-6-x86_64.pkg.tar.zst
+            gcc-15.3.0-1-x86_64.pkg.tar.zst
+            gcc-libs-15.3.0-1-x86_64.pkg.tar.zst
+            zlib-1.3.2-1-x86_64.pkg.tar.zst
+            zlib-devel-1.3.2-1-x86_64.pkg.tar.zst
+          )
+          ucrt_packages=(
+            mingw-w64-ucrt-x86_64-gcc-16.2.0-4-any.pkg.tar.zst
+            mingw-w64-ucrt-x86_64-gcc-libs-16.2.0-4-any.pkg.tar.zst
+            mingw-w64-ucrt-x86_64-libgcc-16.2.0-4-any.pkg.tar.zst
+            mingw-w64-ucrt-x86_64-libstdc++-16.2.0-4-any.pkg.tar.zst
+            mingw-w64-ucrt-x86_64-crt-14.0.0.r426.g4564ee4b5-1-any.pkg.tar.zst
+            mingw-w64-ucrt-x86_64-headers-14.0.0.r426.g4564ee4b5-1-any.pkg.tar.zst
+            mingw-w64-ucrt-x86_64-winpthreads-14.0.0.r426.g4564ee4b5-1-any.pkg.tar.zst
+            mingw-w64-ucrt-x86_64-libwinpthread-14.0.0.r426.g4564ee4b5-1-any.pkg.tar.zst
+          )
+          authenticate() {
+            local origin=$1 pkg=$2 name status
+            for name in "$pkg" "$pkg.sig"; do
+              curl --fail --location --proto '=https' --proto-redir '=https' -o "$name" "https://repo.msys2.org/$origin/$name"
             done
-            pacman -U --noconfirm "${packages[@]}"
-          fi
+            status=$(/usr/bin/gpg --no-options --batch --no-auto-key-retrieve --homedir /etc/pacman.d/gnupg --status-fd=1 --verify "$pkg.sig" "$pkg")
+            printf '%s\n' "$status"
+            awk '$2=="VALIDSIG"{v++} $2=="TRUST_FULLY"||$2=="TRUST_ULTIMATE"{t++} $2~/^(BADSIG|ERRSIG|EXPSIG|EXPKEYSIG|REVKEYSIG|NO_PUBKEY)$/{b++} END{exit !(v==1&&t==1&&!b)}' <<< "$status"
+          }
+          for pkg in "${msys_packages[@]}"; do authenticate msys/x86_64 "$pkg"; done
+          for pkg in "${ucrt_packages[@]}"; do authenticate mingw/ucrt64 "$pkg"; done
+          pacman -U --noconfirm "${msys_packages[@]}" "${ucrt_packages[@]}"
       - name: Build native tools and authenticate corresponding source
         shell: msys2 {0}
         run: |
@@ -96,6 +116,11 @@ jobs:
           hash=$(tail -n 1 "$out/windows-evidence/native-build.log" | cut -d ' ' -f 1)
           [[ "$hash" =~ ^[0-9a-f]{64}$ ]]
           printf '%s' "$hash" > "$out/native-manifest.sha256"
+          # Do not allow a compiler or linked-library version that differs
+          # from the fixed release-notice inventory.
+          for record in 'zlib 1.3.2-1' 'gcc-libs 15.3.0-1' 'gcc 15.3.0-1' 'mingw-w64-ucrt-x86_64-gcc 16.2.0-4' 'mingw-w64-ucrt-x86_64-crt 14.0.0.r426.g4564ee4b5-1' 'mingw-w64-ucrt-x86_64-winpthreads 14.0.0.r426.g4564ee4b5-1'; do
+            grep -Fx "$record" vendor/windows-x86_64/MANIFEST.txt
+          done
       - name: Verify pinned official libusb and freeze installer
         shell: pwsh
         run: |
@@ -119,6 +144,17 @@ jobs:
           $smoke = Join-Path $smoke 'diskos-installer-windows-x86_64'
           python -c "import sys; from pathlib import Path; from diskos_installer import ui_payload; root=Path(sys.argv[1])/'_internal'; assert ui_payload.bundled_ui(root).commit==sys.argv[2]; assert (root/'payload/diskoslogisch-root.pub.pem').read_bytes()==Path('release-keys/root.pub.pem').read_bytes()" $smoke $env:CANDIDATE
           if ($LASTEXITCODE -ne 0) { throw 'Wrong frozen UI or fork trust root' }
+          $python = (Get-Command python.exe).Source
+          $oldPath = $env:PATH
+          try {
+            $env:PATH = "C:\msys64\usr\bin;$oldPath"
+            $env:MSYS2_GNUPGHOME = '/etc/pacman.d/gnupg'
+            & $python -c "import sys; from pathlib import Path; sys.path.insert(0,'tests'); from test_windows_release_inventory import inventory; package=Path(sys.argv[1]); inventory(package,package/'_internal')" $smoke
+            if ($LASTEXITCODE -ne 0) { throw 'Existing exact-package inventory gate failed' }
+          } finally {
+            $env:PATH = $oldPath
+            Remove-Item Env:MSYS2_GNUPGHOME -ErrorAction SilentlyContinue
+          }
           & (Join-Path $smoke 'diskos-installer-cli.exe') doctor 2>&1 | Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'windows-evidence/doctor.log')
           if ($LASTEXITCODE -ne 0) { throw 'Frozen installer doctor failed' }
           $out = Join-Path $env:RUNNER_TEMP 'windows-result'
