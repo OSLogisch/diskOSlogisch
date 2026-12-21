@@ -1,0 +1,138 @@
+name: Windows installer 1.3.3 (test candidate)
+on:
+  push:
+    branches: [build/windows-1.3.3]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    env:
+      CANDIDATE: 4a9b58f47092e059b8ab438273af8c47680f825a
+      ARTIFACT_ID: '17416343610'
+      ARTIFACT_SHA256: 256e35129deefc7bcfaab1d4c912e2619c2cdedbce7f072e3b852a046092dc26
+    steps:
+      - name: Disable checkout line ending conversion
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
+          architecture: x64
+      - name: Verify exact qualified MIPS artifact
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repo = '${{ github.repository }}'
+          $artifact = gh api "repos/$repo/actions/artifacts/$env:ARTIFACT_ID" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $artifact.expired -or $artifact.workflow_run.id -ne 50750715387 -or $artifact.workflow_run.head_sha -cne $env:CANDIDATE -or $artifact.digest -cne "sha256:$env:ARTIFACT_SHA256") { throw 'Wrong or expired CI artifact' }
+          $run = gh api "repos/$repo/actions/runs/50750715387" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.head_sha -cne $env:CANDIDATE -or $run.status -cne 'completed' -or $run.conclusion -cne 'success') { throw 'MIPS/boot qualification not successful' }
+          $archive = Join-Path $env:RUNNER_TEMP 'verified-mips.zip'
+          curl.exe --fail --silent --show-error --location --proto '=https' --proto-redir '=https' -H "Authorization: Bearer $env:GH_TOKEN" -o $archive "https://api.github.com/repos/$repo/actions/artifacts/$env:ARTIFACT_ID/zip"
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:ARTIFACT_SHA256) { throw 'MIPS artifact archive hash mismatch' }
+          $folder = Join-Path $env:RUNNER_TEMP 'verified-mips'
+          Expand-Archive -LiteralPath $archive -DestinationPath $folder
+          python build/stage-windows-133.py $folder
+          if ($LASTEXITCODE -ne 0) { throw 'MIPS payload staging failed' }
+          git add -- payload/mq_ui payload/diskoslogisch-build.json payload/diskoslogisch-root.pub.pem
+          if ($LASTEXITCODE -ne 0) { throw 'Could not stage verified device inputs' }
+          git -c user.name='diskOSlogisch Windows CI' -c user.email='actions@users.noreply.github.com' commit -m "Materialize exact qualified 1.3.3 MIPS artifact for Windows"
+          if ($LASTEXITCODE -ne 0 -or (git status --porcelain --untracked-files=all)) { throw 'Derived packaging revision is not clean' }
+          $evidence = Join-Path $env:RUNNER_TEMP 'windows-evidence'
+          New-Item -ItemType Directory -Path $evidence | Out-Null
+          git format-patch -1 --binary -o $evidence
+          if ($LASTEXITCODE -ne 0) { throw 'Could not preserve derived source patch' }
+          git rev-parse HEAD | Set-Content -Encoding ascii (Join-Path $evidence 'SOURCE_COMMIT')
+          Copy-Item 'payload/diskoslogisch-build.json' $evidence
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MSYS
+          release: false
+          cache: false
+          update: true
+          install: >-
+            gcc make patch tar gzip bzip2 zlib-devel curl
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-pkgconf
+      - name: Authenticate and install exact runtime package
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          pacman -Qkk msys2-keyring
+          pacman-key --list-keys
+          if [[ "$(pacman -Q msys2-runtime)" != 'msys2-runtime 3.6.10-6' ]]; then
+            pkg=msys2-runtime-3.6.10-6-x86_64.pkg.tar.zst
+            cd "$(cygpath -u "$RUNNER_TEMP")"
+            for name in "$pkg" "$pkg.sig"; do
+              curl --fail --location --proto '=https' --proto-redir '=https' -o "$name" "https://repo.msys2.org/msys/x86_64/$name"
+            done
+            status=$(/usr/bin/gpg --no-options --batch --no-auto-key-retrieve --homedir /etc/pacman.d/gnupg --status-fd=1 --verify "$pkg.sig" "$pkg")
+            printf '%s\n' "$status"
+            awk '$2=="VALIDSIG"{v++} $2=="TRUST_FULLY"||$2=="TRUST_ULTIMATE"{t++} $2~/^(BADSIG|ERRSIG|EXPSIG|EXPKEYSIG|REVKEYSIG|NO_PUBKEY)$/{b++} END{exit !(v==1&&t==1&&!b)}' <<< "$status"
+            pacman -U --noconfirm "$pkg"
+          fi
+      - name: Build native tools and authenticate corresponding source
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          [[ "$(cygpath -w /)" == 'C:\msys64' || "$(cygpath -w /)" == 'C:\msys64\' ]]
+          [[ "$(pacman -Q msys2-runtime)" == 'msys2-runtime 3.6.10-6' ]]
+          out="$(cygpath -u "$RUNNER_TEMP")"
+          export MSYS2_GNUPGHOME=/etc/pacman.d/gnupg
+          bash build/fetch-windows-sources.sh "$out/runtime-source"
+          mkdir -p corresponding-source/windows
+          cp "$out/runtime-source/"msys2-runtime-3.6.10-6.src.tar.zst{,.sig} corresponding-source/windows/
+          bash build/build-windows-tools.sh 2>&1 | tee "$out/windows-evidence/native-build.log"
+          hash=$(tail -n 1 "$out/windows-evidence/native-build.log" | cut -d ' ' -f 1)
+          [[ "$hash" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s' "$hash" > "$out/native-manifest.sha256"
+      - name: Verify pinned official libusb and freeze installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pin = Get-Content build/windows-libusb.json -Raw | ConvertFrom-Json
+          $archive = Join-Path $env:RUNNER_TEMP 'libusb.7z'
+          curl.exe --fail --silent --show-error --location --proto '=https' --proto-redir '=https' -o $archive $pin.asset_url
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() -cne $pin.asset_sha256) { throw 'Official libusb archive hash mismatch' }
+          $dllFolder = Join-Path $env:RUNNER_TEMP 'libusb'
+          & 'C:\Program Files\7-Zip\7z.exe' x $archive "-o$dllFolder" $pin.member -y
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot extract pinned DLL' }
+          $dll = Join-Path $dllFolder $pin.member
+          $hash = Get-Content (Join-Path $env:RUNNER_TEMP 'native-manifest.sha256') -Raw
+          & build/build-windows.ps1 -EnableWindowsFlash -LibusbDll $dll -NativeManifestSha256 $hash
+          if ($LASTEXITCODE -ne 0) { throw 'Windows freeze failed' }
+          $zips = @(Get-ChildItem build/dist/windows -Recurse -File -Filter 'diskos-installer-windows-x86_64.zip')
+          if ($zips.Count -ne 1) { throw 'Expected exactly one audited Windows package' }
+          # Run the exact archived CLI on the runner with no flash attempted.
+          $smoke = Join-Path $env:RUNNER_TEMP 'windows-smoke'
+          Expand-Archive -LiteralPath $zips[0].FullName -DestinationPath $smoke
+          python -c "import sys; from pathlib import Path; from diskos_installer import ui_payload; root=Path(sys.argv[1])/'_internal'; assert ui_payload.bundled_ui(root).commit==sys.argv[2]; assert (root/'payload/diskoslogisch-root.pub.pem').read_bytes()==Path('release-keys/root.pub.pem').read_bytes()" $smoke $env:CANDIDATE
+          if ($LASTEXITCODE -ne 0) { throw 'Wrong frozen UI or fork trust root' }
+          & (Join-Path $smoke 'diskos-installer-cli.exe') doctor 2>&1 | Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'windows-evidence/doctor.log')
+          if ($LASTEXITCODE -ne 0) { throw 'Frozen installer doctor failed' }
+          $out = Join-Path $env:RUNNER_TEMP 'windows-result'
+          New-Item -ItemType Directory -Path $out | Out-Null
+          Copy-Item $zips[0].FullName (Join-Path $out 'diskoslogisch-1.3.3-windows-x64-TEST.zip')
+          $digest = (Get-FileHash (Join-Path $out 'diskoslogisch-1.3.3-windows-x64-TEST.zip') -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$digest  diskoslogisch-1.3.3-windows-x64-TEST.zip" | Set-Content -Encoding ascii (Join-Path $out 'SHA256SUMS')
+          'Test candidate. Full MIPS and simulated OTA boot passed. Physical Disc flashing, WLAN and hotspot are not hardware-qualified. Use official FiiO V2.57 firmware only. Extract the complete ZIP; do not relocate the EXE alone.' | Set-Content -Encoding ascii (Join-Path $out 'READ-ME.txt')
+      - uses: actions/upload-artifact@v4
+        with:
+          name: diskoslogisch-1.3.3-windows-x64-TEST
+          path: ${{ runner.temp }}/windows-result/
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-133-build-evidence
+          path: ${{ runner.temp }}/windows-evidence/
+          if-no-files-found: warn
+          retention-days: 30

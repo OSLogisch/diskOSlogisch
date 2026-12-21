@@ -662,9 +662,8 @@ def _patch_fiio_init(path, rep):
 # Floors: argument, environment, then defaults below.
 OTA_DIR = "etc/diskos-ota"
 DEFAULT_MIN_KEY_EPOCH = 1
-# Fork baseline 1.2.3 under major*1000000+minor*1000+patch.
-# Later custom bootstraps must supply their own floor.
-DEFAULT_MIN_UI_EPOCH = 1002003
+# This dedicated Windows 1.3.3 bootstrap must not accept an older UI.
+DEFAULT_MIN_UI_EPOCH = 1003003
 _P256_SPKI_PREFIX = bytes.fromhex("3059301306072a8648ce3d020106082a8648ce3d030107034200")   # SubjectPublicKeyInfo, id-ecPublicKey/prime256v1, uncompressed point
 _OTA_FILES = (("root.pub.pem", 0o644), ("epochs", 0o644), ("diskos-verify.sh", 0o644))
 
