@@ -27,7 +27,7 @@ die(){
 }
 [ "$(id -u)" = 0 ] || die "root on test Disc required"
 awk '$2=="/tmp" && $3=="tmpfs"{ok=1} END{exit !ok}' /proc/mounts || die "volatile /tmp required"
-for tool in wpa_cli ip dnsmasq od tr awk pidof cmp; do command -v "$tool" >/dev/null || die "missing $tool"; done
+for tool in wpa_cli ip dnsmasq od tr awk pidof cmp ln; do command -v "$tool" >/dev/null || die "missing $tool"; done
 wpa_pid= wpa_start=
 wpa_dir=
 wpa_owner(){
@@ -109,6 +109,23 @@ owner_pid=$$
 owner_stamp=$(proc_stamp "$owner_pid")
 [ -n "$owner_stamp" ] || die "cannot identify Hotspot supervisor"
 owner_alive(){ [ "$(proc_stamp "$owner_pid")" = "$owner_stamp" ]; }
+# The radio fence is installed atomically as a hard link to a complete
+# owner record on /tmp. Even death immediately after ln leaves a verifiable
+# owner; a stale/foreign fence must never be removed by this supervisor.
+fence_owned(){
+    [ -f "$marker" ] && [ ! -L "$marker" ] &&
+    [ "$(cat "$marker" 2>/dev/null)" = "$owner_pid $owner_stamp" ] &&
+    [ "$(cat "$base/fence-owner" 2>/dev/null)" = "$owner_pid $owner_stamp" ]
+}
+acquire_fence(){
+    [ ! -e "$marker" ] && [ ! -L "$marker" ] || return 1
+    printf '%s %s\n' "$owner_pid" "$owner_stamp" > "$base/fence-owner" || return 1
+    # All legitimate supervisors share the exclusive base directory.
+    ln "$base/fence-owner" "$marker" || return 1
+    fence_owned || return 1
+    marker_owned=1
+}
+release_fence(){ fence_owned && rm -f "$marker"; }
 # A child waits until its exact PID/starttime is published before exec.
 # If the supervisor dies before publishing it, it never starts the daemon.
 start_tracked(){
@@ -235,10 +252,10 @@ restore_ap_address(){
 }
 recover_radio(){
     # A valid private owner record prevents a stale watchdog from touching
-    # a later session. No WLAN changes occur before fence-owned is created.
+    # a later session. No WLAN changes occur before the atomic fence is installed.
     [ "$(cat "$base/recovery-owner" 2>/dev/null)" = "$owner_pid $owner_stamp" ] || return 1
-    if [ ! -d "$marker" ]; then rm -rf "$base";return 0;fi
-    [ -f "$base/fence-owned" ] || return 1
+    if [ ! -e "$marker" ] && [ ! -L "$marker" ]; then rm -rf "$base";return 0;fi
+    fence_owned || return 1
     set +e
     state RESTORING >/dev/null
     failed=0
@@ -262,7 +279,7 @@ recover_radio(){
         recover_client || failed=1
     fi
     rm -f "$base/password" "$base/http.private"
-    if [ "$failed" = 0 ]; then rmdir "$marker" || failed=1; fi
+    if [ "$failed" = 0 ]; then release_fence || failed=1; fi
     if [ "$failed" = 0 ]; then state OFF >/dev/null;rm -rf "$base";return 0;fi
     state ERROR >/dev/null
     return 1
@@ -274,12 +291,9 @@ start_watchdog(){
         trap '' HUP INT TERM
         while owner_alive; do sleep 1; done
         [ "$(cat "$base/recovery-owner" 2>/dev/null)" = "$owner_pid $owner_stamp" ] || exit 0
-        case "$(cat "$base/state" 2>/dev/null)" in OFF|ERROR|'') 
-            # OFF is also the initial state; a held fence means the
-            # supervisor could have died during cold radio startup.
-            [ -f "$base/fence-owned" ] && [ -d "$marker" ] || exit 0
-            [ "$(cat "$base/state")" != ERROR ] || exit 0;;
-        esac
+        # OFF is also the initial state. An atomic owner record is sufficient
+        # for recovery even before STARTING or the supervisor's local flag.
+        [ "$(cat "$base/state" 2>/dev/null)" != ERROR ] || exit 0
         recover_radio
     ) </dev/null >/dev/null 2>&1 &
     watchdog=$!
@@ -320,7 +334,7 @@ early_cleanup(){
     if [ "$cold" = 1 ]; then
         if [ -z "$cold_pid" ]; then stop_orphan cold || { state ERROR;exit 29; }; fi
         restore_cold || { state ERROR;exit 29; }
-        if [ "$marker_owned" = 1 ]; then rmdir "$marker" || { state ERROR;exit 29; }; fi
+        if [ "$marker_owned" = 1 ] || fence_owned; then release_fence || { state ERROR;exit 29; }; fi
     fi
     state ERROR
     if [ "$ui" = 1 ]; then rm -rf "$base"; fi
@@ -370,9 +384,7 @@ if [ "$cold" = 1 ]; then
     wpa_dir=$base/wpa
     printf 'ctrl_interface=%s\nupdate_config=0\n' "$wpa_dir" > "$base/ap.conf"
     start_watchdog || die "cannot supervise Hotspot recovery"
-    mkdir "$marker" || die "hotspot ownership already held"
-    marker_owned=1
-    : > "$base/fence-owned"
+    acquire_fence || die "hotspot ownership already held"
     radio_touched=1
     rfkill unblock wifi && ip link set dev "$iface" up || die "cannot enable WLAN for Hotspot"
     [ "$(cat "$radio/soft")" = 0 ] && [ "$(radio_flags)" = 1 ] || die "WLAN did not come up"
@@ -552,8 +564,8 @@ cleanup(){
         if client_identity; then kill -CONT "$client" || failed=1; else failed=1; fi
     fi
     rm -f "$base/password" "$base/http.private"
-    if [ "$failed" = 0 ] && [ "$marker_owned" = 1 ]; then
-        rmdir "$marker" || failed=1
+    if [ "$failed" = 0 ] && { [ "$marker_owned" = 1 ] || fence_owned; }; then
+        release_fence || failed=1
     fi
     if [ "$failed" = 0 ]; then
         state OFF; echo "Station settings restored"
@@ -573,9 +585,7 @@ if [ "$ui" = 1 ]; then
     if [ "$marker_owned" = 0 ]; then
         network_ids > "$base/ids.before" || die "cannot snapshot station IDs"
         start_watchdog || die "cannot supervise Hotspot recovery"
-        mkdir "$marker" || die "hotspot ownership already held"
-        marker_owned=1
-        : > "$base/fence-owned"
+        acquire_fence || die "hotspot ownership already held"
     fi
     client=$(pidof udhcpc || :)
     if [ "$cold" = 1 ]; then [ -z "$client" ] || die "stock DHCP started"; fi

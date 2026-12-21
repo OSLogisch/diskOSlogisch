@@ -164,8 +164,10 @@ static void sh_tick(lv_timer_t *t){
         sh_label("Recovering Hotspot...");return;
     }
     /* Admission must time out even while the asynchronous SD handoff waits. */
-    if(!sh_pid&&!sp_exiting&&(uint32_t)(now-sh_since)>45000u&&!wifi_hotspot_result()){
-        int reason=wifi_hotspot_wait_reason();
+    if(!sh_pid&&!sp_exiting&&(uint32_t)(now-sh_since)>45000u){
+        /* The radio lease may already be granted while the SD player lock
+         * is pending. Release WLAN even if the storage handoff stalls. */
+        int reason=wifi_hotspot_result()==0?wifi_hotspot_wait_reason():0;
         sh_error=reason?reason:34;sh_finish(1);return;
     }
     if(sh_sd&&!sp_exiting){

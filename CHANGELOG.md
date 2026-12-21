@@ -16,8 +16,16 @@ Entries follow the Keep a Changelog format, with Added, Changed, and Fixed categ
 - Verify config-save protection before allocating the AP, and recover
   partially allocated temporary networks without changing saved networks
   or needlessly reselecting the station.
-- Keep normal station radio/proc/DHCP code unchanged; add targeted admission,
-  station lease and AP rollback regressions.
+- Accept dynamically allocated WLAN rfkill indices without letting an unrelated
+  disappearing node invalidate a known WLAN. Ignore unrelated long process
+  command lines without accepting an ambiguous owner.
+- Resume a verified empty, idle stock DHCP client with a fresh acquisition
+  instead of waiting indefinitely for release evidence.
+- Bound SD admission even after the radio lease is granted; atomically record
+  the radio fence owner so death during startup cannot strand normal Wi-Fi.
+- Recover a stale unsaved edit marker on cold Hotspot admission only after
+  independently proving stock radio shutdown and absence of both daemons.
+- Cover these failures with native and supervisor lifecycle regressions.
 
 Physical WLAN recovery and the integrated Hotspot are not yet validated.
 No signing or update trust changes.

@@ -339,7 +339,8 @@ During the bounded (45 second) WLAN admission wait the dialog shows the
 last blocking observation: H37 (worker or radio transition busy), H39
 (station still running), H41 (unsaved configuration marker), H42 (pending
 WLAN edit), or H43 (station control socket not ready). The 1.3.3 recovery
-candidate retains the 1.3.1 station radio/proc/power/DHCP implementation.
+candidate restores the 1.3.1 station path and fixes independently reproduced
+radio discovery, process identity and idle-DHCP acquisition defects.
 The normal WLAN worker never needs to qualify a Hotspot; its AP-specific
 gate only hands off at a clean iteration boundary, blocks in-progress or
 unsaved network edits, and checks the existing supplicant control socket.
@@ -361,7 +362,13 @@ before selection does not unnecessarily reselect the station. Re-enable
 config saving only after the AP is absent and the station IDs, enabled
 set and non-AP mode are verified. Release the stock DHCP client and
 resume the unchanged station worker; reset only pre-AP lease evidence.
-Uncertain restoration still retains the fence and requests a reboot.
+The radio fence is an atomically linked owner record rather than a
+directory plus a later flag; a supervisor death immediately after acquiring
+it is recoverable by the independent watchdog. Admission also times out if
+the radio lease was granted but SD handoff stalls. A stale station-edit
+marker can be cleared on cold admission only with independently confirmed
+blocked radio and no possible supplicant or DHCP owner. Uncertain
+restoration still retains the fence and requests a reboot.
 The historical SSH evidence confirms AP mode and reconnect, not this
 integrated supervisor or the current cold-start behavior.
 Hotspot is exposed as a beta candidate, not as hardware-qualified.
