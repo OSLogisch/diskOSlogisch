@@ -59,7 +59,7 @@ jobs:
           cache: false
           update: true
           install: >-
-            make patch tar gzip bzip2 curl binutils diffutils coreutils
+            make patch tar gzip bzip2 curl binutils diffutils coreutils bsdtar
             mingw-w64-ucrt-x86_64-binutils mingw-w64-ucrt-x86_64-pkgconf
       - name: Authenticate exact toolchain and runtime package versions
         shell: msys2 {0}
@@ -83,6 +83,8 @@ jobs:
             mingw-w64-ucrt-x86_64-gcc-libs-16.2.0-4-any.pkg.tar.zst
             mingw-w64-ucrt-x86_64-cc-libs-16.2.0-4-any.pkg.tar.zst
             mingw-w64-ucrt-x86_64-libgomp-16.2.0-4-any.pkg.tar.zst
+            mingw-w64-ucrt-x86_64-libatomic-16.2.0-4-any.pkg.tar.zst
+            mingw-w64-ucrt-x86_64-libquadmath-16.2.0-4-any.pkg.tar.zst
             mingw-w64-ucrt-x86_64-libgcc-16.2.0-4-any.pkg.tar.zst
             mingw-w64-ucrt-x86_64-libstdc++-16.2.0-4-any.pkg.tar.zst
             mingw-w64-ucrt-x86_64-crt-14.0.0.r426.g4564ee4b5-1-any.pkg.tar.zst
@@ -101,7 +103,33 @@ jobs:
           }
           for pkg in "${msys_packages[@]}"; do authenticate msys/x86_64 "$pkg"; done
           for pkg in "${ucrt_packages[@]}"; do authenticate mingw/ucrt64 "$pkg"; done
-          pacman -U --noconfirm "${msys_packages[@]}" "${ucrt_packages[@]}"
+          # Resolve any additional exact-version dependencies from authenticated
+          # package metadata; never ignore dependency or signature failures.
+          packages=("${msys_packages[@]}" "${ucrt_packages[@]}")
+          declare -A supplied=()
+          for pkg in "${packages[@]}"; do
+            name=$(bsdtar -xOf "$pkg" .PKGINFO | sed -n 's/^pkgname = //p')
+            [[ -n "$name" ]]
+            supplied["$name"]=1
+          done
+          for (( i=0; i<${#packages[@]}; i++ )); do
+            while IFS= read -r dep; do
+              [[ "$dep" =~ ^([a-zA-Z0-9_.+~-]+)=([a-zA-Z0-9_.+~-]+)$ ]] || continue
+              name=${BASH_REMATCH[1]}; version=${BASH_REMATCH[2]}
+              [[ -n "${supplied[$name]:-}" ]] && continue
+              if pacman -T "$dep" >/dev/null; then continue; fi
+              case "$name" in
+                mingw-w64-ucrt-x86_64-*) origin=mingw/ucrt64; arch=any ;;
+                *) origin=msys/x86_64; arch=x86_64 ;;
+              esac
+              pkg="$name-$version-$arch.pkg.tar.zst"
+              authenticate "$origin" "$pkg"
+              [[ $(bsdtar -xOf "$pkg" .PKGINFO | sed -n 's/^pkgname = //p') == "$name" ]]
+              supplied["$name"]=1
+              packages+=("$pkg")
+            done < <(bsdtar -xOf "${packages[i]}" .PKGINFO | sed -n 's/^depend = //p')
+          done
+          pacman -U --noconfirm "${packages[@]}"
       - name: Build native tools and authenticate corresponding source
         shell: msys2 {0}
         run: |
