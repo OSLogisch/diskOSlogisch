@@ -6,6 +6,14 @@ Entries follow the Keep a Changelog format, with Added, Changed, and Fixed categ
 
 ## [1.3.3] - WLAN recovery candidate
 
+### Added
+- Local diskOS updates from `diskos-update.dos` in the SD card root. The
+  offline container wraps the six unchanged signed OTA assets, uses the
+  same internal staging and verification path as WLAN, and never writes
+  to the SD card. Restart/rollback semantics and enrolled keys are unchanged.
+- Generate and byte-check the optional offline asset during the existing
+  protected release job. Physical SD import acceptance is still pending.
+
 ### Fixed
 - Restore the previously working 1.3.1 station Wi-Fi radio, process and
   power handling; an unrelated unreadable rfkill entry must not block DHCP.

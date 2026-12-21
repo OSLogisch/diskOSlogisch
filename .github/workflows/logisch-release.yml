@@ -139,6 +139,7 @@ jobs:
           unset LEAF_KEY
           python3 tools/logisch-ota-sign.py --ui target/mq_ui --keys release-keys \
             --leaf "$key" --version "${GITHUB_REF_NAME#v}" --out signed
+          python3 tools/logisch-ota-pack-local.py --assets signed --out signed/diskos-update.dos
       - name: Upload as draft, verify downloaded bytes, then publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -147,17 +148,17 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
               --title "diskOSlogisch ${GITHUB_REF_NAME#v} – software-qualified WLAN test" \
-              --notes "TEST RELEASE: Native, MIPS, OTA transport and emulated boot/rollback qualification passed. Physical Disc hardware acceptance of this build is outstanding, including hotspot and SD writes. Install only if you accept testing and retain a recovery path. Published as latest for compatibility with the installed WLAN updater." signed/diskos-ota-*
+              --notes "TEST RELEASE: Native, MIPS, OTA transport and emulated boot/rollback qualification passed. Physical Disc hardware acceptance of this build is outstanding, including hotspot and SD writes. Install only if you accept testing and retain a recovery path. Published as latest for compatibility with the installed WLAN updater." signed/diskos-ota-* signed/diskos-update.dos
           else
             gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
-              --title "diskOSlogisch ${GITHUB_REF_NAME#v}" --generate-notes signed/diskos-ota-*
+              --title "diskOSlogisch ${GITHUB_REF_NAME#v}" --generate-notes signed/diskos-ota-* signed/diskos-update.dos
           fi
           mkdir downloaded
-          gh release download "$GITHUB_REF_NAME" --dir downloaded --pattern 'diskos-ota-*'
-          for f in signed/diskos-ota-*; do
+          gh release download "$GITHUB_REF_NAME" --dir downloaded --pattern 'diskos-ota-*' --pattern 'diskos-update.dos'
+          for f in signed/diskos-ota-* signed/diskos-update.dos; do
             cmp "$f" "downloaded/${f##*/}"
           done
-          test "$(find downloaded -maxdepth 1 -type f | wc -l)" -eq 6
+          test "$(find downloaded -maxdepth 1 -type f | wc -l)" -eq 7
           remote=$(git ls-remote origin "refs/tags/$GITHUB_REF_NAME" "refs/tags/$GITHUB_REF_NAME^{}")
           target=$(printf '%s\n' "$remote" | awk '$2 ~ /\^\{\}$/ {print $1; found=1} NR==1 {first=$1} END {if(!found) print first}')
           test "$target" = "$GITHUB_SHA"

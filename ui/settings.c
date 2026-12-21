@@ -817,6 +817,7 @@ static const setting_t TABLE[] = {
     { "Device", "Updates", "Allow diskOS Updates", ST_TOGGLE, "ota_allow", 0,1,1, NULL, 0, NULL, system_ota_allow_changed, 1 },
     { "Device", "Updates", "Automatic Update Checks", ST_TOGGLE, "ota_auto", 0,1,1, NULL, 0, NULL, system_ota_auto_changed, 0 },
     { "Device", "Updates", "Update diskOS", ST_ACTION, NULL, 0,0,0, NULL,0, "Check", system_check_update_open, 0 },
+    { "Device", "Updates", "Local diskOS Update", ST_ACTION, NULL, 0,0,0, NULL,0, LV_SYMBOL_RIGHT, system_local_update_open, 0, NULL },
     { "Device", "Updates", "Stock Update Guide", ST_ACTION, NULL, 0,0,0, NULL,0, LV_SYMBOL_RIGHT, system_update_sd_open, 0 },
     { "Device", "Maintenance", "Restart",     ST_ACTION, NULL, 0,0,0, NULL,0, "Restart", apply_restart, 0 },
     { "Device", "Maintenance", "Reset diskOS Settings", ST_ACTION, NULL, 0,0,0, NULL,0, "Reset", system_reset_open, 0 },
@@ -835,6 +836,11 @@ static int get_val(const setting_t *s){
     return s->cfg_key ? cfg_get_int(s->cfg_key, s->def) : 0;
 }
 static void set_val(const setting_t *s, int v){
+    /* The update coordinator owns staging until the result is presented.
+     * Do not persist opt-out or discard pending concurrently with commit. */
+    if(s->cfg_key && !strcmp(s->cfg_key,"ota_allow") && system_ota_update_busy()){
+        ui_toast(tr("Already updating"));lv_async_call(detail_refresh_async,NULL);return;
+    }
 #ifdef DISKOS_SERVER_PREVIEW
     if(s->cfg_key && !strcmp(s->cfg_key, SP_CONNECTION_KEY) && !sp_connection_supported(v)){
         ui_toast("Hotspot not available");

@@ -310,6 +310,7 @@ int sys_reset_settings(void){
 #include "scanner.h"
 #include "version.h"
 #include "ota.h"
+#include "sdio.h"
 #include "i18n.h"
 #include <pthread.h>
 #include <stdatomic.h>
@@ -469,7 +470,7 @@ static void *chk_thread(void *a){
 }
 
 /* Download state: 0 idle, 1 running, 2 finished (release publishes rc), 3 joined, awaiting presentation. */
-static struct { pthread_t th; _Atomic int state; ota_prog_t pg; char tag[40]; int rc; } g_dl;
+static struct { pthread_t th; _Atomic int state; ota_prog_t pg; char tag[40]; int rc, local; } g_dl;
 static lv_timer_t *g_dl_tm;
 static lv_obj_t *g_dl_lbl, *g_dl_bar, *g_dl_cancel, *g_dl_owner;
 static int g_dl_value, g_dl_disabled;
@@ -483,7 +484,20 @@ static void dl_delete(lv_event_t *e){
     dl_forget(o);
     if(g_m == o) g_m = NULL;
 }
-static void *dl_thread(void *a){ (void)a; g_dl.rc = ota_stage(&OTA_DEV, DISKOS_VERSION, g_dl.tag, &g_dl.pg); atomic_store_explicit(&g_dl.state, 2, memory_order_release); return NULL; }
+static void *dl_thread(void *a){
+    (void)a;
+    if(g_dl.local){
+        /* Never read a USB-exported or server-owned card. The worker owns the
+         * lease until all SD handles have closed, including cancellation. */
+        g_dl.rc=OTA_E_MEDIA;
+        if(sd_io_begin()){
+            if(sd_io_mount_snapshot(NULL)!=0)
+                g_dl.rc=ota_stage_local(&OTA_DEV,DISKOS_VERSION,SYS_DEV_PATHS.sd_root,&g_dl.pg);
+            sd_io_end();
+        }
+    }else g_dl.rc=ota_stage(&OTA_DEV, DISKOS_VERSION, g_dl.tag, &g_dl.pg);
+    atomic_store_explicit(&g_dl.state, 2, memory_order_release);return NULL;
+}
 static void dl_status(void){
     if(!ui_screen_backlight_on() || !g_dl_owner || g_m != g_dl_owner) return;
     char t[128]; int ph = atomic_load(&g_dl.pg.phase);
@@ -494,8 +508,8 @@ static void dl_status(void){
     if(cancel == 1 && ph < 3) snprintf(t, sizeof t, "%s", tr("Cancelling..."));
     else if(ph == 2) snprintf(t, sizeof t, "%s", tr("Verifying..."));
     else if(ph == 3) snprintf(t, sizeof t, "%s", tr("Saving..."));
-    else if(value >= 0) snprintf(t, sizeof t, tr("Downloading... %d%%"), value);
-    else snprintf(t, sizeof t, "%s", tr("Downloading..."));
+    else if(value >= 0) snprintf(t, sizeof t, tr(g_dl.local?"Reading SD card... %d%%":"Downloading... %d%%"), value);
+    else snprintf(t, sizeof t, "%s", tr(g_dl.local?"Reading SD card...":"Downloading..."));
     if(strcmp(t, g_dl_text)){ lv_label_set_text(g_dl_lbl, t); snprintf(g_dl_text, sizeof g_dl_text, "%s", t); }
     if(value != g_dl_value){
         lv_bar_set_start_value(g_dl_bar, 0, LV_ANIM_OFF);
@@ -520,32 +534,35 @@ static void dl_tick(lv_timer_t *t){
     atomic_store(&g_dl.state, 0);
     modal_close();
     if(rc == OTA_OK){
-        snprintf(body, sizeof body, "diskOS %s is ready. Restart to finish updating.", g_dl.pg.version);
+        snprintf(body, sizeof body, tr("diskOS %s is ready. Restart to finish updating."), g_dl.pg.version);
         settings_restart_prompt(body);
     } else if(rc == OTA_E_CANCEL) ui_toast("Update cancelled");
     else if(rc == OTA_E_SPACE){
         snprintf(body, sizeof body, "%s (need %d MB free).", ota_err_text(rc), (int)((g_dl.pg.need_free + (1 << 20) - 1) >> 20));
         modal_simple("Update failed", body);
-    } else modal_simple("Update failed", ota_err_text(rc));
+    } else modal_simple(tr("Update failed"), tr(g_dl.local&&rc==OTA_E_BAD?"Update rejected - the package is damaged":ota_err_text(rc)));
 }
 static void cb_dl_cancel(lv_event_t *e){
     if(lv_event_get_code(e) == LV_EVENT_CLICKED)
         (void)ota_request_cancel(&g_dl.pg);
 }
 static void offer_delete(lv_event_t *e){ free(lv_event_get_user_data(e)); }
-static void cb_ota_go(lv_event_t *e){
-    if(lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+static void dl_start(int local,const char *tag){
     if(!ota_allowed()){ ui_toast(ota_err_text(OTA_E_OFF)); return; }
+    if(atomic_load(&g_chk.state)){ui_toast(tr("Already checking"));return;}
+    if(local && (!ota_supported(&OTA_DEV)||!sd_io_allowed()||ota_pcm_running(&OTA_DEV))){
+        ui_toast(tr(!ota_supported(&OTA_DEV)?ota_err_text(OTA_E_UNSUPPORTED):"Pause playback and return to Local first"));return;
+    }
     int idle = 0;
     if(!atomic_compare_exchange_strong(&g_dl.state, &idle, 1)){ ui_toast("Already updating"); return; }
     memset(&g_dl.pg, 0, sizeof g_dl.pg);
-    const char *tag = lv_obj_get_user_data(lv_event_get_target(e));
-    snprintf(g_dl.tag, sizeof g_dl.tag, "%s", tag);
+    g_dl.local=local;
+    snprintf(g_dl.tag, sizeof g_dl.tag, "%s", tag?tag:"");
     if(pthread_create(&g_dl.th, NULL, dl_thread, NULL) != 0){ atomic_store(&g_dl.state, 0); modal_close(); ui_toast("Couldn't start the update"); return; }
     ui_dialog_t d = dlg_open("Updating diskOS");
     g_dl_owner = g_m;
     lv_obj_add_event_cb(g_dl_owner, dl_delete, LV_EVENT_DELETE, NULL);
-    g_dl_lbl = dlg_text(&d, tr("Downloading..."), THEME_CLR_TEXT_MUTED);
+    g_dl_lbl = dlg_text(&d, tr(local?"Reading SD card...":"Downloading..."), THEME_CLR_TEXT_MUTED);
     g_dl_bar = lv_bar_create(d.content);
     lv_obj_set_size(g_dl_bar, lv_pct(100), 12);
     lv_obj_clear_flag(g_dl_bar, LV_OBJ_FLAG_CLICKABLE);
@@ -555,6 +572,37 @@ static void cb_ota_go(lv_event_t *e){
     g_dl_value = -2; g_dl_disabled = 0; g_dl_text[0] = 0;
     dl_status();
     g_dl_tm = lv_timer_create(dl_tick, 200, NULL);
+}
+static void cb_ota_go(lv_event_t *e){
+    if(lv_event_get_code(e)==LV_EVENT_CLICKED){
+        const char *tag=lv_obj_get_user_data(lv_event_get_target(e));
+        dl_start(0,tag);
+    }
+}
+static void cb_local_ota_go(lv_event_t *e){
+    if(lv_event_get_code(e)==LV_EVENT_CLICKED)dl_start(1,NULL);
+}
+void system_local_update_open(int v){
+    (void)v;
+    if(atomic_load(&g_dl.state)){ui_toast(tr("Already updating"));return;}
+    if(!ota_allowed()){ui_toast(tr(ota_err_text(OTA_E_OFF)));return;}
+    if(!ota_supported(&OTA_DEV)){modal_simple(tr("Update failed"),tr(ota_err_text(OTA_E_UNSUPPORTED)));return;}
+    char pv[40],body[120];
+    if(ota_pending(&OTA_DEV,pv,sizeof pv)){
+        snprintf(body,sizeof body,tr("diskOS %s is ready. Restart to finish updating."),pv);
+        settings_restart_prompt(body);return;
+    }
+    if(atomic_load(&g_chk.state)){
+        system_ota_check_cancel_auto();ui_toast(tr("Already checking"));return;
+    }
+    if(!sd_io_allowed()||ota_pcm_running(&OTA_DEV)){
+        modal_simple(tr("Local diskOS Update"),tr("Pause playback and return to Local first"));return;
+    }
+    ui_dialog_t d=dlg_open(tr("Local diskOS Update"));
+    dlg_text(&d,tr("Copy diskos-update.dos to the SD card root. Verify and prepare it now?"),THEME_CLR_TEXT_MUTED);
+    ui_dialog_button(&d,tr("Cancel"),THEME_CLR_TEXT_SECONDARY,cb_close,"system.local_ota_cancel");
+    ui_dialog_button(&d,tr("Update"),THEME_CLR_ACCENT_EMPHASIS,cb_local_ota_go,"system.local_ota_go");
+    ui_dialog_finalize(&d);
 }
 static void chk_tick(lv_timer_t *t){
     int st = atomic_load_explicit(&g_chk.state, memory_order_acquire);
@@ -756,6 +804,7 @@ static void cb_discard_go(lv_event_t *e){
     else ui_toast(tr("Couldn't discard the update"));
     settings_row_values_refresh();
 }
+int system_ota_update_busy(void){return atomic_load(&g_dl.state)!=0;}
 void system_ota_allow_changed(int v){
     char pv[40];
     if(!v) system_ota_check_cancel_auto();

@@ -105,7 +105,7 @@ USB/SquashFS test dependencies.
 Set the protected release environment's `DISKOS_OTA_QUALIFIED_SHA` to the exact full commit SHA only after physical device acceptance. Publication fails closed if it is missing or differs from the tag. Keep signing credentials environment-scoped and prevent unqualified historical workflows from using that environment. Its gated publish job checks the public root fingerprint,
 the build artifact checksums and version monotonicity, signs the six OTA assets
 using the authorized leaf, and verifies them with payload/diskos-verify.sh.
-It uploads a draft release, downloads every asset to compare exact bytes, then
+It packages the offline asset from the same verified bytes, uploads a draft release, downloads every asset to compare exact bytes, then
 makes it the latest release. An existing release is never overwritten. If a
 draft upload fails, inspect it manually; never bypass verification. Ordinary
 pushes and pull requests do not publish.
@@ -120,6 +120,42 @@ leaf through an ordinary app update. Loss of the root, a compromised trust
 anchor, new incompatible stock firmware or changes to the boot verifier may
 require recovery/reinstallation. Test the first OTA on a real Disc before
 relying on the channel. This is not a replacement for hardware testing.
+
+## Offline app update (SD card)
+
+Starting with a build containing the **Local diskOS Update** menu, download
+`diskos-update.dos` from a signed fork release and copy it to the root of the
+microSD card (no ZIP extraction). Return the Disc to Local source, pause
+playback, and open Settings > Device > Local diskOS Update. Confirm the
+import; only the verified version is staged. Restart when prompted, test
+playback and connectivity, then Keep or Go back. Cancellation before commit
+leaves an earlier pending bundle intact. After staging, the SD file is no
+longer needed. Remove it after installation to avoid accidentally trying
+an equal-version update. The **Stock Update Guide** is unrelated.
+
+A released bundle includes the same six signed assets as before, plus the
+optional offline container. Existing six-asset releases can be repacked on
+any trusted computer without a private key:
+
+```sh
+python3 tools/logisch-ota-pack-local.py --assets path/to/six-assets --out diskos-update.dos
+```
+
+The packer verifies against the enrolled public root. The installed read-only
+verifier independently validates the captured bytes when importing and again
+at boot, including anti-rollback floors and rejected hashes. The fixed
+container has `DLOCAL1` followed by LF, six little-endian uint32 lengths and
+six byte streams in OTA asset order; no filenames, scripts or archive paths.
+Each entry is bounded, no network is needed, and only internal staging is
+written. The SD I/O lease prevents a competing USB/server storage handoff
+while the import file is open. A card removal/read failure refuses staging;
+valid bytes already fully copied can be verified independently of the card.
+No change to the read-only boot hook, key or firmware updater is required.
+
+**Existing installations without the Local diskOS Update row cannot import
+this package.** Install the first compatible build through verified WLAN OTA
+or the matching USB installer. The current SD-import implementation has
+software qualification only, not real-device validation.
 
 ## Upstream merges
 

@@ -533,3 +533,18 @@ Couldn't shut down - card busy, try again	无法关机，microSD 卡正忙，请
 Not available on this firmware	此固件不可用	此韌體不可用	このファームウェアでは使用できません	이 펌웨어에서는 사용할 수 없습니다	No disponible en este firmware	Não disponível neste firmware	Non disponibile su questo firmware	Mit dieser Firmware nicht verfügbar	Non disponible avec ce firmware	Недоступно в этой прошивке
 Temperature too high	温度过高	溫度過高	温度が高すぎます	온도가 너무 높습니다	Temperatura demasiado alta	Temperatura demasiado alta	Temperatura troppo alta	Temperatur zu hoch	Température trop élevée	Слишком высокая температура
 Temperature too low	温度过低	溫度過低	温度が低すぎます	온도가 너무 낮습니다	Temperatura demasiado baja	Temperatura demasiado baixa	Temperatura troppo bassa	Temperatur zu niedrig	Température trop basse	Слишком низкая температура
+Local diskOS Update								Lokales diskOS-Update	Mise à jour locale de diskOS	Локальное обновление diskOS
+Copy diskos-update.dos to the SD card root. Verify and prepare it now?								diskos-update.dos ins Hauptverzeichnis der SD-Karte kopieren. Jetzt prüfen und vorbereiten?	Copiez diskos-update.dos à la racine de la carte SD. Vérifier et préparer maintenant ?	Скопируйте diskos-update.dos в корень SD-карты. Проверить и подготовить обновление?
+Reading SD card...								SD-Karte wird gelesen...	Lecture de la carte SD...	Чтение SD-карты...
+Reading SD card... %d%%								SD-Karte wird gelesen... %d%%	Lecture de la carte SD... %d%%	Чтение SD-карты... %d%%
+No diskos-update.dos in the SD card root								Keine diskos-update.dos im Hauptverzeichnis der SD-Karte	Aucun diskos-update.dos à la racine de la carte SD	Нет diskos-update.dos в корне SD-карты
+SD card unavailable or removed. Return to Local and try again.								SD-Karte nicht verfügbar. Zur lokalen Wiedergabe wechseln und erneut versuchen.	Carte SD indisponible ou retirée. Revenez au mode local et réessayez.	SD-карта недоступна или извлечена. Вернитесь в локальный режим и повторите попытку.
+Pause playback and return to Local first								Wiedergabe pausieren und zu Lokal wechseln	Mettez la lecture en pause et revenez au mode local	Приостановите воспроизведение и вернитесь в локальный режим
+Update rejected - the package is damaged								Update abgelehnt – Paket beschädigt	Mise à jour refusée : paquet endommagé	Обновление отклонено: пакет повреждён
+Update refused - older than what you have								Update abgelehnt – Version ist nicht neuer	Mise à jour refusée : version non supérieure	Обновление отклонено: версия не новее
+Update rejected - not signed by diskOS								Update abgelehnt – ungültige Signatur	Mise à jour refusée : signature non valide	Обновление отклонено: недействительная подпись
+Update refused - this version was rolled back on this device								Update abgelehnt – diese Version wurde bereits zurückgesetzt	Mise à jour refusée : cette version a déjà été annulée	Обновление отклонено: эта версия уже была отменена
+diskOS %s is ready. Restart to finish updating.								diskOS %s ist bereit. Zum Aktualisieren neu starten.	diskOS %s est prêt. Redémarrez pour terminer la mise à jour.	diskOS %s готов. Перезапустите устройство для завершения обновления.
+Already updating								Update wird bereits vorbereitet	Mise à jour en cours	Обновление уже выполняется
+Already checking								Updates werden bereits gesucht	Recherche de mises à jour en cours	Проверка обновлений уже выполняется
+Updates are turned off in Settings								Updates sind in den Einstellungen deaktiviert	Les mises à jour sont désactivées dans les paramètres	Обновления отключены в настройках

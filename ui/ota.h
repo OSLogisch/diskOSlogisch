@@ -24,10 +24,14 @@ typedef struct {
 } ota_paths_t;
 extern const ota_paths_t OTA_DEV;
 
-enum { OTA_OK = 0, OTA_E_CANCEL, OTA_E_NET, OTA_E_SPACE, OTA_E_UNSUPPORTED, OTA_E_SIG, OTA_E_OLDER, OTA_E_BAD, OTA_E_IO, OTA_E_OFF, OTA_E_REJECTED };
+enum { OTA_OK = 0, OTA_E_CANCEL, OTA_E_NET, OTA_E_SPACE, OTA_E_UNSUPPORTED, OTA_E_SIG, OTA_E_OLDER, OTA_E_BAD, OTA_E_IO, OTA_E_OFF, OTA_E_REJECTED, OTA_E_LOCAL_FILE, OTA_E_MEDIA };
 
 #define OTA_FETCH_DEADLINE_S 20              /* whole release lookup, CLOCK_MONOTONIC */
 #define OTA_NFILES 6
+#define OTA_LOCAL_NAME "diskos-update.dos"
+/* DLOCAL1\n + six uint32 little-endian sizes + six byte streams (OTA_FILES order). */
+#define OTA_LOCAL_MAGIC "DLOCAL1\n"
+#define OTA_LOCAL_HEADER (8 + 4 * OTA_NFILES)
 #define OTA_MAX_UI (32LL * 1024 * 1024)      /* same cap the verifier applies to mq_ui */
 #ifndef OTA_STALL_S
 #define OTA_STALL_S 40                       /* no download progress for this long = network failure */
@@ -64,6 +68,8 @@ int  ota_fetch_release_cancel(const ota_paths_t *p, char *tag, size_t n, int *ha
 int  ota_wifi_down(const ota_paths_t *p);                             /* 1 = the Wi-Fi interface reports "down" */
 int  ota_supported(const ota_paths_t *p);                             /* 1 = RO verifier + root key + epochs are present */
 int  ota_stage(const ota_paths_t *p, const char *running, const char *tag, ota_prog_t *pg);   /* blocking; OTA_*; caller checks ota_allowed() on the UI thread */
+/* Blocking, same verifier/commit as network. Caller holds a local SD I/O lease. */
+int  ota_stage_local(const ota_paths_t *p, const char *running, const char *sd_root, ota_prog_t *pg);
 int  ota_allowed(void);                                               /* 1 = Settings > Device > Allow diskOS Updates is on (cfg ota_allow, default on) */
 int  ota_discard_pending(const ota_paths_t *p);                       /* 1 = <updates>/pending (and pending.old) is gone; touches nothing else */
 int  ota_pending(const ota_paths_t *p, char *ver, size_t n);          /* 1 = a verified bundle waits for boot */
