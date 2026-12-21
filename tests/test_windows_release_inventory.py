@@ -319,10 +319,18 @@ def inventory(package, data):
     assets = locate('corresponding-source/windows/' + SOURCE).parent
     if not (assets / SOURCE).is_file() or not (assets / (SOURCE + '.sig')).is_file():
         raise ValueError('Missing runtime source/signature')
-    run = subprocess.run(['bash', FETCH.as_posix(), '--verify', assets.as_posix()],
+    # On Windows, resolving 'bash' via the native process search order can
+    # select System32's WSL launcher instead of the trusted MSYS2 installation.
+    # Use the same explicit shell and environment as build-windows.ps1.
+    if os.name == 'nt':
+        shell = [r'C:\msys64\usr\bin\env.exe', 'PATH=/usr/bin:/bin',
+                 '/usr/bin/bash', '--noprofile', '--norc', '-p']
+    else:
+        shell = ['bash']
+    run = subprocess.run(shell + [FETCH.as_posix(), '--verify', assets.as_posix()],
                          capture_output=True, text=True)
     if run.returncode:
-        raise ValueError('Unauthenticated runtime source: ' + run.stderr)
+        raise ValueError(f'Unauthenticated runtime source: {run.stdout}{run.stderr}')
 
 
 @unittest.skipUnless(shutil.which('bash') and os.name != 'nt', 'needs POSIX bash')
