@@ -28,7 +28,7 @@ static const modeinfo_t MODES[] = {
     { 3, "USB Storage",         "Open the card on a computer" },
 #ifdef DISKOS_SERVER_PREVIEW
 #ifdef DISKOS_SERVER_BUNDLED
-    { 0x302, "Server Mode",      "Manage music over Wi-Fi or Hotspot" },
+    { 0x302, "Server Mode",      "Manage music over Wi-Fi" },
 #else
     { 0x302, "Server Mode",      "Wireless diagnostic folder" },
 #endif

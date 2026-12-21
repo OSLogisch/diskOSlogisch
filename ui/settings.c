@@ -697,10 +697,10 @@ static const char *const OPT_FONTSIZE[] = { "Small", "Medium", "Large" };
 static const char *const OPT_ALBUMVIEW[] = { "List", "Cover Flow" };
 #ifdef DISKOS_SERVER_PREVIEW
 #ifdef DISKOS_SERVER_BUNDLED
-static const char *const OPT_SERVER_CONNECTION[] = { "Wi-Fi", "Hotspot (beta)" };
+static const char *const OPT_SERVER_CONNECTION[] = { "Wi-Fi", "Hotspot (paused)" };
 static const char *const OPT_SERVER_STORAGE[SP_STORAGE_COUNT] = { "Read Only", "Full Access" };
 #else
-static const char *const OPT_SERVER_CONNECTION[] = { "Wi-Fi", "Hotspot (test)" };
+static const char *const OPT_SERVER_CONNECTION[] = { "Wi-Fi", "Hotspot (paused)" };
 #endif
 static const char *const OPT_HOTSPOT_DURATION[SP_HOTSPOT_DURATION_COUNT] = { "2 min", "5 min", "10 min", "Until Exit" };
 #endif
@@ -826,6 +826,10 @@ static const setting_t TABLE[] = {
 #define N_SETTINGS ((int)(sizeof(TABLE)/sizeof(TABLE[0])))
 
 static int get_val(const setting_t *s){
+#ifdef DISKOS_SERVER_PREVIEW
+    if(s->cfg_key && !strcmp(s->cfg_key, SP_CONNECTION_KEY))
+        return sp_connection_effective(cfg_get_int(SP_CONNECTION_KEY,SP_CONNECTION_WIFI));
+#endif
 #ifdef DISKOS_SERVER_BUNDLED
     if(s->cfg_key && !strcmp(s->cfg_key,SP_STORAGE_KEY))return sp_storage_value(cfg_get_str(SP_STORAGE_KEY,NULL),fw_os_ver());
 #endif
@@ -842,7 +846,8 @@ static void set_val(const setting_t *s, int v){
         ui_toast(tr("Already updating"));lv_async_call(detail_refresh_async,NULL);return;
     }
 #ifdef DISKOS_SERVER_PREVIEW
-    if(s->cfg_key && !strcmp(s->cfg_key, SP_CONNECTION_KEY) && !sp_connection_supported(v)){
+    if(s->cfg_key && ((!strcmp(s->cfg_key, SP_CONNECTION_KEY) && !sp_connection_supported(v)) ||
+        (!strcmp(s->cfg_key, SP_HOTSPOT_DURATION_KEY) && !sp_connection_supported(SP_CONNECTION_HOTSPOT)))){
         ui_toast("Hotspot not available");
         return; /* do not persist an unsupported mode or touch the radio */
     }
@@ -920,6 +925,9 @@ static void fmt_slider(const setting_t *s, int v, char *buf, int n){
  * firmware in fwcaps.c, and an unmapped firmware gets no command). The row stays visible so it is not a mystery,
  * but says so and is not editable - otherwise the menu would show a choice that silently does nothing. */
 static int setting_unavailable(const setting_t *s){
+#ifdef DISKOS_SERVER_PREVIEW
+    if(s->cfg_key && !strcmp(s->cfg_key, SP_HOTSPOT_DURATION_KEY) && !sp_connection_supported(SP_CONNECTION_HOTSPOT)) return 1;
+#endif
     return s->cfg_key && ((!strcmp(s->cfg_key, "audio_gain") && fw_gain_tag() == NULL)
                        || (!strcmp(s->cfg_key, "artist_class") && !fw_artist_class_settable())
                        || (!strcmp(s->cfg_key, "folder_jump") && !fw_folder_jump_settable())
@@ -932,6 +940,9 @@ static int setting_unavailable(const setting_t *s){
                             || !strcmp(s->cfg_key, "key_double") || !strcmp(s->cfg_key, "key_long")) && !ctl_supported()));
 }
 static const char *val_text(const setting_t *s, char *buf, int n){
+#ifdef DISKOS_SERVER_PREVIEW
+    if(s->cfg_key && !strcmp(s->cfg_key, SP_HOTSPOT_DURATION_KEY) && !sp_connection_supported(SP_CONNECTION_HOTSPOT)) return tr("Off");
+#endif
     if(setting_unavailable(s)) return tr(s->cfg_key && (!strcmp(s->cfg_key, "ota_allow") || !strcmp(s->cfg_key, "ota_auto")) ? "Not supported on this install" : "Not on this firmware");
     /* Outdoor Mode overrides these two while it is on: show what is really in effect, not the saved choice (which
      * stays untouched and comes back when Outdoor Mode is turned off) */
@@ -1820,6 +1831,13 @@ void setlist_refresh(void){
         lv_obj_set_style_text_font(lbl, TF(UI_16), 0);
         lv_obj_set_style_text_color(lbl, TC(TEXT_PRIMARY), 0);
 
+#ifdef DISKOS_SERVER_PREVIEW
+        if(s->cfg_key && !strcmp(s->cfg_key, SP_HOTSPOT_DURATION_KEY) && setting_unavailable(s)){
+            lv_obj_clear_flag(row, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_add_state(row, LV_STATE_DISABLED);
+            lv_obj_set_style_text_color(lbl, TC(TEXT_MUTED), 0);
+        }
+#endif
         char b[24]; const char *value = val_text(s, b, sizeof b);
         lv_obj_t *vl = lv_label_create(row);
         lv_label_set_text(vl, value);

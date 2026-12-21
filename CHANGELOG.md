@@ -4,6 +4,15 @@ All notable changes to diskOS are documented here.
 
 Entries follow the Keep a Changelog format, with Added, Changed, and Fixed categories where applicable.
 
+## [1.3.4] - WLAN rollback candidate
+
+- Restore the station WLAN implementation byte-for-byte from pre-hotfix
+  commit `c0146bf` (1.3.0).
+- Pause Hotspot in settings and at the server entry point; legacy saved
+  Hotspot selections fall back to ordinary Wi-Fi. SD updates and OTA trust
+  policy remain unchanged.
+- Physical WLAN recovery and SD import are not yet hardware-validated.
+
 ## [1.3.3] - WLAN recovery candidate
 
 ### Added

@@ -157,7 +157,7 @@ static int sp_wifi_ip(char out[INET_ADDRSTRLEN]){
 }
 static int sp_network_valid(void){
     if(sp_hotspot_managed)return sp_hotspot_network&&cfg_get_int(SP_CONNECTION_KEY,SP_CONNECTION_WIFI)==SP_CONNECTION_HOTSPOT;
-    if(cfg_get_int(SP_CONNECTION_KEY,SP_CONNECTION_WIFI)!=SP_CONNECTION_WIFI)return 0;
+    if(sp_connection_effective(cfg_get_int(SP_CONNECTION_KEY,SP_CONNECTION_WIFI))!=SP_CONNECTION_WIFI)return 0;
     char ip[INET_ADDRSTRLEN];
     return sp_wifi_ip(ip)&&!strcmp(ip,sp_ip);
 }
@@ -345,7 +345,7 @@ static void sp_mode_start(int suite_choice){
     }
 #endif
     if(opt<0||!sp_binary_ready()||(!opt&&!sp_scratch_ready())){ui_toast("Server files unavailable");return;}
-    if(cfg_get_int(SP_CONNECTION_KEY,SP_CONNECTION_WIFI)!=SP_CONNECTION_WIFI){ui_toast("Select Wi-Fi in Server Connection");return;}
+    if(sp_connection_effective(cfg_get_int(SP_CONNECTION_KEY,SP_CONNECTION_WIFI))!=SP_CONNECTION_WIFI){ui_toast("Select Wi-Fi in Server Connection");return;}
     if(!sp_wifi_ip(sp_ip)){ui_toast("Connect to a private Wi-Fi and wait until connected");return;}
     long pids[SP_NATIVE_SLOTS];unsigned count=0;
     if(native&&suite_choice!=2){
@@ -406,14 +406,14 @@ static void sp_choice_start(lv_event_t *e){
 static void sp_mode_open(void){
     if(sp_choice||sp_dialog||sp_timer){ui_toast("Close Server Mode first");return;}
     if(!ui_server_preview_can_start()){ui_toast("UI or shutdown transition pending");return;}
-    if(!sp_connection_supported(cfg_get_int(SP_CONNECTION_KEY,SP_CONNECTION_WIFI))){ui_toast("Select Wi-Fi in Server Connection");return;}
+    int connection=sp_connection_effective(cfg_get_int(SP_CONNECTION_KEY,SP_CONNECTION_WIFI));
 #ifdef DISKOS_SERVER_BUNDLED
     int fw=fw_os_ver(),storage=sp_storage_value(cfg_get_str(SP_STORAGE_KEY,NULL),fw);
     if(!sp_storage_supported(storage,fw)){ui_toast("Select supported Server Storage");return;}
     if(storage!=SP_STORAGE_RAM&&!sp_sd_root_ready("/tmp/sdcard")){ui_toast("Insert the SD card");return;}
     if(!sp_prepare_bundled()){ui_toast("Server storage unavailable");return;}
 #endif
-    if(cfg_get_int(SP_CONNECTION_KEY,SP_CONNECTION_WIFI)==SP_CONNECTION_HOTSPOT){sp_hotspot_open();return;}
+    if(connection==SP_CONNECTION_HOTSPOT){sp_hotspot_open();return;}
     int suite=sp_marker(SP_SUITE);
     if(suite<=0){sp_mode_start(0);return;}
     if(!sp_binary_ready()||!sp_scratch_ready()||!sp_sd_root_ready(SP_SD_ROOT)){

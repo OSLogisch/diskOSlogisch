@@ -79,8 +79,7 @@ static unsigned wifi_reload_requested,wifi_reload_player;
 #define WIFI_HOTSPOT_MARKER "/tmp/.diskos_hotspot_active"
 /* The worker grants at an iteration boundary, never while executing radio IPC.
  * The boot-scoped marker also fences a new UI after an interrupted session. */
-static atomic_int wifi_hotspot_lease,wifi_hotspot_reason;
-static unsigned wifi_hotspot_serial;
+static atomic_int wifi_hotspot_lease;
 static int wifi_hotspot_marker(void){
     struct stat s;return lstat(WIFI_HOTSPOT_MARKER,&s)==0||errno!=ENOENT;
 }
@@ -449,38 +448,21 @@ static int read_saved_radios(int *wifi, int *bt){
     return 0;
 }
 /* Wi-Fi rfkill state: 1 blocked, 0 unblocked, -1 unknown. */
-static int wifi_rfkill_value(const char *path){
-    FILE *f=fopen(path,"r");if(!f)return -1;
-    char value[8]={0};int ok=fgets(value,sizeof value,f)!=NULL;fclose(f);
-    if(!ok)return -1;
-    if(!strcmp(value,"0")||!strcmp(value,"0\n"))return 0;
-    if(!strcmp(value,"1")||!strcmp(value,"1\n"))return 1;
-    return -1;
-}
 static int wifi_rfkill_blocked(void){
-    /* Kernel indices are dynamic. Incomplete unrelated entries (e.g. BT
-     * disappearing during a scan) must not invalidate an identified WLAN.
-     * Unknown state of the WLAN itself or multiple WLANs stays fail-closed. */
-    DIR *dir=opendir("/sys/class/rfkill");if(!dir)return -1;
-    struct dirent *entry;int found=0,result=-1;
-    for(;;){
-        errno=0;entry=readdir(dir);
-        if(!entry){if(errno)result=-1;break;}
-        const char *id=entry->d_name;
-        if(strncmp(id,"rfkill",6)||!id[6]||id[6+strspn(id+6,"0123456789")])continue;
-        char path[320],type[32]={0};
-        if(snprintf(path,sizeof path,"/sys/class/rfkill/%s/type",id)>=(int)sizeof path){result=-1;break;}
-        FILE *f=fopen(path,"r");if(!f)continue;
-        int ok=fgets(type,sizeof type,f)!=NULL;fclose(f);
-        if(!ok||(strcmp(type,"wlan\n")&&strcmp(type,"wlan")))continue;
-        if(found++){result=-1;break;}
-        snprintf(path,sizeof path,"/sys/class/rfkill/%s/soft",id);
-        int soft=wifi_rfkill_value(path);
-        snprintf(path,sizeof path,"/sys/class/rfkill/%s/hard",id);
-        int hard=wifi_rfkill_value(path);
-        result=soft==1||hard==1?1:soft==0&&hard==0?0:-1;
+    for(int i = 0; i < 12; i++){
+        char p[64]; snprintf(p, sizeof p, "/sys/class/rfkill/rfkill%d/type", i);
+        FILE *f = fopen(p, "r"); if(!f) continue;
+        char t[16] = {0}; char *r = fgets(t, sizeof t, f); fclose(f);
+        if(!r || strncmp(t, "wlan", 4) != 0) continue;
+        snprintf(p, sizeof p, "/sys/class/rfkill/rfkill%d/soft", i);
+        f = fopen(p, "r"); if(!f) return -1;
+        int soft = -1; if(fscanf(f, "%d", &soft) != 1) soft = -1; fclose(f);
+        snprintf(p, sizeof p, "/sys/class/rfkill/rfkill%d/hard", i);
+        f = fopen(p, "r"); if(!f) return -1;
+        int hard = -1; if(fscanf(f, "%d", &hard) != 1) hard = -1; fclose(f);
+        return soft == 1 || hard == 1 ? 1 : (soft == 0 && hard == 0 ? 0 : -1);
     }
-    closedir(dir);return found==1?result:-1;
+    return -1;
 }
 /* Effective Wi-Fi the way stock's wifi_down.sh leaves it: 0 = no supplicant AND radio rfkill-blocked, 1 = either one
  * says on, -1 = could not tell (probe failed / no rfkill switch). */
@@ -569,41 +551,27 @@ static int wifi_proc_stat(int pid, struct wifi_proc *p, int *parent){
     }
     p->pid = pid; p->start = start; return start != 0;
 }
-static int wifi_proc_match_ex(int pid, const char *name,int require_iface){
-    char path[64],buf[2048];snprintf(path,sizeof path,"/proc/%d/cmdline",pid);
-    FILE *f=fopen(path,"r");if(!f)return errno==ENOENT||errno==ESRCH?0:-1;
-    size_t n=fread(buf,1,sizeof buf-1,f);int err=ferror(f);fclose(f);buf[n]=0;
-    if(err)return -1;
-    if(!n)return 0;
-    /* Only a complete argv[0] (and BusyBox applet argv[1]) can rule a process
-     * out. An unrelated long argv is not an ambiguous WLAN owner. */
-    if(!memchr(buf,0,n))return -1;
-    const char *first=strrchr(buf,'/');first=first?first+1:buf;
-    size_t i=strlen(buf)+1;
-    int app=!strcmp(first,name);
-    if(!app&&!strcmp(first,"busybox")&&i<n){
-        if(!memchr(buf+i,0,n-i))return -1;
-        const char *base=strrchr(buf+i,'/');base=base?base+1:buf+i;
-        app=!strcmp(base,name);
+static int wifi_proc_match(int pid, const char *name){
+    char path[64], buf[2048]; snprintf(path, sizeof path, "/proc/%d/cmdline", pid);
+    FILE *f = fopen(path, "r"); if(!f) return errno == ENOENT ? 0 : -1;
+    size_t n = fread(buf, 1, sizeof buf - 1, f); int err = ferror(f); fclose(f); buf[n] = 0;
+    if(err || n == sizeof buf - 1) return -1;
+    if(!n) return 0;
+    const char *first = strrchr(buf, '/'); first = first ? first + 1 : buf;
+    int app = 0, iface = 0;
+    for(size_t i = 0; i < n; ){
+        const char *arg = buf + i, *base = strrchr(arg, '/'); base = base ? base + 1 : arg;
+        if((i == 0 || (i == strlen(buf) + 1 && !strcmp(first, "busybox"))) && !strcmp(base, name)) app = 1;
+        if(!strcmp(arg, "-iwlan0")) iface = 1;
+        if(!strcmp(arg, "-i") && i + strlen(arg) + 1 < n && !strcmp(arg + strlen(arg) + 1, "wlan0")) iface = 1;
+        i += strlen(arg) + 1;
     }
-    if(!app)return 0;
-    if(!require_iface)return 1; /* possible owner; enough to disprove absence */
-    /* Never signal a plausible owner with truncated/unverified arguments. */
-    if(n==sizeof buf-1||buf[n-1]!=0)return -1;
-    for(;i<n;){
-        const char *arg=buf+i;size_t next=i+strlen(arg)+1;
-        if(!strcmp(arg,"-iwlan0"))return 1;
-        if(!strcmp(arg,"-i")&&next<n&&!strcmp(buf+next,"wlan0"))return 1;
-        i=next;
-    }
-    return 0;
+    return app && iface;
 }
-static int wifi_proc_match(int pid,const char *name){return wifi_proc_match_ex(pid,name,1);}
 static int wifi_proc_find(const char *name, struct wifi_proc *p){
     DIR *d = opendir("/proc"); if(!d) return 0;
     struct dirent *e; int count = 0, parent; struct wifi_proc found = {0};
-    for(;;){
-        errno=0;e=readdir(d);if(!e){if(errno)count+=2;break;}
+    while((e = readdir(d))){
         int pid = atoi(e->d_name); if(pid <= 0) continue;
         int match = wifi_proc_match(pid, name);
         if(match < 0){ count += 2; continue; }
@@ -614,19 +582,17 @@ static int wifi_proc_find(const char *name, struct wifi_proc *p){
     closedir(d); if(count != 1) memset(p, 0, sizeof *p); return count == 1;
 }
 /* Fail closed on unreadable proc data; multiple clients also forbid startup. */
-static int wifi_proc_absent(const char *name,int require_iface){
+static int wifi_dhcp_absent(void){
     DIR *d = opendir("/proc"); if(!d) return -1;
     struct dirent *e; int absent = 1;
-    for(;;){
-        errno=0;e=readdir(d);if(!e){if(errno)absent=-1;break;}
+    while((e = readdir(d))){
         int pid = atoi(e->d_name); if(pid <= 0) continue;
-        int match = wifi_proc_match_ex(pid,name,require_iface);
+        int match = wifi_proc_match(pid, "udhcpc");
         if(match < 0) absent = -1;
         else if(match){ absent = 0; break; }
     }
     closedir(d); return absent;
 }
-static int wifi_dhcp_absent(void){return wifi_proc_absent("udhcpc",1);}
 static int wifi_proc_eq(struct wifi_proc a, struct wifi_proc b){ return a.pid && a.pid == b.pid && a.start == b.start; }
 static int wifi_lease_signal_context(int sig);
 static int wifi_dhcp_signal(struct wifi_proc expected, int sig){
@@ -725,14 +691,7 @@ static void wifi_lease_advance(const struct wifi_obs *o, uint32_t now){
         int first = !g_lease.epoch && g_lease.seen_empty && o->ip == 0;
         g_lease.net = *o; g_lease.intent = g_intent_epoch; g_lease.player = ipc_generation();
         g_lease.epoch++; g_lease.since = now; g_lease.seen_empty = first; g_lease.resume = LEASE_NONE;
-        if(o->ip==0 && o->idle && !o->sockets){
-            /* An idle, already empty station has no lease to release. This
-             * includes the stock client resumed after an AP ends. Recheck
-             * exact process/network/empty state in wifi_dhcp_signal. */
-            g_lease.seen_empty=1;
-            g_lease.phase=wifi_dhcp_signal(o->dhcp,SIGUSR1)?LEASE_ACQUIRE:LEASE_FAILED;
-            if(g_lease.phase==LEASE_ACQUIRE)g_lease.released=g_lease.release_evidence=0;
-        }else if(first) g_lease.phase = LEASE_ACQUIRE;
+        if(first) g_lease.phase = LEASE_ACQUIRE;
         else if(g_lease.released){
             g_lease.seen_empty = 1;
             g_lease.phase = wifi_dhcp_signal(o->dhcp, SIGUSR1) ? LEASE_ACQUIRE : LEASE_FAILED;
@@ -747,7 +706,7 @@ static void wifi_lease_advance(const struct wifi_obs *o, uint32_t now){
     if(now - g_lease.since > 30000){ g_lease.phase = LEASE_FAILED; return; }
     if(g_lease.phase == LEASE_RELEASE){
         if(o->ip == 1 || o->sockets || !o->idle) g_lease.release_evidence = 1;
-        if(g_lease.released || (o->ip==0 && o->idle && !o->sockets)){
+        if(g_lease.released){
             g_lease.seen_empty = 1; g_lease.since = now;
             g_lease.phase = wifi_dhcp_signal(o->dhcp, SIGUSR1) ? LEASE_ACQUIRE : LEASE_FAILED;
             if(g_lease.phase == LEASE_ACQUIRE) g_lease.released = g_lease.release_evidence = 0;
@@ -1850,58 +1809,6 @@ static int wifi_worker_step(struct wifi_worker_state *state){
     if(!g_reco_hold && wifi_want() && g_lease.phase!=LEASE_READY)wait=ui_deadline_min(wait,now,g_lease_check+g_lease_retry_ms);
     return (int)wait;
 }
-#ifdef DISKOS_SERVER_PREVIEW
-/* A pending request is a bounded wait, not ownership. The ordinary worker
- * must finish its in-flight power/connection housekeeping before we park it.
- * Hardware ownership checks are performed independently by the AP helper. */
-static int wifi_hotspot_gate(void){
-    if(wifi_seed>=0||!wifi_current()||g_reco_hold||g_conn_active||g_scanning)return 37;
-    if(g_wifi_launch>0){
-        pid_t reaped=waitpid(g_wifi_launch,NULL,WNOHANG);
-        if(reaped==g_wifi_launch||(reaped<0&&errno==ECHILD))g_wifi_launch=0;
-        if(g_wifi_launch>0)return 37;
-    }
-    /* A failed connect/save can leave a write-ahead marker after stock
-     * shutdown destroyed the unsaved daemon RAM. Recover only on proven
-     * Off, with no possible supplicant/client (even on a different iface).
-     * Never clear while station config could still be live. */
-    struct stat pending;
-    int marked=lstat(WIFI_ATTEMPT_MARKER,&pending)==0||errno!=ENOENT;
-    if(!wifi_want()&&(marked||g_conn_dirty||g_save_pending)&&
-       wifi_rfkill_blocked()==1&&wifi_proc_absent("wpa_supplicant",0)==1&&
-       wifi_proc_absent("udhcpc",0)==1&&wifi_current()&&!wifi_want()&&wifi_attempt_clear()){
-        g_conn_dirty=g_save_pending=0;
-        g_initial_reload=g_sanitize_pending=1;
-        marked=0;
-    }
-    if(g_conn_dirty||g_save_pending)return 42;
-    if(marked)return 41;
-    /* C only grants ownership of our worker. The helper independently
-     * checks the actual station/radio/client, after the worker is parked.
-     * Do not depend on the station DHCP lease, unrelated /proc entries or
-     * the station rfkill index limit to admit the proven AP transition. */
-    if(wifi_want()&&!wpa_ready())return 43;
-    if(!wifi_want()&&wpa_ready())return 39;
-    return 0;
-}
-static void wifi_hotspot_try_grant(void){
-    /* A cancellation followed by a new request cannot reuse a stale probe. */
-    pthread_mutex_lock(&wifi_mu);
-    unsigned serial=wifi_hotspot_serial;
-    int pending=atomic_load(&wifi_hotspot_lease)==1;
-    pthread_mutex_unlock(&wifi_mu);
-    if(!pending)return;
-    int want=wifi_want(),reason=wifi_hotspot_gate();
-    if(wifi_hotspot_marker())reason=37;
-    pthread_mutex_lock(&wifi_mu);
-    if(serial==wifi_hotspot_serial&&atomic_load(&wifi_hotspot_lease)==1){
-        if(wifi_has_request||atomic_load(&wifi_reload_freeze)||!wifi_current()||want!=wifi_want())reason=37;
-        atomic_store(&wifi_hotspot_reason,reason);
-        if(!reason)atomic_store(&wifi_hotspot_lease,want?2:3);
-    }
-    pthread_mutex_unlock(&wifi_mu);
-}
-#endif
 static void *wifi_worker(void *unused){
     (void)unused;
     uint32_t now=wifi_now();
@@ -1911,7 +1818,32 @@ static void *wifi_worker(void *unused){
 #endif
     for(;;){
 #ifdef DISKOS_SERVER_PREVIEW
-        if(atomic_load(&wifi_hotspot_lease)==1)wifi_hotspot_try_grant();
+        if(atomic_load(&wifi_hotspot_lease)==1){
+            struct wifi_proc client={0};int sockets=0;
+            /* /proc inspection belongs on the worker, outside the UI submit lock. */
+            struct wifi_proc supplicant={0};
+            int eligible=wifi_seed<0&&wifi_current()&&!g_reco_hold&&!g_conn_active&&
+                !g_conn_dirty&&!g_save_pending&&!g_initial_reload&&!g_scanning&&
+                g_wifi_launch<=0;
+            if(eligible&&!wifi_want()){
+                /* The supervisor rechecks exclusive ownership, software and
+                 * hardware rfkill separately before making any changes. */
+                eligible=wifi_rfkill_blocked()==1&&!wifi_radio_on()&&wifi_dhcp_absent()==1;
+            }else if(eligible){
+                eligible=wifi_proc_find("wpa_supplicant",&supplicant);
+                if(wifi_proc_find("udhcpc",&client)){
+                    int has_ip=wifi_ipv4();
+                    eligible=eligible&&wifi_dhcp_idle(client,&sockets)&&
+                        (has_ip==0||(has_ip==1&&!sockets&&g_lease.phase==LEASE_READY&&wifi_proc_eq(client,g_lease.net.dhcp)));
+                }else eligible=eligible&&wifi_ipv4()==0&&wifi_dhcp_absent()==1;
+            }
+            pthread_mutex_lock(&wifi_mu);
+            if(atomic_load(&wifi_hotspot_lease)==1){
+                eligible=eligible&&!wifi_has_request&&!atomic_load(&wifi_reload_freeze)&&wifi_current();
+                atomic_store(&wifi_hotspot_lease,eligible?(wifi_want()?2:3):-1);
+            }
+            pthread_mutex_unlock(&wifi_mu);
+        }
         int own_hotspot=atomic_load(&wifi_hotspot_lease)>=2;
         if(own_hotspot||wifi_hotspot_marker()){
             hotspot_parked=1;
@@ -1924,8 +1856,7 @@ static void *wifi_worker(void *unused){
         }
         if(hotspot_parked){
             hotspot_parked=0;wifi_monitor_lost();
-            memset(&g_lease,0,sizeof g_lease);wifi_lease_retry_reset();
-            state.control_failed=0;
+            g_lease.phase=LEASE_NONE;wifi_lease_retry_reset();
             state.health=state.reco=wifi_now();
         }
 #endif
@@ -1936,11 +1867,6 @@ static void *wifi_worker(void *unused){
         }
         int wait=wifi_worker_step(&state);
         if(wait<0)continue;
-#ifdef DISKOS_SERVER_PREVIEW
-        /* Retry only during the UI's bounded admission window. Normal idle
-         * polling and battery behavior are unchanged. */
-        if(atomic_load(&wifi_hotspot_lease)==1&&wait>250)wait=250;
-#endif
         struct pollfd fds[3]={{wifi_pipe[0],POLLIN,0},{g_monitor_fd,POLLIN,0},{g_netlink_fd,POLLIN,0}};
         poll(fds,3,wait);char b[64];while(read(wifi_pipe[0],b,sizeof b)>0){}
     }
@@ -2044,18 +1970,17 @@ void wifi_supervise(void){
 int wifi_hotspot_begin(void){
     pthread_mutex_lock(&wifi_mu);
     int ok=wifi_started&&!wifi_hotspot_blocked()&&!wifi_has_request&&!atomic_load(&wifi_reload_freeze);
-    if(ok){wifi_hotspot_serial++;atomic_store(&wifi_hotspot_reason,37);atomic_store(&wifi_hotspot_lease,1);wifi_poke();}
+    if(ok){atomic_store(&wifi_hotspot_lease,1);wifi_poke();}
     pthread_mutex_unlock(&wifi_mu);return ok;
 }
 int wifi_hotspot_result(void){
     int lease=atomic_load(&wifi_hotspot_lease);
     return lease>=2?lease-1:lease==1?0:-1;
 }
-int wifi_hotspot_wait_reason(void){return atomic_load(&wifi_hotspot_reason);}
 void wifi_hotspot_end(void){
     /* The pre-AP station snapshot is no longer valid; wait for a fresh lease. */
     g_view.ready=0;g_view.online=-1;
-    pthread_mutex_lock(&wifi_mu);wifi_mail_ready=0;wifi_hotspot_serial++;atomic_store(&wifi_hotspot_lease,0);wifi_poke();
+    pthread_mutex_lock(&wifi_mu);wifi_mail_ready=0;atomic_store(&wifi_hotspot_lease,0);wifi_poke();
     pthread_mutex_unlock(&wifi_mu);
 }
 #endif

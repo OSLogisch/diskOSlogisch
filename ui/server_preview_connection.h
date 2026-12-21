@@ -5,7 +5,11 @@
 #define SP_CONNECTION_KEY "server_connection"
 enum { SP_CONNECTION_WIFI=0, SP_CONNECTION_HOTSPOT=1, SP_CONNECTION_COUNT=2 };
 static inline int sp_connection_supported(int mode){
-    return mode==SP_CONNECTION_WIFI||mode==SP_CONNECTION_HOTSPOT;
+    /* Pause AP mode until it can be qualified on hardware. */
+    return mode==SP_CONNECTION_WIFI;
+}
+static inline int sp_connection_effective(int saved){
+    return sp_connection_supported(saved)?saved:SP_CONNECTION_WIFI;
 }
 #define SP_HOTSPOT_DURATION_KEY "server_hotspot_duration"
 #define SP_STORAGE_KEY "server_storage"

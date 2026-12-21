@@ -6,7 +6,7 @@
 static pid_t sh_pid;
 static unsigned sh_generation;
 static uint32_t sh_since;
-static int sh_session,sh_stopping,sh_active,sh_close,sh_fault,sh_error;
+static int sh_session,sh_stopping,sh_active,sh_close,sh_fault;
 static int sh_storage,sh_sd,sh_returning,sh_result,sh_radio_done,sh_recovering;
 static int sh_managed_started,sh_managed_done;
 static uint32_t sh_recovery_since;
@@ -44,37 +44,6 @@ static void sh_clear(void){
 static void sh_label(const char *text){
     if(sp_status&&strcmp(lv_label_get_text(sp_status),text))lv_label_set_text(sp_status,text);
 }
-/* Fixed status codes only: never display a supplicant log, SSID or key. */
-static const char *sh_failure_reason(int code){
-    switch(code){
-    case 20:return "H20: Required tool or setup missing";
-    case 21:return "H21: WLAN ownership refused";
-    case 22:return "H22: Radio not safely available";
-    case 23:return "H23: Supplicant start failed";
-    case 24:return "H24: Network safety check failed";
-    case 25:return "H25: AP setup failed";
-    case 26:return "H26: DHCP failed";
-    case 27:return "H27: Web server failed";
-    case 28:return "H28: Hotspot connection lost";
-    case 29:return "H29: Restore uncertain";
-    case 31:return "H31: AP capability unavailable";
-    case 32:return "H32: WLAN config check failed";
-    case 33:return "H33: SD handoff failed";
-    case 34:return "H34: Startup timed out";
-    case 35:return "H35: WLAN not ready";
-    case 36:return "H36: Cannot start helper";
-    case 37:return "H37: WLAN worker busy";
-    case 38:return "H38: WLAN still enabled";
-    case 39:return "H39: Station still running";
-    case 40:return "H40: DHCP still running";
-    case 41:return "H41: Unsaved WLAN config";
-    case 42:return "H42: WLAN edit pending";
-    case 43:return "H43: WLAN control not ready";
-    case 44:return "H44: WLAN rfkill unreadable";
-    case 45:return "H45: DHCP state unreadable";
-    default:return "H01: Unexpected helper failure";
-    }
-}
 static int sh_launch(int cold){
     const char *duration=sp_hotspot_duration_seconds(
         cfg_get_int(SP_HOTSPOT_DURATION_KEY,SP_HOTSPOT_DURATION_DEFAULT));
@@ -111,26 +80,18 @@ static void sh_finish(int failed){
     if(sh_sd){
         /* No SD return while the AP supervisor may still own its HTTP writer. */
         struct stat st;int fenced=lstat(SH_FENCE,&st)==0||errno!=ENOENT;
-        if(fenced||sp_album_recovery_needed()){sh_fault=1;sh_error=29;}
+        if(fenced||sp_album_recovery_needed())sh_fault=1;
         if(!sh_returning)sh_result=failed||sh_fault;
-        else sh_result|=sh_fault;
         sh_returning=1;
         int done=ui_server_sd_end(fenced||sp_album_recovery_needed()?-1:
             sh_storage==SP_STORAGE_FULL?1:0);
         if(!done){sh_label("Restoring Local Playback...");return;}
-        if(done<0){sh_result=1;if(sh_error!=29)sh_error=33;}
+        if(done<0)sh_result=1;
         sh_sd=0;failed=sh_result;
     }
     lv_timer_del(sp_timer);sp_timer=NULL;sh_session=sp_hotspot_managed=sp_hotspot_network=0;power_set_hold(POWER_HOLD_SERVER,0);mark_selected();
     if(sh_close&&!failed&&sp_dialog){lv_obj_delete(sp_dialog);return;}
-    if(failed){
-        char msg[128];
-        snprintf(msg,sizeof msg,"%s\n%s",sh_failure_reason(sh_error),
-            sh_error==29?"Reboot before retry":
-            sh_error==22||sh_error==23||sh_error==43?"Enable Wi-Fi and retry":
-            "WLAN control released");
-        sh_label(msg);
-    }else sh_label("Hotspot stopped\nWi-Fi restoring");
+    sh_label(failed?"Hotspot stopped / failed\nIf WLAN does not recover, reboot":"Hotspot stopped\nWi-Fi restoring");
 }
 static void sh_deleted(lv_event_t *e){
     (void)e;sp_dialog=sp_status=sh_content=sh_qr=NULL;sp_exiting=1;
@@ -158,33 +119,21 @@ static void sh_tick(lv_timer_t *t){
     if(sh_recovering){
         struct stat st;int fenced=lstat(SH_FENCE,&st)==0||errno!=ENOENT;
         char state[32]={0};
-        if(!fenced){sh_recovering=0;sh_result=1;sh_returning=1;sh_finish(1);return;}
+        if(!fenced){sh_recovering=0;sh_result=sp_hotspot_managed;sh_returning=1;sh_finish(sh_result);return;}
         if((sh_read(SH_BASE "/state",state,sizeof state)&&!strcmp(state,"ERROR\n"))||
-           (uint32_t)(now-sh_recovery_since)>180000u){sh_error=29;sh_recovering=0;sh_returning=sh_result=1;sh_finish(1);return;}
+           (uint32_t)(now-sh_recovery_since)>180000u){sh_recovering=0;sh_returning=sh_result=1;sh_finish(1);return;}
         sh_label("Recovering Hotspot...");return;
-    }
-    /* Admission must time out even while the asynchronous SD handoff waits. */
-    if(!sh_pid&&!sp_exiting&&(uint32_t)(now-sh_since)>45000u){
-        /* The radio lease may already be granted while the SD player lock
-         * is pending. Release WLAN even if the storage handoff stalls. */
-        int reason=wifi_hotspot_result()==0?wifi_hotspot_wait_reason():0;
-        sh_error=reason?reason:34;sh_finish(1);return;
     }
     if(sh_sd&&!sp_exiting){
         int locked=ui_server_sd_poll();
-        if(locked<0){sh_error=33;sh_fault=1;sp_exiting=1;}
+        if(locked<0){sh_fault=1;sp_exiting=1;}
         else if(!locked&&!sh_pid){sh_label("Waiting for player lock...");return;}
     }
     if(!sh_pid){
         if(sp_exiting){sh_finish(sh_fault);return;}
         int result=wifi_hotspot_result();
-        if(result<0){sh_error=35;sh_finish(1);return;}
-        if(!result){
-            int reason=wifi_hotspot_wait_reason();
-            char msg[96];snprintf(msg,sizeof msg,"Preparing Hotspot...\n%s",sh_failure_reason(reason?reason:37));
-            sh_label(msg);return;
-        }
-        if(result>0){if(!sh_launch(result==2)){sh_error=36;sh_finish(1);return;}sh_since=now;sh_label("Starting Hotspot...");}
+        if(result<0||(uint32_t)(now-sh_since)>10000){sh_finish(1);return;}
+        if(result>0){if(!sh_launch(result==2)){sh_finish(1);return;}sh_since=now;sh_label("Starting Hotspot...");}
         return;
     }
     int status=0;pid_t r=waitpid(sh_pid,&status,WNOHANG);
@@ -196,10 +145,6 @@ static void sh_tick(lv_timer_t *t){
             sh_recovering=1;sh_recovery_since=now;sh_clear();lv_timer_set_period(sp_timer,250);
             sh_label("Recovering Hotspot...");return;
         }
-        if(fenced)sh_error=29;
-        else if(r>0&&WIFEXITED(status)&&WEXITSTATUS(status)!=0&&WEXITSTATUS(status)!=10)
-            sh_error=WEXITSTATUS(status);
-        else if(r<0||!WIFEXITED(status))sh_error=1;
         sh_result=sh_fault||fenced||r<0||!WIFEXITED(status)||(WEXITSTATUS(status)!=0&&WEXITSTATUS(status)!=10);
         sh_returning=1;sh_finish(sh_result);return;
     }
@@ -210,7 +155,7 @@ static void sh_tick(lv_timer_t *t){
             sp_hotspot_network=1;
             if(!sh_managed_started&&!sp_exiting){
                 sh_active=sh_managed_started=1;
-                if(!sp_managed_start(now)){sh_error=33;sh_fault=sp_exiting=1;sh_managed_done=1;}
+                if(!sp_managed_start(now)){sh_fault=sp_exiting=1;sh_managed_done=1;}
             }
             if(sh_managed_started&&!sh_managed_done){
                 if(sp_phase_update(now)){
@@ -238,7 +183,7 @@ static void sh_tick(lv_timer_t *t){
             sh_label("Restoring Wi-Fi...");return;
         }
     }
-    if(!sh_active&&!sh_stopping&&(uint32_t)(now-sh_since)>45000){sh_error=34;sp_exiting=1;sh_fault=1;}
+    if(!sh_active&&!sh_stopping&&(uint32_t)(now-sh_since)>45000){sp_exiting=1;sh_fault=1;}
     if(sp_exiting&&!sh_stopping){
         sh_stopping=1;sh_clear();(void)kill(sh_pid,SIGTERM);
         lv_timer_set_period(sp_timer,250);
@@ -266,6 +211,7 @@ static void sh_tick(lv_timer_t *t){
     }
 }
 static void sp_hotspot_open(void){
+    if(!sp_connection_supported(SP_CONNECTION_HOTSPOT)){ui_toast("Hotspot not available");return;}
     if(fw_os_ver()!=257){ui_toast("Hotspot requires V2.57");return;}
     if(!ui_server_preview_can_start()||ui_get_source_mode()!=0||ui_detect_source_mode()!=0||
        ui_source_switch_pending()||ui_source_switch_failed()||
@@ -300,7 +246,7 @@ static void sp_hotspot_open(void){
     }
     if(!wifi_hotspot_begin()){ui_toast("Wi-Fi is busy. Try again shortly");return;}
     sp_hotspot_managed=managed;sh_managed_started=sh_managed_done=0;
-    sp_exiting=sh_stopping=sh_active=sh_close=sh_fault=sh_error=sh_returning=sh_result=sh_radio_done=sh_sd=sh_recovering=0;sh_pid=0;sh_generation=ipc_generation();sh_since=lv_tick_get();
+    sp_exiting=sh_stopping=sh_active=sh_close=sh_fault=sh_returning=sh_result=sh_radio_done=sh_sd=sh_recovering=0;sh_pid=0;sh_generation=ipc_generation();sh_since=lv_tick_get();
     sp_timer=lv_timer_create(sh_tick,250,NULL);
     if(!sp_timer){sp_hotspot_managed=0;wifi_hotspot_end();ui_toast("Hotspot timer unavailable");return;}
     if(sh_storage!=SP_STORAGE_RAM&&!managed){

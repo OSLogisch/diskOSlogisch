@@ -155,281 +155,48 @@ else:
     sys.exit(2)
 '''
 
-def test_cold_worker_admission():
-    # Exercise the actual worker eligibility predicate with hardware probes
-    # replaced by deterministic observations, not a duplicate predicate.
-    wifi = SOURCE.parents[2] / "ui" / "wifi.c"
-    source = wifi.read_text()
-    start = source.index("static int wifi_hotspot_gate(void){")
-    end = source.index("\nstatic void wifi_hotspot_try_grant", start)
-    gate = source[start:end]
-    grant_start = end + 1
-    grant_end = source.index("\n#endif", grant_start)
-    grant = source[grant_start:grant_end]
-    with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
-        code = root / "admission.c"
-        code.write_text(r'''#include <assert.h>
-#include <errno.h>
-#include <sys/stat.h>
-#include <stdio.h>
-#include <unistd.h>
-#include <pthread.h>
-#include <stdatomic.h>
-#include <sys/wait.h>
-#define WIFI_ATTEMPT_MARKER "unsaved"
-static int wifi_seed=-1,g_reco_hold,g_conn_active,g_conn_dirty,g_save_pending,g_scanning,g_wifi_launch;
-static int want,ready,current=1,blocked,absent=1,g_initial_reload,g_sanitize_pending;
-static int wifi_rfkill_blocked(void){return blocked;}
-static int wifi_proc_absent(const char *name,int require_iface){(void)name;assert(!require_iface);return absent;}
-static int wifi_attempt_clear(void){return unlink(WIFI_ATTEMPT_MARKER)==0||errno==ENOENT;}
-static pthread_mutex_t wifi_mu=PTHREAD_MUTEX_INITIALIZER;
-static atomic_int wifi_hotspot_lease,wifi_hotspot_reason,wifi_reload_freeze;
-static int wifi_has_request;
-static unsigned wifi_hotspot_serial;
-static int wifi_current(void){return current;}
-static int cancel_during_probe;
-static int wifi_hotspot_marker(void){
-    if(cancel_during_probe){wifi_hotspot_serial+=2;cancel_during_probe=0;}
+def test_station_rollback():
+    # The station implementation is deliberately restored byte-for-byte.
+    # Keep the independent AP supervisor lifecycle tests below unchanged.
+    import hashlib
+    ui = SOURCE.parents[2] / "ui"
+    expected = {
+        "wifi.c": "5fe16555eaefc32af79a2f991fd793ef966dba0882087ac5bcdab648737c86fa",
+        "wifi.h": "7458c3596f0fa11eeb012f4bb3ae79a96e9dd5c7deb1efdd0898bd7965a82163",
+    }
+    for name, digest in expected.items():
+        assert hashlib.sha256((ui / name).read_bytes()).hexdigest() == digest
+    with tempfile.TemporaryDirectory() as tmp:
+        source = Path(tmp) / "policy.c"
+        source.write_text("""#include <assert.h>
+#include "server_preview_connection.h"
+int main(void) {
+    assert(sp_connection_supported(SP_CONNECTION_WIFI));
+    assert(!sp_connection_supported(SP_CONNECTION_HOTSPOT));
+    assert(!sp_connection_supported(-1));
+    assert(!sp_connection_supported(99));
+    assert(sp_connection_effective(SP_CONNECTION_WIFI)==SP_CONNECTION_WIFI);
+    assert(sp_connection_effective(SP_CONNECTION_HOTSPOT)==SP_CONNECTION_WIFI);
+    assert(sp_connection_effective(-1)==SP_CONNECTION_WIFI);
+    assert(sp_connection_effective(99)==SP_CONNECTION_WIFI);
     return 0;
 }
-static int wifi_want(void){return want;}
-static int wpa_ready(void){return ready;}
-''' + gate + "\n" + grant + r'''
-int main(void){
-    assert(wifi_hotspot_gate()==0); /* boot off, no unsaved configuration */
-    FILE *f=fopen(WIFI_ATTEMPT_MARKER,"w");assert(f);fclose(f);
-    assert(wifi_hotspot_gate()==41); /* unsaved configuration still blocks */
-    blocked=1;absent=-1;assert(wifi_hotspot_gate()==41); /* unknown owner */
-    absent=0;assert(wifi_hotspot_gate()==41); /* daemon still exists */
-    absent=1;g_conn_dirty=g_save_pending=1;
-    assert(wifi_hotspot_gate()==0); /* verified off: discard obsolete RAM marker */
-    assert(access(WIFI_ATTEMPT_MARKER,F_OK)<0 && !g_conn_dirty && !g_save_pending && g_initial_reload && g_sanitize_pending);
-    blocked=0;
-    ready=1;assert(wifi_hotspot_gate()==39);ready=0;
-    g_conn_dirty=1;assert(wifi_hotspot_gate()==42);g_conn_dirty=0;
-    want=1;assert(wifi_hotspot_gate()==43);
-    ready=1;assert(wifi_hotspot_gate()==0); /* no DHCP/rfkill dependency */
-    f=fopen(WIFI_ATTEMPT_MARKER,"w");assert(f);fclose(f);
-    assert(wifi_hotspot_gate()==41);assert(!unlink(WIFI_ATTEMPT_MARKER));
-    want=0;ready=0;
-    /* A single stale observation must not kill the entire request. */
-    atomic_store(&wifi_hotspot_lease,1);
-    g_reco_hold=1;wifi_hotspot_try_grant();assert(wifi_hotspot_lease==1 && wifi_hotspot_reason==37);
-    g_reco_hold=0;g_scanning=1;wifi_hotspot_try_grant();assert(wifi_hotspot_lease==1 && wifi_hotspot_reason==37);
-    g_scanning=0;current=0;wifi_hotspot_try_grant();assert(wifi_hotspot_lease==1 && wifi_hotspot_reason==37);
-    current=1;wifi_hotspot_try_grant();assert(wifi_hotspot_lease==3 && wifi_hotspot_reason==0);
-    atomic_store(&wifi_hotspot_lease,0);wifi_hotspot_try_grant();assert(wifi_hotspot_lease==0);
-    atomic_store(&wifi_hotspot_lease,1);wifi_has_request=1;wifi_hotspot_try_grant();assert(wifi_hotspot_lease==1);
-    wifi_has_request=0;atomic_store(&wifi_reload_freeze,1);wifi_hotspot_try_grant();assert(wifi_hotspot_lease==1);
-    atomic_store(&wifi_reload_freeze,0);
-    cancel_during_probe=1;wifi_hotspot_try_grant();assert(wifi_hotspot_lease==1);
-    wifi_hotspot_try_grant();assert(wifi_hotspot_lease==3);
-    puts("PASS: cold worker admission, bounded retry and fail-closed ownership");
-}
-''')
-        subprocess.run(["cc","-std=c11","-D_DEFAULT_SOURCE","-Wall","-Wextra","-Werror",str(code),"-o",str(root/"admission")],check=True)
-        subprocess.run([str(root/"admission")],cwd=root,check=True)
+""")
+        for bundled in (False, True):
+            args = ["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                    "-DDISKOS_SERVER_PREVIEW", "-I", str(ui)]
+            if bundled:
+                args.append("-DDISKOS_SERVER_BUNDLED")
+            binary = Path(tmp) / "policy"
+            subprocess.run(args + [str(source), "-o", str(binary)], check=True)
+            subprocess.run([str(binary)], check=True)
+    hotspot = (ui / "server_preview_hotspot.h").read_text().split("static void sp_hotspot_open(void){", 1)[1]
+    assert hotspot.lstrip().startswith("if(!sp_connection_supported(SP_CONNECTION_HOTSPOT))")
+    server = (ui / "server_preview_ui.h").read_text()
+    assert "int connection=sp_connection_effective(" in server
+    assert "if(connection==SP_CONNECTION_HOTSPOT){sp_hotspot_open();return;}" in server
+    print("station rollback and paused AP policy passed")
 
-def test_station_rfkill_regression():
-    # The ordinary WLAN list accepts unknown radio state, but the lease
-    # refuses it. A valid first WLAN rfkill node must not be invalidated
-    # by an unrelated disappearing device. Use the real station observer.
-    source=(SOURCE.parents[2]/"ui"/"wifi.c").read_text()
-    start=source.find("static int wifi_rfkill_value(")
-    if start<0:start=source.index("static int wifi_rfkill_blocked(")
-    radio=source[start:source.index("/* Effective Wi-Fi")].replace("/sys/class/rfkill","rfkill")
-    obs=source[source.index("static void wifi_lease_observe("):source.index("static int wifi_lease_matches(")]
-    with tempfile.TemporaryDirectory() as td:
-        root=Path(td)
-        code=root/"station.c"
-        code.write_text(r'''#include <assert.h>
-#include <dirent.h>
-#include <errno.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-struct wifi_proc {int pid;};
-struct wifi_obs {struct wifi_proc wpa,dhcp; int id,ip,idle,sockets,allowed; char ssid[64];};
-static int g_reco_hold;
-static int wifi_want(void){return 1;}
-static int wifi_ipv4(void){return 1;}
-static int wifi_proc_find(const char *name,struct wifi_proc *p){p->pid=!strcmp(name,"udhcpc")?22:21;return 1;}
-static int wifi_dhcp_idle(struct wifi_proc p,int *s){(void)p;*s=0;return 1;}
-static int wifi_ssid_decode(const char *s,size_t n,char *out,size_t cap){
-    if(n>=cap)return -1;
-    memcpy(out,s,n);out[n]=0;return (int)n;
-}
-''' +radio+obs+r'''
-int main(void){
-    struct wifi_obs o;
-    wifi_lease_observe(&o,"wpa_state=COMPLETED\nid=1\nssid=Test\n");
-    assert(o.allowed && o.wpa.pid && o.dhcp.pid);
-    FILE *f=fopen("rfkill/rfkill0/soft","w");assert(f);fputs("1\n",f);fclose(f);
-    wifi_lease_observe(&o,"wpa_state=COMPLETED\nid=1\nssid=Test\n");
-    assert(!o.allowed);
-    assert(!rename("rfkill/rfkill0","rfkill/rfkill42"));
-    f=fopen("rfkill/rfkill42/soft","w");assert(f);fputs("0\n",f);fclose(f);
-    wifi_lease_observe(&o,"wpa_state=COMPLETED\nid=1\nssid=Test\n");
-    assert(o.allowed); /* kernel may allocate a new rfkill index */
-    f=fopen("rfkill/rfkill1/type","w");assert(f);fputs("wlan\n",f);fclose(f);
-    assert(wifi_rfkill_blocked()==-1); /* second WLAN is ambiguous, do not acquire */
-    puts("PASS: dynamic rfkill accepts valid WLAN, rejects blocked or ambiguous");
-}
-''')
-        d=root/"rfkill"/"rfkill0"
-        d.mkdir(parents=True)
-        (d/"type").write_text("wlan\n")
-        (d/"soft").write_text("0\n")
-        (d/"hard").write_text("0\n")
-        (root/"rfkill"/"rfkill1").mkdir() # unrelated incomplete node
-        subprocess.run(["cc","-std=c11","-Wall","-Wextra","-Werror","-Wno-sign-compare",str(code),"-o",str(root/"station")],check=True)
-        subprocess.run([str(root/"station")],cwd=root,check=True)
-
-def test_station_process_probe():
-    source=(SOURCE.parents[2]/"ui"/"wifi.c").read_text()
-    start=source.index("static int wifi_proc_match_ex(")
-    match=source[start:source.index("static int wifi_proc_find(",start)].replace("/proc/","proc/")
-    with tempfile.TemporaryDirectory() as td:
-        root=Path(td)
-        code=root/"process.c"
-        code.write_text(r'''#include <assert.h>
-#include <errno.h>
-#include <stdio.h>
-#include <string.h>
-''' +match+r'''
-int main(void){
-    assert(wifi_proc_match(101,"wpa_supplicant")==0); /* unrelated long argv */
-    assert(wifi_proc_match(101,"udhcpc")==0);
-    assert(wifi_proc_match(102,"udhcpc")==1);
-    assert(wifi_proc_match(103,"wpa_supplicant")==1);
-    assert(wifi_proc_match(104,"udhcpc")==0);
-    assert(wifi_proc_match_ex(104,"udhcpc",0)==1); /* any iface disproves shutdown */
-    assert(wifi_proc_match(105,"udhcpc")==-1); /* truncated candidate */
-    assert(wifi_proc_match(106,"udhcpc")==0); /* vanished */
-    puts("PASS: unrelated long argv cannot suppress real station owners");
-}
-''')
-        for pid,argv in {
-            101:b"unrelated\0"+b"x"*5000+b"\0",
-            102:b"/bin/busybox\0udhcpc\0-i\0wlan0\0",
-            103:b"/usr/sbin/wpa_supplicant\0-iwlan0\0",
-            104:b"udhcpc\0-i\0eth0\0",
-            105:b"udhcpc\0-i\0wlan0\0"+b"x"*5000+b"\0",
-        }.items():
-            d=root/"proc"/str(pid);d.mkdir(parents=True);(d/"cmdline").write_bytes(argv)
-        subprocess.run(["cc","-std=c11","-Wall","-Wextra","-Werror",str(code),"-o",str(root/"process")],check=True)
-        subprocess.run([str(root/"process")],cwd=root,check=True)
-
-def test_station_idle_dhcp():
-    source=(SOURCE.parents[2]/"ui"/"wifi.c").read_text()
-    start=source.index("static void wifi_lease_advance(")
-    lease=source[start:source.index("static int wifi_lease_ready(",start)]
-    with tempfile.TemporaryDirectory() as td:
-        root=Path(td)
-        code=root/"lease.c"
-        code.write_text(r'''#include <assert.h>
-#include <signal.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <string.h>
-struct wifi_proc {int pid;};
-struct wifi_obs {struct wifi_proc wpa,dhcp; int id,ip,idle,sockets,allowed;char ssid[64];};
-static struct {
-    struct wifi_obs net;unsigned epoch,intent,player;uint32_t since;
-    int phase,seen_empty,release_evidence,released,resume;
-} g_lease;
-enum {LEASE_NONE,LEASE_RELEASE,LEASE_ACQUIRE,LEASE_READY,LEASE_FAILED};
-static unsigned g_intent_epoch=1;
-static unsigned ipc_generation(void){return 1;}
-static int wifi_proc_eq(struct wifi_proc a,struct wifi_proc b){return a.pid&&a.pid==b.pid;}
-static int wifi_lease_matches(const struct wifi_obs *o){
-    return wifi_proc_eq(o->wpa,g_lease.net.wpa)&&wifi_proc_eq(o->dhcp,g_lease.net.dhcp)&&o->id==g_lease.net.id;
-}
-static int signal_seen,signals,signal_ok=1;
-static int wifi_dhcp_signal(struct wifi_proc p,int sig){assert(p.pid==22);signal_seen=sig;signals++;return signal_ok;}
-''' +lease+r'''
-int main(void){
-    struct wifi_obs o={.wpa={21},.dhcp={22},.id=1,.ip=0,.idle=1,.allowed=1};
-    /* Same path as returning from a Hotspot with no address and idle DHCP. */
-    wifi_lease_advance(&o,100);
-    assert(g_lease.phase==LEASE_ACQUIRE && signal_seen==SIGUSR1 && g_lease.seen_empty);
-    o.ip=1;wifi_lease_advance(&o,200);assert(g_lease.phase==LEASE_READY);
-    /* Never certify a stale IP: release and observe a genuinely empty lease. */
-    memset(&g_lease,0,sizeof g_lease);signals=0;
-    wifi_lease_advance(&o,300);assert(g_lease.phase==LEASE_RELEASE && signal_seen==SIGUSR2);
-    o.ip=0;wifi_lease_advance(&o,400);assert(g_lease.phase==LEASE_ACQUIRE && signal_seen==SIGUSR1);
-    o.ip=1;wifi_lease_advance(&o,500);assert(g_lease.phase==LEASE_READY);
-    /* In-flight client with no IP must not be signalled as idle. */
-    memset(&g_lease,0,sizeof g_lease);o.ip=0;o.sockets=1;o.idle=0;signals=0;
-    wifi_lease_advance(&o,600);assert(signal_seen==SIGUSR2);
-    /* Refused ownership must not be presented as a connection. */
-    memset(&g_lease,0,sizeof g_lease);o.sockets=0;o.idle=1;signal_ok=0;
-    wifi_lease_advance(&o,700);assert(g_lease.phase==LEASE_FAILED);
-    puts("PASS: idle DHCP acquires fresh lease; stale IP and failed signal rejected");
-}
-''')
-        subprocess.run(["cc","-std=c11","-Wall","-Wextra","-Werror",str(code),"-o",str(root/"lease")],check=True)
-        subprocess.run([str(root/"lease")],cwd=root,check=True)
-
-def test_hotspot_admission_deadline():
-    source=(SOURCE.parents[2]/"ui"/"server_preview_hotspot.h").read_text()
-    start=source.index("    /* Admission must time out")
-    check=source[start:source.index("    if(sh_sd&&!sp_exiting)",start)]
-    with tempfile.TemporaryDirectory() as td:
-        root=Path(td);code=root/"deadline.c"
-        code.write_text(r'''#include <assert.h>
-#include <stdint.h>
-static int sh_pid,sp_exiting,sh_error,result,finished;
-static uint32_t sh_since;
-static int wifi_hotspot_result(void){return result;}
-static int wifi_hotspot_wait_reason(void){return 43;}
-static void sh_finish(int failed){assert(failed);finished=1;}
-static void admit(uint32_t now){
-''' +check+r'''
-}
-int main(void){
-    result=0;admit(45001);assert(finished&&sh_error==43);
-    finished=sh_error=0;result=1;
-    admit(44999);assert(!finished);
-    admit(45001);assert(finished&&sh_error==34); /* lease acquired, SD hung */
-    finished=0;sh_pid=1;admit(45002);assert(!finished);
-}
-''')
-        subprocess.run(["cc","-std=c11","-Wall","-Wextra","-Werror",str(code),"-o",str(root/"deadline")],check=True)
-        subprocess.run([str(root/"deadline")],cwd=root,check=True)
-        print("PASS: even a granted WLAN lease expires if SD handoff never completes")
-
-def test_bundled_hotspot_admission():
-    source=(SOURCE.parents[2]/"ui"/"wifi.c").read_text()
-    begin=source[source.index("int wifi_hotspot_begin(void){"):source.index("int wifi_hotspot_result(void){")]
-    header=SOURCE.parents[2]/"ui"/"server_preview_connection.h"
-    with tempfile.TemporaryDirectory() as td:
-        root=Path(td);code=root/"bundled_admission.c"
-        code.write_text(r'''#include <assert.h>
-#include <pthread.h>
-#include <stdatomic.h>
-#include "server_preview_connection.h"
-static pthread_mutex_t wifi_mu=PTHREAD_MUTEX_INITIALIZER;
-static int wifi_started=1,wifi_has_request;
-static atomic_int wifi_reload_freeze,wifi_hotspot_lease,wifi_hotspot_reason;
-static unsigned wifi_hotspot_serial;
-static int wifi_hotspot_blocked(void){return 0;}
-static int pokes;
-static void wifi_poke(void){++pokes;}
-''' +begin+r'''
-int main(void){
-    assert(sp_connection_supported(SP_CONNECTION_WIFI));
-    assert(sp_connection_supported(SP_CONNECTION_HOTSPOT));
-    assert(!sp_connection_supported(99));
-    wifi_has_request=1;assert(!wifi_hotspot_begin());assert(!wifi_hotspot_lease);
-    wifi_has_request=0;assert(wifi_hotspot_begin());
-    assert(wifi_hotspot_lease==1 && pokes==1);
-}
-''')
-        subprocess.run(["cc","-std=c11","-Wall","-Wextra","-Werror","-pthread","-DDISKOS_SERVER_BUNDLED","-I",str(header.parent),str(code),"-o",str(root/"bundled_admission")],check=True)
-        subprocess.run([str(root/"bundled_admission")],cwd=root,check=True)
-        print("PASS: bundled Hotspot obeys worker lease")
 
 def test(case, ui=False):
     with tempfile.TemporaryDirectory() as td:
@@ -715,12 +482,7 @@ kill(){
 
 if __name__ == "__main__":
     subprocess.run(["sh","-n",str(SOURCE)],check=True)
-    test_cold_worker_admission()
-    test_station_rfkill_regression()
-    test_station_process_probe()
-    test_station_idle_dhcp()
-    test_hotspot_admission_deadline()
-    test_bundled_hotspot_admission()
+    test_station_rollback()
     for case in ("success","config_fail","dhcp_fail","overlap","restore_fail"):
         test(case)
     for case in ("success","configured_expiry","until_exit","managed_switch","managed_crash","sd_write","supervisor_killed","sd_crash","config_fail","dhcp_fail","overlap","restore_fail","bad_ready","owner_lost","fence_release_fail","forward_changed","v6_forward_changed",
