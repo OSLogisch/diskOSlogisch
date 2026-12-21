@@ -284,7 +284,8 @@ def inventory(package, data):
     frozen_runtime_notices(package, data)
     for relative in ['LICENSE', 'NOTICE.md', 'README.md'] + [str(p.relative_to(ROOT))
                                                 for p in (ROOT / 'licenses').rglob('*')
-                                                if p.is_file() and p.name != TK_OMITTED_NOTICE]:
+                                                if p.is_file() and p.name != TK_OMITTED_NOTICE
+                                                and 'macos' not in p.relative_to(ROOT / 'licenses').parts]:
         if locate(relative).read_bytes() != (ROOT / relative).read_bytes():
             raise ValueError('Changed notice: ' + relative)
     native = data / 'vendor/windows-x86_64'
@@ -318,7 +319,7 @@ def inventory(package, data):
     assets = locate('corresponding-source/windows/' + SOURCE).parent
     if not (assets / SOURCE).is_file() or not (assets / (SOURCE + '.sig')).is_file():
         raise ValueError('Missing runtime source/signature')
-    run = subprocess.run(['bash', str(FETCH), '--verify', str(assets)],
+    run = subprocess.run(['bash', FETCH.as_posix(), '--verify', assets.as_posix()],
                          capture_output=True, text=True)
     if run.returncode:
         raise ValueError('Unauthenticated runtime source: ' + run.stderr)

@@ -59,7 +59,7 @@ jobs:
           cache: false
           update: true
           install: >-
-            make patch tar gzip bzip2 curl binutils
+            make patch tar gzip bzip2 curl binutils diffutils coreutils
             mingw-w64-ucrt-x86_64-binutils mingw-w64-ucrt-x86_64-pkgconf
       - name: Authenticate exact toolchain and runtime package versions
         shell: msys2 {0}
@@ -81,6 +81,8 @@ jobs:
           ucrt_packages=(
             mingw-w64-ucrt-x86_64-gcc-16.2.0-4-any.pkg.tar.zst
             mingw-w64-ucrt-x86_64-gcc-libs-16.2.0-4-any.pkg.tar.zst
+            mingw-w64-ucrt-x86_64-cc-libs-16.2.0-4-any.pkg.tar.zst
+            mingw-w64-ucrt-x86_64-libgomp-16.2.0-4-any.pkg.tar.zst
             mingw-w64-ucrt-x86_64-libgcc-16.2.0-4-any.pkg.tar.zst
             mingw-w64-ucrt-x86_64-libstdc++-16.2.0-4-any.pkg.tar.zst
             mingw-w64-ucrt-x86_64-crt-14.0.0.r426.g4564ee4b5-1-any.pkg.tar.zst
