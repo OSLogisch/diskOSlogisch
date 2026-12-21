@@ -1228,11 +1228,12 @@ void ui_sd_quiesce_begin(void){
     custom_picker_dark();
 #ifdef DISKOS_SERVER_PREVIEW
     modes_server_stop();
+    modes_hotspot_stop();
 #endif
 }
 int ui_sd_quiesce_drained(void){
 #ifdef DISKOS_SERVER_PREVIEW
-    if(atomic_load(&g_server_owns_sd)||modes_server_active()) return 0;
+    if(atomic_load(&g_server_owns_sd)||modes_server_active()||modes_hotspot_busy()) return 0;
 #endif
     return !aps_sender_active(&g_sender) && !g_sender_pending && sd_io_active() == 0 && atomic_load(&g_sd_writers) == 0; }
 void ui_sd_quiesce_end(void){

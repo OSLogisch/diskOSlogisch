@@ -28,7 +28,7 @@ static const modeinfo_t MODES[] = {
     { 3, "USB Storage",         "Open the card on a computer" },
 #ifdef DISKOS_SERVER_PREVIEW
 #ifdef DISKOS_SERVER_BUNDLED
-    { 0x302, "Server Mode",      "Manage music over Wi-Fi" },
+    { 0x302, "Server Mode",      "Manage music over Wi-Fi or Hotspot" },
 #else
     { 0x302, "Server Mode",      "Wireless diagnostic folder" },
 #endif
@@ -332,8 +332,7 @@ int modes_server_active(void){return sp_timer!=NULL;}
 void modes_server_stop(void){
     if(!sp_timer)return;
     sp_exiting=1;
-    if(sh_session)lv_timer_ready(sp_timer);
-    else sp_stop(&sp,lv_tick_get());
+    sp_worker_stop(lv_tick_get());
 }
 #endif
 

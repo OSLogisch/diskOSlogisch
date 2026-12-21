@@ -4,6 +4,17 @@ All notable changes to diskOS are documented here.
 
 Entries follow the Keep a Changelog format, with Added, Changed, and Fixed categories where applicable.
 
+## [1.3.5] - Independent Hotspot candidate
+
+- Switch to Hotspot from the Wi-Fi settings, independently of Server Mode.
+  Pause the WLAN worker at an idle boundary and reuse the temporary AP
+  supplicant/DHCP transaction instead of replacing the station implementation.
+- Server Connection selects an already-running WLAN or Hotspot; exiting Server
+  Mode leaves Hotspot running. Switching back drains the server first.
+- AP mode preserves the saved WLAN intent, uses ephemeral credentials and no
+  forwarding, and never opens the SD card by itself. Hardware qualification,
+  including cold start and repeated station restoration, is pending.
+
 ## [1.3.4] - WLAN rollback candidate
 
 - Restore the station WLAN implementation byte-for-byte from pre-hotfix

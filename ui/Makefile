@@ -205,7 +205,7 @@ $(SV_MODE): $(APP)/modes.c $(APP)/server_preview_ui.h $(APP)/server_preview_proc
 $(SV_SETTINGS): $(APP)/settings.c $(APP)/server_preview_connection.h
 	mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -DDISKOS_SERVER_PREVIEW -c $< -o $@
-$(SV_WIFI): $(APP)/wifi.c $(APP)/wifi.h
+$(SV_WIFI): $(APP)/wifi.c $(APP)/wifi.h $(APP)/modes.h $(APP)/server_preview_hotspot_view.h
 	mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -DDISKOS_SERVER_PREVIEW -c $< -o $@
 $(SV_MAIN): $(APP)/main.c $(APP)/server_sd_gate.h $(APP)/sdio.h

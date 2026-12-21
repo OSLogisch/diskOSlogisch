@@ -54,16 +54,16 @@ ui=0 cold=0 storage=ram
 marker=/tmp/.diskos_hotspot_active
 case "${1:-}" in
 ui|ui-off)
-    [ "$#" -le 3 ] || die "usage: $0 ui|ui-off [seconds|until-exit] [ram|sd-read|sd-write|managed]"
+    [ "$#" -le 3 ] || die "usage: $0 ui|ui-off [seconds|until-exit] [ram|sd-read|sd-write|managed|network]"
     ui_duration=${2-600}
     storage=${3-ram}
-    case "$storage" in ram|sd-read|sd-write|managed) ;; *) die "invalid storage";; esac
+    case "$storage" in ram|sd-read|sd-write|managed|network) ;; *) die "invalid storage";; esac
     [ "$ui_duration" = until-exit ] || check_duration "$ui_duration"
     [ "$1" = ui ] || cold=1
     ui=1
     # The UI starts its verified helper from either the bundled or staged RAM tree.
     case "$0" in /*/*) stage=${0%/*};; *) die "absolute helper path required";; esac
-    [ "$storage" = ram ] || [ "$stage" = /tmp/diskos-server-bundled ] || die "SD requires bundled UI"
+    { [ "$storage" = ram ] || [ "$storage" = network ]; } || [ "$stage" = /tmp/diskos-server-bundled ] || die "SD requires bundled UI"
     base=/tmp/diskos-hotspot-ui
     mkdir "$base" || die "previous UI proof exists; reboot"
     trap 'rm -rf "$base"' EXIT
@@ -349,7 +349,7 @@ case "$password" in *[!0-9a-f]*) die "invalid prepared password";; esac
 [ -x "$stage/server-preview" ] && [ ! -L "$stage/server-preview" ] && [ ! -L "$stage/music" ] || die "stage RAM server first"
 awk -v p="$stage/music" '$2==p && $3=="tmpfs"{ok=1} END{exit !ok}' /proc/mounts || die "RAM scratch mount required"
 [ ! -e "$stage/use-sd-test" ] && [ ! -e "$stage/suite-test" ] && [ ! -e "$stage/native-playlist-pid" ] || die "unrelated stage markers"
-if [ "$storage" != ram ] && [ "$storage" != managed ]; then
+if [ "$storage" != ram ] && [ "$storage" != managed ] && [ "$storage" != network ]; then
     [ "$ui" = 1 ] && [ -f /tmp/.diskos_sd_export_intent ] &&
         [ "$(cat /tmp/.diskos_sd_export_intent)" = "S 0" ] || die "SD handoff missing"
 fi
@@ -396,11 +396,11 @@ if [ "$cold" = 1 ]; then
     cold_stamp=$launched_stamp
     [ "$started" = 1 ] || die "Hotspot supplicant startup failed"
     for i in 1 2 3 4 5; do
-        [ "$(wpa ping 2>/dev/null || :)" = PONG ] && break
+        [ "$(pidof wpa_supplicant || :)" = "$cold_pid" ] && [ "$(wpa ping 2>/dev/null || :)" = PONG ] && break
         child_alive "$cold_pid" "$cold_stamp" || die "Hotspot supplicant exited"
         sleep 1
     done
-    [ "$(wpa ping 2>/dev/null || :)" = PONG ] || die "Hotspot supplicant not ready"
+    [ "$(pidof wpa_supplicant || :)" = "$cold_pid" ] && [ "$(wpa ping 2>/dev/null || :)" = PONG ] || die "Hotspot supplicant not ready"
 fi
 phase=21
 if [ "$ui" = 1 ]; then
@@ -699,7 +699,7 @@ dhcp=$launched
 dhcp_stamp=$launched_stamp
 [ "$started" = 1 ] || die "DHCP startup failed"
 phase=27
-if [ "$storage" != managed ]; then
+if [ "$storage" != managed ] && [ "$storage" != network ]; then
 case "$storage" in
     sd-read) http_root=/tmp/sdcard; set -- --sd-library-read;;
     sd-write) http_root=/tmp/sdcard; set -- --sd-library-write;;
@@ -718,7 +718,7 @@ http_ready(){
     NR==2 { if($1!="CODE" || length($2)!=32 || $2~/[^0-9a-f]/ || NF!=2) bad=1 }
     END { exit (bad || NR!=2) }' "$base/http.private"
 }
-if [ "$storage" != managed ]; then
+if [ "$storage" != managed ] && [ "$storage" != network ]; then
 ready=0
 i=0
 # SD album recovery may have to finish before the listener is ready.
@@ -796,7 +796,7 @@ managed_tick(){
 phase=28
 state AP_ACTIVE
 [ "$ui" = 1 ] || rm -f "$base/password"
-echo "Connect iPhone to diskOS-Disc; open http://192.168.4.1:8080/"
+if [ "$storage" = network ]; then echo "Connect to diskOS-Disc"; else echo "Connect iPhone to diskOS-Disc; open http://192.168.4.1:8080/"; fi
 # Both modes are supervised and use the same restoration path.
 while [ "$duration" = until-exit ] || [ "$duration" -gt 0 ]; do
     if [ "$ui" = 1 ]; then
@@ -811,7 +811,7 @@ while [ "$duration" = until-exit ] || [ "$duration" -gt 0 ]; do
     ip -4 addr show dev "$iface" | grep -Fq "$addr/24" || die "AP address lost"
     child_alive "$dhcp" "$dhcp_stamp" || die "DHCP exited"
     if [ "$storage" = managed ]; then managed_tick
-    else child_alive "$http" "$http_stamp" || die "HTTP exited"; fi
+    elif [ "$storage" != network ]; then child_alive "$http" "$http_stamp" || die "HTTP exited"; fi
     sleep 2
     [ "$duration" = until-exit ] || duration=$((duration-2))
 done

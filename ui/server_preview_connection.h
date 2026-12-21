@@ -5,8 +5,7 @@
 #define SP_CONNECTION_KEY "server_connection"
 enum { SP_CONNECTION_WIFI=0, SP_CONNECTION_HOTSPOT=1, SP_CONNECTION_COUNT=2 };
 static inline int sp_connection_supported(int mode){
-    /* Pause AP mode until it can be qualified on hardware. */
-    return mode==SP_CONNECTION_WIFI;
+    return mode==SP_CONNECTION_WIFI||mode==SP_CONNECTION_HOTSPOT;
 }
 static inline int sp_connection_effective(int saved){
     return sp_connection_supported(saved)?saved:SP_CONNECTION_WIFI;
@@ -35,7 +34,7 @@ static inline int sp_storage_supported(int storage,int firmware){
     return firmware==257&&(storage==SP_STORAGE_SD_READ||storage==SP_STORAGE_FULL);
 }
 #define SP_NATIVE_PAGES 256
-enum { SP_HOTSPOT_DURATION_COUNT=4, SP_HOTSPOT_DURATION_DEFAULT=2 };
+enum { SP_HOTSPOT_DURATION_COUNT=4, SP_HOTSPOT_DURATION_DEFAULT=3 };
 static inline const char *sp_hotspot_duration_seconds(int choice){
     static const char *const seconds[SP_HOTSPOT_DURATION_COUNT]={"120","300","600","until-exit"};
     if(choice<0||choice>=SP_HOTSPOT_DURATION_COUNT)choice=SP_HOTSPOT_DURATION_DEFAULT;

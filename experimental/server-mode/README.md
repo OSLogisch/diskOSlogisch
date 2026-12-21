@@ -499,3 +499,28 @@ feature; all card and player-admission checks still apply. RAM-only sessions
 remain available in the diagnostic preview build. The isolated `server-preview-ui` build remains available for
 the diagnostic staging instructions above. See
 [the regular beta installation guide](../../docs/regular-beta-install.md).
+
+
+### 1.3.5 transport separation (hardware validation pending)
+
+In Settings > Network > Wi-Fi, tap **Switch to Hotspot**. The ordinary
+station intent and saved credentials are not changed. The station worker
+waits for an idle transaction boundary, then pauses. The same temporary AP
+selection and DHCP parking used by the SSH proof takes over the existing
+supplicant when WLAN is enabled; if WLAN is already off, the isolated cold
+helper first verifies shutdown and starts its temporary supplicant. No
+driver reload or persistent configuration edits are introduced.
+
+The network-only supervisor verifies AP/DHCP, exposes a fresh WPA2 password
+and QR on the Wi-Fi screen, and starts **no HTTP process or SD operation**.
+Hotspot is independent of Source; select Hotspot in Server Connection and
+open Server Mode only after the network is active. The ordinary server
+process owns SD access and recovery in either transport. Closing Server
+Mode leaves the AP active. Switch to Wi-Fi drains any server session before
+the supervisor restores station configuration and resumes the normal worker.
+Until Exit is the new default; an explicitly saved shorter duration still
+expires automatically. The previous WLAN on/off preference is preserved.
+
+Host simulations cannot qualify the physical radio, phone association,
+DHCP exchange or restored station connection. Verify those on the Disc
+before publishing a signed update.

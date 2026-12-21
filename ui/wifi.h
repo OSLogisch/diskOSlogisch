@@ -11,5 +11,6 @@ void wifi_reload_cancel(void);
 int wifi_hotspot_begin(void);
 int wifi_hotspot_result(void);
 void wifi_hotspot_end(void);
+void wifi_hotspot_refresh(void);
 #endif
 #endif

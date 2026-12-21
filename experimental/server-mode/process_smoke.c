@@ -29,9 +29,9 @@ static void request_check(const sp_process *p,const char *method,const char *pat
 int main(int argc,char **argv){
     assert(argc==3);sp_process p;sp_init(&p);
     assert(sp_connection_supported(SP_CONNECTION_WIFI));
-    assert(!sp_connection_supported(SP_CONNECTION_HOTSPOT));
+    assert(sp_connection_supported(SP_CONNECTION_HOTSPOT));
     assert(sp_connection_effective(SP_CONNECTION_WIFI)==SP_CONNECTION_WIFI);
-    assert(sp_connection_effective(SP_CONNECTION_HOTSPOT)==SP_CONNECTION_WIFI);
+    assert(sp_connection_effective(SP_CONNECTION_HOTSPOT)==SP_CONNECTION_HOTSPOT);
     assert(sp_connection_effective(-1)==SP_CONNECTION_WIFI);
     assert(!sp_connection_supported(-1));
     assert(!sp_connection_supported(SP_CONNECTION_COUNT));

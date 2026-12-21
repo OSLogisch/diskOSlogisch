@@ -697,10 +697,10 @@ static const char *const OPT_FONTSIZE[] = { "Small", "Medium", "Large" };
 static const char *const OPT_ALBUMVIEW[] = { "List", "Cover Flow" };
 #ifdef DISKOS_SERVER_PREVIEW
 #ifdef DISKOS_SERVER_BUNDLED
-static const char *const OPT_SERVER_CONNECTION[] = { "Wi-Fi", "Hotspot (paused)" };
+static const char *const OPT_SERVER_CONNECTION[] = { "Wi-Fi", "Hotspot" };
 static const char *const OPT_SERVER_STORAGE[SP_STORAGE_COUNT] = { "Read Only", "Full Access" };
 #else
-static const char *const OPT_SERVER_CONNECTION[] = { "Wi-Fi", "Hotspot (paused)" };
+static const char *const OPT_SERVER_CONNECTION[] = { "Wi-Fi", "Hotspot" };
 #endif
 static const char *const OPT_HOTSPOT_DURATION[SP_HOTSPOT_DURATION_COUNT] = { "2 min", "5 min", "10 min", "Until Exit" };
 #endif
@@ -763,7 +763,7 @@ static const setting_t TABLE[] = {
       OPT_SERVER_STORAGE, SP_STORAGE_COUNT, NULL, NULL, SP_STORAGE_FULL,
       "Full Access manages files, tags and playlists (beta)" },
 #endif
-    { "Network", "Server Mode", "Hotspot Duration", ST_CHOICE, SP_HOTSPOT_DURATION_KEY, 0,0,0,
+    { "Network", "Hotspot", "Hotspot Duration", ST_CHOICE, SP_HOTSPOT_DURATION_KEY, 0,0,0,
       OPT_HOTSPOT_DURATION, SP_HOTSPOT_DURATION_COUNT, NULL, NULL, SP_HOTSPOT_DURATION_DEFAULT },
 #endif
     /* ---- Display ---- */

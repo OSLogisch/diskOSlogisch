@@ -2,6 +2,9 @@
 /* Copyright (C) 2026 diskOS contributors */
 #include "screens.h"
 #include "wifi.h"
+#ifdef DISKOS_SERVER_PREVIEW
+#include "modes.h"
+#endif
 #include "i18n.h"
 #include "theme.h"
 #include "theme_kit.h"
@@ -32,6 +35,9 @@
 #include <linux/rtnetlink.h>
 #include "ui_wake.h"
 #include "procrun.h"
+#ifdef DISKOS_SERVER_PREVIEW
+#include "server_preview_hotspot_view.h"
+#endif
 
 /* Wi-Fi settings (SCR_WIFI) + a details screen (SCR_WIFI_INFO).
  * Radio on/off reuses the stock /usr/bin/wifi_up.sh / wifi_down.sh (rfkill +
@@ -80,6 +86,7 @@ static unsigned wifi_reload_requested,wifi_reload_player;
 /* The worker grants at an iteration boundary, never while executing radio IPC.
  * The boot-scoped marker also fences a new UI after an interrupted session. */
 static atomic_int wifi_hotspot_lease;
+static unsigned wifi_hotspot_serial;
 static int wifi_hotspot_marker(void){
     struct stat s;return lstat(WIFI_HOTSPOT_MARKER,&s)==0||errno!=ENOENT;
 }
@@ -110,6 +117,9 @@ static int wifi_list_ready(void);
 static void scan_fill(void);
 
 static lv_obj_t *g_sw, *g_list;
+#ifdef DISKOS_SERVER_PREVIEW
+static lv_obj_t *g_hotspot_btn,*g_hotspot_label,*g_rescan;
+#endif
 static int g_scanning;
 static uint32_t g_scan_due;
 /* 0: clean, 1: awaiting outcome, 2: rollback required. Never save in 1 or 2. */
@@ -1367,6 +1377,9 @@ static void sw_cb(lv_event_t *e){
 
 
 static void rescan_cb(lv_event_t *e){ if(lv_event_get_code(e)==LV_EVENT_CLICKED) start_scan(); }
+#ifdef DISKOS_SERVER_PREVIEW
+static void hotspot_cb(lv_event_t *e){if(lv_event_get_code(e)==LV_EVENT_CLICKED)modes_hotspot_toggle();}
+#endif
 static void back_cb(lv_event_t *e){ if(lv_event_get_code(e)==LV_EVENT_CLICKED) screen_back(); }
 
 void wifi_create(lv_obj_t *root){
@@ -1411,10 +1424,29 @@ void wifi_create(lv_obj_t *root){
     lv_obj_set_style_text_color(rl, TC(TEXT_SECONDARY), 0);
     lv_obj_center(rl);
 
+#ifdef DISKOS_SERVER_PREVIEW
+    g_rescan=rb;
+    g_hotspot_btn=lv_button_create(root);
+    lv_obj_remove_style_all(g_hotspot_btn);
+    lv_obj_set_pos(g_hotspot_btn,50,118);lv_obj_set_size(g_hotspot_btn,252,40);
+    lv_obj_set_style_radius(g_hotspot_btn,10,0);
+    lv_obj_set_style_bg_color(g_hotspot_btn,TC(SURFACE),0);
+    lv_obj_set_style_bg_opa(g_hotspot_btn,LV_OPA_70,0);
+    g_hotspot_label=lv_label_create(g_hotspot_btn);
+    lv_obj_set_style_text_font(g_hotspot_label,TF(UI_14),0);
+    lv_obj_set_style_text_color(g_hotspot_label,TC(TEXT_PRIMARY),0);
+    lv_label_set_text(g_hotspot_label,"Switch to Hotspot");lv_obj_center(g_hotspot_label);
+    ui_on(g_hotspot_btn,hotspot_cb,LV_EVENT_CLICKED,NULL,"wifi.hotspot.switch",UI_CORE);
+#endif
+
     /* network list (carries connected/off/scanning state itself) */
     g_list = lv_obj_create(root);
     lv_obj_remove_style_all(g_list);
+    #ifdef DISKOS_SERVER_PREVIEW
+    lv_obj_set_pos(g_list,40,164);lv_obj_set_size(g_list,280,154);
+#else
     lv_obj_set_pos(g_list, 40, 126); lv_obj_set_size(g_list, 280, 192);
+#endif
     lv_obj_set_style_pad_bottom(g_list, 44, 0);   /* last row scrolls clear of the round bottom bezel */
     lv_obj_set_style_bg_opa(g_list, LV_OPA_TRANSP, 0);
     lv_obj_set_style_pad_row(g_list, 6, 0);
@@ -1433,7 +1465,11 @@ void wifi_open(void){
         else                lv_obj_clear_state(g_sw, LV_STATE_CHECKED);
     }
     screen_show(SCR_WIFI);
+#ifdef DISKOS_SERVER_PREVIEW
+    wifi_hotspot_refresh();
+#else
     start_scan();
+#endif
 }
 
 /* exec preserves the parent PID, so PDEATHSIG cannot retire this helper. */
@@ -1819,28 +1855,23 @@ static void *wifi_worker(void *unused){
     for(;;){
 #ifdef DISKOS_SERVER_PREVIEW
         if(atomic_load(&wifi_hotspot_lease)==1){
-            struct wifi_proc client={0};int sockets=0;
-            /* /proc inspection belongs on the worker, outside the UI submit lock. */
-            struct wifi_proc supplicant={0};
-            int eligible=wifi_seed<0&&wifi_current()&&!g_reco_hold&&!g_conn_active&&
-                !g_conn_dirty&&!g_save_pending&&!g_initial_reload&&!g_scanning&&
-                g_wifi_launch<=0;
-            if(eligible&&!wifi_want()){
-                /* The supervisor rechecks exclusive ownership, software and
-                 * hardware rfkill separately before making any changes. */
-                eligible=wifi_rfkill_blocked()==1&&!wifi_radio_on()&&wifi_dhcp_absent()==1;
-            }else if(eligible){
-                eligible=wifi_proc_find("wpa_supplicant",&supplicant);
-                if(wifi_proc_find("udhcpc",&client)){
-                    int has_ip=wifi_ipv4();
-                    eligible=eligible&&wifi_dhcp_idle(client,&sockets)&&
-                        (has_ip==0||(has_ip==1&&!sockets&&g_lease.phase==LEASE_READY&&wifi_proc_eq(client,g_lease.net.dhcp)));
-                }else eligible=eligible&&wifi_ipv4()==0&&wifi_dhcp_absent()==1;
-            }
+            /* Only establish an idle worker boundary here. The proven AP
+             * supervisor independently checks radio, supplicant, DHCP, and
+             * saved configuration before touching any station state. */
             pthread_mutex_lock(&wifi_mu);
-            if(atomic_load(&wifi_hotspot_lease)==1){
-                eligible=eligible&&!wifi_has_request&&!atomic_load(&wifi_reload_freeze)&&wifi_current();
-                atomic_store(&wifi_hotspot_lease,eligible?(wifi_want()?2:3):-1);
+            unsigned serial=wifi_hotspot_serial;
+            pthread_mutex_unlock(&wifi_mu);
+            struct stat pending;
+            int eligible=wifi_seed<0&&wifi_current()&&!g_reco_hold&&!g_conn_active&&
+                !g_conn_dirty&&!g_save_pending&&!g_scanning&&g_wifi_launch<=0&&
+                g_lease.phase!=LEASE_RELEASE&&g_lease.phase!=LEASE_ACQUIRE&&
+                (!wifi_want()||!g_initial_reload)&&
+                lstat(WIFI_ATTEMPT_MARKER,&pending)<0&&errno==ENOENT;
+            pthread_mutex_lock(&wifi_mu);
+            if(atomic_load(&wifi_hotspot_lease)==1&&wifi_hotspot_serial==serial&&
+               eligible&&!wifi_has_request&&!atomic_load(&wifi_reload_freeze)&&wifi_current()){
+                /* Do not change saved wifi_on or invoke stock radio scripts. */
+                atomic_store(&wifi_hotspot_lease,wifi_want()?2:3);
             }
             pthread_mutex_unlock(&wifi_mu);
         }
@@ -1868,6 +1899,9 @@ static void *wifi_worker(void *unused){
         int wait=wifi_worker_step(&state);
         if(wait<0)continue;
         struct pollfd fds[3]={{wifi_pipe[0],POLLIN,0},{g_monitor_fd,POLLIN,0},{g_netlink_fd,POLLIN,0}};
+#ifdef DISKOS_SERVER_PREVIEW
+        if(atomic_load(&wifi_hotspot_lease)==1&&wait>250)wait=250;
+#endif
         poll(fds,3,wait);char b[64];while(read(wifi_pipe[0],b,sizeof b)>0){}
     }
     return NULL;
@@ -1932,12 +1966,18 @@ int wifi_connectivity(void){
 }
 static void start_scan(void){
     if(screen_current()!=SCR_WIFI)return;
+#ifdef DISKOS_SERVER_PREVIEW
+    if(wifi_hotspot_blocked())return;
+#endif
     if(!wifi_control_on()){list_msg("Wi-Fi is off");return;}
     if(g_view.ready)list_msg_scanning();else list_msg("Starting Wi-Fi...");
     wifi_hint(WIFI_SCAN);
 }
 static void scan_fill(void){
     if(screen_current()!=SCR_WIFI || !g_list)return;
+#ifdef DISKOS_SERVER_PREVIEW
+    if(wifi_hotspot_blocked())return;
+#endif
     if(!wifi_control_on()){list_msg("Wi-Fi is off");return;}
     if(!g_view.ready){list_msg("Starting Wi-Fi...");return;}
     if(g_view.scanning){list_msg_scanning();return;}
@@ -1946,6 +1986,36 @@ static void scan_fill(void){
     for(int i=0;i<g_view.n;i++)add_net_row(g_view.nets[i].ssid,g_view.nets[i].sig,g_view.nets[i].secured,g_view.nets[i].connected);
     if(!g_view.n)list_msg("No networks found");
 }
+#ifdef DISKOS_SERVER_PREVIEW
+void wifi_hotspot_refresh(void){
+    if(screen_current()!=SCR_WIFI||!g_hotspot_btn||!g_list)return;
+    int state=modes_hotspot_state();
+    const char *text=state==HOTSPOT_ACTIVE?"Switch to Wi-Fi":
+        state==HOTSPOT_STARTING?"Cancel Hotspot startup":
+        state==HOTSPOT_STOPPING?"Returning to Wi-Fi...":
+        state==HOTSPOT_RECOVERY?"Hotspot recovery":"Switch to Hotspot";
+    lv_label_set_text(g_hotspot_label,text);lv_obj_center(g_hotspot_label);
+    if(state==HOTSPOT_STOPPING||state==HOTSPOT_RECOVERY)lv_obj_add_state(g_hotspot_btn,LV_STATE_DISABLED);
+    else lv_obj_clear_state(g_hotspot_btn,LV_STATE_DISABLED);
+    if(state==HOTSPOT_OFF){
+        lv_obj_clear_state(g_sw,LV_STATE_DISABLED);lv_obj_clear_state(g_rescan,LV_STATE_DISABLED);
+        if(wifi_control_on())lv_obj_add_state(g_sw,LV_STATE_CHECKED);else lv_obj_clear_state(g_sw,LV_STATE_CHECKED);
+        start_scan();return;
+    }
+    lv_obj_add_state(g_sw,LV_STATE_DISABLED);lv_obj_clear_state(g_sw,LV_STATE_CHECKED);
+    lv_obj_add_state(g_rescan,LV_STATE_DISABLED);scan_stop();
+    if(state==HOTSPOT_ACTIVE){
+        const char *password=modes_hotspot_password();
+        char msg[100];snprintf(msg,sizeof msg,"diskOS-Disc\nPassword\n%.12s\n%.12s",password,password+12);
+        lv_obj_clean(g_list);
+        lv_obj_set_flex_align(g_list,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
+        lv_obj_t *label=lv_label_create(g_list);lv_label_set_text(label,msg);
+        lv_obj_set_style_text_align(label,LV_TEXT_ALIGN_CENTER,0);
+        lv_obj_set_style_text_font(label,TF(UI_14),0);lv_obj_set_style_text_color(label,TC(TEXT_PRIMARY),0);
+        (void)sp_hotspot_make_qr(g_list,password);memset(msg,0,sizeof msg);
+    }else list_msg(state==HOTSPOT_STARTING?"Preparing Hotspot...":state==HOTSPOT_RECOVERY?"Restoration uncertain; reboot if needed":"Restoring WLAN...");
+}
+#endif
 void wifi_supervise(void){
     wifi_init_intent();
     static unsigned player;
@@ -1970,7 +2040,7 @@ void wifi_supervise(void){
 int wifi_hotspot_begin(void){
     pthread_mutex_lock(&wifi_mu);
     int ok=wifi_started&&!wifi_hotspot_blocked()&&!wifi_has_request&&!atomic_load(&wifi_reload_freeze);
-    if(ok){atomic_store(&wifi_hotspot_lease,1);wifi_poke();}
+    if(ok){wifi_hotspot_serial++;atomic_store(&wifi_hotspot_lease,1);wifi_poke();}
     pthread_mutex_unlock(&wifi_mu);return ok;
 }
 int wifi_hotspot_result(void){
@@ -1978,9 +2048,13 @@ int wifi_hotspot_result(void){
     return lease>=2?lease-1:lease==1?0:-1;
 }
 void wifi_hotspot_end(void){
-    /* The pre-AP station snapshot is no longer valid; wait for a fresh lease. */
-    g_view.ready=0;g_view.online=-1;
-    pthread_mutex_lock(&wifi_mu);wifi_mail_ready=0;atomic_store(&wifi_hotspot_lease,0);wifi_poke();
+    pthread_mutex_lock(&wifi_mu);
+    if(atomic_load(&wifi_hotspot_lease)>=2){
+        /* Only a granted handoff invalidates station evidence. Force a
+         * fresh snapshot even when the reconnected AP is the same. */
+        g_view.ready=0;g_view.online=-1;wifi_mail_ready=0;g_mail.epoch=0;
+    }
+    wifi_hotspot_serial++;atomic_store(&wifi_hotspot_lease,0);wifi_poke();
     pthread_mutex_unlock(&wifi_mu);
 }
 #endif

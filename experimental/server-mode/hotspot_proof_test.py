@@ -61,6 +61,7 @@ elif name == "ip":
 elif name == "wpa_cli":
     if cold:
         if a[0] != "-p" or not child_pid.exists(): sys.exit(2)
+        if not pathlib.Path("/proc",child_pid.read_text(),"stat").exists(): sys.exit(2)
         a = a[2:]
     a = a[2:]
     cmd = a[0]
@@ -125,6 +126,9 @@ elif name == "rfkill":
     (radio/"soft").write_text("1\n" if a[0] == "block" else "0\n")
 elif name == "wpa_supplicant":
     if case == "cold_supplicant_fail": sys.exit(1)
+    # Each fresh private supplicant starts with an empty volatile config.
+    s.update(selected=None,radio_state="INACTIVE",enabled=[],update=0,ap=False)
+    save()
     pid = str(os.getpid())
     (p.parent/"proc"/pid).mkdir()
     (p.parent/"proc"/pid/"stat").write_text(pid+" (wpa_supplicant) S "+"1 "*18+"777\n")
@@ -155,28 +159,26 @@ else:
     sys.exit(2)
 '''
 
-def test_station_rollback():
-    # The station implementation is deliberately restored byte-for-byte.
-    # Keep the independent AP supervisor lifecycle tests below unchanged.
+def test_station_boundary():
     import hashlib
     ui = SOURCE.parents[2] / "ui"
-    expected = {
-        "wifi.c": "5fe16555eaefc32af79a2f991fd793ef966dba0882087ac5bcdab648737c86fa",
-        "wifi.h": "7458c3596f0fa11eeb012f4bb3ae79a96e9dd5c7deb1efdd0898bd7965a82163",
-    }
-    for name, digest in expected.items():
-        assert hashlib.sha256((ui / name).read_bytes()).hexdigest() == digest
+    wifi = (ui / "wifi.c").read_text()
+    # The normal station worker, power application and UI power mutation
+    # remain byte-identical to the restored 1.3.4 baseline.
+    for start, end, digest in [('static void wifi_power_apply(void){', 'static int wifi_launch_stop(int off){', '4a7e4d5eb8cdb1c554a48e2f12e667eb7a0463d7944dfb0effeb78ffec12971c'), ('static int wifi_worker_step(struct wifi_worker_state *state){', 'static void *wifi_worker(void *unused){', '7bcb4ee02e6854eed35c0a6cd7936c0ef1665d4168e4c7eeca09709a88007569'), ('void wifi_power_set(int on){', 'int wifi_toggle(void){', '702aac8bf2e4ad14ad2d636f7ba3422f7d043650369636383f98ea1221de7df6')]:
+        a = wifi.index(start)
+        assert hashlib.sha256(wifi[a:wifi.index(end,a)].encode()).hexdigest() == digest
     with tempfile.TemporaryDirectory() as tmp:
         source = Path(tmp) / "policy.c"
         source.write_text("""#include <assert.h>
 #include "server_preview_connection.h"
 int main(void) {
     assert(sp_connection_supported(SP_CONNECTION_WIFI));
-    assert(!sp_connection_supported(SP_CONNECTION_HOTSPOT));
+    assert(sp_connection_supported(SP_CONNECTION_HOTSPOT));
     assert(!sp_connection_supported(-1));
     assert(!sp_connection_supported(99));
     assert(sp_connection_effective(SP_CONNECTION_WIFI)==SP_CONNECTION_WIFI);
-    assert(sp_connection_effective(SP_CONNECTION_HOTSPOT)==SP_CONNECTION_WIFI);
+    assert(sp_connection_effective(SP_CONNECTION_HOTSPOT)==SP_CONNECTION_HOTSPOT);
     assert(sp_connection_effective(-1)==SP_CONNECTION_WIFI);
     assert(sp_connection_effective(99)==SP_CONNECTION_WIFI);
     return 0;
@@ -190,12 +192,16 @@ int main(void) {
             binary = Path(tmp) / "policy"
             subprocess.run(args + [str(source), "-o", str(binary)], check=True)
             subprocess.run([str(binary)], check=True)
-    hotspot = (ui / "server_preview_hotspot.h").read_text().split("static void sp_hotspot_open(void){", 1)[1]
-    assert hotspot.lstrip().startswith("if(!sp_connection_supported(SP_CONNECTION_HOTSPOT))")
+    controller = (ui / "server_preview_hotspot.h").read_text()
+    assert 'duration,"network"' in controller
+    assert "ui_server_sd_begin(" not in controller
+    assert "sp_start_session(" not in controller
+    assert "if(modes_server_active())return;" in controller
     server = (ui / "server_preview_ui.h").read_text()
-    assert "int connection=sp_connection_effective(" in server
-    assert "if(connection==SP_CONNECTION_HOTSPOT){sp_hotspot_open();return;}" in server
-    print("station rollback and paused AP policy passed")
+    assert "Enable Hotspot in Wi-Fi settings first" in server
+    assert "wifi_hotspot_begin(" not in server
+    assert "modes_hotspot_toggle(" not in server
+    print("station boundary and independent AP policy passed")
 
 
 def test(case, ui=False):
@@ -219,10 +225,11 @@ def test(case, ui=False):
         offline = case.startswith("offline") or cold
         parks_dhcp = (not offline and case != "warm_no_lease") or case == "offline_dhcp_running"
         early_crash = case in ("fence_start_crash","cold_fence_start_crash")
-        crashed = case in ("supervisor_killed", "sd_crash", "managed_crash") or early_crash
+        crashed = case in ("supervisor_killed", "sd_crash", "managed_crash", "network_crash") or early_crash
         managed = "managed_" in case
+        network = "network_" in case
         sd_session = case in ("sd_write", "sd_crash")
-        success = case in ("cancel_address_add","cold_managed_switch", "managed_switch", "sd_write", "success", "configured_expiry", "until_exit", "offline_scan", "offline_disconnected", "offline_inactive", "offline_dhcp_running", "router_lost", "cold_success", "warm_no_lease", "offline_state_shift")
+        success = case in ("network_success","cold_network_success","network_expiry","cancel_address_add","cold_managed_switch", "managed_switch", "sd_write", "success", "configured_expiry", "until_exit", "offline_scan", "offline_disconnected", "offline_inactive", "offline_dhcp_running", "router_lost", "cold_success", "warm_no_lease", "offline_state_shift")
         if offline:
             initial.update(selected=None, radio_state="SCANNING")
             if case == "offline_disconnected":
@@ -324,6 +331,8 @@ kill(){
                     args.extend(("600","sd-write"))
                 if managed:
                     args.extend(("until-exit","managed"))
+                if network:
+                    args.extend(("120" if case=="network_expiry" else "until-exit","network"))
                 child = subprocess.Popen(["sh",str(script),*args],env=env,
                                          stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
                 try:
@@ -373,6 +382,9 @@ kill(){
                                 stop_worker();handoff.unlink()
                                 request("native/3/2");stop_worker()
                             assert (root/"worker-views").read_text().splitlines()==(["native/1/1","native/2/3","files/1/1"]+(["native/3/2"] if not crashed else []))
+                        elif network:
+                            assert not (ui_base/"http.private").exists() and not (ui_base/"http.proc").exists()
+                            assert not (ui_base/"managed.writer").exists()
                         else:
                             assert (ui_base/"http.private").read_text().startswith("URL http://192.168.4.1:8080/\nCODE ")
                         if case=="owner_lost":
@@ -381,7 +393,7 @@ kill(){
                             forwarding.write_text("1\n")
                         elif case=="v6_forward_changed":
                             forward6_iface.write_text("1\n")
-                        elif case != "configured_expiry":
+                        elif case not in ("configured_expiry","network_expiry"):
                             if case == "until_exit":
                                 ticks = root/"ap-ticks"
                                 deadline = time.monotonic()+10
@@ -450,7 +462,7 @@ kill(){
             first=session()
             if case == "configured_expiry":
                 assert len((root/"ap-ticks").read_text().splitlines()) == 60
-            if case=="success":
+            if case in ("success","network_success","cold_network_success"):
                 assert first != session()  # repeated start, new random credential
             print("ui",case,"passed")
             return
@@ -482,12 +494,13 @@ kill(){
 
 if __name__ == "__main__":
     subprocess.run(["sh","-n",str(SOURCE)],check=True)
-    test_station_rollback()
+    test_station_boundary()
     for case in ("success","config_fail","dhcp_fail","overlap","restore_fail"):
         test(case)
     for case in ("success","configured_expiry","until_exit","managed_switch","managed_crash","sd_write","supervisor_killed","sd_crash","config_fail","dhcp_fail","overlap","restore_fail","bad_ready","owner_lost","fence_release_fail","forward_changed","v6_forward_changed",
                  "offline_scan","offline_disconnected","offline_inactive","offline_dhcp_running",
                  "offline_dhcp_fail","offline_bad_snapshot","router_lost","wrong_interface","dhcp_child_running","cancel_address_add",
                  "warm_no_lease","offline_state_shift","config_saving_ignored","add_reply_lost","fence_start_crash","cold_fence_start_crash",
+                 "network_success","cold_network_success","network_expiry","network_crash",
                  "cold_managed_switch","cold_success","cold_dhcp_fail","cold_hard_blocked","cold_link_fail","cold_supplicant_fail"):
         test(case, ui=True)
