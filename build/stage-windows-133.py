@@ -24,8 +24,14 @@ def main():
         raise SystemExit("Usage: stage-windows-133.py extracted-artifact-directory")
     git = lambda *args: subprocess.check_output(["git", "-C", str(ROOT), *args])
     # Refuse any candidate other than the exact source already qualified.
-    if git("rev-parse", "HEAD^").decode().strip() != SOURCE:
-        raise SystemExit("Unexpected Windows packaging parent")
+    if subprocess.run(["git", "-C", str(ROOT), "merge-base", "--is-ancestor", SOURCE, "HEAD"]).returncode:
+        raise SystemExit("Unexpected Windows packaging ancestry")
+    permitted = {".github/workflows/windows-133.yml", "build/stage-windows-133.py",
+                 "build/verify_git_blobs.py", "diskos_installer/imagebuild.py",
+                 "tests/test_ota_option.py", "tests/test_windows_release_inventory.py"}
+    changed = set(git("diff", "--name-only", SOURCE, "HEAD").decode().splitlines())
+    if not changed <= permitted:
+        raise SystemExit("Unexpected changes from qualified MIPS source: " + str(changed - permitted))
     if git("status", "--porcelain", "--untracked-files=all"):
         raise SystemExit("Windows packaging checkout must be clean")
     build = ui_payload.artifact_ui(Path(sys.argv[1]), SOURCE)

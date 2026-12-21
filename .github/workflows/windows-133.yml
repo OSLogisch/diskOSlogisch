@@ -18,7 +18,7 @@ jobs:
         run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -113,6 +113,7 @@ jobs:
           # Run the exact archived CLI on the runner with no flash attempted.
           $smoke = Join-Path $env:RUNNER_TEMP 'windows-smoke'
           Expand-Archive -LiteralPath $zips[0].FullName -DestinationPath $smoke
+          $smoke = Join-Path $smoke 'diskos-installer-windows-x86_64'
           python -c "import sys; from pathlib import Path; from diskos_installer import ui_payload; root=Path(sys.argv[1])/'_internal'; assert ui_payload.bundled_ui(root).commit==sys.argv[2]; assert (root/'payload/diskoslogisch-root.pub.pem').read_bytes()==Path('release-keys/root.pub.pem').read_bytes()" $smoke $env:CANDIDATE
           if ($LASTEXITCODE -ne 0) { throw 'Wrong frozen UI or fork trust root' }
           & (Join-Path $smoke 'diskos-installer-cli.exe') doctor 2>&1 | Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'windows-evidence/doctor.log')
