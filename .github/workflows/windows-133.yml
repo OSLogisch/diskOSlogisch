@@ -67,16 +67,18 @@ jobs:
           set -euo pipefail
           pacman -Qkk msys2-keyring
           pacman-key --list-keys
-          if [[ "$(pacman -Q msys2-runtime)" != 'msys2-runtime 3.6.10-6' ]]; then
-            pkg=msys2-runtime-3.6.10-6-x86_64.pkg.tar.zst
+          if [[ "$(pacman -Q msys2-runtime)" != 'msys2-runtime 3.6.10-6' || "$(pacman -Q msys2-runtime-devel)" != 'msys2-runtime-devel 3.6.10-6' ]]; then
+            packages=(msys2-runtime-3.6.10-6-x86_64.pkg.tar.zst msys2-runtime-devel-3.6.10-6-x86_64.pkg.tar.zst)
             cd "$(cygpath -u "$RUNNER_TEMP")"
-            for name in "$pkg" "$pkg.sig"; do
-              curl --fail --location --proto '=https' --proto-redir '=https' -o "$name" "https://repo.msys2.org/msys/x86_64/$name"
+            for pkg in "${packages[@]}"; do
+              for name in "$pkg" "$pkg.sig"; do
+                curl --fail --location --proto '=https' --proto-redir '=https' -o "$name" "https://repo.msys2.org/msys/x86_64/$name"
+              done
+              status=$(/usr/bin/gpg --no-options --batch --no-auto-key-retrieve --homedir /etc/pacman.d/gnupg --status-fd=1 --verify "$pkg.sig" "$pkg")
+              printf '%s\n' "$status"
+              awk '$2=="VALIDSIG"{v++} $2=="TRUST_FULLY"||$2=="TRUST_ULTIMATE"{t++} $2~/^(BADSIG|ERRSIG|EXPSIG|EXPKEYSIG|REVKEYSIG|NO_PUBKEY)$/{b++} END{exit !(v==1&&t==1&&!b)}' <<< "$status"
             done
-            status=$(/usr/bin/gpg --no-options --batch --no-auto-key-retrieve --homedir /etc/pacman.d/gnupg --status-fd=1 --verify "$pkg.sig" "$pkg")
-            printf '%s\n' "$status"
-            awk '$2=="VALIDSIG"{v++} $2=="TRUST_FULLY"||$2=="TRUST_ULTIMATE"{t++} $2~/^(BADSIG|ERRSIG|EXPSIG|EXPKEYSIG|REVKEYSIG|NO_PUBKEY)$/{b++} END{exit !(v==1&&t==1&&!b)}' <<< "$status"
-            pacman -U --noconfirm "$pkg"
+            pacman -U --noconfirm "${packages[@]}"
           fi
       - name: Build native tools and authenticate corresponding source
         shell: msys2 {0}
@@ -84,6 +86,7 @@ jobs:
           set -euo pipefail
           [[ "$(cygpath -w /)" == 'C:\msys64' || "$(cygpath -w /)" == 'C:\msys64\' ]]
           [[ "$(pacman -Q msys2-runtime)" == 'msys2-runtime 3.6.10-6' ]]
+          [[ "$(pacman -Q msys2-runtime-devel)" == 'msys2-runtime-devel 3.6.10-6' ]]
           out="$(cygpath -u "$RUNNER_TEMP")"
           export MSYS2_GNUPGHOME=/etc/pacman.d/gnupg
           bash build/fetch-windows-sources.sh "$out/runtime-source"
