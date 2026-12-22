@@ -732,7 +732,13 @@ while [ "$i" -lt "$startup_limit" ]; do
 done
 [ "$ready" = 1 ] || die "HTTP readiness missing or malformed"
 else
-    child_alive "$dhcp" "$dhcp_stamp" || die "DHCP startup failed"
+    # The tracked child may still be waiting for its owner record before exec.
+    # Allow that gate and immediate DHCP startup failures to settle before
+    # advertising AP_ACTIVE without an HTTP listener readiness check.
+    for startup_poll in 1 2; do
+        sleep 1
+        child_alive "$dhcp" "$dhcp_stamp" || die "DHCP startup failed"
+    done
 fi
 # Managed mode keeps the AP/DHCP alive while the UI alternates exclusive
 # SD-file access and RAM-staged native playlist access. Only this supervisor

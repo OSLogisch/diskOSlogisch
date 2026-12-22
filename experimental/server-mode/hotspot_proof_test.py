@@ -254,6 +254,79 @@ int main(void){
         subprocess.run([str(folder/"ui")],check=True)
 
 
+def test_server_transport_admission():
+    """Compile the production server transport gate, not a duplicate policy."""
+    ui = SOURCE.parents[2] / "ui"
+    server = (ui / "server_preview_ui.h").read_text()
+    start = server.index("static int sp_transport_ip(")
+    end = server.index("static int sp_context_valid(", start)
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        source = folder / "transport.c"
+        source.write_text(r"""#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include <arpa/inet.h>
+#include "server_preview_connection.h"
+enum { HOTSPOT_OFF, HOTSPOT_STARTING, HOTSPOT_ACTIVE, HOTSPOT_STOPPING, HOTSPOT_RECOVERY };
+static int state, ready, station, cfg, sp_connection, station_calls;
+static char sp_ip[INET_ADDRSTRLEN], station_ip[INET_ADDRSTRLEN]="192.168.0.83";
+static const char *toast;
+static int modes_hotspot_ready(void){return state==HOTSPOT_ACTIVE&&ready;}
+static int modes_hotspot_state(void){return state;}
+static int cfg_get_int(const char *key,int fallback){(void)key;(void)fallback;return cfg;}
+static int sp_wifi_ip(char *out){station_calls++;if(!station)return 0;strcpy(out,station_ip);return 1;}
+static void ui_toast(const char *message){toast=message;}
+""" + server[start:end] + r"""
+int main(void){
+    char ip[INET_ADDRSTRLEN];
+    for(int repeat=0;repeat<3;repeat++){
+        cfg=sp_connection=SP_CONNECTION_WIFI;state=HOTSPOT_OFF;station=1;
+        assert(sp_transport_admit(cfg,sp_ip)&&!strcmp(sp_ip,station_ip)&&sp_network_valid());
+        strcpy(station_ip,"192.168.0.84");
+        assert(!sp_network_valid());
+        strcpy(station_ip,"192.168.0.83");
+        station=0;assert(!sp_network_valid()&&!sp_transport_admit(cfg,ip));
+        assert(strstr(toast,"private Wi-Fi"));
+        station=1;
+        for(state=HOTSPOT_STARTING;state<=HOTSPOT_RECOVERY;state++){
+            ready=0;
+            int before=station_calls;
+            assert(!sp_transport_admit(SP_CONNECTION_WIFI,ip));
+            assert(strstr(toast,"Switch to Wi-Fi"));
+            assert(!sp_network_valid()&&station_calls==before);
+            assert(!sp_transport_admit(SP_CONNECTION_HOTSPOT,ip));
+            assert(strstr(toast,"Enable Hotspot"));
+        }
+        state=HOTSPOT_ACTIVE;ready=1;station=0;
+        cfg=sp_connection=SP_CONNECTION_HOTSPOT;
+        int before=station_calls;
+        assert(sp_transport_admit(cfg,sp_ip)&&!strcmp(sp_ip,"192.168.4.1"));
+        assert(sp_network_valid()&&station_calls==before);
+        cfg=SP_CONNECTION_WIFI;assert(!sp_network_valid());
+        cfg=SP_CONNECTION_HOTSPOT;ready=0;assert(!sp_network_valid());
+        ready=1;state=HOTSPOT_STOPPING;assert(!sp_network_valid());
+        state=HOTSPOT_OFF;station=1;
+        assert(!sp_network_valid()&&!sp_transport_admit(cfg,ip));
+        cfg=sp_connection=SP_CONNECTION_WIFI;
+        assert(sp_transport_admit(cfg,sp_ip)&&sp_network_valid());
+        assert(!sp_transport_ip(99,ip));
+    }
+    puts("PASS: both server transports, stale/lost links, repeated switching");
+    return 0;
+}
+""")
+        for bundled in (False, True):
+            binary = folder / "transport"
+            args = ["cc", "-std=c99", "-Wall", "-Wextra", "-Werror", "-DDISKOS_SERVER_PREVIEW", "-I", str(ui)]
+            if bundled:
+                args.append("-DDISKOS_SERVER_BUNDLED")
+            subprocess.run(args + [str(source), "-o", str(binary)], check=True)
+            subprocess.run([str(binary)], check=True)
+    assert "sp_transport_admit(sp_connection,sp_ip)" in server
+    assert "sp_transport_admit(connection,ip)" in server
+
+
 def test(case, ui=False):
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
@@ -464,10 +537,12 @@ kill(){
                     out, err = child.communicate(timeout=25)
                     assert (child.returncode in (0,10))==success, (case,out,err)
                     expected_error={"cold_hard_blocked":22,"cold_link_fail":22,"cold_supplicant_fail":23,
-                                    "overlap":24,"config_fail":25,"dhcp_fail":26,"cold_dhcp_fail":26,
+                                    "overlap":24,"config_fail":25,"dhcp_fail":26,"cold_dhcp_fail":26,"network_dhcp_fail":26,"cold_network_dhcp_fail":26,
                                     "bad_ready":27,"dhcp_child_running":21,"config_saving_ignored":25,"add_reply_lost":25,"restore_fail":29,"owner_lost":29,"fence_release_fail":29}
                     if case in expected_error:
                         assert child.returncode == expected_error[case], (case,child.returncode,out,err)
+                    if case in ("network_dhcp_fail","cold_network_dhcp_fail"):
+                        assert "AP_ACTIVE" not in out, (case,out,err)
                     if case == "sd_write":
                         assert child.returncode == 10
                     if crashed:
@@ -546,6 +621,7 @@ if __name__ == "__main__":
     subprocess.run(["sh","-n",str(SOURCE)],check=True)
     test_station_boundary()
     test_controller_and_ui()
+    test_server_transport_admission()
     for case in ("success","config_fail","dhcp_fail","overlap","restore_fail"):
         test(case)
     for case in ("success","configured_expiry","until_exit","managed_switch","managed_crash","sd_write","supervisor_killed","sd_crash","config_fail","dhcp_fail","overlap","restore_fail","bad_ready","owner_lost","fence_release_fail","forward_changed","v6_forward_changed",
@@ -553,5 +629,6 @@ if __name__ == "__main__":
                  "offline_dhcp_fail","offline_bad_snapshot","router_lost","wrong_interface","dhcp_child_running","cancel_address_add",
                  "warm_no_lease","offline_state_shift","config_saving_ignored","add_reply_lost","fence_start_crash","cold_fence_start_crash",
                  "network_success","cold_network_success","network_expiry","network_crash",
+                 "network_dhcp_fail","cold_network_dhcp_fail",
                  "cold_managed_switch","cold_success","cold_dhcp_fail","cold_hard_blocked","cold_link_fail","cold_supplicant_fail"):
         test(case, ui=True)

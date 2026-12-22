@@ -155,12 +155,26 @@ static int sp_wifi_ip(char out[INET_ADDRSTRLEN]){
     if(ok)ok=ioctl(fd,SIOCGIFFLAGS,&req)==0&&sp_lan_ready(connected,(unsigned short)req.ifr_flags,out);
     close(fd);return ok;
 }
+/* Both entry points and the live session use the same read-only transport gate. */
+static int sp_transport_ip(int connection,char out[INET_ADDRSTRLEN]){
+    if(connection==SP_CONNECTION_HOTSPOT){
+        if(!modes_hotspot_ready())return 0;
+        snprintf(out,INET_ADDRSTRLEN,"192.168.4.1");
+        return 1;
+    }
+    return connection==SP_CONNECTION_WIFI&&modes_hotspot_state()==HOTSPOT_OFF&&sp_wifi_ip(out);
+}
 static int sp_network_valid(void){
     if(sp_connection_effective(cfg_get_int(SP_CONNECTION_KEY,SP_CONNECTION_WIFI))!=sp_connection)return 0;
-    if(sp_connection==SP_CONNECTION_HOTSPOT)return modes_hotspot_ready();
-    if(modes_hotspot_state()!=HOTSPOT_OFF)return 0;
     char ip[INET_ADDRSTRLEN];
-    return sp_wifi_ip(ip)&&!strcmp(ip,sp_ip);
+    return sp_transport_ip(sp_connection,ip)&&!strcmp(ip,sp_ip);
+}
+static int sp_transport_admit(int connection,char out[INET_ADDRSTRLEN]){
+    if(sp_transport_ip(connection,out))return 1;
+    if(connection==SP_CONNECTION_HOTSPOT)ui_toast("Enable Hotspot in Wi-Fi settings first");
+    else if(modes_hotspot_state()!=HOTSPOT_OFF)ui_toast("Switch to Wi-Fi in network settings first");
+    else ui_toast("Connect to a private Wi-Fi and wait until connected");
+    return 0;
 }
 static int sp_context_valid(void){
     return power_shutdown_phase()==PW_OFF&&sp_network_valid()&&ui_get_source_mode()==0&&ui_detect_source_mode()==0&&
@@ -342,13 +356,7 @@ static void sp_mode_start(int suite_choice){
 #endif
     if(opt<0||!sp_binary_ready()||(!opt&&!sp_scratch_ready())){ui_toast("Server files unavailable");return;}
     sp_connection=sp_connection_effective(cfg_get_int(SP_CONNECTION_KEY,SP_CONNECTION_WIFI));
-    if(sp_connection==SP_CONNECTION_HOTSPOT){
-        if(!modes_hotspot_ready()){ui_toast("Enable Hotspot in Wi-Fi settings first");return;}
-        snprintf(sp_ip,sizeof sp_ip,"192.168.4.1");
-    }else{
-        if(modes_hotspot_state()!=HOTSPOT_OFF){ui_toast("Switch to Wi-Fi in network settings first");return;}
-        if(!sp_wifi_ip(sp_ip)){ui_toast("Connect to a private Wi-Fi and wait until connected");return;}
-    }
+    if(!sp_transport_admit(sp_connection,sp_ip))return;
     long pids[SP_NATIVE_SLOTS];unsigned count=0;
     if(native&&suite_choice!=2){
         FILE *f=fopen(SP_NATIVE_OPT,"r");long pid;int rc=0,ok=f!=NULL;
@@ -409,13 +417,14 @@ static void sp_mode_open(void){
     if(sp_choice||sp_dialog||sp_timer){ui_toast("Close Server Mode first");return;}
     if(!ui_server_preview_can_start()){ui_toast("UI or shutdown transition pending");return;}
     int connection=sp_connection_effective(cfg_get_int(SP_CONNECTION_KEY,SP_CONNECTION_WIFI));
+    char ip[INET_ADDRSTRLEN];
+    if(!sp_transport_admit(connection,ip))return;
 #ifdef DISKOS_SERVER_BUNDLED
     int fw=fw_os_ver(),storage=sp_storage_value(cfg_get_str(SP_STORAGE_KEY,NULL),fw);
     if(!sp_storage_supported(storage,fw)){ui_toast("Select supported Server Storage");return;}
     if(storage!=SP_STORAGE_RAM&&!sp_sd_root_ready("/tmp/sdcard")){ui_toast("Insert the SD card");return;}
     if(!sp_prepare_bundled()){ui_toast("Server storage unavailable");return;}
 #endif
-    if(connection==SP_CONNECTION_HOTSPOT&&!modes_hotspot_ready()){ui_toast("Enable Hotspot in Wi-Fi settings first");return;}
     int suite=sp_marker(SP_SUITE);
     if(suite<=0){sp_mode_start(0);return;}
     if(!sp_binary_ready()||!sp_scratch_ready()||!sp_sd_root_ready(SP_SD_ROOT)){
