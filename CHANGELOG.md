@@ -14,6 +14,10 @@ Entries follow the Keep a Changelog format, with Added, Changed, and Fixed categ
 - AP mode preserves the saved WLAN intent, uses ephemeral credentials and no
   forwarding, and never opens the SD card by itself. Hardware qualification,
   including cold start and repeated station restoration, is pending.
+- Fix stale Hotspot readiness after supervisor death and refresh the WLAN
+  settings once an inherited recovery fence clears. An unresponsive
+  network-only helper can no longer consume the SD shutdown deadline;
+  recovery fencing remains intact. Add native controller regressions.
 
 ## [1.3.4] - WLAN rollback candidate
 

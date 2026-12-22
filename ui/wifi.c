@@ -119,6 +119,8 @@ static void scan_fill(void);
 static lv_obj_t *g_sw, *g_list;
 #ifdef DISKOS_SERVER_PREVIEW
 static lv_obj_t *g_hotspot_btn,*g_hotspot_label,*g_rescan;
+static int g_hotspot_drawn=-1;
+static uint32_t g_hotspot_refresh_at;
 #endif
 static int g_scanning;
 static uint32_t g_scan_due;
@@ -1425,7 +1427,7 @@ void wifi_create(lv_obj_t *root){
     lv_obj_center(rl);
 
 #ifdef DISKOS_SERVER_PREVIEW
-    g_rescan=rb;
+    g_rescan=rb;g_hotspot_drawn=-1;
     g_hotspot_btn=lv_button_create(root);
     lv_obj_remove_style_all(g_hotspot_btn);
     lv_obj_set_pos(g_hotspot_btn,50,118);lv_obj_set_size(g_hotspot_btn,252,40);
@@ -1990,6 +1992,7 @@ static void scan_fill(void){
 void wifi_hotspot_refresh(void){
     if(screen_current()!=SCR_WIFI||!g_hotspot_btn||!g_list)return;
     int state=modes_hotspot_state();
+    g_hotspot_drawn=state;g_hotspot_refresh_at=lv_tick_get();
     const char *text=state==HOTSPOT_ACTIVE?"Switch to Wi-Fi":
         state==HOTSPOT_STARTING?"Cancel Hotspot startup":
         state==HOTSPOT_STOPPING?"Returning to Wi-Fi...":
@@ -2015,6 +2018,16 @@ void wifi_hotspot_refresh(void){
         (void)sp_hotspot_make_qr(g_list,password);memset(msg,0,sizeof msg);
     }else list_msg(state==HOTSPOT_STARTING?"Preparing Hotspot...":state==HOTSPOT_RECOVERY?"Restoration uncertain; reboot if needed":"Restoring WLAN...");
 }
+static void wifi_hotspot_reconcile_ui(int page,int previous,int lit,uint32_t now){
+    if(page!=SCR_WIFI||!lit)return;
+    /* The inherited boot fence can disappear without a local mode callback.
+     * Recheck only while showing recovery (or returning to the Wi-Fi page). */
+    if(previous!=page||g_hotspot_drawn<0||
+       (g_hotspot_drawn==HOTSPOT_RECOVERY&&(uint32_t)(now-g_hotspot_refresh_at)>=1000u)){
+        g_hotspot_refresh_at=now;
+        if(g_hotspot_drawn!=modes_hotspot_state())wifi_hotspot_refresh();
+    }
+}
 #endif
 void wifi_supervise(void){
     wifi_init_intent();
@@ -2023,8 +2036,13 @@ void wifi_supervise(void){
     int page=screen_current(),lit=ui_screen_backlight_on();
     uint32_t activity=lv_tick_get()-lv_display_get_inactive_time(NULL);
     int changed=generation!=player;player=generation;
-    changed|=atomic_exchange(&wifi_page,page)!=page;
-    changed|=atomic_exchange(&wifi_lit,lit)!=lit;changed|=atomic_exchange(&wifi_activity,activity)!=activity;
+    int previous_page=atomic_exchange(&wifi_page,page);
+    changed|=previous_page!=page;
+    int previous_lit=atomic_exchange(&wifi_lit,lit);
+#ifdef DISKOS_SERVER_PREVIEW
+    wifi_hotspot_reconcile_ui(page,previous_lit?previous_page:-1,lit,lv_tick_get());
+#endif
+    changed|=previous_lit!=lit;changed|=atomic_exchange(&wifi_activity,activity)!=activity;
     if(changed)
         wifi_hint(WIFI_INPUT|(page==SCR_WIFI_INFO ? WIFI_DETAILS : 0));
     struct wifi_snapshot mail;int ready;

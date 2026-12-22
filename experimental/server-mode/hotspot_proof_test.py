@@ -204,6 +204,56 @@ int main(void) {
     print("station boundary and independent AP policy passed")
 
 
+def test_controller_and_ui():
+    ui = SOURCE.parents[2] / "ui"
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        binary = folder / "controller"
+        subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
+                        "-DDISKOS_SERVER_PREVIEW", f'-DSH_BASE="{folder}"',
+                        str(SOURCE.with_name("hotspot_controller_smoke.c")),
+                        "-o", str(binary)], check=True)
+        subprocess.run([str(binary)], check=True)
+        # Compile the production reconciliation function with a tiny LVGL-free
+        # screen/state substitute; no duplicate copy of the decision logic.
+        wifi = (ui / "wifi.c").read_text()
+        start = wifi.index("static void wifi_hotspot_reconcile_ui(")
+        end = wifi.index("\n}\n", start) + 3
+        source = folder / "ui.c"
+        source.write_text(r"""#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+enum { SCR_WIFI=1, HOTSPOT_OFF=0, HOTSPOT_ACTIVE=2, HOTSPOT_RECOVERY=4 };
+static int g_hotspot_drawn, actual, calls, queries;
+static uint32_t g_hotspot_refresh_at;
+static int modes_hotspot_state(void){queries++;return actual;}
+static void wifi_hotspot_refresh(void){calls++;g_hotspot_drawn=actual;}
+""" + wifi[start:end] + r"""
+int main(void){
+    g_hotspot_drawn=HOTSPOT_RECOVERY;
+    actual=HOTSPOT_OFF;
+    wifi_hotspot_reconcile_ui(SCR_WIFI,SCR_WIFI,1,999);
+    assert(!queries&&!calls);
+    wifi_hotspot_reconcile_ui(SCR_WIFI,SCR_WIFI,1,1000);
+    assert(calls==1&&g_hotspot_drawn==HOTSPOT_OFF);
+    /* Normal Wi-Fi page does not poll the filesystem on every UI loop. */
+    wifi_hotspot_reconcile_ui(SCR_WIFI,SCR_WIFI,1,2000);
+    assert(queries==1&&calls==1);
+    /* Returning through screen history must replace an old AP display. */
+    g_hotspot_drawn=HOTSPOT_ACTIVE;
+    wifi_hotspot_reconcile_ui(SCR_WIFI,0,0,3000);
+    assert(calls==1);
+    wifi_hotspot_reconcile_ui(SCR_WIFI,0,1,3000);
+    assert(calls==2&&g_hotspot_drawn==HOTSPOT_OFF);
+    puts("PASS: inherited fence expires while Wi-Fi page stays open");
+    return 0;
+}
+""")
+        subprocess.run(["cc","-std=c99","-Wall","-Wextra","-Werror",
+                        str(source),"-o",str(folder/"ui")],check=True)
+        subprocess.run([str(folder/"ui")],check=True)
+
+
 def test(case, ui=False):
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
@@ -495,6 +545,7 @@ kill(){
 if __name__ == "__main__":
     subprocess.run(["sh","-n",str(SOURCE)],check=True)
     test_station_boundary()
+    test_controller_and_ui()
     for case in ("success","config_fail","dhcp_fail","overlap","restore_fail"):
         test(case)
     for case in ("success","configured_expiry","until_exit","managed_switch","managed_crash","sd_write","supervisor_killed","sd_crash","config_fail","dhcp_fail","overlap","restore_fail","bad_ready","owner_lost","fence_release_fail","forward_changed","v6_forward_changed",

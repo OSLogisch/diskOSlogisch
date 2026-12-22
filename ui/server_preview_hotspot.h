@@ -6,7 +6,7 @@
 static lv_timer_t *hotspot_timer;
 static pid_t hotspot_pid;
 static int hotspot_state,hotspot_failed,hotspot_recovery_warned,hotspot_stop_sent;
-static uint32_t hotspot_since;
+static uint32_t hotspot_since,hotspot_stop_began;
 static unsigned hotspot_generation;
 static char hotspot_password[25];
 
@@ -28,13 +28,27 @@ int modes_hotspot_state(void){
 }
 int modes_hotspot_ready(void){
     char state[32];
-    return hotspot_state==HOTSPOT_ACTIVE&&hotspot_pid>0&&hotspot_fenced()&&
-        hotspot_read("state",state,sizeof state)&&!strcmp(state,"AP_ACTIVE\n");
+    if(hotspot_state!=HOTSPOT_ACTIVE||hotspot_pid<=0||!hotspot_fenced())return 0;
+    /* A dead supervisor can leave AP_ACTIVE behind until the recovery
+     * watchdog runs. Observe child exit without consuming waitpid ownership. */
+    siginfo_t info={0};
+    if(waitid(P_PID,(id_t)hotspot_pid,&info,WEXITED|WNOHANG|WNOWAIT)<0||info.si_pid)return 0;
+    return hotspot_read("state",state,sizeof state)&&!strcmp(state,"AP_ACTIVE\n");
 }
 const char *modes_hotspot_password(void){return hotspot_password;}
-int modes_hotspot_busy(void){return hotspot_timer!=NULL&&!hotspot_recovery_warned;}
+int modes_hotspot_busy(void){
+    if(!hotspot_timer||hotspot_recovery_warned)return 0;
+    /* This helper owns no SD handles. Give radio restoration a short grace
+     * period, not the SD writer's entire 8-second shutdown budget. The radio
+     * remains fenced and the supervisor is still observed until it exits. */
+    if(hotspot_state==HOTSPOT_STOPPING||hotspot_state==HOTSPOT_RECOVERY)
+        return (uint32_t)(lv_tick_get()-hotspot_stop_began)<4000u;
+    return 1;
+}
 static void hotspot_set_state(int state){
     if(state==hotspot_state)return;
+    if(state==HOTSPOT_STOPPING&&hotspot_state!=HOTSPOT_RECOVERY)
+        hotspot_stop_began=lv_tick_get();
     hotspot_state=state;
     if(hotspot_timer)lv_timer_set_period(hotspot_timer,state==HOTSPOT_ACTIVE?1000:200);
     if(state!=HOTSPOT_ACTIVE)memset(hotspot_password,0,sizeof hotspot_password);
@@ -126,7 +140,11 @@ static void hotspot_update(lv_timer_t *timer){
         if(hotspot_pid>0){
             /* The supervisor drains DHCP and restores station state. Never
              * SIGKILL it; its recovery watchdog handles unexpected death. */
-            if(!hotspot_stop_sent){kill(hotspot_pid,SIGTERM);hotspot_stop_sent=1;}
+            if(!hotspot_stop_sent){kill(hotspot_pid,SIGTERM);hotspot_stop_sent=1;hotspot_since=now;}
+            else if(!hotspot_recovery_warned&&(uint32_t)(now-hotspot_since)>30000u){
+                hotspot_recovery_warned=1;power_set_hold(POWER_HOLD_HOTSPOT,0);
+                ui_toast("Hotspot restoration delayed; reboot if needed");
+            }
             return;
         }
         hotspot_since=now;hotspot_recovery_warned=0;hotspot_finish();
