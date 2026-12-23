@@ -155,3 +155,15 @@ readiness). The host regressions simulate both failures; they cannot establish
 which failure occurred on the physical Disc or qualify DHCP or RF operation.
 No station settings, driver files, or signature checks are changed by this
 follow-up.
+
+Cold-start compatibility follow-up: the fenced supervisor may now admit
+a confirmed soft-blocked radio with no stock daemons when the SDIO netdev
+is genuinely absent, rather than requiring `wlan0` before unblocking.
+An existing netdev with unknown flags, a hard block or an active WLAN
+owner still fails closed. Verify the AP and DHCP only after the interface
+appears, then verify rfkill is blocked and the interface is down or absent
+on exit. Cold helper startup is capped at 45 seconds; warm remains 30.
+UI dnsmasq no longer requires optional logging flags; indefinite sessions
+discard daemon logs to avoid unbounded tmpfs growth. Finite manual SSH
+proof retains its DHCP logs. These compatibility cases are host-mode
+regressions, not evidence that the physical Disc had these failures.

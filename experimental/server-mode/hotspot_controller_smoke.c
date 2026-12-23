@@ -120,6 +120,13 @@ int main(void){
     now+=31000;tick();assert(hotspot_error==34&&kills==2);
     exited=1;exit_code=26;tick();
     assert(modes_hotspot_state()==HOTSPOT_OFF&&strstr(last_toast,"H34"));
+    /* Cold helper can legitimately spend >30s across rfkill, interface,
+     * private supplicant, AP and DHCP waits. Warm remains bounded at 30s. */
+    lease=2;exited=0;exit_code=0;modes_hotspot_toggle();tick();
+    now+=31000;tick();assert(hotspot_state==HOTSPOT_STARTING&&kills==2);
+    now+=15000;tick();assert(hotspot_error==34&&kills==3);
+    exited=1;exit_code=26;tick();
+    assert(modes_hotspot_state()==HOTSPOT_OFF&&strstr(last_toast,"H34"));
     puts("PASS: controller cancellation, server drain, hung helper, stale readiness and recovery; precise failure codes");
     return 0;
 }

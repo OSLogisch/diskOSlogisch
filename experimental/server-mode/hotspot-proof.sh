@@ -248,6 +248,9 @@ managed_recovery_needed(){
 # Write the intent before the call, and restore only our exact address.
 restore_ap_address(){
     [ -f "$base/address.intent" ] || return 0
+    # A removed cold-path device cannot retain our kernel IPv4 address.
+    # Missing/unreadable state on warm station ownership still fails closed.
+    if [ "$cold" = 1 ] && radio_absent; then return 0; fi
     ip -4 addr show dev "$iface" > "$base/recovery-addresses" || return 1
     if grep -Fq "$addr/24" "$base/recovery-addresses"; then
         ip addr del "$addr/24" dev "$iface" || return 1
@@ -272,12 +275,7 @@ recover_radio(){
     restore_ap_address || failed=1
     if [ "$cold" = 1 ]; then
         stop_orphan cold || failed=1
-        if [ -z "$(pidof wpa_supplicant || :)$(pidof udhcpc || :)" ]; then
-            ip link set dev "$iface" down || failed=1
-            rfkill block wifi || failed=1
-            [ "$(cat "$radio/soft")" = 1 ] && [ "$(radio_flags)" = 0 ] || failed=1
-        else failed=1
-        fi
+        restore_radio_off || failed=1
     else
         if [ -f "$base/station.mutate" ]; then recover_station || failed=1; fi
         recover_client || failed=1
@@ -309,6 +307,25 @@ radio_flags(){
     case "${flags#0x}" in *[!0-9a-fA-F]*) return 1;; esac
     printf '%s\n' "$((flags & 1))"
 }
+# On SDIO drivers the netdev can disappear entirely when powered off.
+# A missing device is distinct from an existing device with unreadable flags.
+radio_absent(){
+    [ -d /sys/class/net ] && [ ! -e "/sys/class/net/$iface" ] && [ ! -L "/sys/class/net/$iface" ]
+}
+radio_down_or_absent(){
+    radio_absent || [ "$(radio_flags 2>/dev/null || :)" = 0 ]
+}
+restore_radio_off(){
+    # Do not change the interface underneath an unexpected replacement.
+    [ -z "$(pidof wpa_supplicant || :)$(pidof udhcpc || :)" ] || return 1
+    restored=0
+    if ! radio_absent; then
+        ip link set dev "$iface" down || radio_absent || restored=1
+    fi
+    rfkill block wifi || restored=1
+    [ "$(cat "$radio/soft")" = 1 ] && radio_down_or_absent || restored=1
+    return "$restored"
+}
 restore_cold(){
     [ "$radio_touched" = 1 ] || return 0
     if [ -n "$cold_pid" ]; then
@@ -321,13 +338,7 @@ restore_cold(){
         if child_alive "$cold_pid" "$cold_stamp"; then kill -KILL "$cold_pid" 2>/dev/null || :; fi
         wait "$cold_pid" 2>/dev/null || :
     fi
-    # Do not change the interface underneath an unexpected replacement.
-    [ -z "$(pidof wpa_supplicant || :)$(pidof udhcpc || :)" ] || return 1
-    restored=0
-    ip link set dev "$iface" down || restored=1
-    rfkill block wifi || restored=1
-    [ "$(cat "$radio/soft")" = 1 ] && [ "$(radio_flags)" = 0 ] || restored=1
-    return "$restored"
+    restore_radio_off
 }
 early_cleanup(){
     rc=$?
@@ -376,15 +387,17 @@ if [ "$cold" = 1 ]; then
         if [ -z "$(pidof wpa_supplicant || :)$(pidof udhcpc || :)" ] &&
            [ -n "$radio" ] && [ "$(cat "$radio/soft" 2>/dev/null || :)" = 1 ] &&
            [ "$(cat "$radio/hard" 2>/dev/null || :)" = 0 ] &&
-           [ "$(radio_flags 2>/dev/null || :)" = 0 ]; then
+           radio_down_or_absent; then
             cold_ready=1
             break
         fi
         sleep 1
     done
     [ "$cold_ready" = 1 ] || die "WLAN shutdown or rfkill not verified"
-    ip -4 addr show dev "$iface" > "$base/cold-addresses" || die "inspect WLAN addresses"
-    if grep -qw inet "$base/cold-addresses"; then die "disabled WLAN has an IPv4 address"; fi
+    if ! radio_absent; then
+        ip -4 addr show dev "$iface" > "$base/cold-addresses" || die "inspect WLAN addresses"
+        if grep -qw inet "$base/cold-addresses"; then die "disabled WLAN has an IPv4 address"; fi
+    fi
     wpa_dir=$base/wpa
     printf 'ctrl_interface=%s\nupdate_config=0\n' "$wpa_dir" > "$base/ap.conf"
     start_watchdog || die "cannot supervise Hotspot recovery"
@@ -727,13 +740,18 @@ if grep -Fq "$addr/" "$base/addresses.add"; then die "hotspot address exists"; f
 ip addr add "$addr/24" dev "$iface" || die "AP address"
 phase=26
 # Ignore global dnsmasq config; no DNS, gateway or internet advertisement.
-dhcp_logging=--log-dhcp
-[ "$duration" != until-exit ] || dhcp_logging=--quiet-dhcp
+# Do not make UI startup depend on optional, version-specific logging
+# switches. Only the bounded manual SSH proof requests verbose DHCP logs.
+# A long-running UI session must not grow an unbounded tmpfs log.
+dhcp_log=$base/dhcp.log
+set --
+if [ "$ui" = 0 ]; then set -- --log-dhcp; fi
+if [ "$duration" = until-exit ]; then dhcp_log=/dev/null; fi
 launched= launched_stamp=;started=0
 start_tracked dhcp dnsmasq --no-daemon --conf-file=/dev/null --port=0 --interface="$iface" \
     --bind-interfaces --listen-address="$addr" --dhcp-range=192.168.4.20,192.168.4.49,255.255.255.0,5m \
     --dhcp-option=3 --dhcp-option=6 --dhcp-leasefile="$base/leases" \
-    --pid-file="$base/dnsmasq.pid" "$dhcp_logging" > "$base/dhcp.log" 2>&1 && started=1
+    --pid-file="$base/dnsmasq.pid" "$@" > "$dhcp_log" 2>&1 && started=1
 dhcp=$launched
 dhcp_stamp=$launched_stamp
 [ "$started" = 1 ] || die "DHCP startup failed"

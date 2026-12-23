@@ -6,7 +6,7 @@
 static lv_timer_t *hotspot_timer;
 static pid_t hotspot_pid;
 static int hotspot_state,hotspot_failed,hotspot_error,hotspot_recovery_warned,hotspot_stop_sent;
-static uint32_t hotspot_since,hotspot_stop_began;
+static uint32_t hotspot_since,hotspot_stop_began,hotspot_start_limit;
 static unsigned hotspot_generation;
 static char hotspot_password[25];
 
@@ -156,13 +156,19 @@ static void hotspot_update(lv_timer_t *timer){
             if(result<0||(uint32_t)(now-hotspot_since)>25000u){hotspot_fail(35);modes_hotspot_stop();}
             else if(result>0){
                 if(!hotspot_launch(result==2)){hotspot_fail(36);modes_hotspot_stop();}
-                else hotspot_since=now;
+                else {
+                    hotspot_since=now;
+                    /* Cold helper has three independent 5-second waits,
+                     * then the 15-second AP and DHCP startup waits. Do not
+                     * cancel a healthy cold start at the warm deadline. */
+                    hotspot_start_limit=result==2?45000u:30000u;
+                }
             }
         }else{
             char status[32];
             if(hotspot_fenced()&&hotspot_read("state",status,sizeof status)&&!strcmp(status,"AP_ACTIVE\n")&&hotspot_credentials())
                 hotspot_set_state(HOTSPOT_ACTIVE);
-            else if((uint32_t)(now-hotspot_since)>30000u){hotspot_fail(34);modes_hotspot_stop();}
+            else if((uint32_t)(now-hotspot_since)>hotspot_start_limit){hotspot_fail(34);modes_hotspot_stop();}
         }
     }
     if(hotspot_state==HOTSPOT_ACTIVE&&!modes_hotspot_ready()){

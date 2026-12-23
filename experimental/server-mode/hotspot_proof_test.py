@@ -16,7 +16,8 @@ name = pathlib.Path(sys.argv[0]).name
 case = os.environ["MOCK_CASE"]
 cold = case.startswith("cold_")
 radio = p.parent/"radio"
-flags = p.parent/"flags"
+netdev = p.parent/"net-wlan0"
+flags = netdev/"flags"
 child_pid = p.parent/"cold-pid"
 def save():
     p.write_text(json.dumps(s))
@@ -44,9 +45,11 @@ elif name == "ip":
     if "route" in a:
         print("192.168.0.0/16 dev wlan0" if case == "overlap" else "192.168.1.0/24 dev wlan0")
     elif "show" in a:
+        if cold and not netdev.exists(): sys.exit(1)
         if not cold: print("inet 192.168.1.20/24")
         if s["ip"]: print("inet 192.168.4.1/24")
     elif "link" in a:
+        if cold and not netdev.exists(): sys.exit(1)
         if a[-1] == "up" and case == "cold_link_fail": sys.exit(1)
         if a[-1] == "up" and case == "cold_network_link_delay" and not (p.parent/"link-retry").exists():
             (p.parent/"link-retry").touch()
@@ -129,9 +132,21 @@ elif name == "wpa_cli":
     else: sys.exit(2)
 elif name == "dnsmasq":
     if case.endswith("dhcp_fail"): sys.exit(1)
+    # Some embedded dnsmasq builds omit optional log switches. Required
+    # DHCP options must work without relying on those switches.
+    if case == "network_dhcp_no_optional_logging" and any(
+            arg in ("--quiet-dhcp", "--log-dhcp") for arg in a):
+        sys.exit(1)
     time.sleep(120)
 elif name == "rfkill":
     (radio/"soft").write_text("1\n" if a[0] == "block" else "0\n")
+    if case in ("cold_network_interface_absent", "cold_network_interface_never_appears"):
+        if a[0] == "unblock" and case == "cold_network_interface_absent":
+            netdev.mkdir(exist_ok=True)
+            flags.write_text("0x0\n")
+        elif a[0] == "block" and netdev.exists():
+            flags.unlink()
+            netdev.rmdir()
 elif name == "wpa_supplicant":
     if case == "cold_supplicant_fail": sys.exit(1)
     # Each fresh private supplicant starts with an empty volatile config.
@@ -408,7 +423,7 @@ def test(case, ui=False):
         managed = "managed_" in case
         network = "network_" in case
         sd_session = case in ("sd_write", "sd_crash")
-        success = case in ("network_success","network_ap_no_id","cold_network_success","cold_network_link_delay","network_expiry","cancel_address_add","cold_managed_switch", "managed_switch", "sd_write", "success", "configured_expiry", "until_exit", "offline_scan", "offline_disconnected", "offline_inactive", "offline_dhcp_running", "router_lost", "cold_success", "warm_no_lease", "offline_state_shift")
+        success = case in ("network_success","network_dhcp_no_optional_logging","network_ap_no_id","cold_network_success","cold_network_link_delay","cold_network_interface_absent","network_expiry","cancel_address_add","cold_managed_switch", "managed_switch", "sd_write", "success", "configured_expiry", "until_exit", "offline_scan", "offline_disconnected", "offline_inactive", "offline_dhcp_running", "router_lost", "cold_success", "warm_no_lease", "offline_state_shift")
         if offline:
             initial.update(selected=None, radio_state="SCANNING")
             if case == "offline_disconnected":
@@ -422,7 +437,11 @@ def test(case, ui=False):
             (radio/"type").write_text("wlan\n")
             (radio/"soft").write_text("1\n")
             (radio/"hard").write_text("1\n" if case == "cold_hard_blocked" else "0\n")
-            (root/"flags").write_text("0x0\n")
+            netdev = root/"net-wlan0"
+            if case not in ("cold_network_interface_absent", "cold_network_interface_never_appears"):
+                netdev.mkdir()
+                if case != "cold_network_interface_unknown_flags":
+                    (netdev/"flags").write_text("0x0\n")
         state.write_text(json.dumps(initial))
         mounts, forwarding = root/"mounts", root/"forward"
         mounts.write_text("tmpfs /tmp tmpfs rw 0 0\ntmpfs %s tmpfs rw 0 0\n" % (stage/"music"))
@@ -480,7 +499,8 @@ def test(case, ui=False):
             source = source.replace("/proc/[0-9]*/stat", str(proc)+"/[0-9]*/stat")
             if cold:
                 source = source.replace("/sys/class/rfkill/rfkill*",str(radio))
-                source = source.replace("/sys/class/net/$iface/flags",str(root/"flags"))
+                source = source.replace("/sys/class/net/$iface",str(root/"net-wlan0"))
+                source = source.replace("/sys/class/net",str(root))
             source = source.replace("set -eu", """set -eu
 kill(){
     if [ "$#" = 2 ] && [ "$2" = 4242 ]; then
@@ -531,7 +551,7 @@ kill(){
                         assert (stock/"stat").read_text().split()[2] == ("T" if parks_dhcp else "S")
                         if cold:
                             assert (radio/"soft").read_text().strip()=="0"
-                            assert (root/"flags").read_text().strip()=="0x1"
+                            assert (netdev/"flags").read_text().strip()=="0x1"
                         password = (ui_base/"password").read_text().strip()
                         assert len(password)==24
                         if managed:
@@ -592,7 +612,7 @@ kill(){
                         password = None
                     out, err = child.communicate(timeout=25)
                     assert (child.returncode in (0,10))==success, (case,out,err)
-                    expected_error={"cold_hard_blocked":22,"cold_link_fail":22,"cold_supplicant_fail":23,
+                    expected_error={"cold_hard_blocked":22,"cold_link_fail":22,"cold_network_interface_never_appears":22,"cold_network_interface_unknown_flags":22,"cold_supplicant_fail":23,
                                     "overlap":24,"config_fail":25,"dhcp_fail":26,"cold_dhcp_fail":26,"network_ap_timeout":46,"network_ap_wrong_id":46,"network_ap_no_id_wrong_current":46,"network_dhcp_fail":26,"cold_network_dhcp_fail":26,
                                     "bad_ready":27,"dhcp_child_running":21,"config_saving_ignored":25,"add_reply_lost":25,"restore_fail":29,"owner_lost":29,"fence_release_fail":29}
                     if case in expected_error:
@@ -615,7 +635,12 @@ kill(){
                     assert not final["ip"], final
                     if cold:
                         assert (radio/"soft").read_text().strip()=="1"
-                        assert (root/"flags").read_text().strip()=="0x0"
+                        if case in ("cold_network_interface_absent", "cold_network_interface_never_appears"):
+                            assert not netdev.exists()
+                        elif case == "cold_network_interface_unknown_flags":
+                            assert netdev.is_dir() and not (netdev/"flags").exists()
+                        else:
+                            assert (netdev/"flags").read_text().strip()=="0x0"
                         # Private supplicant memory disappears with its process.
                         final=initial if (root/"cold-pid").exists() else final
                     if case=="owner_lost":
@@ -685,7 +710,7 @@ if __name__ == "__main__":
                  "offline_scan","offline_disconnected","offline_inactive","offline_dhcp_running",
                  "offline_dhcp_fail","offline_bad_snapshot","router_lost","wrong_interface","dhcp_child_running","cancel_address_add",
                  "warm_no_lease","offline_state_shift","config_saving_ignored","add_reply_lost","fence_start_crash","cold_fence_start_crash",
-                 "network_success","cold_network_success","cold_network_link_delay","network_expiry","network_crash",
-                 "network_ap_timeout","network_ap_no_id","network_ap_wrong_id","network_ap_no_id_wrong_current","network_dhcp_fail","cold_network_dhcp_fail",
+                 "network_success","cold_network_success","cold_network_link_delay","cold_network_interface_absent","cold_network_interface_never_appears","cold_network_interface_unknown_flags","network_expiry","network_crash",
+                 "network_ap_timeout","network_ap_no_id","network_ap_wrong_id","network_ap_no_id_wrong_current","network_dhcp_no_optional_logging","network_dhcp_fail","cold_network_dhcp_fail",
                  "cold_managed_switch","cold_success","cold_dhcp_fail","cold_hard_blocked","cold_link_fail","cold_supplicant_fail"):
         test(case, ui=True)
