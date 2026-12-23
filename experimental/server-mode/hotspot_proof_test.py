@@ -48,6 +48,9 @@ elif name == "ip":
         if s["ip"]: print("inet 192.168.4.1/24")
     elif "link" in a:
         if a[-1] == "up" and case == "cold_link_fail": sys.exit(1)
+        if a[-1] == "up" and case == "cold_network_link_delay" and not (p.parent/"link-retry").exists():
+            (p.parent/"link-retry").touch()
+            sys.exit(1)
         flags.write_text("0x1\n" if a[-1] == "up" else "0x0\n")
     elif "add" in a:
         s["ip"] = True
@@ -75,7 +78,7 @@ elif name == "wpa_cli":
                 s["radio_state"]="INACTIVE"; save()
         else:
             mode = "AP" if s["selected"] == 7 else "station"
-            print("id=%s\nmode=%s\nwpa_state=COMPLETED\nfreq=2437" % (s["selected"], mode))
+            print("id=%s\nmode=%s\nwpa_state=%s\nfreq=2437" % (s["selected"], mode, "ASSOCIATING" if case == "network_ap_timeout" and mode == "AP" else "COMPLETED"))
             if case != "warm_no_lease" or mode == "AP": print("ip_address=192.168.1.20")
     elif cmd == "get_capability":
         print("IBSS AP")
@@ -352,7 +355,7 @@ def test(case, ui=False):
         managed = "managed_" in case
         network = "network_" in case
         sd_session = case in ("sd_write", "sd_crash")
-        success = case in ("network_success","cold_network_success","network_expiry","cancel_address_add","cold_managed_switch", "managed_switch", "sd_write", "success", "configured_expiry", "until_exit", "offline_scan", "offline_disconnected", "offline_inactive", "offline_dhcp_running", "router_lost", "cold_success", "warm_no_lease", "offline_state_shift")
+        success = case in ("network_success","cold_network_success","cold_network_link_delay","network_expiry","cancel_address_add","cold_managed_switch", "managed_switch", "sd_write", "success", "configured_expiry", "until_exit", "offline_scan", "offline_disconnected", "offline_inactive", "offline_dhcp_running", "router_lost", "cold_success", "warm_no_lease", "offline_state_shift")
         if offline:
             initial.update(selected=None, radio_state="SCANNING")
             if case == "offline_disconnected":
@@ -537,11 +540,11 @@ kill(){
                     out, err = child.communicate(timeout=25)
                     assert (child.returncode in (0,10))==success, (case,out,err)
                     expected_error={"cold_hard_blocked":22,"cold_link_fail":22,"cold_supplicant_fail":23,
-                                    "overlap":24,"config_fail":25,"dhcp_fail":26,"cold_dhcp_fail":26,"network_dhcp_fail":26,"cold_network_dhcp_fail":26,
+                                    "overlap":24,"config_fail":25,"dhcp_fail":26,"cold_dhcp_fail":26,"network_ap_timeout":46,"network_dhcp_fail":26,"cold_network_dhcp_fail":26,
                                     "bad_ready":27,"dhcp_child_running":21,"config_saving_ignored":25,"add_reply_lost":25,"restore_fail":29,"owner_lost":29,"fence_release_fail":29}
                     if case in expected_error:
                         assert child.returncode == expected_error[case], (case,child.returncode,out,err)
-                    if case in ("network_dhcp_fail","cold_network_dhcp_fail"):
+                    if case in ("network_ap_timeout","network_dhcp_fail","cold_network_dhcp_fail"):
                         assert "AP_ACTIVE" not in out, (case,out,err)
                     if case == "sd_write":
                         assert child.returncode == 10
@@ -628,7 +631,7 @@ if __name__ == "__main__":
                  "offline_scan","offline_disconnected","offline_inactive","offline_dhcp_running",
                  "offline_dhcp_fail","offline_bad_snapshot","router_lost","wrong_interface","dhcp_child_running","cancel_address_add",
                  "warm_no_lease","offline_state_shift","config_saving_ignored","add_reply_lost","fence_start_crash","cold_fence_start_crash",
-                 "network_success","cold_network_success","network_expiry","network_crash",
-                 "network_dhcp_fail","cold_network_dhcp_fail",
+                 "network_success","cold_network_success","cold_network_link_delay","network_expiry","network_crash",
+                 "network_ap_timeout","network_dhcp_fail","cold_network_dhcp_fail",
                  "cold_managed_switch","cold_success","cold_dhcp_fail","cold_hard_blocked","cold_link_fail","cold_supplicant_fail"):
         test(case, ui=True)

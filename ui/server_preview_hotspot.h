@@ -5,7 +5,7 @@
 #define SH_HELPER SP_BASE "/hotspot-proof.sh"
 static lv_timer_t *hotspot_timer;
 static pid_t hotspot_pid;
-static int hotspot_state,hotspot_failed,hotspot_recovery_warned,hotspot_stop_sent;
+static int hotspot_state,hotspot_failed,hotspot_error,hotspot_recovery_warned,hotspot_stop_sent;
 static uint32_t hotspot_since,hotspot_stop_began;
 static unsigned hotspot_generation;
 static char hotspot_password[25];
@@ -81,6 +81,34 @@ static int hotspot_launch(int cold){
     }
     hotspot_pid=child;return 1;
 }
+/* Preserve the helper's non-secret exit phase across rollback. Never expose
+ * raw supplicant output or credentials. */
+static const char *hotspot_failure_reason(int code){
+    switch(code){
+    case 20:return "H20: Setup missing";
+    case 21:return "H21: WLAN ownership refused";
+    case 22:return "H22: Radio not ready";
+    case 23:return "H23: Supplicant failed";
+    case 24:return "H24: Network safety check";
+    case 25:return "H25: AP setup failed";
+    case 26:return "H26: DHCP failed";
+    case 27:return "H27: Server failed";
+    case 28:return "H28: Hotspot connection lost";
+    case 29:return "H29: Restore uncertain";
+    case 31:return "H31: AP capability unavailable";
+    case 32:return "H32: WLAN config check failed";
+    case 33:return "H33: SD handoff failed";
+    case 34:return "H34: Startup timed out";
+    case 35:return "H35: WLAN worker not ready";
+    case 36:case 126:case 127:return "H36: Cannot start helper";
+    case 46:return "H46: AP readiness timed out";
+    default:return "H01: Helper failed";
+    }
+}
+static void hotspot_fail(int code){
+    hotspot_failed=1;
+    if(!hotspot_error)hotspot_error=code?code:1;
+}
 static void hotspot_finish(void){
     /* Do not unpark a station worker under an uncertain supervisor. Its
      * boot fence remains authoritative even if the UI is restarted. */
@@ -92,7 +120,11 @@ static void hotspot_finish(void){
     lv_timer_del(hotspot_timer);hotspot_timer=NULL;
     power_set_hold(POWER_HOLD_HOTSPOT,0);
     hotspot_set_state(HOTSPOT_OFF);
-    if(hotspot_failed)ui_toast("Hotspot failed; WLAN restored");
+    if(hotspot_failed){
+        char msg[96];
+        snprintf(msg,sizeof msg,"%s\nWLAN restored",hotspot_failure_reason(hotspot_error));
+        ui_toast(msg);
+    }
 }
 void modes_hotspot_stop(void){
     if(!hotspot_timer||hotspot_state==HOTSPOT_STOPPING||hotspot_state==HOTSPOT_RECOVERY)return;
@@ -110,8 +142,9 @@ static void hotspot_update(lv_timer_t *timer){
         int status=0;pid_t r=waitpid(hotspot_pid,&status,WNOHANG);
         if(r==hotspot_pid||(r<0&&errno==ECHILD)){
             hotspot_pid=0;
-            hotspot_failed|=r<0||!WIFEXITED(status)||WEXITSTATUS(status)!=0||
-                hotspot_state==HOTSPOT_STARTING;
+            if(r<0||!WIFEXITED(status))hotspot_fail(1);
+            else if(WEXITSTATUS(status)!=0)hotspot_fail(WEXITSTATUS(status));
+            else if(hotspot_state==HOTSPOT_STARTING)hotspot_fail(1);
             hotspot_set_state(HOTSPOT_STOPPING);
             hotspot_since=now;
             if(modes_server_active())modes_server_stop();
@@ -120,16 +153,16 @@ static void hotspot_update(lv_timer_t *timer){
     if(hotspot_state==HOTSPOT_STARTING){
         if(!hotspot_pid){
             int result=wifi_hotspot_result();
-            if(result<0||(uint32_t)(now-hotspot_since)>25000u){hotspot_failed=1;modes_hotspot_stop();}
+            if(result<0||(uint32_t)(now-hotspot_since)>25000u){hotspot_fail(35);modes_hotspot_stop();}
             else if(result>0){
-                if(!hotspot_launch(result==2)){hotspot_failed=1;modes_hotspot_stop();}
+                if(!hotspot_launch(result==2)){hotspot_fail(36);modes_hotspot_stop();}
                 else hotspot_since=now;
             }
         }else{
             char status[32];
             if(hotspot_fenced()&&hotspot_read("state",status,sizeof status)&&!strcmp(status,"AP_ACTIVE\n")&&hotspot_credentials())
                 hotspot_set_state(HOTSPOT_ACTIVE);
-            else if((uint32_t)(now-hotspot_since)>30000u){hotspot_failed=1;modes_hotspot_stop();}
+            else if((uint32_t)(now-hotspot_since)>30000u){hotspot_fail(34);modes_hotspot_stop();}
         }
     }
     if(hotspot_state==HOTSPOT_ACTIVE&&!modes_hotspot_ready()){
@@ -174,6 +207,6 @@ void modes_hotspot_toggle(void){
     if(!wifi_hotspot_begin()){
         lv_timer_del(hotspot_timer);hotspot_timer=NULL;ui_toast("WLAN busy; try again");return;
     }
-    hotspot_failed=hotspot_recovery_warned=hotspot_stop_sent=0;hotspot_generation=ipc_generation();hotspot_since=lv_tick_get();
+    hotspot_failed=hotspot_error=hotspot_recovery_warned=hotspot_stop_sent=0;hotspot_generation=ipc_generation();hotspot_since=lv_tick_get();
     power_set_hold(POWER_HOLD_HOTSPOT,1);hotspot_set_state(HOTSPOT_STARTING);
 }

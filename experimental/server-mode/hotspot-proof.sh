@@ -6,6 +6,9 @@
 set -eu
 umask 077
 export LC_ALL=C
+# The boot-launched UI may not inherit the SSH login shell's sbin entries.
+# Keep the existing PATH first (including the host proof's isolated tools).
+export PATH="${PATH:-/bin:/usr/bin}:/usr/sbin:/sbin:/usr/bin:/bin"
 base=/tmp/diskos-hotspot-proof
 stage=/tmp/diskos-server-preview
 iface=wlan0
@@ -19,6 +22,7 @@ die(){
     case "$*" in
         "missing dnsmasq"|*"DHCP startup failed"|"DHCP exited") exit 26;;
         "AP not advertised") exit 31;;
+        "AP did not become active") exit 46;;
         "cannot snapshot update_config") exit 32;;
         "SD handoff missing"|"SD handoff lost"|"SD handoff still active"|"managed SD writer failed") exit 33;;
         "previous UI proof exists; reboot"|"hotspot ownership already held") exit 29;;
@@ -386,8 +390,22 @@ if [ "$cold" = 1 ]; then
     start_watchdog || die "cannot supervise Hotspot recovery"
     acquire_fence || die "hotspot ownership already held"
     radio_touched=1
-    rfkill unblock wifi && ip link set dev "$iface" up || die "cannot enable WLAN for Hotspot"
-    [ "$(cat "$radio/soft")" = 0 ] && [ "$(radio_flags)" = 1 ] || die "WLAN did not come up"
+    rfkill unblock wifi || die "cannot enable WLAN for Hotspot"
+    # The SDIO WLAN interface can appear or become operational asynchronously
+    # after rfkill unblock. Retry only our fenced, otherwise idle radio.
+    radio_up=0
+    for tries in 1 2 3 4 5; do
+        fence_owned || die "hotspot ownership already held"
+        [ -z "$(pidof wpa_supplicant || :)$(pidof udhcpc || :)" ] || die "stock radio started during Hotspot"
+        [ "$(cat "$radio/hard" 2>/dev/null || :)" = 0 ] || die "WLAN hardware blocked"
+        if [ "$(cat "$radio/soft" 2>/dev/null || :)" = 0 ] &&
+           ip link set dev "$iface" up && [ "$(radio_flags 2>/dev/null || :)" = 1 ]; then
+            radio_up=1
+            break
+        fi
+        sleep 1
+    done
+    [ "$radio_up" = 1 ] || die "WLAN did not come up"
     phase=23
     launched= launched_stamp=
     started=0

@@ -4,6 +4,16 @@ All notable changes to diskOS are documented here.
 
 Entries follow the Keep a Changelog format, with Added, Changed, and Fixed categories where applicable.
 
+## [1.3.6] - Hotspot hardware diagnosis candidate
+
+- Preserve the non-secret helper exit phase after WLAN rollback, including
+  distinct AP readiness, DHCP, worker and startup timeouts. No credentials
+  or raw radio logs are displayed.
+- Allow bounded, fenced cold-radio interface startup retries and resolve
+  stock tools even when the graphical UI lacks the SSH login PATH.
+- Station WLAN logic and OTA trust remain unchanged. Actual hardware
+  hotspot start is still unverified; the reported warm failure is unresolved.
+
 ## [1.3.5] - Independent Hotspot candidate
 
 - Switch to Hotspot from the Wi-Fi settings, independently of Server Mode.

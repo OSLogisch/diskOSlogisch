@@ -24,7 +24,8 @@ enum { PW_OFF, POWER_HOLD_HOTSPOT=32 };
 typedef struct { int period; } lv_timer_t;
 static lv_timer_t timer;
 static uint32_t now=100;
-static int lease,ended,server,server_stops,kills,exited,hold,shutdown,refreshes;
+static int lease,ended,server,server_stops,kills,exited,exit_code,hold,shutdown,refreshes;
+static char last_toast[128];
 static unsigned generation=1;
 static lv_timer_t *lv_timer_create(void (*cb)(lv_timer_t *),int period,void *data){
     (void)cb;(void)data;timer.period=period;return &timer;
@@ -36,7 +37,7 @@ static void wifi_hotspot_refresh(void){refreshes++;}
 static void power_set_hold(int bit,int on){assert(bit==POWER_HOLD_HOTSPOT);hold=on;}
 static int power_shutdown_phase(void){return shutdown;}
 static unsigned ipc_generation(void){return generation;}
-static void ui_toast(const char *msg){assert(msg&&*msg);}
+static void ui_toast(const char *msg){assert(msg&&*msg);snprintf(last_toast,sizeof last_toast,"%s",msg);}
 int modes_server_active(void){return server;}
 void modes_server_stop(void){server_stops++;}
 static int wifi_hotspot_begin(void){return 1;}
@@ -50,7 +51,7 @@ static int sp_secure_path(const char *p,int dir){(void)p;(void)dir;return 1;}
 static int cfg_get_int(const char *key,int def){(void)key;return def;}
 static pid_t fake_fork(void){return 4242;}
 static pid_t fake_waitpid(pid_t pid,int *status,int options){
-    assert(pid==4242&&options==WNOHANG);*status=0;return exited?pid:0;
+    assert(pid==4242&&options==WNOHANG);*status=exit_code<<8;return exited?pid:0;
 }
 int fake_waitid(idtype_t type,id_t pid,siginfo_t *info,int options){
     assert(type==P_PID&&pid==4242&&options==(WEXITED|WNOHANG|WNOWAIT));
@@ -108,6 +109,17 @@ int main(void){
     /* Deadline before the lease is granted returns to station without mutation. */
     lease=0;exited=0;modes_hotspot_toggle();now+=26000;tick();
     assert(modes_hotspot_state()==HOTSPOT_OFF&&ended==4&&kills==1);
-    puts("PASS: controller cancellation, server drain, hung helper, stale readiness and recovery");
+    assert(strstr(last_toast,"H35")&&strstr(last_toast,"WLAN restored"));
+    /* Physical failures must survive rollback, including failures that exit
+     * before any AP credentials were published. A new attempt resets them. */
+    lease=1;exited=0;exit_code=0;
+    modes_hotspot_toggle();tick();assert(hotspot_pid==4242);
+    exit_code=46;exited=1;tick();
+    assert(modes_hotspot_state()==HOTSPOT_OFF&&strstr(last_toast,"H46"));
+    exited=0;exit_code=0;modes_hotspot_toggle();tick();
+    now+=31000;tick();assert(hotspot_error==34&&kills==2);
+    exited=1;exit_code=26;tick();
+    assert(modes_hotspot_state()==HOTSPOT_OFF&&strstr(last_toast,"H34"));
+    puts("PASS: controller cancellation, server drain, hung helper, stale readiness and recovery; precise failure codes");
     return 0;
 }
