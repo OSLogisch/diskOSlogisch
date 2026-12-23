@@ -684,12 +684,33 @@ selected=1
 ok select_network "$ap" || die "select AP"
 ap_ready(){
     s=$(wpa status) || return 1
-    printf '%s\n' "$s" | awk -F= -v id="$ap" '
-        $0=="id="id { found=1 }
-        $0=="mode=AP" { mode=1 }
-        $0=="wpa_state=COMPLETED" { ready=1 }
-        $0=="freq=2437" { channel=1 }
-        END { exit !(found && mode && ready && channel) }'
+    # These three fields were observed together on the actual V2.57 device
+    # during the successful SSH AP test. Still require the exact temporary
+    # network identity; some AP status replies may omit the profile ID.
+    if printf '%s\n' "$s" | awk -F= -v id="$ap" -v ssid="$ssid" '
+        $1=="mode" { mode++; if($0!="mode=AP") bad=1 }
+        $1=="wpa_state" { ready++; if($0!="wpa_state=COMPLETED") bad=1 }
+        $1=="freq" { channel++; if($0!="freq=2437") bad=1 }
+        $1=="id" { ids++; if($0!="id="id) bad=1 }
+        $1=="ssid" { names++; if($0!="ssid="ssid) bad=1 }
+        END {
+            if(bad || mode!=1 || ready!=1 || channel!=1 || ids>1 || names>1) exit 1
+            if(ids==1) exit 0
+            if(names==1) exit 2
+            exit 1
+        }'; then return 0
+    else
+        # An explicit, conflicting ID must never use the fallback.
+        [ "$?" = 2 ] || return 1
+    fi
+    # If STATUS omitted id, independently establish the selected network
+    # using the strict LIST_NETWORKS table. No change to the RF/security gate.
+    list=$(wpa list_networks) || return 1
+    printf '%s\n' "$list" | awk -F '\t' -v id="$ap" -v ssid="$ssid" '
+        NR==1 { if($0!="network id / ssid / bssid / flags") bad=1; next }
+        NF!=4 || $1 !~ /^[0-9]+$/ { bad=1; next }
+        $4 ~ /\[CURRENT\]/ { current++; if($1==id && $2==ssid) match_ap++ }
+        END { exit !(NR>1 && !bad && current==1 && match_ap==1) }'
 }
 ready=0
 for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do

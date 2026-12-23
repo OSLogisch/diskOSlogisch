@@ -78,7 +78,11 @@ elif name == "wpa_cli":
                 s["radio_state"]="INACTIVE"; save()
         else:
             mode = "AP" if s["selected"] == 7 else "station"
-            print("id=%s\nmode=%s\nwpa_state=%s\nfreq=2437" % (s["selected"], mode, "ASSOCIATING" if case == "network_ap_timeout" and mode == "AP" else "COMPLETED"))
+            if mode == "AP" and case in ("network_ap_no_id", "network_ap_no_id_wrong_current"):
+                print("ssid=diskOS-Disc")
+            else:
+                print("id=%s" % (0 if mode == "AP" and case == "network_ap_wrong_id" else s["selected"]))
+            print("mode=%s\nwpa_state=%s\nfreq=2437" % (mode, "ASSOCIATING" if case == "network_ap_timeout" and mode == "AP" else "COMPLETED"))
             if case != "warm_no_lease" or mode == "AP": print("ip_address=192.168.1.20")
     elif cmd == "get_capability":
         print("IBSS AP")
@@ -93,7 +97,8 @@ elif name == "wpa_cli":
             sys.exit(0)
         print("network id / ssid / bssid / flags")
         for i in ([0, 1, 2, 7] if s["ap"] else [0, 1, 2]):
-            print("%s\tmock\tany\t%s" % (i, "[CURRENT]" if i == s["selected"] else "" if i in s["enabled"] else "[DISABLED]"))
+            current = 0 if s["selected"] == 7 and case == "network_ap_no_id_wrong_current" else s["selected"]
+            print("%s\t%s\tany\t%s" % (i, "diskOS-Disc" if i == 7 else "mock", "[CURRENT]" if i == current else "" if i in s["enabled"] else "[DISABLED]"))
     elif cmd == "add_network":
         assert s["update"] == 0, "attempted AP with config saving enabled"
         s["ap"] = True; reply("FAIL" if case == "add_reply_lost" else "7")
@@ -205,6 +210,54 @@ int main(void) {
     assert "wifi_hotspot_begin(" not in server
     assert "modes_hotspot_toggle(" not in server
     print("station boundary and independent AP policy passed")
+
+
+def test_hotspot_park_boundary():
+    """Exercise the actual desired-state branch of the hotspot worker lease."""
+    wifi = (SOURCE.parents[2] / "ui/wifi.c").read_text()
+    start = wifi.index("int eligible=wifi_seed<0")
+    end = wifi.index(";", start)
+    eligibility = wifi[start:end+1]
+    with tempfile.TemporaryDirectory() as tmp:
+        source = Path(tmp)/"park.c"
+        source.write_text(r"""
+#include <assert.h>
+#include <sys/stat.h>
+#include <errno.h>
+#define LEASE_RELEASE 2
+#define LEASE_ACQUIRE 3
+#define WIFI_ATTEMPT_MARKER "none"
+static int wifi_seed=-1,g_reco_hold,g_conn_active,g_conn_dirty,g_save_pending,
+    g_scanning,g_wifi_launch,g_initial_reload,desired,radio,dhcp;
+static struct { int phase; } g_lease;
+static int wifi_current(void){return 1;}
+static int wifi_want(void){return desired;}
+static int wifi_effective(void){return radio;}
+static int wifi_dhcp_absent(void){return dhcp;}
+static int eligible_for_hotspot(void){
+    struct stat pending;
+""" + eligibility + r"""
+    return eligible;
+}
+int main(void){
+    /* A cold request must let the normal worker finish its shutdown first. */
+    desired=0;radio=1;dhcp=0;
+    assert(!eligible_for_hotspot());
+    radio=0;assert(!eligible_for_hotspot());
+    dhcp=-1;assert(!eligible_for_hotspot());
+    dhcp=1;radio=-1;assert(!eligible_for_hotspot());
+    radio=0;assert(eligible_for_hotspot());
+    /* Warm request does not acquire extra constraints on ordinary WLAN. */
+    desired=1;radio=1;dhcp=0;assert(eligible_for_hotspot());
+    g_initial_reload=1;assert(!eligible_for_hotspot());
+    return 0;
+}
+""")
+        binary=Path(tmp)/"park"
+        subprocess.run(["cc","-std=gnu99","-Wall","-Wextra","-Wno-unused-function",
+                        str(source),"-o",str(binary)],check=True)
+        subprocess.run([str(binary)],cwd=tmp,check=True)
+    print("hotspot cold handoff waits for normal WLAN shutdown")
 
 
 def test_controller_and_ui():
@@ -355,7 +408,7 @@ def test(case, ui=False):
         managed = "managed_" in case
         network = "network_" in case
         sd_session = case in ("sd_write", "sd_crash")
-        success = case in ("network_success","cold_network_success","cold_network_link_delay","network_expiry","cancel_address_add","cold_managed_switch", "managed_switch", "sd_write", "success", "configured_expiry", "until_exit", "offline_scan", "offline_disconnected", "offline_inactive", "offline_dhcp_running", "router_lost", "cold_success", "warm_no_lease", "offline_state_shift")
+        success = case in ("network_success","network_ap_no_id","cold_network_success","cold_network_link_delay","network_expiry","cancel_address_add","cold_managed_switch", "managed_switch", "sd_write", "success", "configured_expiry", "until_exit", "offline_scan", "offline_disconnected", "offline_inactive", "offline_dhcp_running", "router_lost", "cold_success", "warm_no_lease", "offline_state_shift")
         if offline:
             initial.update(selected=None, radio_state="SCANNING")
             if case == "offline_disconnected":
@@ -540,11 +593,11 @@ kill(){
                     out, err = child.communicate(timeout=25)
                     assert (child.returncode in (0,10))==success, (case,out,err)
                     expected_error={"cold_hard_blocked":22,"cold_link_fail":22,"cold_supplicant_fail":23,
-                                    "overlap":24,"config_fail":25,"dhcp_fail":26,"cold_dhcp_fail":26,"network_ap_timeout":46,"network_dhcp_fail":26,"cold_network_dhcp_fail":26,
+                                    "overlap":24,"config_fail":25,"dhcp_fail":26,"cold_dhcp_fail":26,"network_ap_timeout":46,"network_ap_wrong_id":46,"network_ap_no_id_wrong_current":46,"network_dhcp_fail":26,"cold_network_dhcp_fail":26,
                                     "bad_ready":27,"dhcp_child_running":21,"config_saving_ignored":25,"add_reply_lost":25,"restore_fail":29,"owner_lost":29,"fence_release_fail":29}
                     if case in expected_error:
                         assert child.returncode == expected_error[case], (case,child.returncode,out,err)
-                    if case in ("network_ap_timeout","network_dhcp_fail","cold_network_dhcp_fail"):
+                    if case in ("network_ap_timeout","network_ap_wrong_id","network_ap_no_id_wrong_current","network_dhcp_fail","cold_network_dhcp_fail"):
                         assert "AP_ACTIVE" not in out, (case,out,err)
                     if case == "sd_write":
                         assert child.returncode == 10
@@ -623,6 +676,7 @@ kill(){
 if __name__ == "__main__":
     subprocess.run(["sh","-n",str(SOURCE)],check=True)
     test_station_boundary()
+    test_hotspot_park_boundary()
     test_controller_and_ui()
     test_server_transport_admission()
     for case in ("success","config_fail","dhcp_fail","overlap","restore_fail"):
@@ -632,6 +686,6 @@ if __name__ == "__main__":
                  "offline_dhcp_fail","offline_bad_snapshot","router_lost","wrong_interface","dhcp_child_running","cancel_address_add",
                  "warm_no_lease","offline_state_shift","config_saving_ignored","add_reply_lost","fence_start_crash","cold_fence_start_crash",
                  "network_success","cold_network_success","cold_network_link_delay","network_expiry","network_crash",
-                 "network_ap_timeout","network_dhcp_fail","cold_network_dhcp_fail",
+                 "network_ap_timeout","network_ap_no_id","network_ap_wrong_id","network_ap_no_id_wrong_current","network_dhcp_fail","cold_network_dhcp_fail",
                  "cold_managed_switch","cold_success","cold_dhcp_fail","cold_hard_blocked","cold_link_fail","cold_supplicant_fail"):
         test(case, ui=True)

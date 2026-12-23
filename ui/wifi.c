@@ -1867,7 +1867,10 @@ static void *wifi_worker(void *unused){
             int eligible=wifi_seed<0&&wifi_current()&&!g_reco_hold&&!g_conn_active&&
                 !g_conn_dirty&&!g_save_pending&&!g_scanning&&g_wifi_launch<=0&&
                 g_lease.phase!=LEASE_RELEASE&&g_lease.phase!=LEASE_ACQUIRE&&
-                (!wifi_want()||!g_initial_reload)&&
+                /* A cold Hotspot must not park the worker before the
+                 * normal WLAN shutdown has actually finished. The ordinary
+                 * worker continues unchanged until the radio and DHCP are off. */
+                (wifi_want()?!g_initial_reload:(wifi_effective()==0&&wifi_dhcp_absent()==1))&&
                 lstat(WIFI_ATTEMPT_MARKER,&pending)<0&&errno==ENOENT;
             pthread_mutex_lock(&wifi_mu);
             if(atomic_load(&wifi_hotspot_lease)==1&&wifi_hotspot_serial==serial&&

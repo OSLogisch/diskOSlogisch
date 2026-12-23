@@ -137,3 +137,21 @@ For Queue qualification, use the
 into `LIST_SONG_*` can be identified in the pinned player, but separate
 stock consumers still reference the custom playlist tables. A matching
 copy hash is insufficient to establish when those consumers release the slot.
+
+### 1.3.6 independent Hotspot follow-up
+
+The archived V2.57 SSH test recorded `freq=2437`, `mode=AP`,
+`wpa_state=COMPLETED` for 18 successive polls and requested station
+restoration. Its output was filtered: it establishes AP state, but not
+whether the status reply included an ID, nor iPhone DHCP success.
+The UI helper now also accepts an omitted status ID only when the SSID and
+a unique CURRENT profile in LIST_NETWORKS match its own temporary profile.
+An explicit wrong ID is still rejected. The cold Hotspot lease now lets
+the ordinary station worker finish shutdown before it parks.
+
+Re-test the warm and cold paths on V2.57. If startup fails, record the H-code
+shown after rollback (H46 is AP readiness, H26 is DHCP, H22 is cold radio
+readiness). The host regressions simulate both failures; they cannot establish
+which failure occurred on the physical Disc or qualify DHCP or RF operation.
+No station settings, driver files, or signature checks are changed by this
+follow-up.
