@@ -1,0 +1,128 @@
+name: Sign qualified 1.3.5 SD test (owner approval)
+# Only the already qualified SD test is signed. The existing WLAN release
+# workflow, release guard, key, environment and hardware policy stay unchanged.
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/logisch-local-sd-recover-135.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: logisch-local-sd-recover-135
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: github.event_name == 'push' && github.repository == 'OSLogisch/diskOSlogisch' && github.ref == 'refs/heads/main' && vars.DISKOS_OTA_RELEASE_V2_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_SHA: 8090741c95b3c441b34d272760c57dc00bd04a94
+      TEST_TAG: v1.3.5-sd-test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Create isolated test-only tag and dispatch signing
+        run: |
+          set -eu
+          git fetch origin experimental/server-mode --no-tags
+          candidate=$(git rev-parse FETCH_HEAD)
+          test "$(git rev-parse "$candidate^")" = "$SOURCE_SHA"
+          git diff --exit-code "$SOURCE_SHA" "$candidate" -- . ':!.github/workflows/logisch-local-sd-recover-135.yml'
+          test "$(git rev-parse "$candidate:.github/workflows/logisch-local-sd-recover-135.yml")" = "$(git rev-parse HEAD:.github/workflows/logisch-local-sd-recover-135.yml)"
+          # A new, non-release tag. Never move or replace any existing tag.
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref=refs/tags/$TEST_TAG -f sha="$candidate"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TEST_TAG" --jq .object.sha)" = "$candidate"
+          gh workflow run logisch-local-sd-recover-135.yml --repo "$GITHUB_REPOSITORY" --ref "$TEST_TAG"
+  local-sd-test:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'OSLogisch/diskOSlogisch' && github.ref == 'refs/tags/v1.3.5-sd-test' && vars.DISKOS_OTA_RELEASE_V2_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    environment: diskoslogisch-release
+    permissions:
+      contents: read
+      actions: read
+    env:
+      SOURCE_SHA: 8090741c95b3c441b34d272760c57dc00bd04a94
+      SOURCE_RUN: '51288033653'
+      ARTIFACT_ID: '17643945995'
+      ARTIFACT_DIGEST: d4fd7c4c708a946dfb7dc1d597cad2274208eb427a6f74758427984559413930
+      TEST_TAG: v1.3.5-sd-test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 8090741c95b3c441b34d272760c57dc00bd04a94
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact owner approval, source and previously qualified bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ROOT_HASH: ${{ vars.DISKOS_OTA_ROOT_SHA256 }}
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          git fetch origin "refs/tags/$TEST_TAG"
+          test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse "$GITHUB_SHA^")" = "$SOURCE_SHA"
+          git diff --exit-code "$SOURCE_SHA" "$GITHUB_SHA" -- . ':!.github/workflows/logisch-local-sd-recover-135.yml'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" --jq 'any(.[]; .state == "approved" and (.user.login | ascii_downcase) == "oslogisch" and any(.environments[]; .name == "diskoslogisch-release"))')" = true
+          test "$(sha256sum release-keys/root.pub.pem | cut -d' ' -f1)" = "$ROOT_HASH"
+          python3 tools/logisch-ota-compat.py
+          grep -Fx '#define DISKOS_VERSION "1.3.5"' ui/version.h
+          python3 - <<'PY'
+          import json, os, subprocess
+          repo=os.environ["GITHUB_REPOSITORY"]
+          sha, run, artifact=(os.environ[k] for k in ("SOURCE_SHA","SOURCE_RUN","ARTIFACT_ID"))
+          def get(path):
+              return json.loads(subprocess.check_output(["gh","api",f"repos/{repo}/{path}"]))
+          r=get(f"actions/runs/{run}")
+          assert r["head_sha"]==sha and r["event"]=="push"
+          assert r["path"].split("@")[0]==".github/workflows/logisch-local-sd-test-135.yml"
+          assert r["status"]=="completed" and r["run_attempt"]==2
+          jobs=get(f"actions/runs/{run}/jobs?filter=latest&per_page=100")["jobs"]
+          expected={"gate","native / native","native / installer","target / stock-evidence",
+                    "target / target-build","target / ota-boot / stock-ota-boot","server-proof / proof",
+                    "server-browser / browser (chromium)","server-browser / browser (webkit)",
+                    "server-screenshots / screenshots"}
+          assert {j["name"] for j in jobs}==expected|{"local-sd-test"}
+          assert all(j["conclusion"]=="success" for j in jobs if j["name"] in expected)
+          assert next(j for j in jobs if j["name"]=="local-sd-test")["conclusion"]=="failure"
+          a=get(f"actions/artifacts/{artifact}")
+          assert not a["expired"] and a["name"]=="v257-queue-preview-"+sha
+          assert a["workflow_run"]["id"]==int(run) and a["workflow_run"]["head_sha"]==sha
+          assert a["digest"]=="sha256:"+os.environ["ARTIFACT_DIGEST"]
+          PY
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > qualified.zip
+          printf '%s  qualified.zip\n' "$ARTIFACT_DIGEST" | sha256sum -c
+          mkdir target
+          unzip -q qualified.zip -d target
+          test "$(cat target/SOURCE_COMMIT)" = "$SOURCE_SHA"
+          (cd target && sha256sum -c SHA256SUMS)
+      - name: Sign and verify offline package with existing leaf
+        env:
+          LEAF_KEY: ${{ secrets.DISKOS_OTA_LEAF_PRIVATE }}
+        run: |
+          set -eu
+          umask 077
+          test -n "$LEAF_KEY"
+          key=$(mktemp "$RUNNER_TEMP/logisch-leaf.XXXXXX")
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$LEAF_KEY" > "$key"
+          unset LEAF_KEY
+          python3 tools/logisch-ota-sign.py --ui target/mq_ui --keys release-keys --leaf "$key" --version 1.3.5 --out signed
+          mkdir local-sd
+          python3 tools/logisch-ota-pack-local.py --assets signed --out local-sd/diskos-update.dos
+          cd local-sd
+          sha256sum diskos-update.dos > SHA256SUMS
+          printf '%s\n' "1.3.5 owner-approved SD test; physical Disc hardware acceptance outstanding." "Copy diskos-update.dos to the microSD root. Settings > Device > Local diskOS Update." "Back up your card and retain recovery. No WLAN release was published." > README.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: diskoslogisch-1.3.5-local-sd-update
+          path: local-sd/
+          if-no-files-found: error
+          retention-days: 30
