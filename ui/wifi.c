@@ -1736,9 +1736,9 @@ static void wifi_seed_poll(void){
 /* A stock wifi_up.sh wrapper can remain in wait while its daemons run,
  * or be an unreaped child. Neither is an active worker transaction.
  * Reap a completed wrapper. If it is live, only retire the owned wrapper
- * (the existing theme-reload operation, never its group) once both actual
+ * (the same wrapper-only policy as theme reload, never its group) once both actual
  * station daemons are present and the supplicant is answering. */
-static int wifi_hotspot_launch_idle(int warm){
+static int wifi_hotspot_launch_idle(int warm,unsigned serial){
     if(g_wifi_launch<=0)return 1;
     pid_t p=waitpid(g_wifi_launch,NULL,WNOHANG);
     if(p==g_wifi_launch || (p<0 && errno==ECHILD)){
@@ -1754,13 +1754,31 @@ static int wifi_hotspot_launch_idle(int warm){
     if(!wifi_proc_find("wpa_supplicant",&wpa_now) ||
        !wifi_proc_find("udhcpc",&dhcp_now) ||
        !wifi_proc_eq(wpa,wpa_now) || !wifi_proc_eq(dhcp,dhcp_now))return 0;
-    return wifi_launch_stop(0);
+    /* Cancellation or a replacement request may arrive during the slow
+     * daemon probes. Retire only the still-owned wrapper under the same
+     * lock that serializes lease cancellation, never a process group.
+     * Reap on the next worker iteration rather than waiting under the lock. */
+    pthread_mutex_lock(&wifi_mu);
+    int settled=0;
+    if(atomic_load(&wifi_hotspot_lease)==1 && wifi_hotspot_serial==serial &&
+       !wifi_has_request && !atomic_load(&wifi_reload_freeze) &&
+       wifi_current() && wifi_want()){
+        p=waitpid(g_wifi_launch,NULL,WNOHANG);
+        if(p==g_wifi_launch || (p<0 && errno==ECHILD)){
+            g_wifi_launch=0;settled=1;
+        }else if(p==0){
+            /* waitpid confirmed this remains our unreaped child. */
+            (void)kill(g_wifi_launch,SIGKILL);
+        }
+    }
+    pthread_mutex_unlock(&wifi_mu);
+    return settled;
 }
 /* Invoked between worker iterations, with new user mutations already
  * fenced by wifi_hotspot_begin. A pending scan result or cached DHCP lease
  * phase is not live station IPC. The AP helper owns real DHCP quiescence,
  * station snapshots and rollback; do not require station DHCP success here. */
-static int wifi_hotspot_gate(int warm){
+static int wifi_hotspot_gate(int warm,unsigned serial){
     if(wifi_seed>=0 || !wifi_current() || g_reco_hold)
         return WIFI_HOTSPOT_WAIT_INTENT;
     struct stat pending;
@@ -1772,7 +1790,7 @@ static int wifi_hotspot_gate(int warm){
      * to have run, and do not clear it here. */
     if(!warm && (wifi_effective()!=0 || wifi_dhcp_absent()!=1))
         return WIFI_HOTSPOT_WAIT_OFF;
-    if(!wifi_hotspot_launch_idle(warm))return WIFI_HOTSPOT_WAIT_START;
+    if(!wifi_hotspot_launch_idle(warm,serial))return WIFI_HOTSPOT_WAIT_START;
     return 0;
 }
 #endif
@@ -1905,7 +1923,7 @@ static void *wifi_worker(void *unused){
             unsigned serial=wifi_hotspot_serial;
             int warm=wifi_want();
             pthread_mutex_unlock(&wifi_mu);
-            int reason=wifi_hotspot_gate(warm);
+            int reason=wifi_hotspot_gate(warm,serial);
             pthread_mutex_lock(&wifi_mu);
             if(atomic_load(&wifi_hotspot_lease)==1&&wifi_hotspot_serial==serial){
                 if(wifi_has_request||atomic_load(&wifi_reload_freeze)||

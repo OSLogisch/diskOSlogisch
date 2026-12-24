@@ -539,9 +539,11 @@ supervisor before it mutates the station. Cold starts still require positive
 radio-off and DHCP-absent evidence.
 
 A stale launcher PID is reaped at the boundary. A live launcher can be
-retired via the existing wrapper-only theme-reload operation **only** after
+retired using the same wrapper-only policy as theme reload **only** after
 the exact station supplicant and stock DHCP processes are observed, the
-supplicant answers, and both daemon identities are revalidated. The process
+supplicant answers, and both daemon identities are revalidated. The final
+signal requires the original pending request under the cancellation lock;
+reaping is nonblocking so cancellation cannot race a stale authorization. The process
 group and station daemons are not terminated. This does not call normal
 WLAN up/down scripts, alter the saved WLAN setting or edit saved networks.
 
