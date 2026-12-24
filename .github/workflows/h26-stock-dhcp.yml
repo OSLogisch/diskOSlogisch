@@ -1,0 +1,82 @@
+name: V2.57 stock DHCP diagnosis (isolated)
+on:
+  push:
+    branches: [diagnostic/h26-stock-dhcp]
+    paths: ['.github/workflows/h26-stock-dhcp.yml']
+permissions:
+  contents: read
+jobs:
+  stock-dhcp:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install verified stock extraction and MIPS emulation tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y squashfs-tools openssl qemu-user-static binutils-mipsel-linux-gnu iproute2 file
+          python3 -m pip install -r requirements.txt
+      - name: Verify stock firmware and extract DHCP programs
+        run: |
+          set -eu
+          python3 ui/tools/prepare-target-inputs.py "$RUNNER_TEMP/stock-dhcp"
+          inputs="$RUNNER_TEMP/stock-dhcp"
+          root="$inputs/stock-v257"
+          unsquashfs -no-progress -no-xattrs -f -d "$root" "$inputs/rootfs.squashfs" usr/sbin/dnsmasq usr/sbin/udhcpd bin/busybox
+          ls -l "$root/usr/sbin/dnsmasq" "$root/usr/sbin/udhcpd" "$root/bin/busybox"
+          file "$root/usr/sbin/dnsmasq" "$root/usr/sbin/udhcpd" "$root/bin/busybox"
+          mipsel-linux-gnu-readelf -h -l -d "$root/usr/sbin/dnsmasq" || true
+          sha256sum "$root/usr/sbin/dnsmasq"
+      - name: Inspect actual dnsmasq version and parser compatibility
+        run: |
+          set -eu
+          root="$RUNNER_TEMP/stock-dhcp/stock-v257"
+          qemu=$(command -v qemu-mipsel-static || command -v qemu-mipsel)
+          scratch=$(mktemp -d)
+          export root qemu scratch
+          "$qemu" -L "$root" "$root/usr/sbin/dnsmasq" --version || echo "VERSION_RC=$?"
+          "$qemu" -L "$root" "$root/usr/sbin/dnsmasq" --help | head -100 || true
+          set +e
+          timeout 8 "$qemu" -L "$root" "$root/usr/sbin/dnsmasq" --test --no-daemon --conf-file=/dev/null --port=0 --interface=wlan0 --bind-interfaces --listen-address=192.168.4.1 --dhcp-range=192.168.4.20,192.168.4.49,255.255.255.0,5m --dhcp-option=3 --dhcp-option=6 --dhcp-leasefile="$scratch/leases" --pid-file="$scratch/dnsmasq.pid"
+          echo "PARSER_RC=$?"
+          echo '--- stock udhcpd identification ---'
+          if test -L "$root/usr/sbin/udhcpd"; then
+            "$qemu" -L "$root" "$root/bin/busybox" udhcpd --help || true
+          else
+            "$qemu" -L "$root" "$root/usr/sbin/udhcpd" --help || true
+          fi
+      - name: Exercise the stock daemon on an isolated dummy interface
+        run: |
+          set -eu
+          root="$RUNNER_TEMP/stock-dhcp/stock-v257"
+          qemu=$(command -v qemu-mipsel-static || command -v qemu-mipsel)
+          scratch=$(mktemp -d)
+          # Disposable network namespace, no access to the runner's real network.
+          sudo unshare --net -- bash -s -- "$root" "$qemu" "$scratch" <<'SH'
+          set -eu
+          root=$1
+          qemu=$2
+          scratch=$3
+          ip link set lo up
+          ip link add wlan0 type dummy
+          ip link set wlan0 up
+          for mode in cold warm; do
+              echo "=== STOCK_DNSMASQ_MODE=$mode ==="
+              ip addr flush dev wlan0
+              if [ "$mode" = warm ]; then ip addr add 192.168.0.83/24 dev wlan0; fi
+              ip addr add 192.168.4.1/24 dev wlan0
+              set +e
+              timeout 6 "$qemu" -L "$root" "$root/usr/sbin/dnsmasq" --no-daemon --conf-file=/dev/null --port=0 --interface=wlan0 --bind-interfaces --listen-address=192.168.4.1 --dhcp-range=192.168.4.20,192.168.4.49,255.255.255.0,5m --dhcp-option=3 --dhcp-option=6 --dhcp-leasefile="$scratch/leases" --pid-file="$scratch/dnsmasq.pid" > "$scratch/$mode.log" 2>&1 &
+              starter=$!
+              sleep 2
+              ss -lunp | grep ':67 ' || true
+              wait "$starter"
+              rc=$?
+              set -e
+              cat "$scratch/$mode.log"
+              echo "START_RC=$rc (124 means alive until test timeout)"
+              rm -f "$scratch/leases" "$scratch/dnsmasq.pid"
+          done
+          SH
