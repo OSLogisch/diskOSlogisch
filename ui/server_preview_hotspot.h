@@ -106,6 +106,9 @@ static const char *hotspot_failure_reason(int code){
     case WIFI_HOTSPOT_WAIT_OFF:return "H39: WLAN still shutting down";
     case WIFI_HOTSPOT_WAIT_INTENT:return "H40: WLAN state pending";
     case 46:return "H46: AP readiness timed out";
+    case 47:return "H47: DHCP port busy";
+    case 48:return "H48: DHCP fallback failed";
+    case 49:return "H49: DHCP check unavailable";
     default:return "H01: Helper failed";
     }
 }
@@ -166,9 +169,9 @@ static void hotspot_update(lv_timer_t *timer){
                 else {
                     hotspot_since=now;
                     /* Cold helper has three independent 5-second waits,
-                     * then the 15-second AP and DHCP startup waits. Do not
+                     * then AP readiness and two bounded DHCP startup attempts. Do not
                      * cancel a healthy cold start at the warm deadline. */
-                    hotspot_start_limit=result==2?45000u:30000u;
+                    hotspot_start_limit=result==2?55000u:40000u;
                 }
             }
         }else{

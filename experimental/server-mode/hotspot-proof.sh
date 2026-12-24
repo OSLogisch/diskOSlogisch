@@ -21,6 +21,9 @@ die(){
     echo "ERROR: $*" >&2
     case "$*" in
         "missing dnsmasq"|*"DHCP startup failed"|"DHCP exited") exit 26;;
+        "DHCP port busy") exit 47;;
+        "DHCP fallback failed") exit 48;;
+        "DHCP socket inspection unavailable") exit 49;;
         "AP not advertised") exit 31;;
         "AP did not become active") exit 46;;
         "cannot snapshot update_config") exit 32;;
@@ -31,7 +34,7 @@ die(){
 }
 [ "$(id -u)" = 0 ] || die "root on test Disc required"
 awk '$2=="/tmp" && $3=="tmpfs"{ok=1} END{exit !ok}' /proc/mounts || die "volatile /tmp required"
-for tool in wpa_cli ip dnsmasq od tr awk pidof cmp ln; do command -v "$tool" >/dev/null || die "missing $tool"; done
+for tool in wpa_cli ip od tr awk pidof cmp ln readlink; do command -v "$tool" >/dev/null || die "missing $tool"; done
 wpa_pid= wpa_start=
 wpa_dir=
 wpa_owner(){
@@ -739,22 +742,106 @@ if grep -Fq "$addr/" "$base/addresses.add"; then die "hotspot address exists"; f
 : > "$base/address.intent"
 ip addr add "$addr/24" dev "$iface" || die "AP address"
 phase=26
-# Ignore global dnsmasq config; no DNS, gateway or internet advertisement.
-# Do not make UI startup depend on optional, version-specific logging
-# switches. Only the bounded manual SSH proof requests verbose DHCP logs.
-# A long-running UI session must not grow an unbounded tmpfs log.
+# The archived V2.57 dnsmasq 2.80 invocation passed both warm and cold
+# MIPS-emulated startup; actual device H26 can still mean the foreground
+# child died or never acquired the DHCP socket. Never advertise readiness
+# merely because its gated launcher (or the daemon itself) is alive.
+dhcp_port_inodes(){
+    awk 'NR==1 {if($2!="local_address")exit 1;next}
+         $2 ~ /:0043$/ {if($10!~/^[0-9]+$/ || $10=="0")exit 1;print $10}
+         END {if(!NR)exit 1}' /proc/net/udp
+}
+dhcp_port_free(){
+    dhcp_ports=$(dhcp_port_inodes) || die "DHCP socket inspection unavailable"
+    [ -z "$dhcp_ports" ] || die "DHCP port busy"
+}
+dhcp_owns_port(){
+    child_alive "$dhcp" "$dhcp_stamp" || return 1
+    dhcp_ports=$(dhcp_port_inodes) || return 1
+    [ -n "$dhcp_ports" ] || return 1
+    # All visible IPv4 UDP/67 sockets must belong to our tracked foreground
+    # child. Never accept somebody else's listener or kill a foreign daemon.
+    for dhcp_inode in $dhcp_ports; do
+        dhcp_found=0
+        for dhcp_fd in "/proc/$dhcp/fd/"*; do
+            if [ "$(readlink "$dhcp_fd" 2>/dev/null || :)" = "socket:[$dhcp_inode]" ]; then
+                dhcp_found=1;break
+            fi
+        done
+        [ "$dhcp_found" = 1 ] || return 1
+    done
+    child_alive "$dhcp" "$dhcp_stamp"
+}
+dhcp_wait_socket(){
+    for dhcp_poll in 1 2 3 4 5; do
+        # Give the gated child its first scheduling turn before checking.
+        sleep 1
+        child_alive "$dhcp" "$dhcp_stamp" || return 1
+        if dhcp_owns_port; then return 0; fi
+    done
+    return 1
+}
+dhcp_retire_attempt(){
+    # Only retire our own foreground child, including a hung launch.
+    # The existing watchdog record remains valid until it is fully drained.
+    if child_alive "$dhcp" "$dhcp_stamp"; then kill "$dhcp" 2>/dev/null || :; fi
+    for dhcp_poll in 1 2 3; do
+        child_alive "$dhcp" "$dhcp_stamp" || break
+        sleep 1
+    done
+    if child_alive "$dhcp" "$dhcp_stamp"; then kill -KILL "$dhcp" 2>/dev/null || :; fi
+    wait "$dhcp" 2>/dev/null || :
+    child_alive "$dhcp" "$dhcp_stamp" && return 1
+    rm -f "$base/dhcp.proc" "$base/dhcp.proc.new" || return 1
+    dhcp= dhcp_stamp=
+}
+dhcp_port_free
 dhcp_log=$base/dhcp.log
 set --
 if [ "$ui" = 0 ]; then set -- --log-dhcp; fi
 if [ "$duration" = until-exit ]; then dhcp_log=/dev/null; fi
-launched= launched_stamp=;started=0
-start_tracked dhcp dnsmasq --no-daemon --conf-file=/dev/null --port=0 --interface="$iface" \
-    --bind-interfaces --listen-address="$addr" --dhcp-range=192.168.4.20,192.168.4.49,255.255.255.0,5m \
-    --dhcp-option=3 --dhcp-option=6 --dhcp-leasefile="$base/leases" \
-    --pid-file="$base/dnsmasq.pid" "$@" > "$dhcp_log" 2>&1 && started=1
-dhcp=$launched
-dhcp_stamp=$launched_stamp
-[ "$started" = 1 ] || die "DHCP startup failed"
+dhcp_ready=0
+if command -v dnsmasq >/dev/null; then
+    # Keep the verified SSH options and no DNS/gateway advertisement.
+    launched= launched_stamp=;started=0
+    start_tracked dhcp dnsmasq --no-daemon --conf-file=/dev/null --port=0 --interface="$iface" \
+        --bind-interfaces --listen-address="$addr" --dhcp-range=192.168.4.20,192.168.4.49,255.255.255.0,5m \
+        --dhcp-option=3 --dhcp-option=6 --dhcp-leasefile="$base/leases" \
+        --pid-file="$base/dnsmasq.pid" "$@" > "$dhcp_log" 2>&1 && started=1
+    dhcp=$launched
+    dhcp_stamp=$launched_stamp
+    [ "$started" = 1 ] || die "DHCP startup failed"
+    if dhcp_wait_socket; then dhcp_ready=1; fi
+fi
+if [ "$dhcp_ready" = 0 ]; then
+    # Manual SSH proof remains dnsmasq-only. The UI can safely fall back to
+    # V2.57's stock BusyBox udhcpd (-f, -I were verified in MIPS emulation).
+    [ "$ui" = 1 ] || die "DHCP startup failed"
+    if [ -n "$dhcp" ]; then dhcp_retire_attempt || die "DHCP startup failed"; fi
+    # A conflicting port is not a reason to stop a foreign service.
+    dhcp_port_free
+    ap_ready && local_only && ip -4 addr show dev "$iface" | grep -Fq "$addr/24" || die "DHCP startup failed"
+    command -v udhcpd >/dev/null || die "DHCP fallback failed"
+    # Private RAM config, explicit AP address and interface. No router,
+    # DNS, lease notification script or global configuration file.
+    cat > "$base/udhcpd.conf" <<EOF
+start 192.168.4.20
+end 192.168.4.49
+interface $iface
+max_leases 30
+auto_time 0
+lease_file $base/udhcpd.leases
+pidfile $base/udhcpd.pid
+option subnet 255.255.255.0
+option lease 300
+EOF
+    : > "$base/udhcpd.leases"
+    launched= launched_stamp=;started=0
+    start_tracked dhcp udhcpd -f -I "$addr" "$base/udhcpd.conf" > /dev/null 2>&1 && started=1
+    dhcp=$launched
+    dhcp_stamp=$launched_stamp
+    [ "$started" = 1 ] && dhcp_wait_socket || die "DHCP fallback failed"
+fi
 phase=27
 if [ "$storage" != managed ] && [ "$storage" != network ]; then
 case "$storage" in
@@ -789,13 +876,7 @@ while [ "$i" -lt "$startup_limit" ]; do
 done
 [ "$ready" = 1 ] || die "HTTP readiness missing or malformed"
 else
-    # The tracked child may still be waiting for its owner record before exec.
-    # Allow that gate and immediate DHCP startup failures to settle before
-    # advertising AP_ACTIVE without an HTTP listener readiness check.
-    for startup_poll in 1 2; do
-        sleep 1
-        child_alive "$dhcp" "$dhcp_stamp" || die "DHCP startup failed"
-    done
+    child_alive "$dhcp" "$dhcp_stamp" && dhcp_owns_port || die "DHCP startup failed"
 fi
 # Managed mode keeps the AP/DHCP alive while the UI alternates exclusive
 # SD-file access and RAM-staged native playlist access. Only this supervisor
