@@ -227,6 +227,105 @@ int main(void) {
     print("station boundary and independent AP policy passed")
 
 
+def test_saved_wifi_selection():
+    """Compile the real protected profile lookup and connection dispatch."""
+    wifi = (SOURCE.parents[2] / "ui/wifi.c").read_text()
+    def section(start, end):
+        a = wifi.index(start)
+        return wifi[a:wifi.index(end, a)]
+    with tempfile.TemporaryDirectory() as tmp:
+        src = Path(tmp)/"saved.c"
+        src.write_text(r"""
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdint.h>
+struct wifi_proc { int pid; };
+static struct wifi_proc g_conn_owner;
+static int g_conn_active,g_conn_dirty,g_sanitize_pending,g_conn_id,g_conn_reused_protected;
+static uint32_t g_conn_start;
+static char g_conn_ssid[64];
+static const char *profiles,*sec0,*sec1;
+static int selected,added,applied,prompt,marked,feedback;
+static char prompted[64];
+static int wifi_edit_request(const char *cmd,char *out,int cap){
+    const char *r=NULL;
+    if(!strcmp(cmd,"LIST_NETWORKS"))r=profiles;
+    else if(!strcmp(cmd,"GET_NETWORK 0 key_mgmt"))r=sec0;
+    else if(!strcmp(cmd,"GET_NETWORK 1 key_mgmt"))r=sec1;
+    else if(!strcmp(cmd,"ADD_NETWORK")){added++;r="7\n";}
+    else assert(!"unexpected request");
+    if(!r){out[0]=0;return -1;}
+    return snprintf(out,cap,"%s",r);
+}
+static void wifi_lease_retry_reset(void){}
+static int wifi_list_ready(void){return 1;}
+static int wifi_discard_attempt(void){return 1;}
+static int wifi_initial_reload(void){return 1;}
+static int wifi_proc_find(const char *name,struct wifi_proc *p){(void)name;p->pid=1;return 1;}
+static int wifi_proc_eq(struct wifi_proc a,struct wifi_proc b){return a.pid==b.pid;}
+static int wifi_edit_open(void){return 1;}
+static void wifi_edit_close(void){}
+static int wifi_attempt_mark(void){marked++;return 1;}
+static void wifi_feedback(const char *why){(void)why;feedback++;}
+static void wifi_password_prompt(const char *ssid){prompt++;snprintf(prompted,sizeof prompted,"%s",ssid);}
+static uint32_t wifi_now(void){return 100;}
+static int wifi_step(const char *cmd,const char *step){
+    (void)step;assert(sscanf(cmd,"SELECT_NETWORK %d",&selected)==1);return 0;
+}
+static const char *wifi_apply_net(int id,const char *ssid,const char *key){
+    (void)ssid;(void)key;applied++;selected=id;return NULL;
+}
+""" + section("static int wifi_ssid_decode(", "static int wifi_lease_ready(")
+    + section("static int wifi_psk_len_ok(const char *key){", "/* Write the profile")
+    + section("static int wifi_saved_key_mgmt(", "static void psk_done(")
+    + r"""
+#define HEADER "network id / ssid / bssid / flags\n"
+#define ROW0 "0\tHome\tany\t\n"
+#define ROW1 "1\tHome\tany\t[DISABLED]\n"
+static void reset(const char *list,const char *s0,const char *s1){
+    profiles=list;sec0=s0;sec1=s1;selected=-1;
+    added=applied=prompt=marked=feedback=0;
+    g_conn_active=g_conn_dirty=g_conn_reused_protected=0;
+}
+static void no_edit(void){assert(selected==-1&&!added&&!applied&&!marked);}
+int main(void){
+    reset(HEADER ROW0,"WPA-PSK\n",NULL);
+    wifi_connect("Home","");assert(selected==0&&!applied&&!added&&!prompt&&marked==1&&g_conn_reused_protected);
+    reset(HEADER,"WPA-PSK",NULL);
+    wifi_connect("Home","");no_edit();assert(prompt==1&&!strcmp(prompted,"Home"));
+    reset(HEADER ROW0 ROW1,"NONE","WPA-PSK WPA-PSK-SHA256\n");
+    wifi_connect("Home","");assert(selected==1&&!added&&!applied&&!prompt);
+    reset(HEADER ROW0,"NONE\n",NULL);
+    wifi_connect("Home","");no_edit();assert(prompt==1);
+    reset(HEADER ROW0,"FAIL-BUSY\n",NULL);
+    wifi_connect("Home","");no_edit();assert(!prompt&&feedback);
+    reset(HEADER ROW0,NULL,NULL);
+    wifi_connect("Home","");no_edit();assert(!prompt&&feedback);
+    reset(HEADER "x\tHome\tany\t\n","WPA-PSK",NULL);
+    wifi_connect("Home","");no_edit();assert(!prompt&&feedback);
+    reset(HEADER "0\tHome\tany\t","WPA-PSK",NULL);
+    wifi_connect("Home","");no_edit();assert(!prompt&&feedback);
+    reset(HEADER "0\t Home\tany\t\n" ROW1,"WPA-PSK","SAE");
+    wifi_connect("Home","");assert(selected==1&&!prompt);
+    reset(HEADER "0\tH\\x6fme\tany\t\n","WPA-PSK",NULL);
+    wifi_connect("Home","");assert(selected==0&&!prompt);
+    reset(HEADER "0\tHome\tany\t[P2P-PERSISTENT]\n","WPA-PSK",NULL);
+    wifi_connect("Home","");no_edit();assert(prompt==1);
+    reset(HEADER ROW0,"WPA-PSK",NULL);
+    wifi_connect("Home","new-password");assert(selected==0&&applied==1&&!prompt&&!g_conn_reused_protected);
+    reset(HEADER,NULL,NULL);
+    wifi_connect("Open",NULL);assert(selected==7&&added==1&&applied==1&&!prompt);
+    return 0;
+}
+""")
+        binary = Path(tmp)/"saved"
+        subprocess.run(["cc","-std=c99","-Wall","-Wextra","-Werror",str(src),"-o",str(binary)],check=True)
+        subprocess.run([str(binary)],check=True)
+    print("saved Wi-Fi selection: 13 regression scenarios passed")
+
+
 def test_hotspot_park_boundary():
     """Compile the real admission and starter functions; no radio mutations."""
     wifi = (SOURCE.parents[2] / "ui/wifi.c").read_text()
@@ -779,6 +878,7 @@ kill(){
 if __name__ == "__main__":
     subprocess.run(["sh","-n",str(SOURCE)],check=True)
     test_station_boundary()
+    test_saved_wifi_selection()
     test_hotspot_park_boundary()
     test_controller_and_ui()
     test_server_transport_admission()

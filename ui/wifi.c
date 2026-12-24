@@ -68,9 +68,9 @@ enum { WIFI_POWER=1,WIFI_CONNECT,WIFI_FORGET,WIFI_RELOAD };
 enum { WIFI_SCAN=1,WIFI_DETAILS=2,WIFI_INPUT=4 };
 struct wifi_request { unsigned epoch; int kind,on; char ssid[64],key[64]; int has_key; };
 struct wifi_snapshot {
-    unsigned epoch,player,toast_seq;
+    unsigned epoch,player,toast_seq,password_seq,password_epoch,password_player;
     int ready,online,seed,reloaded,n,scanning;
-    char ssid[64],ip[32],info[7][64],toast[128];
+    char ssid[64],ip[32],info[7][64],toast[128],password_ssid[64];
     struct wnet nets[WNET_MAX];
 };
 static pthread_mutex_t wifi_mu=PTHREAD_MUTEX_INITIALIZER;
@@ -836,6 +836,7 @@ static void wpa_hex(const char *v, char *out, int cap){
 static uint32_t    g_conn_start;
 static char        g_conn_ssid[64];
 static int         g_conn_id = -1;
+static int         g_conn_reused_protected;
 static struct wifi_proc g_conn_owner;
 
 /* Did the supplicant give up on network `id` after auth failures? `list_networks` rows are
@@ -900,6 +901,15 @@ static void conn_fail(const char *why){
     wifi_feedback(why);
     wifi_scan_start();
 }
+/* A masked password dialog is a UI event, never a worker-thread LVGL call.
+ * Tie it to the exact request so a stale reply cannot prompt on another network. */
+static void wifi_password_prompt(const char *ssid){
+    if(!wifi_current())return;
+    snprintf(g_work.password_ssid,sizeof g_work.password_ssid,"%s",ssid);
+    g_work.password_epoch=wifi_worker_epoch;
+    g_work.password_player=wifi_worker_player;
+    g_work.password_seq++;
+}
 static void conn_poll_cb(void *t){
     (void)t;
     struct wifi_proc owner = {0};
@@ -921,7 +931,12 @@ static void conn_poll_cb(void *t){
         return;
     }
     char nl[2048]; run_cap(WCLI "list_networks 2>/dev/null", nl, sizeof nl);
-    if(wifi_net_temp_disabled(nl, g_conn_id)){ conn_fail("Couldn't connect - check the password"); return; }
+    if(wifi_net_temp_disabled(nl, g_conn_id)){
+        int reprompt=g_conn_reused_protected;
+        conn_fail("Couldn't connect - check the password");
+        if(reprompt)wifi_password_prompt(g_conn_ssid);
+        return;
+    }
     if(wifi_elapsed(g_conn_start) > 75000)   /* association plus two 30s DHCP stages */
         conn_fail("Couldn't connect");
 }
@@ -966,11 +981,74 @@ static const char *wifi_apply_net(int id, const char *ssid, const char *key){
     return NULL;
 }
 
+/* A secure scan row may share its SSID with an old open profile. Reuse only
+ * a profile that actually advertises a protected key-management method.
+ * Never request the PSK itself or copy credentials out of the supplicant. */
+static int wifi_saved_key_mgmt(const char *reply){
+    static const char *const methods[]={
+        "WPA-PSK","WPA-PSK-SHA256","FT-PSK","WPA-EAP","WPA-EAP-SHA256",
+        "FT-EAP","FT-EAP-SHA384","WPA-EAP-SUITE-B","WPA-EAP-SUITE-B-192",
+        "SAE","FT-SAE","OWE","IEEE8021X","FILS-SHA256","FILS-SHA384",
+        "FT-FILS-SHA256","FT-FILS-SHA384","DPP"
+    };
+    if(!reply || !*reply)return -1;
+    int protected=0;
+    for(const char *p=reply;*p;){
+        size_t len=strcspn(p," \t\r\n");
+        if(!len){p++;continue;}
+        if((len==4 && !memcmp(p,"NONE",4)) ||
+           (len==8 && !memcmp(p,"WPA-NONE",8)))return 0;
+        int known=0;
+        for(size_t i=0;i<sizeof methods/sizeof methods[0];i++)
+            if(strlen(methods[i])==len && !memcmp(p,methods[i],len)){known=1;break;}
+        if(!known)return -1;
+        protected=1;
+        p+=len;
+    }
+    return protected ? 1 : -1;
+}
+/* Result: profile ID >= 0, -1 no reusable profile, -2 lookup uncertain.
+ * Whole, newline-terminated LIST_NETWORKS from the same edit connection.
+ * Skip P2P persistent entries and never interpret a malformed ID as zero. */
+static int wifi_saved_protected_id(const char *list,const char *ssid){
+    const char *l=strchr(list,'\n');
+    if(!l || (size_t)(l-list)!=strlen("network id / ssid / bssid / flags") ||
+       memcmp(list,"network id / ssid / bssid / flags",(size_t)(l-list)))return -2;
+    int found=-1;
+    for(l++;*l;){
+        const char *nl=strchr(l,'\n'),*t1=strchr(l,'\t');
+        if(!nl || !t1 || t1>=nl || t1==l)return -2;
+        const char *t2=strchr(t1+1,'\t');
+        const char *t3=t2?strchr(t2+1,'\t'):NULL;
+        if(!t2 || !t3 || t2>=nl || t3>=nl)return -2;
+        int id=0;
+        for(const char *p=l;p<t1;p++){
+            if(*p<'0'||*p>'9'||id>(2147483647-(*p-'0'))/10)return -2;
+            id=id*10+(*p-'0');
+        }
+        const char *persistent=strstr(t3+1,"[P2P-PERSISTENT]");
+        if((!persistent||persistent>=nl) &&
+           wifi_ssid_field_eq(t1+1,(int)(t2-t1-1),ssid)){
+            char cmd[64],reply[128];
+            snprintf(cmd,sizeof cmd,"GET_NETWORK %d key_mgmt",id);
+            if(wifi_edit_request(cmd,reply,sizeof reply)<=0)return -2;
+            int secure=wifi_saved_key_mgmt(reply);
+            if(secure<0)return -2;
+            if(secure && found<0)found=id;
+        }
+        l=nl+1;
+    }
+    return found;
+}
+
 /* ---- connect ------------------------------------------------------------ */
 static void wifi_connect(const char *ssid, const char *key){
     wifi_lease_retry_reset();
     if(!wifi_list_ready()) return;
     char buf[2048];
+    /* Empty, non-NULL is the protected-row lookup request, not an open
+     * network or a typed password. NULL retains the existing open path. */
+    int reuse_protected=key && !*key;
     if(key && key[0] && !wifi_psk_len_ok(key)){ wifi_feedback("Password must be 8 to 63 characters"); return; }
     if(g_conn_active){ g_conn_active = 0; }
     if(!wifi_discard_attempt()){ wifi_feedback(("Couldn't configure Wi-Fi")); return; }
@@ -986,8 +1064,18 @@ static void wifi_connect(const char *ssid, const char *key){
     if(n <= 0 || n >= (int)sizeof buf - 1 || strncmp(buf, "network id", 10) || buf[n-1] != '\n'){
         wifi_edit_close(); wifi_feedback(("Couldn't configure Wi-Fi")); return;
     }
+    if(reuse_protected){
+        id=wifi_saved_protected_id(buf,ssid);
+        if(id<0){
+            wifi_edit_close();
+            if(id==-1)wifi_password_prompt(ssid);
+            else wifi_feedback("Couldn't read saved Wi-Fi");
+            return; /* no ADD, SET, SELECT or persistence for a missing profile */
+        }
+        key=NULL; /* existing saved-profile selection preserves credentials */
+    }
     char *l = strchr(buf, '\n'); if(l) l++;               /* skip the header row */
-    while(l && *l){
+    while(!reuse_protected && l && *l){
         /* exact SSID match by literal-tab field split. sscanf("%d\t%63[^\t]") swallowed leading
          * whitespace in the SSID, so " Home" and "Home" compared equal - selecting one could
          * reconfigure the other saved profile. Split on the real tabs instead. */
@@ -1038,6 +1126,7 @@ static void wifi_connect(const char *ssid, const char *key){
     /* don't claim success yet - poll for the real outcome (assoc + DHCP). */
     snprintf(g_conn_ssid, sizeof g_conn_ssid, "%s", ssid);
     g_conn_id = id;
+    g_conn_reused_protected=reuse_protected;
     wifi_feedback(("Connecting..."));
     g_conn_start = wifi_now();
     g_conn_active = 1;
@@ -1196,9 +1285,7 @@ static void net_cb(lv_event_t *e){
     if(connected){
         wifi_info_open();                 /* tap the joined network -> details */
     } else if(secured){
-        snprintf(g_pending_ssid, sizeof g_pending_ssid, "%s", ssid);
-        char prompt[80]; snprintf(prompt, sizeof prompt, "Password for %s", ssid);
-        kbinput_open_password(prompt, "", psk_done);   /* masked entry; prompt, not the bare SSID */
+        wifi_submit_connect(ssid, ""); /* worker checks the current saved profile first */
     } else {
         wifi_submit_connect(ssid, NULL);
     }
@@ -2109,10 +2196,21 @@ void wifi_supervise(void){
     pthread_mutex_lock(&wifi_mu);ready=wifi_mail_ready;mail=g_mail;wifi_mail_ready=0;pthread_mutex_unlock(&wifi_mu);
     if(!lit)scan_stop();
     if(!ready || mail.epoch!=atomic_load(&g_intent_epoch) || mail.player!=ipc_generation())return;
-    unsigned toast=g_view.toast_seq;g_view=mail;
+    unsigned toast=g_view.toast_seq,prompt=g_view.password_seq;g_view=mail;
     if(mail.seed>=0 && cfg_get_int("wifi_on",-1)<0)cfg_set_int("wifi_on",mail.seed);
     if(mail.toast_seq!=toast && mail.toast[0])ui_toast(tr(mail.toast));
     if(lit){if(page==SCR_WIFI)scan_fill();if(page==SCR_WIFI_INFO)wifi_info_refresh();}
+    if(lit && page==SCR_WIFI && screen_current()==SCR_WIFI &&
+       mail.password_seq!=prompt && mail.password_epoch==mail.epoch && mail.password_player==mail.player &&
+       mail.password_ssid[0] && wifi_control_on()
+#ifdef DISKOS_SERVER_PREVIEW
+       && !wifi_hotspot_blocked()
+#endif
+       ){
+        snprintf(g_pending_ssid,sizeof g_pending_ssid,"%s",mail.password_ssid);
+        char title[80];snprintf(title,sizeof title,"Password for %s",mail.password_ssid);
+        kbinput_open_password(title,"",psk_done);
+    }
 }
 #ifdef DISKOS_SERVER_PREVIEW
 int wifi_hotspot_begin(void){
