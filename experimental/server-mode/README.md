@@ -524,3 +524,30 @@ expires automatically. The previous WLAN on/off preference is preserved.
 Host simulations cannot qualify the physical radio, phone association,
 DHCP exchange or restored station connection. Verify those on the Disc
 before publishing a signed update.
+
+### Hotspot admission simplification after the physical H35 report
+
+H35 is the UI worker-admission deadline, before the SSH-derived AP helper
+has even started. The handoff now waits only for a clean worker iteration
+boundary, known WLAN intent, no in-progress/unsaved configuration edit, and
+a settled stock launcher. A pending scan result, cached DHCP release/acquire
+phase or an unconsumed initial-reload housekeeping flag (with the unsaved
+marker proven absent) no longer prevents a clean warm handoff. Actual
+DHCP ownership, child-script quiescence, station identity, configuration
+snapshots and recovery are still independently checked by the same
+supervisor before it mutates the station. Cold starts still require positive
+radio-off and DHCP-absent evidence.
+
+A stale launcher PID is reaped at the boundary. A live launcher can be
+retired via the existing wrapper-only theme-reload operation **only** after
+the exact station supplicant and stock DHCP processes are observed, the
+supplicant answers, and both daemon identities are revalidated. The process
+group and station daemons are not terminated. This does not call normal
+WLAN up/down scripts, alter the saved WLAN setting or edit saved networks.
+
+Admission timeouts now distinguish H37 (pending WLAN edit), H38 (launcher),
+H39 (cold shutdown), H40 (intent/reconciliation) and H35 (unresponsive
+worker). Host tests reproduce the previous false refusals and check
+the preserved edit/ownership guards. The Dec 16 SSH AP and reconnect
+evidence does not qualify the integrated hardware path; RF, DHCP and
+repeated switch/reconnect still need testing on the Disc.

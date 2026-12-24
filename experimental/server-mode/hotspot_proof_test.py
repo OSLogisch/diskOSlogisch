@@ -228,51 +228,104 @@ int main(void) {
 
 
 def test_hotspot_park_boundary():
-    """Exercise the actual desired-state branch of the hotspot worker lease."""
+    """Compile the real admission and starter functions; no radio mutations."""
     wifi = (SOURCE.parents[2] / "ui/wifi.c").read_text()
-    start = wifi.index("int eligible=wifi_seed<0")
-    end = wifi.index(";", start)
-    eligibility = wifi[start:end+1]
+    start = wifi.index("static int wifi_hotspot_launch_idle(")
+    end = wifi.index("#endif", start)
+    admission = wifi[start:end]
     with tempfile.TemporaryDirectory() as tmp:
         source = Path(tmp)/"park.c"
         source.write_text(r"""
 #include <assert.h>
-#include <sys/stat.h>
 #include <errno.h>
-#define LEASE_RELEASE 2
-#define LEASE_ACQUIRE 3
+#include <fcntl.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include "wifi.h"
 #define WIFI_ATTEMPT_MARKER "none"
 static int wifi_seed=-1,g_reco_hold,g_conn_active,g_conn_dirty,g_save_pending,
-    g_scanning,g_wifi_launch,g_initial_reload,desired,radio,dhcp;
-static struct { int phase; } g_lease;
-static int wifi_current(void){return 1;}
-static int wifi_want(void){return desired;}
+    g_scanning,g_initial_reload,current=1,radio,dhcp,phase;
+static pid_t g_wifi_launch;
+static int starter_state,starter_stops,owner_change,owner_reads,wpa_exists=1,dhcp_exists=1,ping=1,stop_ok=1;
+struct wifi_proc {int pid; unsigned long long start;};
+static int wifi_current(void){return current;}
 static int wifi_effective(void){return radio;}
 static int wifi_dhcp_absent(void){return dhcp;}
-static int eligible_for_hotspot(void){
-    struct stat pending;
-""" + eligibility + r"""
-    return eligible;
+static pid_t fake_waitpid(pid_t pid,int *status,int options){
+    assert(pid==g_wifi_launch && !status && options==WNOHANG);
+    if(starter_state==1)return pid;
+    if(starter_state==2){errno=ECHILD;return -1;}
+    if(starter_state==3){errno=EINTR;return -1;}
+    return 0;
 }
+#define waitpid fake_waitpid
+static int wifi_proc_find(const char *name,struct wifi_proc *p){
+    int is_wpa=!strcmp(name,"wpa_supplicant");
+    p->pid=is_wpa?10:11;
+    p->start=100+(owner_change && ++owner_reads>2);
+    return is_wpa?wpa_exists:dhcp_exists;
+}
+static int wifi_proc_eq(struct wifi_proc a,struct wifi_proc b){return a.pid==b.pid && a.start==b.start;}
+static int wpa_ready(void){return ping;}
+static int wifi_launch_stop(int off){
+    /* This is the existing wrapper-only path, not the power-off/group kill. */
+    assert(off==0);starter_stops++;
+    if(stop_ok)g_wifi_launch=0;
+    return stop_ok;
+}
+""" + admission + r"""
 int main(void){
-    /* A cold request must let the normal worker finish its shutdown first. */
-    desired=0;radio=1;dhcp=0;
-    assert(!eligible_for_hotspot());
-    radio=0;assert(!eligible_for_hotspot());
-    dhcp=-1;assert(!eligible_for_hotspot());
-    dhcp=1;radio=-1;assert(!eligible_for_hotspot());
-    radio=0;assert(eligible_for_hotspot());
-    /* Warm request does not acquire extra constraints on ordinary WLAN. */
-    desired=1;radio=1;dhcp=0;assert(eligible_for_hotspot());
-    g_initial_reload=1;assert(!eligible_for_hotspot());
+    /* Cold admission must wait for confirmed shutdown. */
+    radio=1;dhcp=0;assert(wifi_hotspot_gate(0)==WIFI_HOTSPOT_WAIT_OFF);
+    radio=0;assert(wifi_hotspot_gate(0)==WIFI_HOTSPOT_WAIT_OFF);
+    dhcp=-1;assert(wifi_hotspot_gate(0)==WIFI_HOTSPOT_WAIT_OFF);
+    dhcp=1;radio=-1;assert(wifi_hotspot_gate(0)==WIFI_HOTSPOT_WAIT_OFF);
+    radio=0;assert(wifi_hotspot_gate(0)==0);
+    /* Station bookkeeping must not veto an otherwise clean boundary. */
+    radio=1;dhcp=0;assert(wifi_hotspot_gate(1)==0);
+    g_initial_reload=1;assert(wifi_hotspot_gate(1)==0 && g_initial_reload==1);
+    g_scanning=1;assert(wifi_hotspot_gate(1)==0 && g_scanning==1);
+    phase=2;assert(wifi_hotspot_gate(1)==0 && phase==2);
+    phase=3;assert(wifi_hotspot_gate(1)==0 && phase==3);
+    /* Refuse active edits and an unsaved marker even in warm mode. */
+    g_conn_active=1;assert(wifi_hotspot_gate(1)==WIFI_HOTSPOT_WAIT_EDITS);
+    g_conn_active=0;g_conn_dirty=1;assert(wifi_hotspot_gate(1)==WIFI_HOTSPOT_WAIT_EDITS);
+    g_conn_dirty=0;g_save_pending=1;assert(wifi_hotspot_gate(1)==WIFI_HOTSPOT_WAIT_EDITS);
+    g_save_pending=0;
+    int fd=open(WIFI_ATTEMPT_MARKER,O_CREAT|O_WRONLY,0600);assert(fd>=0);close(fd);
+    assert(wifi_hotspot_gate(1)==WIFI_HOTSPOT_WAIT_EDITS);
+    assert(!unlink(WIFI_ATTEMPT_MARKER));
+    g_reco_hold=1;assert(wifi_hotspot_gate(1)==WIFI_HOTSPOT_WAIT_INTENT);
+    g_reco_hold=0;wifi_seed=0;assert(wifi_hotspot_gate(1)==WIFI_HOTSPOT_WAIT_INTENT);
+    wifi_seed=-1;current=0;assert(wifi_hotspot_gate(1)==WIFI_HOTSPOT_WAIT_INTENT);
+    current=1;
+    /* The launch PID can be stale even after station is fully operational. */
+    g_wifi_launch=44;starter_state=1;assert(wifi_hotspot_gate(1)==0 && !g_wifi_launch && !starter_stops);
+    g_wifi_launch=44;starter_state=2;assert(wifi_hotspot_gate(1)==0 && !g_wifi_launch && !starter_stops);
+    g_wifi_launch=44;starter_state=3;assert(wifi_hotspot_gate(1)==WIFI_HOTSPOT_WAIT_START && !starter_stops);
+    starter_state=0;wpa_exists=0;assert(wifi_hotspot_gate(1)==WIFI_HOTSPOT_WAIT_START && !starter_stops);
+    wpa_exists=1;dhcp_exists=0;assert(wifi_hotspot_gate(1)==WIFI_HOTSPOT_WAIT_START && !starter_stops);
+    dhcp_exists=1;ping=0;assert(wifi_hotspot_gate(1)==WIFI_HOTSPOT_WAIT_START && !starter_stops);
+    ping=1;owner_change=1;assert(wifi_hotspot_gate(1)==WIFI_HOTSPOT_WAIT_START && !starter_stops);
+    owner_change=0;stop_ok=0;assert(wifi_hotspot_gate(1)==WIFI_HOTSPOT_WAIT_START && starter_stops==1);
+    stop_ok=1;assert(wifi_hotspot_gate(1)==0 && !g_wifi_launch && starter_stops==2);
+    /* No retirement of a live starter in cold mode: normal shutdown owns it. */
+    radio=0;dhcp=1;g_wifi_launch=44;
+    assert(wifi_hotspot_gate(0)==WIFI_HOTSPOT_WAIT_START && starter_stops==2);
+    starter_state=1;assert(wifi_hotspot_gate(0)==0 && !g_wifi_launch);
     return 0;
 }
 """)
         binary=Path(tmp)/"park"
-        subprocess.run(["cc","-std=gnu99","-Wall","-Wextra","-Wno-unused-function",
+        subprocess.run(["cc","-std=gnu99","-Wall","-Wextra","-Werror",
+                        "-DDISKOS_SERVER_PREVIEW","-I",str(SOURCE.parents[2] / "ui"),
                         str(source),"-o",str(binary)],check=True)
         subprocess.run([str(binary)],cwd=tmp,check=True)
-    print("hotspot cold handoff waits for normal WLAN shutdown")
+    print("hotspot clean boundary, stale/live starter, unsaved edit guard and cold shutdown passed")
 
 
 def test_controller_and_ui():

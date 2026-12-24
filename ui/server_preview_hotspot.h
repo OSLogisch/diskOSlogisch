@@ -101,6 +101,10 @@ static const char *hotspot_failure_reason(int code){
     case 34:return "H34: Startup timed out";
     case 35:return "H35: WLAN worker not ready";
     case 36:case 126:case 127:return "H36: Cannot start helper";
+    case WIFI_HOTSPOT_WAIT_EDITS:return "H37: WLAN changes pending";
+    case WIFI_HOTSPOT_WAIT_START:return "H38: WLAN start pending";
+    case WIFI_HOTSPOT_WAIT_OFF:return "H39: WLAN still shutting down";
+    case WIFI_HOTSPOT_WAIT_INTENT:return "H40: WLAN state pending";
     case 46:return "H46: AP readiness timed out";
     default:return "H01: Helper failed";
     }
@@ -153,7 +157,10 @@ static void hotspot_update(lv_timer_t *timer){
     if(hotspot_state==HOTSPOT_STARTING){
         if(!hotspot_pid){
             int result=wifi_hotspot_result();
-            if(result<0||(uint32_t)(now-hotspot_since)>25000u){hotspot_fail(35);modes_hotspot_stop();}
+            if(result<0||(result==0&&(uint32_t)(now-hotspot_since)>25000u)){
+                int reason=wifi_hotspot_block_reason();
+                hotspot_fail(reason?reason:WIFI_HOTSPOT_WAIT_WORKER);modes_hotspot_stop();
+            }
             else if(result>0){
                 if(!hotspot_launch(result==2)){hotspot_fail(36);modes_hotspot_stop();}
                 else {

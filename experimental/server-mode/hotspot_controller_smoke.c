@@ -16,6 +16,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include "../../ui/modes.h"
+#include "../../ui/wifi.h"
 #include "../../ui/server_preview_connection.h"
 
 #define SP_BASE SH_BASE
@@ -24,7 +25,7 @@ enum { PW_OFF, POWER_HOLD_HOTSPOT=32 };
 typedef struct { int period; } lv_timer_t;
 static lv_timer_t timer;
 static uint32_t now=100;
-static int lease,ended,server,server_stops,kills,exited,exit_code,hold,shutdown,refreshes;
+static int blocker,lease,ended,server,server_stops,kills,exited,exit_code,hold,shutdown,refreshes;
 static char last_toast[128];
 static unsigned generation=1;
 static lv_timer_t *lv_timer_create(void (*cb)(lv_timer_t *),int period,void *data){
@@ -33,16 +34,17 @@ static lv_timer_t *lv_timer_create(void (*cb)(lv_timer_t *),int period,void *dat
 static void lv_timer_set_period(lv_timer_t *t,int period){t->period=period;}
 static void lv_timer_del(lv_timer_t *t){assert(t==&timer);t->period=0;}
 static uint32_t lv_tick_get(void){return now;}
-static void wifi_hotspot_refresh(void){refreshes++;}
+void wifi_hotspot_refresh(void){refreshes++;}
 static void power_set_hold(int bit,int on){assert(bit==POWER_HOLD_HOTSPOT);hold=on;}
 static int power_shutdown_phase(void){return shutdown;}
 static unsigned ipc_generation(void){return generation;}
 static void ui_toast(const char *msg){assert(msg&&*msg);snprintf(last_toast,sizeof last_toast,"%s",msg);}
 int modes_server_active(void){return server;}
 void modes_server_stop(void){server_stops++;}
-static int wifi_hotspot_begin(void){return 1;}
-static int wifi_hotspot_result(void){return lease;}
-static void wifi_hotspot_end(void){ended++;}
+int wifi_hotspot_begin(void){return 1;}
+int wifi_hotspot_result(void){return lease;}
+int wifi_hotspot_block_reason(void){return blocker;}
+void wifi_hotspot_end(void){ended++;}
 int ui_server_preview_can_start(void){return 1;}
 static int fw_os_ver(void){return 257;}
 static int sp_binary_ready(void){return 1;}
@@ -110,6 +112,11 @@ int main(void){
     lease=0;exited=0;modes_hotspot_toggle();now+=26000;tick();
     assert(modes_hotspot_state()==HOTSPOT_OFF&&ended==4&&kills==1);
     assert(strstr(last_toast,"H35")&&strstr(last_toast,"WLAN restored"));
+    /* Admission timeout exposes the exact guard, not another generic H35. */
+    blocker=WIFI_HOTSPOT_WAIT_EDITS;
+    modes_hotspot_toggle();now+=26000;tick();
+    assert(modes_hotspot_state()==HOTSPOT_OFF&&strstr(last_toast,"H37")&&!hotspot_pid&&kills==1);
+    blocker=0;
     /* Physical failures must survive rollback, including failures that exit
      * before any AP credentials were published. A new attempt resets them. */
     lease=1;exited=0;exit_code=0;
