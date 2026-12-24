@@ -167,3 +167,24 @@ UI dnsmasq no longer requires optional logging flags; indefinite sessions
 discard daemon logs to avoid unbounded tmpfs growth. Finite manual SSH
 proof retains its DHCP logs. These compatibility cases are host-mode
 regressions, not evidence that the physical Disc had these failures.
+
+### H26 DHCP recovery
+
+The original V2.57 dnsmasq 2.80 binary accepted the SSH arguments and
+bound UDP/67 in warm and cold MIPS-emulated interfaces (diagnostic run
+51547447943). This does not identify the cause of H26 on the actual Disc.
+The UI now requires the tracked DHCP child to own the real IPv4 UDP/67
+socket before publishing AP_ACTIVE. If dnsmasq exits or fails to bind
+within five polls, drain only that child, recheck the AP and forwarding
+fence, and try the stock BusyBox udhcpd in foreground mode on wlan0.
+The fallback uses the same address, subnet and lease pool, with no DNS
+or default gateway, and its configuration and leases reside only in RAM.
+A foreign UDP/67 listener is never stopped (H47); failed fallback is H48;
+unreadable socket state is H49. Startup deadlines are now 40 seconds
+warm and 55 seconds cold. Manual SSH proof remains dnsmasq-only.
+
+Hardware qualification: connect a phone in each path, verify an address
+192.168.4.20–49/24, access the authenticated server at 192.168.4.1:8080,
+switch back to WLAN and verify a known saved network, DHCP and internet.
+Repeat after a cold start and after ending a server session. Do not
+interpret a successful host or emulation check as an RF/hardware pass.

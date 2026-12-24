@@ -1,0 +1,83 @@
+name: V2.57 stock DHCP fallback qualification
+on:
+  push:
+    branches: [diagnostic/h26-fallback-validation]
+    paths: ['.github/workflows/h26-fallback-validation.yml']
+permissions:
+  contents: read
+jobs:
+  stock-fallback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Extract the verified V2.57 stock binaries
+        run: |
+          set -eu
+          sudo apt-get update
+          sudo apt-get install -y squashfs-tools openssl qemu-user-static iproute2 busybox-static
+          python3 -m pip install -r requirements.txt
+          python3 ui/tools/prepare-target-inputs.py "$RUNNER_TEMP/stock-dhcp"
+          inputs="$RUNNER_TEMP/stock-dhcp"
+          unsquashfs -no-progress -no-xattrs -f -d "$inputs/stock-v257" "$inputs/rootfs.squashfs" usr/sbin/udhcpd bin/busybox
+      - name: Exercise the real fallback with a DHCP client in a separate network namespace
+        run: |
+          set -eu
+          root="$RUNNER_TEMP/stock-dhcp/stock-v257"
+          qemu=$(command -v qemu-mipsel-static || command -v qemu-mipsel)
+          scratch=$(mktemp -d)
+          export scratch
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          script=Path('experimental/server-mode/hotspot-proof.sh').read_text()
+          config=script.split('cat > "$base/udhcpd.conf" <<EOF\n',1)[1].split('\nEOF',1)[0]
+          Path(os.environ['scratch'],'udhcpd.conf').write_text(config.replace('$base',os.environ['scratch']).replace('$iface','wlan0')+'\n')
+          PY
+          sudo bash -s -- "$root" "$qemu" "$scratch" <<'SH'
+          set -eu
+          root=$1; qemu=$2; scratch=$3
+          server=h26-server-$$; client=h26-client-$$
+          daemon=
+          cleanup(){
+              if [ -n "$daemon" ]; then kill "$daemon" 2>/dev/null || :; wait "$daemon" 2>/dev/null || :; fi
+              ip netns del "$client" 2>/dev/null || :
+              ip netns del "$server" 2>/dev/null || :
+          }
+          trap cleanup EXIT
+          ip netns add "$server"
+          ip netns add "$client"
+          ip link add wlan0 type veth peer name peer0
+          ip link set wlan0 netns "$server"
+          ip link set peer0 netns "$client"
+          ip -n "$server" link set lo up
+          ip -n "$server" link set wlan0 up
+          ip -n "$client" link set lo up
+          ip -n "$client" link set peer0 up
+          cat > "$scratch/client.sh" <<'CLIENT'
+          #!/bin/sh
+          [ "$1" = bound ] || exit 0
+          printf '%s|%s|%s|%s|%s\n' "$ip" "$subnet" "${router-}" "${dns-}" "${serverid-}" > "$RESULT"
+          CLIENT
+          chmod 700 "$scratch/client.sh"
+          for mode in cold warm; do
+              ip -n "$server" addr flush dev wlan0
+              if [ "$mode" = warm ]; then ip -n "$server" addr add 192.168.0.83/24 dev wlan0; fi
+              ip -n "$server" addr add 192.168.4.1/24 dev wlan0
+              rm -f "$scratch/result"
+              : > "$scratch/udhcpd.leases"
+              ip netns exec "$server" "$qemu" -L "$root" "$root/bin/busybox" udhcpd -f -I 192.168.4.1 "$scratch/udhcpd.conf" > "$scratch/$mode.log" 2>&1 &
+              daemon=$!
+              sleep 2
+              kill -0 "$daemon"
+              ip netns exec "$server" ss -unlp | grep -F ':67'
+              ip netns exec "$client" env RESULT="$scratch/result" timeout 12 busybox udhcpc -f -n -q -t 3 -T 2 -i peer0 -s "$scratch/client.sh" || { cat "$scratch/$mode.log"; exit 1; }
+              cat "$scratch/result"
+              grep -Ex '192\.168\.4\.(2[0-9]|3[0-9]|4[0-9])\|255\.255\.255\.0\|\|\|192\.168\.4\.1' "$scratch/result"
+              kill "$daemon"; wait "$daemon" || :; daemon=
+              cat "$scratch/$mode.log"
+              echo "STOCK_FALLBACK_${mode}_PASS"
+          done
+          SH

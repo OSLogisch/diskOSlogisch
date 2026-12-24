@@ -130,13 +130,40 @@ elif name == "wpa_cli":
         s["enabled"] = [i for i in s["enabled"] if i != 7]
         reply()
     else: sys.exit(2)
-elif name == "dnsmasq":
+elif name in ("dnsmasq", "udhcpd"):
+    parent = p.parent
+    with (parent/"dhcp-attempts").open("a") as attempts:
+        attempts.write(name+"\n")
     if case.endswith("dhcp_fail"): sys.exit(1)
-    # Some embedded dnsmasq builds omit optional log switches. Required
-    # DHCP options must work without relying on those switches.
-    if case == "network_dhcp_no_optional_logging" and any(
-            arg in ("--quiet-dhcp", "--log-dhcp") for arg in a):
-        sys.exit(1)
+    if name == "dnsmasq":
+        if case in ("network_dhcp_fallback", "cold_network_dhcp_fallback"): sys.exit(1)
+        if case == "network_dhcp_no_optional_logging" and any(
+                arg in ("--quiet-dhcp", "--log-dhcp") for arg in a):
+            sys.exit(1)
+        if case == "network_dhcp_no_socket":
+            time.sleep(120)
+            sys.exit(1)
+    else:
+        assert a[:3] == ["-f", "-I", "192.168.4.1"]
+        config = pathlib.Path(a[3]).read_text().splitlines()
+        assert "interface wlan0" in config and "start 192.168.4.20" in config
+        assert "end 192.168.4.49" in config and "option subnet 255.255.255.0" in config
+        assert not any("router" in l or "dns" in l or "notify_file" in l for l in config)
+        assert any(l.startswith("lease_file ") for l in config)
+        assert any(l.startswith("pidfile ") for l in config)
+    # Emulate this exact foreground child's port and inode, not its PID file.
+    udp = parent/"udp"
+    inode = str(os.getpid()+100000)
+    fd = parent/"dhcp-proc"/str(os.getpid())/"fd"
+    fd.mkdir(parents=True)
+    (fd/"3").symlink_to("socket:["+inode+"]")
+    header = "sl local_address rem_address st tx_queue rx_queue tr tm->when retrnsmt uid timeout inode\n"
+    # Linux /proc/net/udp combines queue and timer column values in rows.
+    udp.write_text(header+"0: 00000000:0043 00000000:0000 07 0:0 00:0 0 0 0 "+inode+"\n")
+    def stop_dhcp(*args):
+        udp.write_text(header)
+        sys.exit(0)
+    signal.signal(signal.SIGTERM, stop_dhcp)
     time.sleep(120)
 elif name == "rfkill":
     (radio/"soft").write_text("1\n" if a[0] == "block" else "0\n")
@@ -585,7 +612,7 @@ def test(case, ui=False):
         mock = bins/"mock"
         mock.write_text(MOCK)
         mock.chmod(0o700)
-        for n in ("id", "sleep", "ip", "wpa_cli", "dnsmasq", "pidof", "rfkill", "wpa_supplicant"):
+        for n in ("id", "sleep", "ip", "wpa_cli", "dnsmasq", "udhcpd", "pidof", "rfkill", "wpa_supplicant"):
             (bins/n).symlink_to(mock)
         # The real script rejects symlinked server binaries.
         (stage/"server-preview").write_text(MOCK)
@@ -600,7 +627,7 @@ def test(case, ui=False):
         managed = "managed_" in case
         network = "network_" in case
         sd_session = case in ("sd_write", "sd_crash")
-        success = case in ("network_success","network_dhcp_no_optional_logging","network_ap_no_id","cold_network_success","cold_network_link_delay","cold_network_interface_absent","network_expiry","cancel_address_add","cold_managed_switch", "managed_switch", "sd_write", "success", "configured_expiry", "until_exit", "offline_scan", "offline_disconnected", "offline_inactive", "offline_dhcp_running", "router_lost", "cold_success", "warm_no_lease", "offline_state_shift")
+        success = case in ("network_success","network_dhcp_fallback","cold_network_dhcp_fallback","network_dhcp_no_socket","network_dhcp_no_optional_logging","network_ap_no_id","cold_network_success","cold_network_link_delay","cold_network_interface_absent","network_expiry","cancel_address_add","cold_managed_switch", "managed_switch", "sd_write", "success", "configured_expiry", "until_exit", "offline_scan", "offline_disconnected", "offline_inactive", "offline_dhcp_running", "router_lost", "cold_success", "warm_no_lease", "offline_state_shift")
         if offline:
             initial.update(selected=None, radio_state="SCANNING")
             if case == "offline_disconnected":
@@ -632,6 +659,10 @@ def test(case, ui=False):
             control.parent.mkdir(parents=True)
             control.write_text("0\n")
         source = SOURCE.read_text()
+        header = "sl local_address rem_address st tx_queue rx_queue tr tm->when retrnsmt uid timeout inode\n"
+        udp = root/"udp"
+        udp.write_text(header + ("0: 00000000:0043 00000000:0000 07 0:0 00:0 0 0 0 12345\n" if case == "network_dhcp_port_busy" else ""))
+        source = source.replace("/proc/net/udp",str(udp)).replace('/proc/$dhcp/fd/',str(root/"dhcp-proc")+'/$dhcp/fd/')
         for old, new in (("/tmp/diskos-hotspot-proof",base),
                          ("/tmp/diskos-server-preview",root/"unused-preview" if ui else stage),
                          ("/proc/mounts",mounts),
@@ -790,14 +821,18 @@ kill(){
                     out, err = child.communicate(timeout=25)
                     assert (child.returncode in (0,10))==success, (case,out,err)
                     expected_error={"cold_hard_blocked":22,"cold_link_fail":22,"cold_network_interface_never_appears":22,"cold_network_interface_unknown_flags":22,"cold_supplicant_fail":23,
-                                    "overlap":24,"config_fail":25,"dhcp_fail":26,"cold_dhcp_fail":26,"network_ap_timeout":46,"network_ap_wrong_id":46,"network_ap_no_id_wrong_current":46,"network_dhcp_fail":26,"cold_network_dhcp_fail":26,
+                                    "overlap":24,"config_fail":25,"dhcp_fail":48,"cold_dhcp_fail":48,"network_ap_timeout":46,"network_ap_wrong_id":46,"network_ap_no_id_wrong_current":46,"network_dhcp_fail":48,"cold_network_dhcp_fail":48,"network_dhcp_port_busy":47,
                                     "bad_ready":27,"dhcp_child_running":21,"config_saving_ignored":25,"add_reply_lost":25,"restore_fail":29,"owner_lost":29,"fence_release_fail":29}
                     if case in expected_error:
                         assert child.returncode == expected_error[case], (case,child.returncode,out,err)
-                    if case in ("network_ap_timeout","network_ap_wrong_id","network_ap_no_id_wrong_current","network_dhcp_fail","cold_network_dhcp_fail"):
+                    if case in ("network_ap_timeout","network_ap_wrong_id","network_ap_no_id_wrong_current","network_dhcp_fail","cold_network_dhcp_fail","network_dhcp_port_busy"):
                         assert "AP_ACTIVE" not in out, (case,out,err)
                     if case == "sd_write":
                         assert child.returncode == 10
+                    if case in ("network_dhcp_fallback","cold_network_dhcp_fallback","network_dhcp_no_socket","network_dhcp_fail","cold_network_dhcp_fail"):
+                        assert (root/"dhcp-attempts").read_text().splitlines() == ["dnsmasq","udhcpd"]
+                    if case == "network_dhcp_port_busy":
+                        assert not (root/"dhcp-attempts").exists()
                     if crashed:
                         deadline = time.monotonic()+15
                         while time.monotonic()<deadline and (fence.exists() or ui_base.exists()):
@@ -889,6 +924,6 @@ if __name__ == "__main__":
                  "offline_dhcp_fail","offline_bad_snapshot","router_lost","wrong_interface","dhcp_child_running","cancel_address_add",
                  "warm_no_lease","offline_state_shift","config_saving_ignored","add_reply_lost","fence_start_crash","cold_fence_start_crash",
                  "network_success","cold_network_success","cold_network_link_delay","cold_network_interface_absent","cold_network_interface_never_appears","cold_network_interface_unknown_flags","network_expiry","network_crash",
-                 "network_ap_timeout","network_ap_no_id","network_ap_wrong_id","network_ap_no_id_wrong_current","network_dhcp_no_optional_logging","network_dhcp_fail","cold_network_dhcp_fail",
+                 "network_ap_timeout","network_ap_no_id","network_ap_wrong_id","network_ap_no_id_wrong_current","network_dhcp_no_optional_logging","network_dhcp_fallback","cold_network_dhcp_fallback","network_dhcp_no_socket","network_dhcp_port_busy","network_dhcp_fail","cold_network_dhcp_fail",
                  "cold_managed_switch","cold_success","cold_dhcp_fail","cold_hard_blocked","cold_link_fail","cold_supplicant_fail"):
         test(case, ui=True)
