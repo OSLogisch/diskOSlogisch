@@ -126,3 +126,67 @@ jobs:
               echo "INDEPENDENT_DHCP_${mode}_PASS"
           done
           SH
+
+      - name: Reproduce H47 with the actual stock boot configuration and prove service handoff
+        run: |
+          set -eu
+          root="$RUNNER_TEMP/h47/stock-v257"
+          qemu=$(command -v qemu-mipsel-static || command -v qemu-mipsel)
+          scratch=$(mktemp -d)
+          python3 - "$scratch/guard.sh" <<'PY'
+          from pathlib import Path
+          import sys
+          source=Path("experimental/server-mode/hotspot-proof.sh").read_text()
+          functions=source[source.index("dhcp_port_inodes(){"):source.index("dhcp_owns_port(){")]
+          Path(sys.argv[1]).write_text('set -eu\ndie(){ case "$1" in "DHCP port busy") exit 47;; *) exit 49;; esac; }\n'+functions+'\ndhcp_port_free\n')
+          PY
+          sudo bash -s -- "$root" "$qemu" "$scratch" <<'SH'
+          set -eu
+          root=$1; qemu=$2; scratch=$3
+          ns=h47-boot-$$; client=h47-client-$$
+          stock=; own=
+          cleanup(){
+              for p in $own $stock; do kill "$p" 2>/dev/null || :; wait "$p" 2>/dev/null || :; done
+              ip netns del "$client" 2>/dev/null || :
+              ip netns del "$ns" 2>/dev/null || :
+          }
+          trap cleanup EXIT
+          ip netns add "$ns"; ip netns add "$client"
+          ip link add wlan0 type veth peer name peer0
+          ip link set wlan0 netns "$ns"; ip link set peer0 netns "$client"
+          ip -n "$ns" link set lo up; ip -n "$client" link set lo up
+          ip -n "$ns" addr add 192.168.0.83/24 dev wlan0
+          ip -n "$ns" link set wlan0 up; ip -n "$client" link set peer0 up
+          start_stock(){
+              ip netns exec "$ns" "$qemu" -L "$root" "$root/usr/sbin/dnsmasq" --no-daemon --conf-file="$root/etc/dnsmasq.conf" --dhcp-leasefile="$scratch/stock.leases" --pid-file="$scratch/stock.pid" > "$scratch/stock.log" 2>&1 &
+              stock=$!
+              sleep 2
+              kill -0 "$stock" || { cat "$scratch/stock.log"; exit 1; }
+              ip netns exec "$ns" ss -4 -unlep | grep ':67'
+          }
+          start_stock
+          ip -n "$ns" addr add 192.168.4.1/24 dev wlan0
+          code=0
+          ip netns exec "$ns" sh "$scratch/guard.sh" || code=$?
+          test "$code" -eq 47
+          echo STOCK_BOOT_CONFIG_REPRODUCES_H47
+          # Only stop this test's exact owned foreground stock process.
+          kill "$stock"; wait "$stock" || :; stock=
+          ip netns exec "$ns" sh "$scratch/guard.sh"
+          ip netns exec "$ns" "$qemu" -L "$root" "$root/usr/sbin/dnsmasq" --no-daemon --conf-file=/dev/null --port=0 --interface=wlan0 --bind-interfaces --listen-address=192.168.4.1 --dhcp-range=192.168.4.20,192.168.4.49,255.255.255.0,5m --dhcp-option=3 --dhcp-option=6 --dhcp-leasefile="$scratch/own.leases" --pid-file="$scratch/own.pid" > "$scratch/own.log" 2>&1 &
+          own=$!; sleep 2; kill -0 "$own" || { cat "$scratch/own.log"; exit 1; }
+          cat > "$scratch/client.sh" <<'CLIENT'
+          #!/bin/sh
+          [ "$1" = bound ] || exit 0
+          printf '%s|%s|%s|%s|%s\n' "$ip" "$subnet" "${router-}" "${dns-}" "${serverid-}" > "$RESULT"
+          CLIENT
+          chmod 700 "$scratch/client.sh"
+          ip netns exec "$client" env RESULT="$scratch/result" timeout 12 busybox udhcpc -f -n -q -t 3 -T 2 -i peer0 -s "$scratch/client.sh"
+          grep -Ex '192\.168\.4\.(2[0-9]|3[0-9]|4[0-9])\|255\.255\.255\.0\|\|\|192\.168\.4\.1' "$scratch/result"
+          kill "$own"; wait "$own" || :; own=
+          ip netns exec "$ns" sh "$scratch/guard.sh"
+          ip -n "$ns" addr del 192.168.4.1/24 dev wlan0
+          start_stock
+          ip -n "$ns" -4 address show dev wlan0 | grep -F '192.168.0.83/24'
+          echo STOCK_DHCP_HANDOFF_AND_RESTORE_PASS
+          SH
