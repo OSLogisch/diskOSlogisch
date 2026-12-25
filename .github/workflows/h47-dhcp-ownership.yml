@@ -23,9 +23,17 @@ jobs:
           root="$RUNNER_TEMP/h47/stock-v257"
           unsquashfs -no-progress -no-xattrs -f -d "$root" "$RUNNER_TEMP/h47/rootfs.squashfs" etc usr/sbin bin usr/bin sbin
           find "$root" -iname '*dhcp*' -o -iname '*dnsmasq*' -o -name ss -o -name netstat
-          for f in etc/init.d/S80dnsmasq etc/dnsmasq.conf etc/udhcpd.conf usr/bin/wifi_ap_mode_start.sh usr/bin/wifi_ap_mode_stop.sh; do
+          for f in etc/init.d/S80dnsmasq etc/dnsmasq.conf etc/udhcpd.conf usr/bin/wifi_ap_mode_start.sh usr/bin/wifi_ap_mode_stop.sh usr/bin/wifi_up.sh usr/bin/wifi_down.sh; do
               echo "=== $f ==="
-              grep -nE '^[[:space:]]*[^#[:space:]]' "$root/$f" | grep -Ei 'dnsmasq|udhcpd|dhcp-range|bind-interfaces|interface|listen-address|start|stop|wlan|usb|pidfile|lease_file|kill|ifconfig' || :
+              grep -nE '^[[:space:]]*[^#[:space:]]' "$root/$f" | grep -Ei 'dnsmasq|udhcpd|dhcp-range|bind-interfaces|interface|listen-address|start|stop|wlan|usb|pidfile|lease_file|kill|ifconfig|rfkill|modprobe|rmmod|insmod|sleep|wpa_supplicant|udhcpc' || :
+          done
+          echo '=== STOCK EXACT SERVICE HASHES ==='
+          sha256sum "$root/usr/sbin/dnsmasq" "$root/etc/dnsmasq.conf" "$root/etc/init.d/S80dnsmasq"
+          echo '=== STOCK RFKILL AND INTERFACE SCRIPTS ==='
+          find "$root/etc/init.d" "$root/usr/bin" -maxdepth 1 -type f -name '*wifi*' -print
+          for f in "$root/etc/init.d/"*; do
+              [ -f "$f" ] || continue
+              grep -InE 'rfkill|wifi_(up|down)\.sh|wlan0' "$f" | sed "s|^|${f##*/}:|" || :
           done
           python3 - "$root" <<'PY'
           import pathlib, re, sys
