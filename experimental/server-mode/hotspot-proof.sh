@@ -74,8 +74,19 @@ ui|ui-off)
     base=/tmp/diskos-hotspot-ui
     mkdir "$base" || die "previous UI proof exists; reboot"
     trap 'rm -rf "$base"' EXIT
-    password=$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')
-    [ "${#password}" = 24 ] || die "random generation failed"
+    # The root-owned UI controller persists this private credential before
+    # obtaining the AP lease. Diagnostic non-network UI invocations without the file
+    # retain the historical ephemeral credential.
+    saved_password=/usr/data/diskos-hotspot-password
+    if [ -e "$saved_password" ] || [ -L "$saved_password" ]; then
+        [ -f "$saved_password" ] && [ ! -L "$saved_password" ] || die "invalid hotspot password file"
+        password=$(cat "$saved_password") || die "cannot read hotspot password"
+    else
+        [ "$storage" != network ] || die "persistent hotspot password missing"
+        password=$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')
+    fi
+    case "$password" in *[!0-9a-f]*) die "invalid hotspot password";; esac
+    [ "${#password}" = 24 ] || die "invalid hotspot password"
     printf '%s\n' "$password" > "$base/password"
     state OFF
     set -- run "$ui_duration"
@@ -1044,7 +1055,7 @@ fi
 http_ready(){
     awk -v url="URL http://$addr:8080/" '
     NR==1 { if($0!=url) bad=1 }
-    NR==2 { if($1!="CODE" || length($2)!=32 || $2~/[^0-9a-f]/ || NF!=2) bad=1 }
+    NR==2 { if($1!="CODE" || length($2)!=12 || $2~/[^0123456789ABCDEFGHJKMNPQRSTVWXYZ]/ || NF!=2) bad=1 }
     END { exit (bad || NR!=2) }' "$base/http.private"
 }
 if [ "$storage" != managed ] && [ "$storage" != network ]; then

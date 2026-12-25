@@ -294,7 +294,7 @@ static int sp_phase_update(uint32_t now){
         if(restoring)snprintf(msg,sizeof msg,"Restoring Local Playback...");
         else if(sp_sd_error)snprintf(msg,sizeof msg,sp_sd_write?"SD write interrupted\nCheck files; rescan after Local return":"SD handoff failed\nIf held, reboot the Disc");
         else if(sp_sd&&sp.pid<=0&&!sp_exiting)snprintf(msg,sizeof msg,"Waiting for player lock...");
-        else if(sp.state==SP_RUNNING)snprintf(msg,sizeof msg,"Server running\n%s\nAccess code\n%.16s\n%.16s\n%s",sp.url,sp.code,sp.code+16,sp_sd_library?(sp_sd_write?"SD library / write":"SD library / read-only"):sp_sd?(sp_sd_write?"SD test / write":"SD test / read-only"):sp_native?"Native playlists":"Temporary RAM folder");
+        else if(sp.state==SP_RUNNING)snprintf(msg,sizeof msg,"Server running\n%s\nAccess code\n%s\n%s",sp.url,sp.code,sp_sd_library?(sp_sd_write?"SD library / write":"SD library / read-only"):sp_sd?(sp_sd_write?"SD test / write":"SD test / read-only"):sp_native?"Native playlists":"Temporary RAM folder");
         else if(sp.state==SP_STARTING)snprintf(msg,sizeof msg,"Starting server...");
         else if(sp.state==SP_STOPPING)snprintf(msg,sizeof msg,"Stopping server...");
         else if(sp_network_lost)snprintf(msg,sizeof msg,"Wi-Fi lost or changed\nReconnect and reopen");

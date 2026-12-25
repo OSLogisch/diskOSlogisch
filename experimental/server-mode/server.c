@@ -36,7 +36,7 @@
 #define DOWNLOAD_IDLE_MS 30000
 #define UPLOAD_LIMIT_MS 600000
 static volatile sig_atomic_t stop;
-static char token[33], authority[64], download_nonce[33];
+static char token[SMN_CODE_LEN+1], authority[64], download_nonce[33];
 static uint64_t download_generation;
 static int rootfd;
 static dev_t rootdev;
@@ -246,7 +246,7 @@ MANAGE_NAV_SCRIPT
 "status.textContent=count+' items'+(limited?' (listing limited)':'');}\n"
 "catch(e){if(g===generation){if(e.status===401)reset('Session expired');else status.textContent=e.message;}}}\n"
 "async function connect(resume=false){if(busy)return;busy=true;const g=++generation;status.textContent='Connecting...';\n"
-"try{const r=resume?{ok:true}:await fetch('/api/session',{method:'POST',headers:{Authorization:'Bearer '+code.value.trim()},redirect:'error'});if(g!==generation)return;\n"
+"try{const r=resume?{ok:true}:await fetch('/api/session',{method:'POST',headers:{Authorization:'Bearer '+code.value.trim().toUpperCase()},redirect:'error'});if(g!==generation)return;\n"
 "if(!r.ok){status.textContent='Access failed ('+r.status+')';return}const cap=await fetch('/api/capabilities',{cache:'no-store',redirect:'error'});if(g!==generation)return;if(!cap.ok){reset('Cannot verify session ('+cap.status+')');return}const capability=(await cap.text()).trim();if(g!==generation)return;if(!['read-only','write-test','sd-write-test','sd-library-write'].includes(capability)){reset('Unknown server capability');return}sdLibrary=capability==='sd-library-write';sdWrite=sdLibrary||capability==='sd-write-test';writeEnabled=sdWrite||capability==='write-test';code.value='';el('login').hidden=true;el('browser').hidden=false;controls();await browse([]);if(listed&&!el('browser').hidden)selectTab('library');el('nativeManage').hidden=!(await manageInfo())}\n"
 "catch{if(g===generation)status.textContent='Connection failed'}finally{busy=false}}\n"
 "el('open').onclick=()=>connect();el('nativeManage').onclick=async()=>{if(mutating||tagBusy||busy)return;if(!confirm('Open native playlists? Unsaved browser drafts will be discarded.'))return;stopLibraryIO();mutating=true;el('nativeManage').disabled=true;controls();try{await manageSwitch('native/1/1',status)}catch(err){status.textContent=err.message;mutating=false;el('nativeManage').disabled=false;controls()}};\n"
@@ -1318,9 +1318,9 @@ DOWNLOAD_RESUME_SCRIPT
 "manageInfo().then(v=>{if(v&&v.view.startsWith('files/'))connect(true)});\n"
 "</script></html>\n";
 static int equal_token(const char *v) {
-    if(strlen(v)!=39 || strncmp(v,"Bearer ",7)) return 0;
+    if(strlen(v)!=7+SMN_CODE_LEN || strncmp(v,"Bearer ",7)) return 0;
     unsigned diff=0;
-    for(size_t i=0;i<32;i++) diff|=(unsigned char)v[i+7]^(unsigned char)token[i];
+    for(size_t i=0;i<SMN_CODE_LEN;i++) diff|=(unsigned char)v[i+7]^(unsigned char)token[i];
     return diff==0;
 }
 static int hexval(unsigned char c) {
@@ -1619,7 +1619,7 @@ static int cookie_ok(const char *v) {
         const char *end=strchr(v,';');size_t n=end?(size_t)(end-v):strlen(v);
         if(n>=sizeof name-1&&!memcmp(v,name,sizeof name-1)){
             found++;
-            if(n==sizeof name-1+32){char b[40]="Bearer ";memcpy(b+7,v+sizeof name-1,32);b[39]=0;ok=equal_token(b);}
+            if(n==sizeof name-1+SMN_CODE_LEN){char b[8+SMN_CODE_LEN]="Bearer ";memcpy(b+7,v+sizeof name-1,SMN_CODE_LEN);b[7+SMN_CODE_LEN]=0;ok=equal_token(b);}
         }
         if(!end)break;
         v=end+1;
@@ -2161,11 +2161,22 @@ static void finish_connection(int fd,long long end){
         drained+=(size_t)n;
     }
 }
-static int random_hex(char out[33]) {
-    unsigned char bytes[16];int fd=open("/dev/urandom",O_RDONLY|O_CLOEXEC);
+static int random_bytes(unsigned char *bytes,size_t size) {
+    int fd=open("/dev/urandom",O_RDONLY|O_CLOEXEC);
     if(fd<0)return -1;
-    size_t n=0;while(n<sizeof bytes){ssize_t k=read(fd,bytes+n,sizeof bytes-n);if(k<0&&errno==EINTR)continue;if(k<=0){close(fd);return -1;}n+=(size_t)k;}
-    close(fd);for(size_t i=0;i<sizeof bytes;i++)snprintf(out+i*2,3,"%02x",(unsigned)bytes[i]);return 0;
+    size_t n=0;while(n<size){ssize_t k=read(fd,bytes+n,size-n);if(k<0&&errno==EINTR)continue;if(k<=0){close(fd);return -1;}n+=(size_t)k;}
+    close(fd);return 0;
+}
+static int random_hex(char out[33]) {
+    unsigned char bytes[16];if(random_bytes(bytes,sizeof bytes)<0)return -1;
+    for(size_t i=0;i<sizeof bytes;i++)snprintf(out+i*2,3,"%02x",(unsigned)bytes[i]);
+    return 0;
+}
+static int random_access_code(char out[SMN_CODE_LEN+1]) {
+    unsigned char bytes[SMN_CODE_LEN];
+    if(random_bytes(bytes,sizeof bytes)<0)return -1;
+    for(size_t i=0;i<sizeof bytes;i++)out[i]=SMN_CODE_ALPHABET[bytes[i]&31u];
+    out[SMN_CODE_LEN]=0;return 0;
 }
 int main(int argc,char **argv) {
     hotspot_until_exit=argc==6&&!strcmp(argv[5],"--hotspot-until-exit")&&
@@ -2201,7 +2212,7 @@ int main(int argc,char **argv) {
     snprintf(authority,sizeof authority,"%s:%ld",argv[1],port);
     rootfd=open(argv[3],O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     struct stat rootst;
-    if(rootfd<0||fstat(rootfd,&rootst)<0||(!reconnect&&random_hex(token)<0)||random_hex(download_nonce)<0){perror("initialization");if(rootfd>=0)close(rootfd);return 1;}
+    if(rootfd<0||fstat(rootfd,&rootst)<0||(!reconnect&&random_access_code(token)<0)||random_hex(download_nonce)<0){perror("initialization");if(rootfd>=0)close(rootfd);return 1;}
     if(reconnect)memcpy(token,reconnect,sizeof token);
     rootdev=rootst.st_dev;
     if((sd_write_test||sd_library_read)&&!sd_root_current()){fprintf(stderr,"SD access refused: root/ownership marker mismatch\n");close(rootfd);return 1;}

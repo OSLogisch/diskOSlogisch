@@ -7,7 +7,7 @@ static lv_timer_t *hotspot_timer;
 static pid_t hotspot_pid;
 static int hotspot_state,hotspot_failed,hotspot_error,hotspot_recovery_warned,hotspot_stop_sent;
 static uint32_t hotspot_since,hotspot_stop_began,hotspot_start_limit;
-static unsigned hotspot_generation;
+static uint32_t hotspot_idle_since,hotspot_idle_ms;
 static char hotspot_password[25];
 
 static int hotspot_read(const char *name,char *buf,size_t cap){
@@ -61,8 +61,63 @@ static int hotspot_credentials(void){
     if(ok){memcpy(hotspot_password,pw,24);hotspot_password[24]=0;}
     memset(pw,0,sizeof pw);return ok;
 }
+/* Persist only the AP PSK, never normal WLAN profiles or WebUI access codes.
+ * Atomic publish in the private data directory; reject corrupt/insecure files
+ * rather than silently changing the password on every startup. */
+#ifndef SH_PASSWORD_DIR
+#define SH_PASSWORD_DIR "/usr/data"
+#endif
+#define SH_PASSWORD_PATH SH_PASSWORD_DIR "/diskos-hotspot-password"
+static int hotspot_password_valid(void){
+    int fd=open(SH_PASSWORD_PATH,O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+    if(fd<0)return errno==ENOENT?0:-1;
+    struct stat st;char buf[26];ssize_t n=-1;
+    if(fstat(fd,&st)==0&&S_ISREG(st.st_mode)&&st.st_uid==geteuid()&&
+       (st.st_mode&0777)==0600&&st.st_nlink==1&&st.st_size==25)
+        n=read(fd,buf,sizeof buf);
+    close(fd);
+    int valid=n==25&&buf[24]=='\n';
+    for(int i=0;valid&&i<24;i++)if(!strchr("0123456789abcdef",buf[i])||buf[i]==0)valid=0;
+    memset(buf,0,sizeof buf);return valid?1:-1;
+}
+static int hotspot_password_prepare(void){
+    int valid=hotspot_password_valid();
+    if(valid!=0)return valid==1;
+    unsigned char random[12];size_t used=0;
+    int fd=open("/dev/urandom",O_RDONLY|O_CLOEXEC);
+    if(fd<0)return 0;
+    while(used<sizeof random){
+        ssize_t n=read(fd,random+used,sizeof random-used);
+        if(n<0&&errno==EINTR)continue;
+        if(n<=0){close(fd);return 0;}
+        used+=(size_t)n;
+    }
+    close(fd);
+    char pw[26],tmp[]=SH_PASSWORD_PATH ".XXXXXX";
+    for(size_t i=0;i<sizeof random;i++)snprintf(pw+2*i,3,"%02x",(unsigned)random[i]);
+    pw[24]='\n';pw[25]=0;
+    fd=mkstemp(tmp);
+    if(fd<0){memset(pw,0,sizeof pw);return 0;}
+    int ok=fchmod(fd,0600)==0&&write(fd,pw,25)==25&&fsync(fd)==0;
+    if(close(fd)!=0)ok=0;
+    memset(pw,0,sizeof pw);memset(random,0,sizeof random);
+    /* Only the single UI controller writes this file. Publish by rename so
+     * a crash cannot leave the live credential with a second hard link. */
+    int published=0;
+    if(ok){
+        int existing=hotspot_password_valid();
+        if(existing==0){published=rename(tmp,SH_PASSWORD_PATH)==0;if(!published)ok=0;}
+        else if(existing<0)ok=0;
+    }
+    if(!published&&unlink(tmp)!=0)ok=0;
+    int dir=open(SH_PASSWORD_DIR,O_RDONLY|O_DIRECTORY|O_CLOEXEC);
+    if(dir<0)return 0;
+    if(fsync(dir)!=0)ok=0;
+    close(dir);
+    return ok&&hotspot_password_valid()==1;
+}
 static int hotspot_launch(int cold){
-    const char *duration=sp_hotspot_duration_seconds(cfg_get_int(SP_HOTSPOT_DURATION_KEY,SP_HOTSPOT_DURATION_DEFAULT));
+
     long maxfd=sysconf(_SC_OPEN_MAX);if(maxfd<0||maxfd>1048576)return 0;
     pid_t parent=getpid(),child=fork();if(child<0)return 0;
     if(!child){
@@ -77,7 +132,7 @@ static int hotspot_launch(int cold){
         closed=syscall(SYS_close_range,3u,~0u,0u)==0;
 #endif
         if(!closed)for(int fd=3;fd<maxfd;fd++)close(fd);
-        execl("/bin/sh","sh",SH_HELPER,cold?"ui-off":"ui",duration,"network",(char*)NULL);_exit(127);
+        execl("/bin/sh","sh",SH_HELPER,cold?"ui-off":"ui","until-exit","network",(char*)NULL);_exit(127);
     }
     hotspot_pid=child;return 1;
 }
@@ -109,6 +164,7 @@ static const char *hotspot_failure_reason(int code){
     case 47:return "H47: DHCP port busy";
     case 48:return "H48: DHCP fallback failed";
     case 49:return "H49: DHCP check unavailable";
+    case 50:return "H50: Hotspot password unavailable";
     default:return "H01: Helper failed";
     }
 }
@@ -143,7 +199,7 @@ void modes_hotspot_stop(void){
 }
 static void hotspot_update(lv_timer_t *timer){
     (void)timer;uint32_t now=lv_tick_get();
-    if(power_shutdown_phase()!=PW_OFF||ipc_generation()!=hotspot_generation)
+    if(power_shutdown_phase()!=PW_OFF)
         modes_hotspot_stop();
     if(hotspot_pid>0){
         int status=0;pid_t r=waitpid(hotspot_pid,&status,WNOHANG);
@@ -176,12 +232,15 @@ static void hotspot_update(lv_timer_t *timer){
         }else{
             char status[32];
             if(hotspot_fenced()&&hotspot_read("state",status,sizeof status)&&!strcmp(status,"AP_ACTIVE\n")&&hotspot_credentials())
-                hotspot_set_state(HOTSPOT_ACTIVE);
+                {hotspot_idle_since=now;hotspot_set_state(HOTSPOT_ACTIVE);}
             else if((uint32_t)(now-hotspot_since)>hotspot_start_limit){hotspot_fail(34);modes_hotspot_stop();}
         }
     }
-    if(hotspot_state==HOTSPOT_ACTIVE&&!modes_hotspot_ready()){
-        modes_hotspot_stop();
+    if(hotspot_state==HOTSPOT_ACTIVE){
+        if(!modes_hotspot_ready())modes_hotspot_stop();
+        else if(modes_server_active())hotspot_idle_since=now;
+        else if(hotspot_idle_ms&&(uint32_t)(now-hotspot_idle_since)>=hotspot_idle_ms)
+            modes_hotspot_stop();
     }
     if(hotspot_state==HOTSPOT_STOPPING){
         if(modes_server_active())return;
@@ -217,11 +276,13 @@ void modes_hotspot_toggle(void){
     if(!sp_binary_ready()||!sp_scratch_ready()||!sp_secure_path(SH_HELPER,0)){
         ui_toast("Hotspot files unavailable");return;
     }
+    if(!hotspot_password_prepare()){ui_toast(hotspot_failure_reason(50));return;}
     hotspot_timer=lv_timer_create(hotspot_update,200,NULL);
     if(!hotspot_timer){ui_toast("Hotspot timer unavailable");return;}
     if(!wifi_hotspot_begin()){
         lv_timer_del(hotspot_timer);hotspot_timer=NULL;ui_toast("WLAN busy; try again");return;
     }
-    hotspot_failed=hotspot_error=hotspot_recovery_warned=hotspot_stop_sent=0;hotspot_generation=ipc_generation();hotspot_since=lv_tick_get();
+    hotspot_failed=hotspot_error=hotspot_recovery_warned=hotspot_stop_sent=0;hotspot_since=lv_tick_get();
+    hotspot_idle_ms=(uint32_t)strtoul(sp_hotspot_duration_seconds(cfg_get_int(SP_HOTSPOT_DURATION_KEY,SP_HOTSPOT_DURATION_DEFAULT)),NULL,10)*1000u;
     power_set_hold(POWER_HOLD_HOTSPOT,1);hotspot_set_state(HOTSPOT_STARTING);
 }

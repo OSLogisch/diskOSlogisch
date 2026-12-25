@@ -45,7 +45,7 @@ with tempfile.TemporaryDirectory() as tmp:
     try:
         assert p.stdout.readline().startswith("URL ")
         code=p.stdout.readline().strip().split()[1]
-        assert len(code)==32
+        assert len(code)==12 and set(code)<=set("0123456789ABCDEFGHJKMNPQRSTVWXYZ")
         def request(path, headers=None, method="GET"):
             conn=http.client.HTTPConnection("127.0.0.1",port,timeout=8)
             try:
@@ -66,6 +66,8 @@ with tempfile.TemporaryDirectory() as tmp:
         assert request("/api/mkdir?path=blocked",{**auth,"X-Server-Preview":"1"},"POST")[0]==403
         assert not (root/"blocked").exists()
         assert request("/api/files",{"Authorization":"Bearer "+"0"*32})[0]==401
+        wrong=("1" if code[0]=="0" else "0")+code[1:]
+        assert request("/api/session",{"Authorization":"Bearer "+wrong},"POST")[0]==401
         assert request("/api/files",{**auth,"Host":"attacker.example"})[0]==400
         assert request("/api/session",method="POST")[0]==401
         status,body,h=request("/api/session",auth,"POST")

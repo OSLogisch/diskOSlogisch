@@ -27,7 +27,7 @@ static lv_timer_t timer;
 static uint32_t now=100;
 static int blocker,lease,ended,server,server_stops,kills,exited,exit_code,hold,shutdown,refreshes;
 static char last_toast[128];
-static unsigned generation=1;
+static int duration_choice=SP_HOTSPOT_DURATION_DEFAULT;
 static lv_timer_t *lv_timer_create(void (*cb)(lv_timer_t *),int period,void *data){
     (void)cb;(void)data;timer.period=period;return &timer;
 }
@@ -37,7 +37,6 @@ static uint32_t lv_tick_get(void){return now;}
 void wifi_hotspot_refresh(void){refreshes++;}
 static void power_set_hold(int bit,int on){assert(bit==POWER_HOLD_HOTSPOT);hold=on;}
 static int power_shutdown_phase(void){return shutdown;}
-static unsigned ipc_generation(void){return generation;}
 static void ui_toast(const char *msg){assert(msg&&*msg);snprintf(last_toast,sizeof last_toast,"%s",msg);}
 int modes_server_active(void){return server;}
 void modes_server_stop(void){server_stops++;}
@@ -50,7 +49,7 @@ static int fw_os_ver(void){return 257;}
 static int sp_binary_ready(void){return 1;}
 static int sp_scratch_ready(void){return 1;}
 static int sp_secure_path(const char *p,int dir){(void)p;(void)dir;return 1;}
-static int cfg_get_int(const char *key,int def){(void)key;return def;}
+static int cfg_get_int(const char *key,int def){return !strcmp(key,SP_HOTSPOT_DURATION_KEY)?duration_choice:def;}
 static pid_t fake_fork(void){return 4242;}
 static pid_t fake_waitpid(pid_t pid,int *status,int options){
     assert(pid==4242&&options==WNOHANG);*status=exit_code<<8;return exited?pid:0;
@@ -64,6 +63,7 @@ static int fake_kill(pid_t pid,int sig){assert(pid==4242&&sig==SIGTERM);kills++;
 #define waitpid fake_waitpid
 #define waitid fake_waitid
 #define kill fake_kill
+#define SH_PASSWORD_DIR SH_BASE
 #include "../../ui/server_preview_hotspot.h"
 #undef fork
 #undef waitpid
@@ -91,6 +91,12 @@ static void finish(void){
     assert(!modes_hotspot_password()[0]);
 }
 int main(void){
+    assert(hotspot_password_prepare()&&hotspot_password_valid()==1);
+    char first[26],second[26];
+    int fd=open(SH_PASSWORD_PATH,O_RDONLY);assert(fd>=0&&read(fd,first,25)==25);close(fd);
+    assert(hotspot_password_prepare());
+    fd=open(SH_PASSWORD_PATH,O_RDONLY);assert(fd>=0&&read(fd,second,25)==25);close(fd);
+    assert(!memcmp(first,second,25));
     /* Cancellation before the worker grants a lease never signals a daemon. */
     modes_hotspot_toggle();assert(modes_hotspot_state()==HOTSPOT_STARTING);
     tick();assert(!hotspot_pid);
@@ -138,6 +144,16 @@ int main(void){
     assert(strstr(hotspot_failure_reason(47),"port busy"));
     assert(strstr(hotspot_failure_reason(48),"fallback failed"));
     assert(strstr(hotspot_failure_reason(49),"check unavailable"));
+    /* Configured idle timeout does not truncate an active Server Mode.
+     * Resume a full idle interval after the session returns Local. */
+    duration_choice=0;exit_code=0;start_active();server=1;
+    now+=600000;tick();assert(modes_hotspot_state()==HOTSPOT_ACTIVE);
+    server=0;now+=119000;tick();assert(modes_hotspot_state()==HOTSPOT_ACTIVE);
+    now+=1000;tick();assert(modes_hotspot_state()==HOTSPOT_STOPPING);
+    finish();
+    /* Invalid persistent credentials must not park the normal WLAN. */
+    assert(!chmod(SH_PASSWORD_PATH,0644));assert(!hotspot_password_prepare());
+    modes_hotspot_toggle();assert(modes_hotspot_state()==HOTSPOT_OFF&&strstr(last_toast,"H50"));
     puts("PASS: controller cancellation, server drain, hung helper, stale readiness and recovery; precise failure codes");
     return 0;
 }

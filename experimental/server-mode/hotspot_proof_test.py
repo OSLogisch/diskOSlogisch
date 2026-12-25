@@ -215,13 +215,13 @@ elif name == "server-preview":
         with (p.parent/"worker-views").open("a") as f:
             f.write(view+"\n")
         code = os.environ.get("DISKOS_MANAGE_CODE")
-        assert code is None if view=="native/1/1" else code=="a"*32, (view,code)
+        assert code is None if view=="native/1/1" else code=="A"*12, (view,code)
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(10))
     if case in ("sd_write", "sd_crash"):
         assert a[-1] == "--sd-library-write" and a[-2] == "/tmp/sdcard"
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(10))
     print("URL http://192.168.4.1:8080/", flush=True)
-    print("CODE " + ("bad" if case=="bad_ready" else "a"*32), flush=True)
+    print("CODE " + ("bad" if case=="bad_ready" else "A"*12), flush=True)
     time.sleep(120)
 else:
     sys.exit(2)
@@ -261,7 +261,7 @@ int main(void) {
             subprocess.run(args + [str(source), "-o", str(binary)], check=True)
             subprocess.run([str(binary)], check=True)
     controller = (ui / "server_preview_hotspot.h").read_text()
-    assert 'duration,"network"' in controller
+    assert '"until-exit","network"' in controller
     assert "ui_server_sd_begin(" not in controller
     assert "sp_start_session(" not in controller
     assert "if(modes_server_active())return;" in controller
@@ -679,7 +679,11 @@ def test(case, ui=False):
         for control in (forward6_all, forward6_iface):
             control.parent.mkdir(parents=True)
             control.write_text("0\n")
-        source = SOURCE.read_text()
+        persistent = root/"persistent-password"
+        if ui:
+            persistent.write_text("0123456789abcdef01234567\n")
+            persistent.chmod(0o600)
+        source = SOURCE.read_text().replace("/usr/data/diskos-hotspot-password",str(persistent))
         header = "sl local_address rem_address st tx_queue rx_queue tr tm->when retrnsmt uid timeout inode\n"
         udp = root/"udp"
         udp.write_text(header + ("0: 00000000:0043 00000000:0000 07 0:0 00:0 0 0 0 12345\n" if case == "network_dhcp_port_busy" else ""))
@@ -819,7 +823,7 @@ kill(){
                             if case != "cold_network_no_rfkill": assert (radio/"soft").read_text().strip()=="0"
                             assert (netdev/"flags").read_text().strip()=="0x1"
                         password = (ui_base/"password").read_text().strip()
-                        assert len(password)==24
+                        assert password=="0123456789abcdef01234567"
                         if managed:
                             def wait_file(name, expected):
                                 deadline = time.monotonic()+10
@@ -831,7 +835,7 @@ kill(){
                             def request(view):
                                 tmp=ui_base/"worker.request.ui"
                                 tmp.write_text(view);tmp.rename(ui_base/"worker.request")
-                                wait_file("http.private","URL http://192.168.4.1:8080/\nCODE "+"a"*32+"\n")
+                                wait_file("http.private","URL http://192.168.4.1:8080/\nCODE "+"A"*12+"\n")
                                 assert (ui_base/"password").read_text().strip()==password
                                 assert (ui_base/"state").read_text()=="AP_ACTIVE\n" and fence.is_file()
                             def stop_worker():
@@ -956,8 +960,9 @@ kill(){
             first=session()
             if case == "configured_expiry":
                 assert len((root/"ap-ticks").read_text().splitlines()) == 60
+            if ui: assert persistent.read_text()=="0123456789abcdef01234567\n"
             if case in ("success","network_success","cold_network_success"):
-                assert first != session()  # repeated start, new random credential
+                assert first == session()  # repeated start, persistent credential
             print("ui",case,"passed")
             return
         prep = run("prepare")

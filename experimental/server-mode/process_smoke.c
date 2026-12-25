@@ -73,7 +73,7 @@ int main(int argc,char **argv){
     assert(sp_start(&p,argv[1],argv[2],"8.8.8.8",tick())<0);
     assert(!sp_start(&p,argv[1],argv[2],"127.0.0.1",tick()));
     until(&p,SP_RUNNING,"127.0.0.1");
-    assert(strlen(p.code)==32&&strcmp(p.url,"http://127.0.0.1:8080/")==0);
+    assert(smn_code_ok(p.code)&&strcmp(p.url,"http://127.0.0.1:8080/")==0);
     assert(sp_start(&p,argv[1],argv[2],"127.0.0.1",tick())<0);
     request_check(&p,"POST","/api/mkdir?path=change","201 Created");
     sp_stop(&p,tick());assert(!p.code[0]);

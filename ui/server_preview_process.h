@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include <net/if.h>
 #include <arpa/inet.h>
+#include "server_manage_nav.h"
 
 enum sp_state { SP_IDLE, SP_STARTING, SP_RUNNING, SP_STOPPING, SP_FAILED };
 enum sp_access { SP_READ_ONLY, SP_RAM_WRITE, SP_NATIVE_PLAYLIST, SP_SD_TEST_WRITE, SP_SD_LIBRARY_READ, SP_SD_LIBRARY_WRITE, SP_MANAGED_FILES, SP_MANAGED_NATIVE, SP_SD_RECOVER_ONLY };
@@ -46,7 +47,7 @@ static void sp_stop(sp_process *p,uint32_t now){
     if(p->state!=SP_STOPPING){p->requested_stop=1;(void)kill(p->pid,SIGTERM);p->state=SP_STOPPING;p->since=now;sp_clear_secrets(p);}
 }
 static void sp_start_abort(sp_process *p,uint32_t now){p->start_failed=1;sp_stop(p,now);}
-static int sp_start_session(sp_process *p,const char *binary,const char *root,const char *ip,uint32_t now,enum sp_access access,const char *code,unsigned lp,unsigned tp){
+static int sp_start_session_lifetime(sp_process *p,const char *binary,const char *root,const char *ip,uint32_t now,enum sp_access access,const char *code,unsigned lp,unsigned tp,int until_exit){
     static const char *const flags[]={
         [SP_READ_ONLY]=NULL, [SP_RAM_WRITE]="--write-test", [SP_NATIVE_PLAYLIST]="--native-playlist-test",
         [SP_SD_TEST_WRITE]="--sd-write-test", [SP_SD_LIBRARY_READ]="--sd-library-read",
@@ -89,7 +90,7 @@ static int sp_start_session(sp_process *p,const char *binary,const char *root,co
         closed=syscall(SYS_close_range,3u,~0u,0u)==0;
 #endif
         if(!closed)for(int fd=3;fd<maxfd;fd++)close(fd);
-        char *const argv[]={(char*)binary,(char*)ip,(char*)"8080",(char*)root,(char*)flags[access],NULL};
+        char *const argv[]={(char*)binary,(char*)ip,(char*)"8080",(char*)root,(char*)flags[access],until_exit&&(access==SP_SD_LIBRARY_READ||access==SP_SD_LIBRARY_WRITE||managed)?(char*)"--hotspot-until-exit":NULL,NULL};
         if(managed)execve(binary,argv,envp);else execv(binary,argv);
         _exit(127);
     }
@@ -98,6 +99,9 @@ static int sp_start_session(sp_process *p,const char *binary,const char *root,co
     p->drain_writes=access==SP_SD_TEST_WRITE||access==SP_SD_LIBRARY_WRITE||access==SP_MANAGED_FILES||p->recovery_only;
     return 0;
 fail:p->state=SP_FAILED;return -1;
+}
+static inline int sp_start_session(sp_process *p,const char *binary,const char *root,const char *ip,uint32_t now,enum sp_access access,const char *code,unsigned lp,unsigned tp){
+    return sp_start_session_lifetime(p,binary,root,ip,now,access,code,lp,tp,0);
 }
 static inline int sp_start_mode(sp_process *p,const char *binary,const char *root,const char *ip,uint32_t now,enum sp_access access){return sp_start_session(p,binary,root,ip,now,access,NULL,1,1);}
 static inline int sp_start(sp_process *p,const char *binary,const char *root,const char *ip,uint32_t now){return sp_start_mode(p,binary,root,ip,now,SP_RAM_WRITE);}
@@ -130,9 +134,8 @@ static void sp_tick(sp_process *p,uint32_t now,const char *expected_ip){
     if(!second){if(p->used==sizeof p->output-1)sp_start_abort(p,now);return;}
     *first=0;*second=0;
     const char *line=first+1;
-    if(strncmp(p->output,"URL ",4)||strcmp(p->output+4,expected)||strncmp(line,"CODE ",5)||strlen(line+5)!=32){sp_start_abort(p,now);return;}
-    for(const char *s=line+5;*s;s++)if(!((*s>='0'&&*s<='9')||(*s>='a'&&*s<='f'))){sp_start_abort(p,now);return;}
-    snprintf(p->url,sizeof p->url,"%s",expected);memcpy(p->code,line+5,33);
+    if(strncmp(p->output,"URL ",4)||strcmp(p->output+4,expected)||strncmp(line,"CODE ",5)||!smn_code_ok(line+5)){sp_start_abort(p,now);return;}
+    snprintf(p->url,sizeof p->url,"%s",expected);memcpy(p->code,line+5,SMN_CODE_LEN+1);
     memset(p->output,0,sizeof p->output);p->used=0;
     sp_close_pipe(p);p->state=SP_RUNNING;
 }

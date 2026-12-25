@@ -41,7 +41,7 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         server=spawn('./server-preview',['127.0.0.1',String(port),root,'--write-test'],{stdio:['ignore','pipe','inherit']});
         const lines=readline.createInterface({input:server.stdout});let code;
         for await(const line of lines){if(line.startsWith('CODE ')){code=line.slice(5);break}}
-        assert.match(code,/^[0-9a-f]{32}$/);
+        assert.match(code,/^[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{12}$/);
         const launchOptions={headless:true,executablePath:process.env.BROWSER_EXECUTABLE||undefined};
         const mobileOptions={viewport:{width:393,height:852},deviceScaleFactor:2,isMobile:true,hasTouch:true,colorScheme:'dark'};
         browser=await engine.launch(launchOptions);
@@ -447,7 +447,7 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         server=spawn('./server-preview',['127.0.0.1',String(port),nativeRoot,'--native-playlist-test'],{stdio:['ignore','pipe','inherit']});
         const nativeLines=readline.createInterface({input:server.stdout});let nativeCode;
         for await(const line of nativeLines){if(line.startsWith('CODE ')){nativeCode=line.slice(5);break}}
-        assert.match(nativeCode,/^[0-9a-f]{32}$/);
+        assert.match(nativeCode,/^[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{12}$/);
         await browser.close();browser=await engine.launch({headless:true,executablePath:process.env.BROWSER_EXECUTABLE||undefined});
         const nativePage=await browser.newPage({viewport:{width:393,height:852},deviceScaleFactor:2,isMobile:true,hasTouch:true,colorScheme:'dark'});
         nativePage.on('pageerror',err=>errors.push(String(err)));
