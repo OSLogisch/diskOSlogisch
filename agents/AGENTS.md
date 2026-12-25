@@ -100,3 +100,26 @@ These apply to every session and supplement the rules above without replacing th
   force-pushes, branch/tag deletion or history rewrites without explicit approval.
 - **Do not overwrite existing project rules.** Extend this file, `CONTRIBUTING.md`,
   `RECOVERY.txt` and the docs carefully instead of replacing or weakening them.
+
+## Parallel development with Codex and OpenCode
+
+Permanent rules for every session in which Codex, OpenCode, or another coding assistant works
+in this repository. The rules above remain in force unchanged - in particular push only to
+`origin` (never `upstream`) and no destructive Git commands without explicit approval.
+
+- **Fetch before every new work order.** At the start of each new task, run `git fetch origin`
+  automatically before inspecting or changing anything.
+- **Check branch, local changes, and remote state.** After fetching, inspect the current branch,
+  the working tree (including untracked files), and the relation to the remote branch
+  (e.g. `git status`, `git branch -vv`, `git log --oneline HEAD..origin/main`).
+- **Fast-forward automatically when safe.** If the working tree is clean and the local branch is
+  only behind its remote (no divergence, no conflicts), sync automatically with a fast-forward
+  only (`git merge --ff-only origin/<branch>` or `git pull --ff-only`).
+- **Never overwrite or delete other assistants' work.** Changes from Codex, OpenCode, or other
+  contributors must be preserved; inspect existing changes and build on them instead of
+  reverting, discarding, or replacing them.
+- **Stop and ask on conflicts or divergence.** If there are conflicts, uncommitted changes that
+  block a fast-forward, or local and remote branches have diverged, do not merge, rebase, reset,
+  or force anything - check back with the owner first.
+- **Re-check the remote immediately before every push.** Run `git fetch origin` again, confirm
+  the push will be a fast-forward, and only then push to `origin` (per the push rule above).
