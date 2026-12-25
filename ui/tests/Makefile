@@ -9,7 +9,7 @@ TDIR := /tmp/diskos_cfgtest
 DEFS := -DCFG_PATH='"$(TDIR)/diskos.conf"' -DCFG_DIR='"$(TDIR)"' \
         -DLEGACY_CONF='"$(TDIR)/nolegacy1"' -DLEGACY_SWIPE='"$(TDIR)/nolegacy2"'
 
-config_test: ../config.c config_test.c ../config.h
+config_test: ../config.c config_test.c ../config.h ../bt_shortcuts.h
 	$(CC) $(CFLAGS) $(DEFS) -I.. ../config.c config_test.c -o $@
 
 playstate_test: ../playstate.c playstate_test.c ../playstate.h
@@ -147,8 +147,8 @@ FEATURE_FONTS := $(wildcard ../font_mono_*.c ../font_dot_*.c ../font_bauh_*.c ..
 $(TOUCH_DIR)/fixture_default_palettes.h: ../theme.c ../ui.c ../lyrics.c fixture_default_palettes.py
 	@mkdir -p $(dir $@)
 	python3 fixture_default_palettes.py
-$(TOUCH_DIR)/feature_screenshots: feature_screenshots.c ../feature_contrast.h ../lyrics_backdrop.h ../lyrics_view_state.h ../lrc.h ../lyrics.c ../immersive_scrub.h ../immersive_vinyl.h ../artist_page.c ../blackjack.c ../blackjack_suits.h ../listening_stats.c ../listening_stats_store.h ../apps.c ../theme_defs.c ../theme_presets.inc $(FEATURE_FONTS) $(TOUCH_DIR)/fixture_default_palettes.h $(TOUCH_OBJS)
-	$(CC) $(TOUCH_FLAGS) -I$(TOUCH_DIR) $< ../theme_defs.c $(FEATURE_FONTS) $(TOUCH_OBJS) -Wl,--gc-sections -lm -pthread -lsqlite3 -o $@
+$(TOUCH_DIR)/feature_screenshots: feature_screenshots.c ../feature_contrast.h ../lyrics_backdrop.h ../lyrics_view_state.h ../lrc.h ../lyrics.c ../immersive_scrub.h ../immersive_vinyl.h ../artist_page.c ../blackjack.c ../blackjack_suits.h ../listening_stats.c ../listening_stats_store.h ../apps.c ../bt_shortcuts.h ../font_icons_20.c ../theme_defs.c ../theme_presets.inc $(FEATURE_FONTS) $(TOUCH_DIR)/fixture_default_palettes.h $(TOUCH_OBJS)
+	$(CC) $(TOUCH_FLAGS) -I$(TOUCH_DIR) $< ../theme_defs.c ../font_icons_20.c $(FEATURE_FONTS) $(TOUCH_OBJS) -Wl,--gc-sections -lm -pthread -lsqlite3 -o $@
 .PHONY: feature-screenshots
 feature-screenshots: $(TOUCH_DIR)/feature_screenshots
 	./$(TOUCH_DIR)/feature_screenshots

@@ -548,3 +548,12 @@ diskOS %s is ready. Restart to finish updating.								diskOS %s ist bereit. Zum
 Already updating								Update wird bereits vorbereitet	Mise à jour en cours	Обновление уже выполняется
 Already checking								Updates werden bereits gesucht	Recherche de mises à jour en cours	Проверка обновлений уже выполняется
 Updates are turned off in Settings								Updates sind in den Einstellungen deaktiviert	Les mises à jour sont désactivées dans les paramètres	Обновления отключены в настройках
+Configure shortcuts								Shortcuts konfigurieren		
+Headphones								Kopfhörer		
+Speaker								Lautsprecher		
+Device unavailable or not paired								Gerät nicht verfügbar oder nicht gekoppelt		
+Already assigned to other shortcut								Bereits dem anderen Shortcut zugeordnet		
+Couldn't save shortcut								Shortcut konnte nicht gespeichert werden		
+Turn on Bluetooth to select devices								Bluetooth einschalten, um Geräte auszuwählen		
+Checking paired devices...								Gekoppelte Geräte werden geprüft ...		
+Pair an audio device first								Zuerst ein Audiogerät koppeln		

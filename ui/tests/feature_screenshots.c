@@ -35,6 +35,7 @@ const theme_kit_t theme_kit_zine={0};
 #include "../listening_stats.c"
 #include "../apps.c"
 #include "../font_icons_28.c"
+LV_FONT_DECLARE(font_icons_20)
 
 static uint32_t fb[360*360];
 static lv_display_t *display;
@@ -83,6 +84,7 @@ const lv_font_t *theme_font_fixed(theme_font_role_t r){
     switch(r){
     case THEME_FONT_UI_24:return &lv_font_montserrat_24;
     case THEME_FONT_ICON_28:return &font_icons_28;
+    case THEME_FONT_ICON_20:return &font_icons_20;
     case THEME_FONT_UI_12:return &lv_font_montserrat_12;
     case THEME_FONT_UI_14:case THEME_FONT_USER_14:return &lv_font_montserrat_14;
     case THEME_FONT_HEADER:case THEME_FONT_UI_18:case THEME_FONT_USER_18:return &lv_font_montserrat_18;
@@ -134,6 +136,14 @@ lv_obj_t *ui_menu_list_row(lv_obj_t *p,const char *t,const char *s,const char *v
         lv_obj_set_style_text_font(l,TF(UI_12),0);lv_obj_set_style_text_color(l,TC(TEXT_MUTED),0);lv_obj_set_style_text_align(l,LV_TEXT_ALIGN_RIGHT,0);}
     if(cb)ui_on(r,cb,LV_EVENT_CLICKED,ud,a,UI_CORE);return r;
 }
+static int shortcut_pressed=-1;
+void bt_shortcut_activate(int slot){shortcut_pressed=slot;}
+const char *cfg_get_str(const char *key,const char *def){
+    if(!strcmp(key,"bt_shortcut_left")) return "AA:BB:CC:DD:EE:FF";
+    if(!strcmp(key,"bt_shortcut_right")) return "11:22:33:44:55:66";
+    return def;
+}
+const char *ui_route_mac(void){return "AA:BB:CC:DD:EE:FF";}
 void app_launch(const char *exec){(void)exec;}
 void lastfm_open(void){}
 void screen_show(int s){active_screen=s;}int screen_current(void){return active_screen;}
@@ -431,6 +441,11 @@ static void render_features(void){
     lv_obj_t *tile=lv_obj_get_child(apps_scroller(),2);
     assert(tile && !strcmp(lv_label_get_text(lv_obj_get_child(tile,1)),"Blackjack"));
     lv_font_glyph_dsc_t audio;assert(lv_font_get_glyph_dsc(theme_font_base(20),&audio,0xf001,0) && !audio.is_placeholder);
+    lv_font_glyph_dsc_t hp; assert(lv_font_get_glyph_dsc(TF(ICON_20),&hp,0xf025,0) && !hp.is_placeholder);
+    assert(lv_font_get_glyph_dsc(theme_font_base(20),&hp,0xf028,0) && !hp.is_placeholder);
+    lv_obj_send_event(lv_obj_get_parent(g_shortcut_icons[0]),LV_EVENT_CLICKED,NULL);assert(shortcut_pressed==0);
+    lv_obj_send_event(lv_obj_get_parent(g_shortcut_icons[1]),LV_EVENT_CLICKED,NULL);assert(shortcut_pressed==1);
+    capture("apps-bluetooth-shortcuts");
     capture("apps-blackjack-entry");
     /* Initialize the game off the launcher, then invoke its production callback. */
     lv_obj_t *game_root=lv_obj_create(root);lv_obj_remove_style_all(game_root);

@@ -54,7 +54,7 @@ static const unsigned char s_figure[SCR_COUNT] = {
     [SCR_WIFI] = 28, [SCR_WIFI_INFO] = 29, [SCR_BT] = 30,
     [SCR_BT_INFO] = 31, [SCR_WORKMODE] = 32, [SCR_LASTFM] = 33,
     [SCR_DEBUG] = 34, [SCR_CASTPICK] = 40, [SCR_CUSTOM_PICKER] = 35, [SCR_CUSTOM_PAGE] = 36,
-    [SCR_CUSTOM_OVERLAYS] = 37, [SCR_CUSTOM_FONT] = 38, [SCR_CUSTOM_PREVIEW] = 39, [SCR_DEVICE_NAMES] = 41, [SCR_BLACKJACK] = 42, [SCR_LISTENING_STATS] = 43,
+    [SCR_CUSTOM_OVERLAYS] = 37, [SCR_CUSTOM_FONT] = 38, [SCR_CUSTOM_PREVIEW] = 39, [SCR_DEVICE_NAMES] = 41, [SCR_BLACKJACK] = 42, [SCR_LISTENING_STATS] = 43, [SCR_BT_SHORTCUTS] = 44,
 };
 int screen_figure_number(int which){
     return which >= 0 && which < SCR_COUNT ? s_figure[which] : 0;
@@ -195,6 +195,8 @@ static void transition(int from, int to, int dir)
     if (to == SCR_SETTINGS) settings_refresh_list();
     else if (to == SCR_SETLIST) setlist_refresh();          /* one category's rows, rebuilt per entry */
     else if (to == SCR_SETTING_DETAIL) setting_detail_refresh();  /* stay live if changed elsewhere (e.g. drawer EQ) */
+    else if (to == SCR_APPS) apps_shortcuts_refresh();
+    else if (to == SCR_BT_SHORTCUTS) bt_shortcuts_enter();
     else if (to == SCR_QSCONFIG) qsconfig_refresh();        /* tile picker, rebuilt per entry */
     else if (to == SCR_QUICK) quicksettings_build();        /* drawer rebuilt from config on every open */
     else if (to == SCR_EQ) eqcustom_refresh();              /* re-resolve edited USER slot */
@@ -464,6 +466,7 @@ void screens_init(void)
     s_roots[SCR_WIFI_INFO] = screen_make_root(parent);
     s_roots[SCR_BT] = screen_make_root(parent);
     s_roots[SCR_BT_INFO] = screen_make_root(parent);
+    s_roots[SCR_BT_SHORTCUTS] = screen_make_root(parent);
     s_roots[SCR_WEATHER] = screen_make_root(parent);
     s_roots[SCR_LYRICS] = screen_make_root(parent);
     s_roots[SCR_COLORPICK] = screen_make_root(parent);
@@ -544,6 +547,7 @@ void screens_init(void)
     wifi_info_create(s_roots[SCR_WIFI_INFO]);
     bt_create(s_roots[SCR_BT]);
     bt_info_create(s_roots[SCR_BT_INFO]);
+    bt_shortcuts_create(s_roots[SCR_BT_SHORTCUTS]);
     lastfm_create(s_roots[SCR_LASTFM]);
 
     screen_show(SCR_HOME);
