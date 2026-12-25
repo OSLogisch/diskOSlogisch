@@ -263,8 +263,11 @@ until the user exits or a session safety check requires shutdown. Station
 WLAN retains its existing HTTP lifetime and connection handling. Exiting still
 runs the WLAN restoration checks. The UI creates a device-local random WPA2
 password once in a root-owned mode-0600 file, then reuses it across starts and
-reboots. The WebUI access code is separate: 12 random Base32 characters per
-server session (60 bits), retained across managed view switches.
+reboots. The WebUI access code is separate: 6 random Base32 characters per
+server session (30 bits), retained across managed view switches. Five failed
+credential attempts within 30 seconds block credential-bearing requests for
+30 seconds, including direct API and cookie authentication. Use a trusted
+private network only.
 The RAM-only hotspot allows existing local playback to continue, including an
 already connected Bluetooth audio output. Radio coexistence still requires an
 on-device playback and transfer test.

@@ -1055,7 +1055,7 @@ fi
 http_ready(){
     awk -v url="URL http://$addr:8080/" '
     NR==1 { if($0!=url) bad=1 }
-    NR==2 { if($1!="CODE" || length($2)!=12 || $2~/[^0123456789ABCDEFGHJKMNPQRSTVWXYZ]/ || NF!=2) bad=1 }
+    NR==2 { if($1!="CODE" || length($2)!=6 || $2~/[^0123456789ABCDEFGHJKMNPQRSTVWXYZ]/ || NF!=2) bad=1 }
     END { exit (bad || NR!=2) }' "$base/http.private"
 }
 if [ "$storage" != managed ] && [ "$storage" != network ]; then

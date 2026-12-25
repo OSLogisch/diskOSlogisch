@@ -247,7 +247,7 @@ MANAGE_NAV_SCRIPT
 "catch(e){if(g===generation){if(e.status===401)reset('Session expired');else status.textContent=e.message;}}}\n"
 "async function connect(resume=false){if(busy)return;busy=true;const g=++generation;status.textContent='Connecting...';\n"
 "try{const r=resume?{ok:true}:await fetch('/api/session',{method:'POST',headers:{Authorization:'Bearer '+code.value.trim().toUpperCase()},redirect:'error'});if(g!==generation)return;\n"
-"if(!r.ok){status.textContent='Access failed ('+r.status+')';return}const cap=await fetch('/api/capabilities',{cache:'no-store',redirect:'error'});if(g!==generation)return;if(!cap.ok){reset('Cannot verify session ('+cap.status+')');return}const capability=(await cap.text()).trim();if(g!==generation)return;if(!['read-only','write-test','sd-write-test','sd-library-write'].includes(capability)){reset('Unknown server capability');return}sdLibrary=capability==='sd-library-write';sdWrite=sdLibrary||capability==='sd-write-test';writeEnabled=sdWrite||capability==='write-test';code.value='';el('login').hidden=true;el('browser').hidden=false;controls();await browse([]);if(listed&&!el('browser').hidden)selectTab('library');el('nativeManage').hidden=!(await manageInfo())}\n"
+"if(!r.ok){status.textContent=r.status===429?'Too many attempts. Wait 30 seconds.':'Access failed ('+r.status+')';return}const cap=await fetch('/api/capabilities',{cache:'no-store',redirect:'error'});if(g!==generation)return;if(!cap.ok){reset('Cannot verify session ('+cap.status+')');return}const capability=(await cap.text()).trim();if(g!==generation)return;if(!['read-only','write-test','sd-write-test','sd-library-write'].includes(capability)){reset('Unknown server capability');return}sdLibrary=capability==='sd-library-write';sdWrite=sdLibrary||capability==='sd-write-test';writeEnabled=sdWrite||capability==='write-test';code.value='';el('login').hidden=true;el('browser').hidden=false;controls();await browse([]);if(listed&&!el('browser').hidden)selectTab('library');el('nativeManage').hidden=!(await manageInfo())}\n"
 "catch{if(g===generation)status.textContent='Connection failed'}finally{busy=false}}\n"
 "el('open').onclick=()=>connect();el('nativeManage').onclick=async()=>{if(mutating||tagBusy||busy)return;if(!confirm('Open native playlists? Unsaved browser drafts will be discarded.'))return;stopLibraryIO();mutating=true;el('nativeManage').disabled=true;controls();try{await manageSwitch('native/1/1',status)}catch(err){status.textContent=err.message;mutating=false;el('nativeManage').disabled=false;controls()}};\n"
 "el('up').onclick=()=>browse(parts.slice(0,-1));el('reload').onclick=()=>browse(parts);el('filePrevious').onclick=()=>browse(parts,filePages.slice(0,-1));el('fileNext').onclick=()=>browse(parts,[...filePages,fileNext]);\n"
@@ -1611,7 +1611,7 @@ static void download_file(int fd,char *path,const char *range,const char *if_ran
     slot->until=until;slot->at=slot->n=0;strcpy(slot->tag,tag);
 
 }
-static int cookie_ok(const char *v) {
+static int cookie_ok(const char *v,int *present) {
     static const char name[]="diskos_preview=";
     int found=0,ok=0;
     while(*v){
@@ -1624,7 +1624,21 @@ static int cookie_ok(const char *v) {
         if(!end)break;
         v=end+1;
     }
+    *present=found!=0;
     return found==1&&ok;
+}
+/* The six-character code is also accepted by direct API and cookie clients.
+ * Gate all credential paths together; never let a correct guess bypass a
+ * cooldown, and never let unrelated successful requests reset the counter. */
+#define AUTH_WINDOW_MS 30000LL
+#define AUTH_FAILURE_LIMIT 5
+static long long auth_window_end,auth_blocked_until;
+static unsigned auth_failures;
+static int auth_attempt_allowed(int valid,long long now){
+    if(now<0||now<auth_blocked_until)return 0;
+    if(now>=auth_window_end){auth_window_end=now+AUTH_WINDOW_MS;auth_failures=0;}
+    if(!valid&&++auth_failures>=AUTH_FAILURE_LIMIT)auth_blocked_until=now+AUTH_WINDOW_MS;
+    return 1;
 }
 static void session_reply(int fd,int login,long long until){
     char h[512];int n=snprintf(h,sizeof h,"HTTP/1.1 204 No Content\r\nConnection: close\r\nCache-Control: no-store\r\n"
@@ -1885,7 +1899,7 @@ static void handle(int fd,long long end) {
     if(sscanf(buf,"%11s %4095s %15s %c",method,path,version,&extra)!=3 || strcmp(version,"HTTP/1.1")){
         plain(fd,400,"Bad Request","Invalid request\n",until);return;}
     int head=!strcmp(method,"HEAD");
-    int hosts=0,auths=0,hostok=0,authok=0,cookies=0,session=0,preview=0,previews=0,lengths=0;
+    int hosts=0,auths=0,hostok=0,authok=0,cookies=0,session=0,cookie_attempt=0,preview=0,previews=0,lengths=0;
     unsigned long long length=0;
     const char *range=NULL,*if_range_value=NULL;
     int ranges=0,if_range=0;
@@ -1896,7 +1910,7 @@ static void handle(int fd,long long end) {
         *colon=0;char *v=colon+1;while(*v==' '||*v=='\t')v++;
         if(!strcasecmp(p,"Host")){hosts++;hostok=!strcmp(v,authority);}
         if(!strcasecmp(p,"Authorization")){auths++;authok=equal_token(v);}
-        if(!strcasecmp(p,"Cookie")){cookies++;session=cookie_ok(v);}
+        if(!strcasecmp(p,"Cookie")){cookies++;session=cookie_ok(v,&cookie_attempt);}
         if(!strcasecmp(p,"X-Server-Preview")){previews++;preview=!strcmp(v,"1");}
         if(!strcasecmp(p,"Range")){ranges++;range=v;}
         if(!strcasecmp(p,"If-Range")){if_range++;if_range_value=v;}
@@ -1909,6 +1923,9 @@ static void handle(int fd,long long end) {
         p=next+2;
     }
     if(hosts!=1||!hostok||auths>1||cookies>1||lengths>1||previews>1||ranges>1||if_range>1)goto invalid_headers;
+    if((auths||cookie_attempt)&&!auth_attempt_allowed(auths?authok:session,now_ms())){
+        plain_method(fd,head,429,"Too Many Requests","Too many incorrect access codes. Wait 30 seconds.\n",until);return;
+    }
     if(sd_library_read&&!sd_root_current()){
         plain_method(fd,head,503,"Unavailable","SD ownership lost\n",until);
         sd_sync_failed=1;stop=1;return;

@@ -109,7 +109,7 @@ int main(int argc,char **argv){
     const char lifetime_script[]="#!/bin/sh\n"
         "case \"$3\" in ap) [ \"$5\" = --hotspot-until-exit ] || exit 2;; station) [ \"$#\" = 4 ] || exit 2;; *) exit 2;; esac\n"
         "case \"$4\" in --sd-library-read|--managed-files|--managed-native) ;; *) exit 2;; esac\n"
-        "trap 'exit 0' TERM\nprintf 'URL http://127.0.0.1:8080/\\nCODE ABCDEFGH2345\\n'\nwhile :; do sleep 1; done\n";
+        "trap 'exit 0' TERM\nprintf 'URL http://127.0.0.1:8080/\\nCODE ABC234\\n'\nwhile :; do sleep 1; done\n";
     assert(write(fd,lifetime_script,sizeof lifetime_script-1)==(ssize_t)(sizeof lifetime_script-1));
     assert(!fchmod(fd,0700)&&!close(fd));
     const enum sp_access modes[]={SP_SD_LIBRARY_READ,SP_MANAGED_FILES,SP_MANAGED_NATIVE};

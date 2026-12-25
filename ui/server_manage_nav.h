@@ -16,7 +16,7 @@
 #define SMN_REQUEST "manage-switch"
 enum { SMN_FILES=1, SMN_NATIVE=2 };
 typedef struct {int mode;unsigned playlists,tracks;} smn_view;
-#define SMN_CODE_LEN 12
+#define SMN_CODE_LEN 6
 #define SMN_CODE_ALPHABET "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 static inline int smn_code_ok(const char *s){
     return s&&strlen(s)==SMN_CODE_LEN&&strspn(s,SMN_CODE_ALPHABET)==SMN_CODE_LEN;

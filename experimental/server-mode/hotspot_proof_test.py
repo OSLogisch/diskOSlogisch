@@ -215,13 +215,13 @@ elif name == "server-preview":
         with (p.parent/"worker-views").open("a") as f:
             f.write(view+"\n")
         code = os.environ.get("DISKOS_MANAGE_CODE")
-        assert code is None if view=="native/1/1" else code=="A"*12, (view,code)
+        assert code is None if view=="native/1/1" else code=="A"*6, (view,code)
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(10))
     if case in ("sd_write", "sd_crash"):
         assert a[-1] == "--sd-library-write" and a[-2] == "/tmp/sdcard"
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(10))
     print("URL http://192.168.4.1:8080/", flush=True)
-    print("CODE " + ("bad" if case=="bad_ready" else "A"*12), flush=True)
+    print("CODE " + ("bad" if case=="bad_ready" else "A"*6), flush=True)
     time.sleep(120)
 else:
     sys.exit(2)
@@ -835,7 +835,7 @@ kill(){
                             def request(view):
                                 tmp=ui_base/"worker.request.ui"
                                 tmp.write_text(view);tmp.rename(ui_base/"worker.request")
-                                wait_file("http.private","URL http://192.168.4.1:8080/\nCODE "+"A"*12+"\n")
+                                wait_file("http.private","URL http://192.168.4.1:8080/\nCODE "+"A"*6+"\n")
                                 assert (ui_base/"password").read_text().strip()==password
                                 assert (ui_base/"state").read_text()=="AP_ACTIVE\n" and fence.is_file()
                             def stop_worker():
