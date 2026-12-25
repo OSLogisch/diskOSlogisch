@@ -161,7 +161,8 @@ elif name in ("dnsmasq", "udhcpd"):
     # Linux /proc/net/udp combines queue and timer column values in rows.
     udp.write_text(header+"0: 00000000:0043 00000000:0000 07 0:0 00:0 0 0 0 "+inode+"\n")
     def stop_dhcp(*args):
-        udp.write_text(header)
+        if case != "network_dhcp_foreign_socket":
+            udp.write_text(header)
         sys.exit(0)
     signal.signal(signal.SIGTERM, stop_dhcp)
     time.sleep(120)
@@ -743,7 +744,7 @@ kill(){
                 child = subprocess.Popen(["sh",str(script),*args],env=env,
                                          stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
                 try:
-                    if (success and case != "cancel_address_add") or (crashed and not early_crash) or case in ("restore_fail","owner_lost","fence_release_fail","forward_changed","v6_forward_changed"):
+                    if (success and case != "cancel_address_add") or (crashed and not early_crash) or case in ("restore_fail","owner_lost","fence_release_fail","forward_changed","v6_forward_changed","network_dhcp_socket_lost","cold_network_dhcp_socket_lost","network_dhcp_foreign_socket"):
                         deadline = time.monotonic()+15
                         while time.monotonic()<deadline and child.poll() is None:
                             marker = ui_base/"state"
@@ -800,6 +801,10 @@ kill(){
                             forwarding.write_text("1\n")
                         elif case=="v6_forward_changed":
                             forward6_iface.write_text("1\n")
+                        elif case in ("network_dhcp_socket_lost","cold_network_dhcp_socket_lost","network_dhcp_foreign_socket"):
+                            # Keep the daemon alive, but remove/replace the listener.
+                            # AP must stop and restore the exact previous WLAN state.
+                            udp.write_text(header + ("0: 00000000:0043 00000000:0000 07 0:0 00:0 0 0 0 12345\n" if case=="network_dhcp_foreign_socket" else ""))
                         elif case not in ("configured_expiry","network_expiry"):
                             if case == "until_exit":
                                 ticks = root/"ap-ticks"
@@ -821,7 +826,7 @@ kill(){
                     out, err = child.communicate(timeout=25)
                     assert (child.returncode in (0,10))==success, (case,out,err)
                     expected_error={"cold_hard_blocked":22,"cold_link_fail":22,"cold_network_interface_never_appears":22,"cold_network_interface_unknown_flags":22,"cold_supplicant_fail":23,
-                                    "overlap":24,"config_fail":25,"dhcp_fail":48,"cold_dhcp_fail":48,"network_ap_timeout":46,"network_ap_wrong_id":46,"network_ap_no_id_wrong_current":46,"network_dhcp_fail":48,"cold_network_dhcp_fail":48,"network_dhcp_port_busy":47,
+                                    "overlap":24,"config_fail":25,"dhcp_fail":48,"cold_dhcp_fail":48,"network_ap_timeout":46,"network_ap_wrong_id":46,"network_ap_no_id_wrong_current":46,"network_dhcp_fail":48,"cold_network_dhcp_fail":48,"network_dhcp_port_busy":47,"network_dhcp_socket_lost":26,"cold_network_dhcp_socket_lost":26,"network_dhcp_foreign_socket":26,
                                     "bad_ready":27,"dhcp_child_running":21,"config_saving_ignored":25,"add_reply_lost":25,"restore_fail":29,"owner_lost":29,"fence_release_fail":29}
                     if case in expected_error:
                         assert child.returncode == expected_error[case], (case,child.returncode,out,err)
@@ -833,6 +838,11 @@ kill(){
                         assert (root/"dhcp-attempts").read_text().splitlines() == ["dnsmasq","udhcpd"]
                     if case == "network_dhcp_port_busy":
                         assert not (root/"dhcp-attempts").exists()
+                    if case == "network_dhcp_foreign_socket":
+                        assert "12345" in udp.read_text()
+                    if case in ("network_dhcp_socket_lost","cold_network_dhcp_socket_lost","network_dhcp_foreign_socket"):
+                        assert "AP_ACTIVE" in out and "DHCP listener lost" in err
+                        assert (root/"dhcp-attempts").read_text().splitlines() == ["dnsmasq"]
                     if crashed:
                         deadline = time.monotonic()+15
                         while time.monotonic()<deadline and (fence.exists() or ui_base.exists()):
@@ -924,6 +934,6 @@ if __name__ == "__main__":
                  "offline_dhcp_fail","offline_bad_snapshot","router_lost","wrong_interface","dhcp_child_running","cancel_address_add",
                  "warm_no_lease","offline_state_shift","config_saving_ignored","add_reply_lost","fence_start_crash","cold_fence_start_crash",
                  "network_success","cold_network_success","cold_network_link_delay","cold_network_interface_absent","cold_network_interface_never_appears","cold_network_interface_unknown_flags","network_expiry","network_crash",
-                 "network_ap_timeout","network_ap_no_id","network_ap_wrong_id","network_ap_no_id_wrong_current","network_dhcp_no_optional_logging","network_dhcp_fallback","cold_network_dhcp_fallback","network_dhcp_no_socket","network_dhcp_port_busy","network_dhcp_fail","cold_network_dhcp_fail",
+                 "network_ap_timeout","network_ap_no_id","network_ap_wrong_id","network_ap_no_id_wrong_current","network_dhcp_no_optional_logging","network_dhcp_fallback","cold_network_dhcp_fallback","network_dhcp_no_socket","network_dhcp_port_busy","network_dhcp_socket_lost","cold_network_dhcp_socket_lost","network_dhcp_foreign_socket","network_dhcp_fail","cold_network_dhcp_fail",
                  "cold_managed_switch","cold_success","cold_dhcp_fail","cold_hard_blocked","cold_link_fail","cold_supplicant_fail"):
         test(case, ui=True)

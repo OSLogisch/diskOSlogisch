@@ -196,3 +196,9 @@ DHCP discovery/offer/request/ack with a 300-second lease in the
 192.168.4.20–49 pool, correct subnet and server identifier, and empty
 router/DNS options. This qualifies the fallback protocol and configuration,
 not the physical radio or actual H26 cause.
+
+For 1.3.8, DHCP ownership is checked again immediately before AP_ACTIVE
+and while the session runs. Two consecutive missing/foreign listener
+observations cause safe rollback, instead of advertising a nonfunctional
+hotspot indefinitely. The station worker, saved-profile selection and
+stock Wi-Fi driver paths are unchanged from the preceding fixes.

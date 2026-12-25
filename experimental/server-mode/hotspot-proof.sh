@@ -20,7 +20,7 @@ phase=20
 die(){
     echo "ERROR: $*" >&2
     case "$*" in
-        "missing dnsmasq"|*"DHCP startup failed"|"DHCP exited") exit 26;;
+        "missing dnsmasq"|*"DHCP startup failed"|"DHCP exited"|"DHCP listener lost") exit 26;;
         "DHCP port busy") exit 47;;
         "DHCP fallback failed") exit 48;;
         "DHCP socket inspection unavailable") exit 49;;
@@ -937,11 +937,15 @@ managed_tick(){
     http=$launched;http_stamp=$launched_stamp
     [ "$started" = 1 ] || die "managed HTTP startup failed"
 }
+# HTTP/SD startup can take time after the original DHCP check. Do not
+# publish credentials if the DHCP listener has disappeared in the meantime.
+dhcp_owns_port || die "DHCP listener lost"
 phase=28
 state AP_ACTIVE
 [ "$ui" = 1 ] || rm -f "$base/password"
 if [ "$storage" = network ]; then echo "Connect to diskOS-Disc"; else echo "Connect iPhone to diskOS-Disc; open http://192.168.4.1:8080/"; fi
 # Both modes are supervised and use the same restoration path.
+dhcp_misses=0
 while [ "$duration" = until-exit ] || [ "$duration" -gt 0 ]; do
     if [ "$ui" = 1 ]; then
         if [ -n "$client" ]; then
@@ -954,6 +958,14 @@ while [ "$duration" = until-exit ] || [ "$duration" -gt 0 ]; do
     ap_ready || die "AP mode lost"
     ip -4 addr show dev "$iface" | grep -Fq "$addr/24" || die "AP address lost"
     child_alive "$dhcp" "$dhcp_stamp" || die "DHCP exited"
+    # A live but non-listening DHCP server is not a working hotspot. Allow
+    # one transient procfs observation; never leave AP_ACTIVE indefinitely
+    # without a listener, or accept a foreign process that took over UDP/67.
+    if dhcp_owns_port; then dhcp_misses=0
+    else
+        dhcp_misses=$((dhcp_misses+1))
+        [ "$dhcp_misses" -lt 2 ] || die "DHCP listener lost"
+    fi
     if [ "$storage" = managed ]; then managed_tick
     elif [ "$storage" != network ]; then child_alive "$http" "$http_stamp" || die "HTTP exited"; fi
     sleep 2
