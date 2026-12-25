@@ -10,9 +10,12 @@ SOURCE = Path(__file__).with_name("hotspot-proof.sh")
 MOCK = r'''#!/usr/bin/env python3
 import json, os, pathlib, sys, time, signal
 p = pathlib.Path(os.environ["MOCK_STATE"])
-s = json.loads(p.read_text())
 a = sys.argv[1:]
 name = pathlib.Path(sys.argv[0]).name
+# Real sleep/id/daemon launches don't read the supplicant's state storage.
+# In particular an independent watchdog sleep must not fail simply because
+# another simulated process is publishing a new Wi-Fi state.
+s = json.loads(p.read_text()) if name in ("ip","wpa_cli","wpa_supplicant") else {}
 case = os.environ["MOCK_CASE"]
 cold = case.startswith("cold_")
 radio = p.parent/"radio"
@@ -20,7 +23,16 @@ netdev = p.parent/"net-wlan0"
 flags = netdev/"flags"
 child_pid = p.parent/"cold-pid"
 def save():
-    p.write_text(json.dumps(s))
+    # Readers must observe one complete simulated supplicant state. Truncating
+    # the shared file in place can kill the watchdog's fake sleep with a JSON
+    # parse error during an otherwise successful AP transition.
+    tmp = p.with_name(p.name+"."+str(os.getpid())+".new")
+    tmp.write_text(json.dumps(s))
+    if case == "managed_crash_atomic_state":
+        # Widen the publication window: concurrent readers still see the
+        # old complete snapshot, never a half-written one.
+        time.sleep(.08)
+    tmp.replace(p)
 def reply(msg="OK"):
     save()
     print(msg)
@@ -188,7 +200,7 @@ elif name == "wpa_supplicant":
     time.sleep(120)
 elif name == "server-preview":
     if "--sd-recover-only" in a:
-        assert case in ("sd_write", "sd_crash", "managed_crash")
+        assert case in ("sd_write", "sd_crash", "managed_crash", "managed_crash_atomic_state")
         (p.parent/"sd-recovered").touch()
         sys.exit(0)
     assert ("--hotspot-until-exit" in a) == (case == "until_exit" or "managed_" in case)
@@ -624,7 +636,7 @@ def test(case, ui=False):
         offline = case.startswith("offline") or cold
         parks_dhcp = (not offline and case != "warm_no_lease") or case == "offline_dhcp_running"
         early_crash = case in ("fence_start_crash","cold_fence_start_crash")
-        crashed = case in ("supervisor_killed", "sd_crash", "managed_crash", "network_crash") or early_crash
+        crashed = case in ("supervisor_killed", "sd_crash", "managed_crash", "managed_crash_atomic_state", "network_crash") or early_crash
         managed = "managed_" in case
         network = "network_" in case
         sd_session = case in ("sd_write", "sd_crash")
@@ -929,7 +941,7 @@ if __name__ == "__main__":
     test_server_transport_admission()
     for case in ("success","config_fail","dhcp_fail","overlap","restore_fail"):
         test(case)
-    for case in ("success","configured_expiry","until_exit","managed_switch","managed_crash","sd_write","supervisor_killed","sd_crash","config_fail","dhcp_fail","overlap","restore_fail","bad_ready","owner_lost","fence_release_fail","forward_changed","v6_forward_changed",
+    for case in ("success","configured_expiry","until_exit","managed_switch","managed_crash","managed_crash_atomic_state","sd_write","supervisor_killed","sd_crash","config_fail","dhcp_fail","overlap","restore_fail","bad_ready","owner_lost","fence_release_fail","forward_changed","v6_forward_changed",
                  "offline_scan","offline_disconnected","offline_inactive","offline_dhcp_running",
                  "offline_dhcp_fail","offline_bad_snapshot","router_lost","wrong_interface","dhcp_child_running","cancel_address_add",
                  "warm_no_lease","offline_state_shift","config_saving_ignored","add_reply_lost","fence_start_crash","cold_fence_start_crash",
