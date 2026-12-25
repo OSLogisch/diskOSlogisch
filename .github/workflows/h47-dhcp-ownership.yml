@@ -1,0 +1,112 @@
+name: H47 stock DHCP interface ownership
+on:
+  push:
+    branches: [diagnostic/h47-dhcp-ownership]
+    paths: ['.github/workflows/h47-dhcp-ownership.yml']
+permissions:
+  contents: read
+jobs:
+  stock-dhcp-scope:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Inspect pinned stock V2.57 firmware
+        run: |
+          set -eu
+          sudo apt-get update
+          sudo apt-get install -y squashfs-tools openssl qemu-user-static iproute2 busybox-static
+          python3 -m pip install -r requirements.txt
+          python3 ui/tools/prepare-target-inputs.py "$RUNNER_TEMP/h47"
+          root="$RUNNER_TEMP/h47/stock-v257"
+          unsquashfs -no-progress -no-xattrs -f -d "$root" "$RUNNER_TEMP/h47/rootfs.squashfs" etc usr/sbin bin usr/bin sbin
+          find "$root" -iname '*dhcp*' -o -iname '*dnsmasq*' -o -name ss -o -name netstat
+          python3 - "$root" <<'PY'
+          import pathlib, re, sys
+          root=pathlib.Path(sys.argv[1])
+          pattern=re.compile(rb'\b(?:udhcpd|dnsmasq|usb0|rndis|udhcpd\.conf)\b',re.I)
+          for sub in ('etc','usr/bin','usr/sbin','sbin','bin'):
+              for p in (root/sub).rglob('*'):
+                  if p.is_symlink() or not p.is_file() or p.stat().st_size>500000: continue
+                  b=p.read_bytes()
+                  if b'\0' in b: continue
+                  for n,line in enumerate(b.splitlines(),1):
+                      matches=pattern.findall(line)
+                      if matches: print(f'{p.relative_to(root)}:{n}: {", ".join(sorted(set(m.decode() for m in matches)))}')
+          PY
+      - name: Prove independent interface-bound DHCP with stock MIPS binaries
+        run: |
+          set -eu
+          root="$RUNNER_TEMP/h47/stock-v257"
+          qemu=$(command -v qemu-mipsel-static || command -v qemu-mipsel)
+          scratch=$(mktemp -d)
+          sudo bash -s -- "$root" "$qemu" "$scratch" <<'SH'
+          set -eu
+          root=$1; qemu=$2; scratch=$3
+          ns=h47-server-$$; client=h47-client-$$
+          foreign=; own=
+          cleanup(){
+              for p in $own $foreign; do kill "$p" 2>/dev/null || :; wait "$p" 2>/dev/null || :; done
+              ip netns del "$client" 2>/dev/null || :
+              ip netns del "$ns" 2>/dev/null || :
+          }
+          trap cleanup EXIT
+          ip netns add "$ns"; ip netns add "$client"
+          for spec in 'usb0 usbpeer 192.168.7.1' 'wlan0 wlanpeer 192.168.4.1'; do
+              set -- $spec
+              ip link add "$1" type veth peer name "$2"
+              ip link set "$1" netns "$ns"; ip link set "$2" netns "$client"
+              ip -n "$ns" addr add "$3/24" dev "$1"
+              ip -n "$ns" link set "$1" up; ip -n "$client" link set "$2" up
+          done
+          ip -n "$ns" link set lo up; ip -n "$client" link set lo up
+          config(){
+              cat > "$scratch/$1.conf" <<EOF
+          start 192.168.$2.20
+          end 192.168.$2.49
+          interface $1
+          max_leases 30
+          auto_time 0
+          lease_file $scratch/$1.leases
+          pidfile $scratch/$1.pid
+          option subnet 255.255.255.0
+          option lease 300
+          EOF
+              : > "$scratch/$1.leases"
+          }
+          config usb0 7; config wlan0 4
+          cat > "$scratch/client.sh" <<'CLIENT'
+          #!/bin/sh
+          [ "$1" = bound ] || exit 0
+          printf '%s|%s|%s|%s|%s\n' "$ip" "$subnet" "${router-}" "${dns-}" "${serverid-}" > "$RESULT"
+          CLIENT
+          chmod 700 "$scratch/client.sh"
+          check_lease(){
+              rm -f "$scratch/result"
+              ip netns exec "$client" env RESULT="$scratch/result" timeout 12 busybox udhcpc -f -n -q -t 3 -T 2 -i "$1" -s "$scratch/client.sh"
+              cat "$scratch/result"
+              grep -Ex "192\.168\.$2\.(2[0-9]|3[0-9]|4[0-9])\|255\.255\.255\.0\|\|\|192\.168\.$2\.1" "$scratch/result"
+          }
+          ip netns exec "$ns" "$qemu" -L "$root" "$root/bin/busybox" udhcpd -f -I 192.168.7.1 "$scratch/usb0.conf" > "$scratch/foreign.log" 2>&1 &
+          foreign=$!; sleep 2; kill -0 "$foreign"
+          check_lease usbpeer 7
+          for mode in dnsmasq udhcpd; do
+              if [ "$mode" = dnsmasq ]; then
+                  ip netns exec "$ns" "$qemu" -L "$root" "$root/usr/sbin/dnsmasq" --no-daemon --conf-file=/dev/null --port=0 --interface=wlan0 --bind-interfaces --listen-address=192.168.4.1 --dhcp-range=192.168.4.20,192.168.4.49,255.255.255.0,5m --dhcp-option=3 --dhcp-option=6 --dhcp-leasefile="$scratch/dnsmasq.leases" --pid-file="$scratch/dnsmasq.pid" > "$scratch/own.log" 2>&1 &
+              else
+                  ip netns exec "$ns" "$qemu" -L "$root" "$root/bin/busybox" udhcpd -f -I 192.168.4.1 "$scratch/wlan0.conf" > "$scratch/own.log" 2>&1 &
+              fi
+              own=$!; sleep 2
+              ip netns exec "$ns" ss -unlep | grep ':67' || :
+              ip netns exec "$ns" cat /proc/net/udp
+              if ! kill -0 "$own"; then cat "$scratch/own.log"; exit 1; fi
+              check_lease wlanpeer 4
+              check_lease usbpeer 7
+              kill "$own"; wait "$own" || :; own=
+              kill -0 "$foreign"
+              check_lease usbpeer 7
+              echo "INDEPENDENT_DHCP_${mode}_PASS"
+          done
+          SH
