@@ -77,7 +77,7 @@ int main(void){
     assert(find(r,n,"Artist A","Single")->kind==RELEASE_SINGLE);
     assert(find(r,n,"Artist A","Conflict")->kind==RELEASE_CONFLICT);
     assert(rc_matches(find(r,n,"Artist A","Conflict"),RELEASE_UNKNOWN));
-    assert(find(r,n,NULL,"Unknown")->kind==RELEASE_UNKNOWN);
+    assert(find(r,n,NULL,"Unknown")->kind==RELEASE_ALBUM);
     assert(find(r,n,NULL,"Unknown")->untagged==1 && !find(r,n,NULL,"Unknown")->unreadable);
     assert(find(r,n,"","Unknown")->kind==RELEASE_SINGLE);
     assert(find(r,n,"Artist A","MP3")->kind==RELEASE_ALBUM);
@@ -104,12 +104,12 @@ int main(void){
      * or reboot; reopening the category retries incomplete reads only. */
     assert(unlink(p[0])==0);
     atomic_fetch_add(&library,1);assert(release_catalog_get(&r)==-2);n=ready(&r);
-    assert(find(r,n,"Artist A","Shared")->kind==RELEASE_UNKNOWN);
+    assert(find(r,n,"Artist A","Shared")->kind==RELEASE_ALBUM);
     assert(find(r,n,"Artist A","Shared")->unreadable==1 && !find(r,n,"Artist A","Shared")->untagged);
-    tags(p[0],"RELEASETYPE=album");
+    tags(p[0],"RELEASETYPE=ep");
     assert(release_catalog_get(&r)==7);
     release_catalog_retry();assert(release_catalog_get(&r)==-2);n=ready(&r);
-    assert(find(r,n,"Artist A","Shared")->kind==RELEASE_ALBUM);
+    assert(find(r,n,"Artist A","Shared")->kind==RELEASE_EP);
     release_catalog_retry();assert(release_catalog_get(&r)==7);
     atomic_fetch_add(&media,1);atomic_store(&allowed,0);
     assert(release_catalog_get(&r)==-1 && !r);
@@ -134,7 +134,7 @@ int main(void){
     a=find(r,n,"Souly","Album with unindexed paths");
     assert(a->kind==RELEASE_ALBUM&&a->count==3&&a->unreadable==2);
     a=find(r,n,"Souly","Unknown path");
-    assert(a->kind==RELEASE_UNKNOWN&&a->count==1&&a->unreadable==1);
+    assert(a->kind==RELEASE_ALBUM&&a->count==1&&a->unreadable==1);
     mdb_album_key_t key=find(r,n,"Souly","Album with unindexed paths")->key;
     assert(release_catalog_override(&key)==RC_RELEASE_AUTOMATIC);
     assert(release_catalog_set_override(&key,RELEASE_SINGLE));
@@ -142,7 +142,7 @@ int main(void){
     assert(release_catalog_get(&r)==-2);n=ready(&r);
     assert(find(r,n,"Souly","Album with unindexed paths")->kind==RELEASE_SINGLE);
     assert(find(r,n,"Other artist","Album with unindexed paths")->kind==RELEASE_ALBUM);
-    assert(find(r,n,"Souly","Unknown path")->kind==RELEASE_UNKNOWN);
+    assert(find(r,n,"Souly","Unknown path")->kind==RELEASE_ALBUM);
     assert(unlink(RC_CACHE_PATH)==0);
     atomic_fetch_add(&media,1);
     assert(release_catalog_get(&r)==-2);n=ready(&r);
@@ -151,6 +151,15 @@ int main(void){
     assert(release_catalog_override(&key)==RC_RELEASE_AUTOMATIC);
     assert(release_catalog_get(&r)==-2);n=ready(&r);
     assert(find(r,n,"Souly","Album with unindexed paths")->kind==RELEASE_ALBUM);
+    /* Unknown defaults to Albums, but an explicit Unclassified override
+     * still wins and Automatic restores the fallback. */
+    mdb_album_key_t unknown=find(r,n,"Souly","Unknown path")->key;
+    assert(release_catalog_set_override(&unknown,RELEASE_UNKNOWN));
+    assert(release_catalog_get(&r)==-2);n=ready(&r);
+    assert(find(r,n,"Souly","Unknown path")->kind==RELEASE_UNKNOWN);
+    assert(release_catalog_set_override(&unknown,RC_RELEASE_AUTOMATIC));
+    assert(release_catalog_get(&r)==-2);n=ready(&r);
+    assert(find(r,n,"Souly","Unknown path")->kind==RELEASE_ALBUM);
     unlink(RC_CACHE_PATH ".overrides");
     unlink(p[0]);unlink(RC_DB_PATH);rmdir(dir);
     unlink(RC_CACHE_PATH);

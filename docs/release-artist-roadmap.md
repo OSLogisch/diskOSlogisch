@@ -2,8 +2,9 @@
 
 The stock song catalogue does not expose a reliable primary release type.
 The initial native FLAC reader recognises RELEASETYPE and MUSICBRAINZ_ALBUMTYPE
-without decoding audio. Conflicts and missing metadata remain distinct from a
-known type. The reader now feeds a one-shot, generation-fenced FLAC catalogue.
+without decoding audio. Missing or temporarily unreadable type metadata uses
+Albums as a browsing fallback (no audio tags are modified). Conflicting tags
+and explicit Unclassified overrides remain Unclassified. The reader now feeds a one-shot, generation-fenced FLAC catalogue.
 Albums, EPs, Singles and Unclassified are available as separate native Cover
 Flow entries. All Releases retains the original unfiltered browser.
 
@@ -32,7 +33,7 @@ Flow entries. All Releases retains the original unfiltered browser.
   tags, SD removal and rescan. Keep the existing queue and stock playback intact.
 
 ## Artist carousel and release-index follow-up
-The compact strips now have a short event-driven settle animation and a page-local cache of up to six previously decoded size variants (maximum 261 KiB; released on page close or art-cache generation change). No extra timer or decoding per animation frame. This is not full inertial drag. A transiently unreadable release is still shown under the conservative fallback, but explicitly reopening the category retries incomplete reads instead of treating that temporary result as authoritative until the next library scan. Valid untagged files remain cache hits.
+The compact strips now have a short event-driven settle animation and a page-local cache of up to six previously decoded size variants (maximum 261 KiB; released on page close or art-cache generation change). No extra timer or decoding per animation frame. This is not full inertial drag. A transiently unreadable release is shown under Albums as a temporary browsing fallback, but explicitly reopening the category retries incomplete reads instead of treating that temporary result as authoritative until the next library scan. Valid untagged files remain cache hits.
 
 ### Explicit online portrait import (first step)
 On a computer with the mounted SD card, run `python tools/artist-portrait.py "Artist name"` to list Wikimedia Commons file candidates. Select the exact file yourself (names may be ambiguous). Run again with `--file "File:Example.jpg"` to inspect attribution and license; after reviewing, add `--sd /path/to/card --accept` to save a bounded JPEG/PNG with its attribution JSON into the existing .diskos/artists directory. Existing portraits are never overwritten. No network calls happen on the Disc. This is a manual online importer, not native automatic artist search or phone-only setup. The API uses the documented Commons imageinfo interface. The user must check identity and license; a missing photo remains initials.

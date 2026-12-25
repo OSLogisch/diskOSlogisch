@@ -282,6 +282,11 @@ static void *build(void *unused){
     for(size_t i=0;i<nt;i++)free(tracks[i].path);
     free(tracks);
     if(ok && current()){
+        /* Album is the default browsing category when no release type is
+         * known. Keep track-level UNKNOWN in the cache and retry incomplete
+         * reads as before; a later explicit EP/Single wins automatically.
+         * Conflicting tags remain Unclassified, as do manual overrides. */
+        for(size_t i=0;i<nr;i++)if(rows[i].kind==RELEASE_UNKNOWN)rows[i].kind=RELEASE_ALBUM;
         if(nr>1)qsort(rows,nr,sizeof *rows,cmp);
         apply_overrides(rows,nr);
         if(nr && nr<rcap){rc_release *p=realloc(rows,nr*sizeof *rows);if(p)rows=p;}
@@ -301,7 +306,7 @@ int release_catalog_poll(void){
 }
 /* Only explicit re-entry retries failed reads. Genuine untagged files are
  * stable cache hits, while transiently unavailable FLACs are not frozen as
- * Unclassified for the remainder of the library epoch. */
+ * the default Album category for the remainder of the library epoch. */
 void release_catalog_retry(void){if(known && (cache_n<0 || cache_incomplete))known=0;}
 int release_catalog_get(const rc_release **rows){
     *rows=NULL;release_catalog_poll();
