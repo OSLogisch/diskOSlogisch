@@ -260,6 +260,116 @@ restore_ap_address(){
     fi
     return 0
 }
+dhcp_port_inodes(){
+    awk 'NR==1 {if($2!="local_address")exit 1;next}
+         $2 ~ /:0043$/ {if($10!~/^[0-9]+$/ || $10=="0")exit 1;print $10}
+         END {if(!NR)exit 1}' /proc/net/udp
+}
+dhcp_port_free(){
+    dhcp_ports=$(dhcp_port_inodes) || die "DHCP socket inspection unavailable"
+    [ -z "$dhcp_ports" ] || die "DHCP port busy"
+}
+# The factory V2.57 boot service binds wildcard UDP/67. Its own AP
+# script stops it, but we must never killall or stop an unknown listener.
+stock_dnsmasq_config_ok(){
+    command -v sha256sum >/dev/null || return 1
+    [ "$(sha256sum /usr/sbin/dnsmasq | awk '{print $1}')" = 1affa4212ce4af51091b6d1e7687e65d03c1b28dd55e682ccaaf8a5d643cc92c ] &&
+    [ "$(sha256sum /etc/dnsmasq.conf | awk '{print $1}')" = 5d5e731c407a3bf97f26aa91e40735752bf32b334bc11c0c6336394c3d387c89 ] &&
+    [ "$(sha256sum /etc/init.d/S80dnsmasq | awk '{print $1}')" = 8a994fff289c762dd62dbe4219785ce294aa731c38be7544cb61b52c5a217dad ]
+}
+stock_dnsmasq_stamp(){
+    awk '{if(sub(/^.*\) /,"") && $1!="Z" && $20~/^[0-9]+$/)print $20}' "/proc/$stock_pid/stat" 2>/dev/null
+}
+stock_dnsmasq_identity(){
+    case "$stock_pid" in ''|*[!0-9]*) return 1;; esac
+    [ "$stock_pid" -gt 1 ] && [ "$(pidof dnsmasq || :)" = "$stock_pid" ] &&
+    [ -n "$stock_stamp" ] && [ "$(stock_dnsmasq_stamp)" = "$stock_stamp" ] &&
+    [ "$(readlink "/proc/$stock_pid/exe")" = /usr/sbin/dnsmasq ] &&
+    [ "$(cat "/proc/$stock_pid/comm")" = dnsmasq ] &&
+    tr '\000' '\n' < "/proc/$stock_pid/cmdline" | awk '
+        NR==1 && ($0=="/usr/sbin/dnsmasq" || $0=="dnsmasq"){good=1}
+        END{exit !(NR==1 && good)}'
+}
+stock_dnsmasq_owns_ports(){
+    stock_ports=$(dhcp_port_inodes) || return 1
+    [ -n "$stock_ports" ] || return 1
+    for stock_inode in $stock_ports; do
+        stock_found=0
+        for stock_fd in "/proc/$stock_pid/fd/"*; do
+            if [ "$(readlink "$stock_fd" 2>/dev/null || :)" = "socket:[$stock_inode]" ]; then
+                stock_found=1;break
+            fi
+        done
+        [ "$stock_found" = 1 ] || return 1
+    done
+    stock_dnsmasq_identity
+}
+stock_dnsmasq_current(){
+    stock_pid=$(pidof dnsmasq || :)
+    case "$stock_pid" in ''|*[!0-9]*) return 1;; esac
+    stock_stamp=$(stock_dnsmasq_stamp) || return 1
+    stock_dnsmasq_identity && stock_dnsmasq_owns_ports
+}
+stock_dnsmasq_handoff(){
+    stock_ports=$(dhcp_port_inodes) || die "DHCP socket inspection unavailable"
+    [ -n "$stock_ports" ] || return 0
+    # Only the UI has an independent recovery watchdog and radio fence.
+    [ "$ui" = 1 ] && fence_owned && stock_dnsmasq_config_ok &&
+        stock_dnsmasq_current || die "DHCP port busy"
+    printf '%s %s\n' "$stock_pid" "$stock_stamp" > "$base/stock-dhcp.intent.new" &&
+        mv "$base/stock-dhcp.intent.new" "$base/stock-dhcp.intent" || die "DHCP port busy"
+    # Recheck the exact process and every port inode immediately before TERM.
+    stock_dnsmasq_identity && stock_dnsmasq_owns_ports || die "DHCP port busy"
+    kill "$stock_pid" || die "DHCP port busy"
+    for stock_wait in 1 2 3 4 5; do
+        stock_ports=$(dhcp_port_inodes) || die "DHCP socket inspection unavailable"
+        if [ -z "$stock_ports" ] && [ -z "$(pidof dnsmasq || :)" ]; then return 0; fi
+        sleep 1
+    done
+    die "DHCP port busy"
+}
+restore_stock_dnsmasq(){
+    [ -f "$base/stock-dhcp.intent" ] || return 0
+    stock_dnsmasq_config_ok || return 1
+    # A supervisor may die just before or after sending TERM. Allow it to
+    # settle before deciding whether the original service survived.
+    read -r stock_original stock_original_stamp stock_rest < "$base/stock-dhcp.intent" || return 1
+    case "$stock_original:$stock_original_stamp" in *[!0-9:]*|:*|*:) return 1;; esac
+    [ -z "$stock_rest" ] || return 1
+    for stock_wait in 1 2 3; do
+        [ "$(pidof dnsmasq || :)" = "$stock_original" ] || break
+        sleep 1
+    done
+    if stock_dnsmasq_current; then return 0; fi
+    # Never start over a different daemon or another port owner.
+    # The watchdog waits for any already-published restoration launcher;
+    # it must not launch a second copy in parallel.
+    if [ -f "$base/stock_restore.proc" ]; then
+        read -r stock_launcher stock_launcher_stamp stock_rest < "$base/stock_restore.proc" || return 1
+        case "$stock_launcher:$stock_launcher_stamp" in *[!0-9:]*|:*|*:) return 1;; esac
+        [ -z "$stock_rest" ] || return 1
+        for stock_wait in 1 2 3 4 5; do
+            stock_dnsmasq_current && return 0
+            [ "$(proc_stamp "$stock_launcher")" = "$stock_launcher_stamp" ] || break
+            sleep 1
+        done
+        stock_dnsmasq_current && return 0
+        return 1
+    fi
+    stock_ports=$(dhcp_port_inodes) || return 1
+    [ -z "$stock_ports" ] && [ -z "$(pidof dnsmasq || :)" ] || return 1
+    if owner_alive; then
+        start_tracked stock_restore /etc/init.d/S80dnsmasq start >/dev/null 2>&1 || return 1
+        wait "$launched" || return 1
+    else
+        /etc/init.d/S80dnsmasq start >/dev/null 2>&1 || return 1
+    fi
+    for stock_wait in 1 2 3 4 5; do
+        stock_dnsmasq_current && return 0
+        sleep 1
+    done
+    return 1
+}
 recover_radio(){
     # A valid private owner record prevents a stale watchdog from touching
     # a later session. No WLAN changes occur before the atomic fence is installed.
@@ -283,6 +393,7 @@ recover_radio(){
         if [ -f "$base/station.mutate" ]; then recover_station || failed=1; fi
         recover_client || failed=1
     fi
+    restore_stock_dnsmasq || failed=1
     rm -f "$base/password" "$base/http.private"
     if [ "$failed" = 0 ]; then release_fence || failed=1; fi
     if [ "$failed" = 0 ]; then state OFF >/dev/null;rm -rf "$base";return 0;fi
@@ -318,16 +429,99 @@ radio_absent(){
 radio_down_or_absent(){
     radio_absent || [ "$(radio_flags 2>/dev/null || :)" = 0 ]
 }
+# Query the WLAN switch afresh: rfkill indices and SDIO devices may be
+# recreated during power transitions. Missing is distinct from invalid or
+# ambiguous. An actual hard block is never treated as a software Off state.
+radio_probe(){
+    radio= radio_soft= radio_hard=
+    for entry in /sys/class/rfkill/rfkill*; do
+        [ -e "$entry" ] || continue
+        kind=$(cat "$entry/type" 2>/dev/null) || return 1
+        [ "$kind" = wlan ] || continue
+        [ -z "$radio" ] || return 1
+        radio=$entry
+        radio_soft=$(cat "$entry/soft" 2>/dev/null) || return 1
+        radio_hard=$(cat "$entry/hard" 2>/dev/null) || return 1
+        case "$radio_soft:$radio_hard" in 0:0|0:1|1:0|1:1) ;; *) return 1;; esac
+    done
+}
+cold_owner_stamp(){
+    awk '{if(sub(/^.*\) /,"") && $1!="Z" && $20~/^[0-9]+$/)print $20}' "/proc/$cold_owner/stat" 2>/dev/null
+}
+cold_owner_identity(){
+    case "$cold_owner" in ''|*[!0-9]*) return 1;; esac
+    [ "$cold_owner" -gt 1 ] && [ "$(pidof "$cold_name" || :)" = "$cold_owner" ] &&
+        [ -n "$cold_owner_start" ] && [ "$(cold_owner_stamp)" = "$cold_owner_start" ] || return 1
+    cold_exe=$(readlink "/proc/$cold_owner/exe") || return 1
+    case "$cold_name:$cold_exe" in
+        udhcpc:/bin/busybox|udhcpc:/sbin/udhcpc|wpa_supplicant:/usr/sbin/wpa_supplicant) ;;
+        *) return 1;;
+    esac
+    [ "$(cat "/proc/$cold_owner/comm")" = "$cold_name" ] || return 1
+    tr '\000' '\n' < "/proc/$cold_owner/cmdline" | awk -v name="$cold_name" -v iface="$iface" '
+        NR==1 {first=$0;sub(/^.*\//,"",first);if(first==name) app=1}
+        NR==2 && first=="busybox" && $0==name {app=1}
+        $0=="-i"iface || (prev=="-i" && $0==iface){matches++}
+        /^-i/ && $0!="-i"iface && $0!="-i"{bad=1}
+        prev=="-i" && $0!=iface{bad=1}
+        $0=="-c/usr/data/wpa_supplicant.conf" || (prev=="-c" && $0=="/usr/data/wpa_supplicant.conf"){config++}
+        {prev=$0}
+        END{exit !(app && matches==1 && !bad && (name!="wpa_supplicant" || config==1))}'
+}
+cold_owner_idle(){
+    for procstat in /proc/[0-9]*/stat; do
+        [ -e "$procstat" ] || continue
+        parent=$(awk '{if(!sub(/^.*\) /,"") || $2!~/^[0-9]+$/)exit 1;print $2}' "$procstat" 2>/dev/null) ||
+            { [ ! -e "$procstat" ] && continue; return 1; }
+        [ "$parent" != "$cold_owner" ] || return 1
+    done
+}
+cold_preflight_owner(){
+    cold_name=$1
+    cold_owner=$(pidof "$cold_name" || :)
+    [ -n "$cold_owner" ] || return 0
+    case "$cold_owner" in *[!0-9]*) return 1;; esac
+    cold_owner_start=$(cold_owner_stamp) || return 1
+    cold_owner_identity
+}
+cold_settle_owner(){
+    cold_name=$1
+    cold_owner=$(pidof "$cold_name" || :)
+    [ -n "$cold_owner" ] || return 0
+    case "$cold_owner" in *[!0-9]*) return 1;; esac
+    cold_owner_start=$(cold_owner_stamp) || return 1
+    # User chose WLAN Off, and its worker is fenced. Retire only the exact
+    # WLAN daemon if the previous stock shutdown left it behind. Never kill
+    # a USB client, an unknown binary, or a daemon with an active lease script.
+    cold_owner_identity || return 1
+    for cold_wait in 1 2 3 4 5; do
+        [ -n "$(pidof "$cold_name" || :)" ] || return 0
+        cold_owner_identity || return 1
+        if cold_owner_idle; then break; fi
+        sleep 1
+    done
+    cold_owner_identity && cold_owner_idle || return 1
+    kill "$cold_owner" || return 1
+    for cold_wait in 1 2 3 4 5; do
+        [ -n "$(pidof "$cold_name" || :)" ] || return 0
+        cold_owner_identity || return 1
+        sleep 1
+    done
+    return 1
+}
 restore_radio_off(){
-    # Do not change the interface underneath an unexpected replacement.
     [ -z "$(pidof wpa_supplicant || :)$(pidof udhcpc || :)" ] || return 1
-    restored=0
+    radio_probe || return 1
     if ! radio_absent; then
-        ip link set dev "$iface" down || radio_absent || restored=1
+        ip link set dev "$iface" down || radio_absent || return 1
     fi
-    rfkill block wifi || restored=1
-    [ "$(cat "$radio/soft")" = 1 ] && radio_down_or_absent || restored=1
-    return "$restored"
+    rfkill block wifi || { radio_probe && [ -z "$radio" ]; } || return 1
+    for restore_wait in 1 2 3 4 5; do
+        if radio_probe && radio_down_or_absent &&
+           { [ -z "$radio" ] || [ "$radio_soft" = 1 ]; }; then return 0; fi
+        sleep 1
+    done
+    return 1
 }
 restore_cold(){
     [ "$radio_touched" = 1 ] || return 0
@@ -374,47 +568,45 @@ fi
 if [ "$cold" = 1 ]; then
     phase=22
     command -v rfkill >/dev/null && command -v wpa_supplicant >/dev/null || die "missing radio tools"
-    # Stock shutdown may still be settling after the UI worker is parked.
-    # Read-only polling; never kill a stock daemon or guess an rfkill index.
-    cold_ready=0
-    for tries in 1 2 3 4 5; do
-        radio=
-        for entry in /sys/class/rfkill/rfkill*; do
-            [ "$(cat "$entry/type" 2>/dev/null || :)" = wlan ] || continue
-            [ -z "$radio" ] || die "ambiguous WLAN rfkill"
-            radio=$entry
-        done
-        if [ -n "$radio" ] && [ "$(cat "$radio/hard" 2>/dev/null || :)" = 1 ]; then
-            die "WLAN hardware blocked"
-        fi
-        if [ -z "$(pidof wpa_supplicant || :)$(pidof udhcpc || :)" ] &&
-           [ -n "$radio" ] && [ "$(cat "$radio/soft" 2>/dev/null || :)" = 1 ] &&
-           [ "$(cat "$radio/hard" 2>/dev/null || :)" = 0 ] &&
-           radio_down_or_absent; then
-            cold_ready=1
-            break
-        fi
-        sleep 1
-    done
-    [ "$cold_ready" = 1 ] || die "WLAN shutdown or rfkill not verified"
+    # The station worker is already parked at a clean iteration boundary.
+    # Its saved Off intent is authoritative; the actual radio may still be
+    # partly up. Take ownership before any repair, not after two different
+    # predicates have timed out. Reject true hard blocks and unknown flags.
+    radio_probe || die "ambiguous WLAN rfkill"
+    [ "$radio_hard" != 1 ] || die "WLAN hardware blocked"
     if ! radio_absent; then
-        ip -4 addr show dev "$iface" > "$base/cold-addresses" || die "inspect WLAN addresses"
-        if grep -qw inet "$base/cold-addresses"; then die "disabled WLAN has an IPv4 address"; fi
+        radio_flags >/dev/null || die "WLAN link flags unavailable"
     fi
+    cold_preflight_owner udhcpc && cold_preflight_owner wpa_supplicant ||
+        die "foreign WLAN shutdown owner"
     wpa_dir=$base/wpa
     printf 'ctrl_interface=%s\nupdate_config=0\n' "$wpa_dir" > "$base/ap.conf"
     start_watchdog || die "cannot supervise Hotspot recovery"
     acquire_fence || die "hotspot ownership already held"
     radio_touched=1
-    rfkill unblock wifi || die "cannot enable WLAN for Hotspot"
-    # The SDIO WLAN interface can appear or become operational asynchronously
-    # after rfkill unblock. Retry only our fenced, otherwise idle radio.
+    cold_settle_owner udhcpc && cold_settle_owner wpa_supplicant ||
+        die "WLAN shutdown owner not settled"
+    [ -z "$(pidof wpa_supplicant || :)$(pidof udhcpc || :)" ] || die "stock radio started during Hotspot"
+    # Match the stock power-up order, but use a private supplicant/config
+    # instead of touching the saved network list. Off-state orphan addresses
+    # belong only to wlan0; never flush any address in the warm path.
+    if ! radio_absent; then
+        ip -4 addr show dev "$iface" > "$base/cold-addresses" || die "inspect WLAN addresses"
+        if grep -qw inet "$base/cold-addresses"; then
+            ip -4 addr flush dev "$iface" || die "cannot settle disabled WLAN address"
+            ip -4 addr show dev "$iface" > "$base/cold-addresses" || die "inspect WLAN addresses"
+            if grep -qw inet "$base/cold-addresses"; then die "disabled WLAN address remains"; fi
+        fi
+    fi
+    rfkill unblock wifi || { radio_probe && [ -z "$radio" ] && ! radio_absent; } ||
+        die "cannot enable WLAN for Hotspot"
     radio_up=0
     for tries in 1 2 3 4 5; do
         fence_owned || die "hotspot ownership already held"
         [ -z "$(pidof wpa_supplicant || :)$(pidof udhcpc || :)" ] || die "stock radio started during Hotspot"
-        [ "$(cat "$radio/hard" 2>/dev/null || :)" = 0 ] || die "WLAN hardware blocked"
-        if [ "$(cat "$radio/soft" 2>/dev/null || :)" = 0 ] &&
+        radio_probe || die "ambiguous WLAN rfkill"
+        [ "$radio_hard" != 1 ] || die "WLAN hardware blocked"
+        if { [ -z "$radio" ] || [ "$radio_soft" = 0 ]; } &&
            ip link set dev "$iface" up && [ "$(radio_flags 2>/dev/null || :)" = 1 ]; then
             radio_up=1
             break
@@ -597,6 +789,7 @@ cleanup(){
     if [ "$client_stopped" = 1 ]; then
         if client_identity; then kill -CONT "$client" || failed=1; else failed=1; fi
     fi
+    restore_stock_dnsmasq || failed=1
     rm -f "$base/password" "$base/http.private"
     if [ "$failed" = 0 ] && { [ "$marker_owned" = 1 ] || fence_owned; }; then
         release_fence || failed=1
@@ -746,15 +939,6 @@ phase=26
 # MIPS-emulated startup; actual device H26 can still mean the foreground
 # child died or never acquired the DHCP socket. Never advertise readiness
 # merely because its gated launcher (or the daemon itself) is alive.
-dhcp_port_inodes(){
-    awk 'NR==1 {if($2!="local_address")exit 1;next}
-         $2 ~ /:0043$/ {if($10!~/^[0-9]+$/ || $10=="0")exit 1;print $10}
-         END {if(!NR)exit 1}' /proc/net/udp
-}
-dhcp_port_free(){
-    dhcp_ports=$(dhcp_port_inodes) || die "DHCP socket inspection unavailable"
-    [ -z "$dhcp_ports" ] || die "DHCP port busy"
-}
 dhcp_owns_port(){
     child_alive "$dhcp" "$dhcp_stamp" || return 1
     dhcp_ports=$(dhcp_port_inodes) || return 1
@@ -795,6 +979,7 @@ dhcp_retire_attempt(){
     rm -f "$base/dhcp.proc" "$base/dhcp.proc.new" || return 1
     dhcp= dhcp_stamp=
 }
+stock_dnsmasq_handoff
 dhcp_port_free
 dhcp_log=$base/dhcp.log
 set --

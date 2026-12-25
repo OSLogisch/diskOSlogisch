@@ -168,10 +168,9 @@ static void hotspot_update(lv_timer_t *timer){
                 if(!hotspot_launch(result==2)){hotspot_fail(36);modes_hotspot_stop();}
                 else {
                     hotspot_since=now;
-                    /* Cold helper has three independent 5-second waits,
-                     * then AP readiness and two bounded DHCP startup attempts. Do not
-                     * cancel a healthy cold start at the warm deadline. */
-                    hotspot_start_limit=result==2?55000u:40000u;
+                    /* Include the bounded cold owner-settle steps and the
+                     * verified factory DHCP handoff, not just AP/DHCP readiness. */
+                    hotspot_start_limit=result==2?75000u:45000u;
                 }
             }
         }else{

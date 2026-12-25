@@ -1875,8 +1875,8 @@ static int wifi_hotspot_gate(int warm,unsigned serial){
     /* An absent marker proves there is no previous unsaved transaction
      * to reload. Do not require the housekeeping flag g_initial_reload
      * to have run, and do not clear it here. */
-    if(!warm && (wifi_effective()!=0 || wifi_dhcp_absent()!=1))
-        return WIFI_HOTSPOT_WAIT_OFF;
+    /* Cold radio and DHCP preflight belongs to the fenced supervisor.
+     * Here we only establish an idle worker and settled user intent. */
     if(!wifi_hotspot_launch_idle(warm,serial))return WIFI_HOTSPOT_WAIT_START;
     return 0;
 }

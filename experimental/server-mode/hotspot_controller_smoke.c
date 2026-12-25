@@ -125,14 +125,14 @@ int main(void){
     assert(modes_hotspot_state()==HOTSPOT_OFF&&strstr(last_toast,"H46"));
     exited=0;exit_code=0;modes_hotspot_toggle();tick();
     now+=31000;tick();assert(hotspot_state==HOTSPOT_STARTING&&kills==1);
-    now+=10000;tick();assert(hotspot_error==34&&kills==2);
+    now+=15000;tick();assert(hotspot_error==34&&kills==2);
     exited=1;exit_code=26;tick();
     assert(modes_hotspot_state()==HOTSPOT_OFF&&strstr(last_toast,"H34"));
     /* Cold helper can legitimately spend >30s across rfkill, interface,
-     * private supplicant, AP and DHCP attempts. Warm remains bounded at 40s. */
+     * private supplicant, AP and DHCP attempts. Warm remains bounded at 45s. */
     lease=2;exited=0;exit_code=0;modes_hotspot_toggle();tick();
     now+=31000;tick();assert(hotspot_state==HOTSPOT_STARTING&&kills==2);
-    now+=25000;tick();assert(hotspot_error==34&&kills==3);
+    now+=45000;tick();assert(hotspot_error==34&&kills==3);
     exited=1;exit_code=26;tick();
     assert(modes_hotspot_state()==HOTSPOT_OFF&&strstr(last_toast,"H34"));
     assert(strstr(hotspot_failure_reason(47),"port busy"));

@@ -1,5 +1,6 @@
 """Host-only lifecycle regression: no radio, root, SD or actual DHCP changes."""
 import json
+import hashlib
 import os
 from pathlib import Path
 import subprocess
@@ -39,7 +40,11 @@ def reply(msg="OK"):
 if name == "id":
     print(0)
 elif name == "pidof":
+    if a == ["dnsmasq"]:
+        if (p.parent/"stock-dnsmasq-live").exists(): print(4245); sys.exit(0)
+        sys.exit(1)
     if cold:
+        if a == ["udhcpc"] and (p.parent/"cold-client-live").exists(): print(4242); sys.exit(0)
         if a == ["udhcpc"] or not child_pid.exists(): sys.exit(1)
         pid = child_pid.read_text()
         if not pathlib.Path("/proc",pid,"stat").exists(): sys.exit(1)
@@ -179,7 +184,7 @@ elif name in ("dnsmasq", "udhcpd"):
     signal.signal(signal.SIGTERM, stop_dhcp)
     time.sleep(120)
 elif name == "rfkill":
-    (radio/"soft").write_text("1\n" if a[0] == "block" else "0\n")
+    if radio.exists(): (radio/"soft").write_text("1\n" if a[0] == "block" else "0\n")
     if case in ("cold_network_interface_absent", "cold_network_interface_never_appears"):
         if a[0] == "unblock" and case == "cold_network_interface_absent":
             netdev.mkdir(exist_ok=True)
@@ -400,8 +405,6 @@ static int wifi_has_request,want=1;
 static int wifi_want(void){return want;}
 struct wifi_proc {int pid; unsigned long long start;};
 static int wifi_current(void){return current;}
-static int wifi_effective(void){return radio;}
-static int wifi_dhcp_absent(void){return dhcp;}
 static pid_t fake_waitpid(pid_t pid,int *status,int options){
     assert(pid==g_wifi_launch && !status && options==WNOHANG);
     if(starter_state==1)return pid;
@@ -431,11 +434,11 @@ static int fake_kill(pid_t pid,int signal){
 #define kill fake_kill
 """ + admission + r"""
 int main(void){
-    /* Cold admission must wait for confirmed shutdown. */
-    radio=1;dhcp=0;assert(wifi_hotspot_gate(0,wifi_hotspot_serial)==WIFI_HOTSPOT_WAIT_OFF);
-    radio=0;assert(wifi_hotspot_gate(0,wifi_hotspot_serial)==WIFI_HOTSPOT_WAIT_OFF);
-    dhcp=-1;assert(wifi_hotspot_gate(0,wifi_hotspot_serial)==WIFI_HOTSPOT_WAIT_OFF);
-    dhcp=1;radio=-1;assert(wifi_hotspot_gate(0,wifi_hotspot_serial)==WIFI_HOTSPOT_WAIT_OFF);
+    /* Cold admission only parks the worker; supervisor owns radio preflight. */
+    radio=1;dhcp=0;assert(wifi_hotspot_gate(0,wifi_hotspot_serial)==0);
+    radio=0;assert(wifi_hotspot_gate(0,wifi_hotspot_serial)==0);
+    dhcp=-1;assert(wifi_hotspot_gate(0,wifi_hotspot_serial)==0);
+    dhcp=1;radio=-1;assert(wifi_hotspot_gate(0,wifi_hotspot_serial)==0);
     radio=0;assert(wifi_hotspot_gate(0,wifi_hotspot_serial)==0);
     /* Station bookkeeping must not veto an otherwise clean boundary. */
     radio=1;dhcp=0;assert(wifi_hotspot_gate(1,wifi_hotspot_serial)==0);
@@ -636,11 +639,11 @@ def test(case, ui=False):
         offline = case.startswith("offline") or cold
         parks_dhcp = (not offline and case != "warm_no_lease") or case == "offline_dhcp_running"
         early_crash = case in ("fence_start_crash","cold_fence_start_crash")
-        crashed = case in ("supervisor_killed", "sd_crash", "managed_crash", "managed_crash_atomic_state", "network_crash") or early_crash
+        crashed = case in ("supervisor_killed", "sd_crash", "managed_crash", "managed_crash_atomic_state", "network_crash") or early_crash or case == "network_stock_dhcp_crash"
         managed = "managed_" in case
         network = "network_" in case
         sd_session = case in ("sd_write", "sd_crash")
-        success = case in ("network_success","network_dhcp_fallback","cold_network_dhcp_fallback","network_dhcp_no_socket","network_dhcp_no_optional_logging","network_ap_no_id","cold_network_success","cold_network_link_delay","cold_network_interface_absent","network_expiry","cancel_address_add","cold_managed_switch", "managed_switch", "sd_write", "success", "configured_expiry", "until_exit", "offline_scan", "offline_disconnected", "offline_inactive", "offline_dhcp_running", "router_lost", "cold_success", "warm_no_lease", "offline_state_shift")
+        success = case in ("cold_network_partial_off","cold_network_no_rfkill","cold_network_dhcp_leftover","network_stock_dhcp","network_success","network_dhcp_fallback","cold_network_dhcp_fallback","network_dhcp_no_socket","network_dhcp_no_optional_logging","network_ap_no_id","cold_network_success","cold_network_link_delay","cold_network_interface_absent","network_expiry","cancel_address_add","cold_managed_switch", "managed_switch", "sd_write", "success", "configured_expiry", "until_exit", "offline_scan", "offline_disconnected", "offline_inactive", "offline_dhcp_running", "router_lost", "cold_success", "warm_no_lease", "offline_state_shift")
         if offline:
             initial.update(selected=None, radio_state="SCANNING")
             if case == "offline_disconnected":
@@ -654,11 +657,16 @@ def test(case, ui=False):
             (radio/"type").write_text("wlan\n")
             (radio/"soft").write_text("1\n")
             (radio/"hard").write_text("1\n" if case == "cold_hard_blocked" else "0\n")
+            if case == "cold_network_no_rfkill":
+                for f in radio.iterdir(): f.unlink()
+                radio.rmdir()
+            if case == "cold_network_partial_off":
+                (radio/"soft").write_text("0\n")
             netdev = root/"net-wlan0"
             if case not in ("cold_network_interface_absent", "cold_network_interface_never_appears"):
                 netdev.mkdir()
                 if case != "cold_network_interface_unknown_flags":
-                    (netdev/"flags").write_text("0x0\n")
+                    (netdev/"flags").write_text("0x1\n" if case == "cold_network_partial_off" else "0x0\n")
         state.write_text(json.dumps(initial))
         mounts, forwarding = root/"mounts", root/"forward"
         mounts.write_text("tmpfs /tmp tmpfs rw 0 0\ntmpfs %s tmpfs rw 0 0\n" % (stage/"music"))
@@ -689,15 +697,44 @@ def test(case, ui=False):
         stock = proc/"4242"
         stock.mkdir(parents=True)
         (stock/"comm").write_text("udhcpc\n")
-        iface = b"eth0" if case == "wrong_interface" else b"wlan0"
+        iface = b"eth0" if case in ("wrong_interface","cold_network_foreign_dhcp") else b"wlan0"
         (stock/"cmdline").write_bytes(b"udhcpc\0-i\0" + iface + b"\0")
         def proc_stat(state):
             return "4242 (udhcpc) " + state + " " + " ".join(["1"]*18) + " 777\n"
         (stock/"stat").write_text(proc_stat("S"))
+        if case in ("cold_network_dhcp_leftover","cold_network_foreign_dhcp"):
+            (stock/"exe").symlink_to("/bin/busybox")
+            (root/"cold-client-live").touch()
         supp=proc/"4243"
         supp.mkdir()
         (supp/"comm").write_text("wpa_supplicant\n")
         (supp/"stat").write_text(proc_stat("S").replace("4242 (udhcpc)","4243 (wpa_supplicant)"))
+        stock_dns = case in ("network_stock_dhcp", "network_stock_dhcp_crash", "network_stock_dhcp_foreign")
+        if stock_dns:
+            factory = root/"factory"
+            factory.mkdir()
+            exe = factory/"dnsmasq"
+            exe.write_text("factory executable")
+            conf = factory/"dnsmasq.conf"
+            conf.write_text("dhcp-range=192.168.237.2,192.168.237.25,12h\n")
+            init = factory/"S80dnsmasq"
+            init.write_text("#!/bin/sh\n[ \"$1\" = start ] || exit 1\nprintf restored >> "+str(root/"stock-dnsmasq-restored")+"\ntouch "+str(root/"stock-dnsmasq-live")+"\nprintf '%s' '"+header+"0: 00000000:0043 00000000:0000 07 0:0 00:0 0 0 0 12345\n' > "+str(udp)+"\n")
+            init.chmod(0o700)
+            dnsproc=proc/"4245";dnsproc.mkdir()
+            (dnsproc/"stat").write_text(proc_stat("S").replace("4242 (udhcpc)","4245 (dnsmasq)"))
+            (dnsproc/"comm").write_text("dnsmasq\n")
+            (dnsproc/"cmdline").write_bytes(str(exe).encode()+b"\0")
+            (dnsproc/"exe").symlink_to(exe)
+            (dnsproc/"fd").mkdir()
+            (dnsproc/"fd/4").symlink_to("socket:[12345]")
+            (root/"stock-dnsmasq-live").touch()
+            udp.write_text(header+"0: 00000000:0043 00000000:0000 07 0:0 00:0 0 0 0 12345\n"+("1: 00000000:0043 00000000:0000 07 0:0 00:0 0 0 0 67890\n" if case.endswith("foreign") else ""))
+            for old,new,pin in (
+                ("/usr/sbin/dnsmasq",exe,"1affa4212ce4af51091b6d1e7687e65d03c1b28dd55e682ccaaf8a5d643cc92c"),
+                ("/etc/dnsmasq.conf",conf,"5d5e731c407a3bf97f26aa91e40735752bf32b334bc11c0c6336394c3d387c89"),
+                ("/etc/init.d/S80dnsmasq",init,"8a994fff289c762dd62dbe4219785ce294aa731c38be7544cb61b52c5a217dad")):
+                source=source.replace(old,str(new)).replace(pin,hashlib.sha256(new.read_bytes()).hexdigest())
+            source=source.replace('/proc/$stock_pid/',str(proc)+'/$stock_pid/')
         if case == "dhcp_child_running":
             lease_script = proc/"4244"
             lease_script.mkdir()
@@ -715,7 +752,7 @@ def test(case, ui=False):
                 handoff = root/"handoff"
                 if sd_session: handoff.write_text("S 0\n")
                 source = source.replace("/tmp/.diskos_sd_export_intent",str(handoff))
-            source = source.replace("/proc/$client/", str(proc)+"/$client/")
+            source = source.replace("/proc/$client/", str(proc)+"/$client/").replace("/proc/$cold_owner/",str(proc)+"/$cold_owner/")
             source = source.replace("/proc/$wpa_pid/", str(proc)+"/$wpa_pid/")
             source = source.replace("/proc/[0-9]*/stat", str(proc)+"/[0-9]*/stat")
             if cold:
@@ -730,9 +767,17 @@ kill(){
         -CONT) printf '%s' '${running}' > '${statpath}';;
         *) return 1;;
         esac
+    elif [ "$#" = 1 ] && [ "$1" = 4242 ]; then
+        [ -f '@COLDCLIENT@' ] || return 1
+        rm -f '@COLDCLIENT@'
+    elif [ "$#" = 1 ] && [ "$1" = 4245 ]; then
+        [ -f '@STOCKLIVE@' ] || return 1
+        rm -f '@STOCKLIVE@'
+        printf '%s' '@UDPHEADER@' > '@UDPFILE@'
+        printf stopped >> '@STOCKSTOP@'
     else command kill "$@"; fi
 }
-""".replace("${stopped}", proc_stat("T")).replace("${running}", proc_stat("S")).replace("${statpath}", str(stock/"stat")),1)
+""".replace("${stopped}", proc_stat("T")).replace("${running}", proc_stat("S")).replace("${statpath}", str(stock/"stat")).replace("@COLDCLIENT@",str(root/"cold-client-live")).replace("@STOCKLIVE@",str(root/"stock-dnsmasq-live")).replace("@UDPHEADER@",header).replace("@UDPFILE@",str(udp)).replace("@STOCKSTOP@",str(root/"stock-dnsmasq-stopped")),1)
         script = (stage if ui else root)/"proof.sh"
         script.write_text(source)
         env = dict(os.environ, PATH=str(bins)+":"+os.environ["PATH"],
@@ -771,7 +816,7 @@ kill(){
                         assert fence.is_file()
                         assert (stock/"stat").read_text().split()[2] == ("T" if parks_dhcp else "S")
                         if cold:
-                            assert (radio/"soft").read_text().strip()=="0"
+                            if case != "cold_network_no_rfkill": assert (radio/"soft").read_text().strip()=="0"
                             assert (netdev/"flags").read_text().strip()=="0x1"
                         password = (ui_base/"password").read_text().strip()
                         assert len(password)==24
@@ -837,8 +882,8 @@ kill(){
                         password = None
                     out, err = child.communicate(timeout=25)
                     assert (child.returncode in (0,10))==success, (case,out,err)
-                    expected_error={"cold_hard_blocked":22,"cold_link_fail":22,"cold_network_interface_never_appears":22,"cold_network_interface_unknown_flags":22,"cold_supplicant_fail":23,
-                                    "overlap":24,"config_fail":25,"dhcp_fail":48,"cold_dhcp_fail":48,"network_ap_timeout":46,"network_ap_wrong_id":46,"network_ap_no_id_wrong_current":46,"network_dhcp_fail":48,"cold_network_dhcp_fail":48,"network_dhcp_port_busy":47,"network_dhcp_socket_lost":26,"cold_network_dhcp_socket_lost":26,"network_dhcp_foreign_socket":26,
+                    expected_error={"cold_network_foreign_dhcp":22,"cold_hard_blocked":22,"cold_link_fail":22,"cold_network_interface_never_appears":22,"cold_network_interface_unknown_flags":22,"cold_supplicant_fail":23,
+                                    "overlap":24,"config_fail":25,"dhcp_fail":48,"cold_dhcp_fail":48,"network_ap_timeout":46,"network_ap_wrong_id":46,"network_ap_no_id_wrong_current":46,"network_dhcp_fail":48,"cold_network_dhcp_fail":48,"network_dhcp_port_busy":47,"network_stock_dhcp_foreign":47,"network_dhcp_socket_lost":26,"cold_network_dhcp_socket_lost":26,"network_dhcp_foreign_socket":26,
                                     "bad_ready":27,"dhcp_child_running":21,"config_saving_ignored":25,"add_reply_lost":25,"restore_fail":29,"owner_lost":29,"fence_release_fail":29}
                     if case in expected_error:
                         assert child.returncode == expected_error[case], (case,child.returncode,out,err)
@@ -862,13 +907,22 @@ kill(){
                         assert not fence.exists() and not ui_base.exists(), (case,"watchdog recovery failed")
                         if sd_session or managed:
                             assert (root/"sd-recovered").exists()
+                    if stock_dns:
+                        assert (root/"stock-dnsmasq-live").exists(), (case,"factory service not restored")
+                        if case.endswith("foreign"):
+                            assert not (root/"stock-dnsmasq-stopped").exists()
+                        else:
+                            assert (root/"stock-dnsmasq-stopped").read_text()=="stopped"
+                            assert (root/"stock-dnsmasq-restored").read_text()=="restored"
                     if password: assert password not in out+err
                     assert (stock/"stat").read_text().split()[2]=="S"
                     assert not (ui_base/"password").exists() and not (ui_base/"http.private").exists()
                     final=json.loads(state.read_text())
                     assert not final["ip"], final
                     if cold:
-                        assert (radio/"soft").read_text().strip()=="1"
+                        if case != "cold_network_no_rfkill": assert (radio/"soft").read_text().strip()=="1"
+                        if case == "cold_network_dhcp_leftover": assert not (root/"cold-client-live").exists()
+                        if case == "cold_network_foreign_dhcp": assert (root/"cold-client-live").exists()
                         if case in ("cold_network_interface_absent", "cold_network_interface_never_appears"):
                             assert not netdev.exists()
                         elif case == "cold_network_interface_unknown_flags":
@@ -945,7 +999,7 @@ if __name__ == "__main__":
                  "offline_scan","offline_disconnected","offline_inactive","offline_dhcp_running",
                  "offline_dhcp_fail","offline_bad_snapshot","router_lost","wrong_interface","dhcp_child_running","cancel_address_add",
                  "warm_no_lease","offline_state_shift","config_saving_ignored","add_reply_lost","fence_start_crash","cold_fence_start_crash",
-                 "network_success","cold_network_success","cold_network_link_delay","cold_network_interface_absent","cold_network_interface_never_appears","cold_network_interface_unknown_flags","network_expiry","network_crash",
-                 "network_ap_timeout","network_ap_no_id","network_ap_wrong_id","network_ap_no_id_wrong_current","network_dhcp_no_optional_logging","network_dhcp_fallback","cold_network_dhcp_fallback","network_dhcp_no_socket","network_dhcp_port_busy","network_dhcp_socket_lost","cold_network_dhcp_socket_lost","network_dhcp_foreign_socket","network_dhcp_fail","cold_network_dhcp_fail",
+                 "network_success","cold_network_success","cold_network_partial_off","cold_network_no_rfkill","cold_network_dhcp_leftover","cold_network_foreign_dhcp","cold_network_link_delay","cold_network_interface_absent","cold_network_interface_never_appears","cold_network_interface_unknown_flags","network_expiry","network_crash",
+                 "network_ap_timeout","network_ap_no_id","network_ap_wrong_id","network_ap_no_id_wrong_current","network_dhcp_no_optional_logging","network_dhcp_fallback","cold_network_dhcp_fallback","network_dhcp_no_socket","network_dhcp_port_busy","network_stock_dhcp","network_stock_dhcp_crash","network_stock_dhcp_foreign","network_dhcp_socket_lost","cold_network_dhcp_socket_lost","network_dhcp_foreign_socket","network_dhcp_fail","cold_network_dhcp_fail",
                  "cold_managed_switch","cold_success","cold_dhcp_fail","cold_hard_blocked","cold_link_fail","cold_supplicant_fail"):
         test(case, ui=True)
