@@ -1,0 +1,143 @@
+name: diskOSlogisch 1.3.9 signed SD update
+# Dedicated owner-approved offline candidate. No GitHub Release or WLAN publication.
+# The existing protected signing environment and enrolled public root are unchanged.
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/logisch-local-sd-test-139.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: logisch-local-sd-139-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: github.event_name == 'push' && github.repository == 'OSLogisch/diskOSlogisch' && github.ref == 'refs/heads/main' && vars.DISKOS_OTA_RELEASE_V2_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_SHA: c249fb78c1f458d942dcb91a3a8b70c82c5789a4
+      TEST_TAG: v1.3.9-sd-test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Create an isolated SD-only test tag and dispatch qualification
+        run: |
+          set -eu
+          git fetch origin experimental/server-mode --no-tags
+          candidate=$(git rev-parse FETCH_HEAD)
+          test "$(git rev-parse "$candidate^")" = "$SOURCE_SHA"
+          git diff --exit-code "$SOURCE_SHA" "$candidate" -- . ':!.github/workflows/logisch-local-sd-test-139.yml'
+          test "$(git rev-parse "$candidate:.github/workflows/logisch-local-sd-test-139.yml")" = "$(git rev-parse HEAD:.github/workflows/logisch-local-sd-test-139.yml)"
+          # Do not replace or move any tag. This is not a published release.
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref=refs/tags/$TEST_TAG -f sha="$candidate"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TEST_TAG" --jq .object.sha)" = "$candidate"
+          gh workflow run logisch-local-sd-test-139.yml --repo "$GITHUB_REPOSITORY" --ref "$TEST_TAG"
+  gate:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'OSLogisch/diskOSlogisch' && github.ref == 'refs/tags/v1.3.9-sd-test' && vars.DISKOS_OTA_RELEASE_V2_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify reviewed source and enrolled bootstrap compatibility
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = c249fb78c1f458d942dcb91a3a8b70c82c5789a4
+          git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/logisch-local-sd-test-139.yml'
+          grep -Fx '#define DISKOS_VERSION "1.3.9"' ui/version.h
+          python3 tools/logisch-ota-compat.py
+          # Preserve the last known-good station implementation and trust material.
+          git diff --exit-code 831a68dd8648dba92fdf1f6c6e3d80bac3a1372b HEAD -- ui/wifi.h ui/radio_wifi.c ui/radio_wifi.h release-keys payload
+          # Only the reviewed cold-hotspot admission hunk differs in wifi.c; exact blob pinned.
+          test "$(git rev-parse HEAD:ui/wifi.c)" = 78aeaeee6222acca376044b11b8e58948cea4a21
+          git diff --exit-code 7281ed3f5fac9f50cb07458217bffcfe58e5b9c2 HEAD -- ui/wifi.c
+  native:
+    needs: gate
+    uses: ./.github/workflows/native-tests.yml
+  target:
+    needs: gate
+    uses: ./.github/workflows/target-qualification.yml
+  server-proof:
+    needs: gate
+    uses: ./.github/workflows/server-preview.yml
+  server-browser:
+    needs: gate
+    uses: ./.github/workflows/server-browser-ui.yml
+  server-screenshots:
+    needs: gate
+    uses: ./.github/workflows/server-screenshots.yml
+  local-sd-test:
+    needs: [gate, native, target, server-proof, server-browser, server-screenshots]
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'OSLogisch/diskOSlogisch' && github.ref == 'refs/tags/v1.3.9-sd-test' && vars.DISKOS_OTA_RELEASE_V2_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    environment: diskoslogisch-release
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: v257-queue-preview-${{ github.sha }}
+          path: target
+      - name: Verify owner approval, source provenance and existing authorized root
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ROOT_HASH: ${{ vars.DISKOS_OTA_ROOT_SHA256 }}
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = c249fb78c1f458d942dcb91a3a8b70c82c5789a4
+          git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/logisch-local-sd-test-139.yml'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v1.3.9-sd-test" --jq .object.sha)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" --jq 'any(.[]; .state == "approved" and (.user.login | ascii_downcase) == "oslogisch" and any(.environments[]; .name == "diskoslogisch-release"))')" = true
+          test "$(cat target/SOURCE_COMMIT)" = "$GITHUB_SHA"
+          (cd target && sha256sum -c SHA256SUMS)
+          test "$(sha256sum release-keys/root.pub.pem | cut -d' ' -f1)" = "$ROOT_HASH"
+          python3 tools/logisch-ota-compat.py
+      - name: Sign MIPS build using enrolled leaf and verify offline package
+        env:
+          LEAF_KEY: ${{ secrets.DISKOS_OTA_LEAF_PRIVATE }}
+        run: |
+          set -eu
+          umask 077
+          test -n "$LEAF_KEY"
+          key=$(mktemp "$RUNNER_TEMP/logisch-leaf.XXXXXX")
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$LEAF_KEY" > "$key"
+          unset LEAF_KEY
+          python3 tools/logisch-ota-sign.py --ui target/mq_ui --keys release-keys --leaf "$key" --version 1.3.9 --out signed
+          mkdir local-sd
+          python3 tools/logisch-ota-pack-local.py --assets signed --root release-keys/root.pub.pem --out local-sd/diskos-update.dos
+          cd local-sd
+          sha256sum diskos-update.dos > SHA256SUMS
+          printf '%s\n' "$GITHUB_SHA" > SOURCE_COMMIT
+          cat > README.txt <<'README'
+          diskOSlogisch 1.3.9 - signed local SD test
+          Automated qualification passed; physical FiiO Wi-Fi, Hotspot/DHCP and Bluetooth shortcut acceptance remains outstanding.
+          For V2.57 diskOSlogisch installations with the existing enrolled root and Local diskOS Update.
+          Back up the card and keep a charged device and a recovery path.
+          Extract the ZIP. Copy diskos-update.dos to the root of your microSD card, not the ZIP.
+          Pause playback, select Local, enable Allow diskOS Updates and open Settings > Device > Local diskOS Update.
+          Follow the prompts. Test playback, normal Wi-Fi, Hotspot start/exit, Server Mode and both Bluetooth shortcuts before keeping the update.
+          No public WLAN update was published.
+          README
+      - uses: actions/upload-artifact@v4
+        with:
+          name: diskoslogisch-1.3.9-local-sd-update
+          path: local-sd/
+          if-no-files-found: error
+          retention-days: 30
