@@ -836,6 +836,14 @@ static void release_category_open(lv_event_t *e){
     lv_obj_set_style_text_font(title,TF(UI_18),0);
     static const char *const labels[]={"Automatic (from tags)","Unclassified","Album","EP","Single"};
     int current=release_catalog_override(&g_release_key);
+    rc_release info;
+    if(release_catalog_cached_info(&g_release_key,&info)){
+        static const char *const detected[]={"Unclassified","Album","EP","Single","Conflicting tags"};
+        char detail[112];
+        snprintf(detail,sizeof detail,"Tags: %s\nUnreadable: %u / Untagged: %u",
+                 detected[info.detected_kind],info.unreadable,info.untagged);
+        ui_dialog_label(&dialog,detail);
+    }
     for(int i=0;i<(int)(sizeof labels/sizeof labels[0]);i++){
         int kind=i+RC_RELEASE_AUTOMATIC;
         ui_menu_list_row(dialog.content,labels[i],NULL,kind==current?LV_SYMBOL_OK:NULL,

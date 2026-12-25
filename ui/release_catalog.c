@@ -1,4 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+#ifndef _FILE_OFFSET_BITS
+#define _FILE_OFFSET_BITS 64
+#endif
 #include "release_catalog.h"
 #include "ipc.h"
 #include "sdio.h"
@@ -138,9 +141,9 @@ static void store_open(rc_store *s){
     if(sqlite3_prepare_v2(s->db,"PRAGMA user_version",-1,&version,NULL)==SQLITE_OK &&
        sqlite3_step(version)==SQLITE_ROW)v=sqlite3_column_int(version,0);
     sqlite3_finalize(version);
-    if(v<0 || v>5){store_close(s,0);return;}
-    if(v!=5 && sqlite3_exec(s->db,"BEGIN IMMEDIATE; DROP TABLE IF EXISTS TAGS; "
-        "PRAGMA user_version=5; COMMIT;",NULL,NULL,NULL)!=SQLITE_OK){
+    if(v<0 || v>6){store_close(s,0);return;}
+    if(v!=6 && sqlite3_exec(s->db,"BEGIN IMMEDIATE; DROP TABLE IF EXISTS TAGS; "
+        "PRAGMA user_version=6; COMMIT;",NULL,NULL,NULL)!=SQLITE_OK){
         sqlite3_exec(s->db,"ROLLBACK",NULL,NULL,NULL);store_close(s,0);return;
     }
     if(sqlite3_exec(s->db,"CREATE TABLE IF NOT EXISTS TAGS(PATH TEXT PRIMARY KEY,DEV INTEGER,INO INTEGER,SIZE INTEGER,"
@@ -169,7 +172,10 @@ static int store_get(rc_store *s,const char *path,const struct stat *st,enum rel
     int ok=bind_file(s->get,path,st) && sqlite3_step(s->get)==SQLITE_ROW;
     int k=ok?sqlite3_column_int(s->get,0):-1;
     sqlite3_reset(s->get);sqlite3_clear_bindings(s->get);
-    if(k<RELEASE_UNKNOWN || k>RELEASE_CONFLICT)return 0;
+    /* Negative and conflicting results must not mask a real release tag
+     * forever: file identity alone is not proof that metadata is unchanged.
+     * Re-read these on a new catalogue pass; navigation reuses RAM. */
+    if(k<=RELEASE_UNKNOWN || k>=RELEASE_CONFLICT)return 0;
     *kind=(enum release_kind)k;return 1;
 }
 static void store_put(rc_store *s,const char *path,const struct stat *st,enum release_kind kind){
@@ -282,12 +288,8 @@ static void *build(void *unused){
     for(size_t i=0;i<nt;i++)free(tracks[i].path);
     free(tracks);
     if(ok && current()){
-        /* Album is the default browsing category when no release type is
-         * known. Keep track-level UNKNOWN in the cache and retry incomplete
-         * reads as before; a later explicit EP/Single wins automatically.
-         * Conflicting tags remain Unclassified, as do manual overrides. */
-        for(size_t i=0;i<nr;i++)if(rows[i].kind==RELEASE_UNKNOWN)rows[i].kind=RELEASE_ALBUM;
         if(nr>1)qsort(rows,nr,sizeof *rows,cmp);
+        for(size_t i=0;i<nr;i++)rows[i].detected_kind=rows[i].kind;
         apply_overrides(rows,nr);
         if(nr && nr<rcap){rc_release *p=realloc(rows,nr*sizeof *rows);if(p)rows=p;}
         result=rows;result_n=(int)nr;result_incomplete=incomplete;
@@ -304,9 +306,8 @@ int release_catalog_poll(void){
     }else free(result);
     result=NULL;return 1;
 }
-/* Only explicit re-entry retries failed reads. Genuine untagged files are
- * stable cache hits, while transiently unavailable FLACs are not frozen as
- * the default Album category for the remainder of the library epoch. */
+/* Explicit re-entry retries failed reads. Genuine untagged files remain
+ * in the current RAM snapshot; a new generation reads negative tags again. */
 void release_catalog_retry(void){if(known && (cache_n<0 || cache_incomplete))known=0;}
 int release_catalog_get(const rc_release **rows){
     *rows=NULL;release_catalog_poll();
@@ -320,4 +321,15 @@ int release_catalog_get(const rc_release **rows){
     atomic_store_explicit(&done,0,memory_order_relaxed);
     if(pthread_create(&worker,NULL,build,NULL)!=0)return -1;
     running=1;return -2;
+}
+
+/* Main-thread, nonblocking diagnostic; never trigger a new scan from a dialog. */
+int release_catalog_cached_info(const mdb_album_key_t *key,rc_release *out){
+    if(!key||!out||!known||cache_n<=0||cache_library!=ipc_library_epoch()||
+       cache_media!=sd_io_media_generation()||cache_sd_generation!=sd_io_generation()||
+       !sd_io_allowed())return 0;
+    rc_release needle={.key=*key};
+    const rc_release *match=bsearch(&needle,cache,(size_t)cache_n,sizeof *cache,cmp);
+    if(!match)return 0;
+    *out=*match;return 1;
 }
