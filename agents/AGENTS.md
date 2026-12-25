@@ -80,3 +80,23 @@ See `docs/HARDWARE.md` for the full map and the reproducible probe commands.
   touch how they are bundled, keep the source and `NOTICE.md` in sync.
 - Command-tag meanings differ across firmware versions. Add explicit firmware mappings and
   retain refusals for unknown versions; a wrong command can misbehave.
+
+## Permanent owner directives
+
+These apply to every session and supplement the rules above without replacing them.
+
+- **Push only to `origin`, never to `upstream`.** `upstream` (`b0hemia/diskOS`) is read-only
+  reference; pushes go exclusively to `origin` (`OSLogisch/diskOSlogisch`).
+- **Check the current state before starting work.** Inspect branch, working tree and recent
+  commits first (`git status`, `git branch -vv`, `git log`).
+- **Preserve existing functionality and hardware compatibility.** Keep working features,
+  supported devices/firmware, fail-closed contracts and documented hardware constraints intact.
+- **Test changes thoroughly and avoid regressions.** State plainly what was tested and what
+  was not.
+- **No releases, OTA updates, or firmware signing without explicit owner approval.** Do not
+  trigger release/qualification workflows, publish tags/releases, roll out OTA updates, or
+  sign firmware without a specific, explicit approval.
+- **No destructive Git commands without checking back.** No `reset --hard`, `clean -fd`,
+  force-pushes, branch/tag deletion or history rewrites without explicit approval.
+- **Do not overwrite existing project rules.** Extend this file, `CONTRIBUTING.md`,
+  `RECOVERY.txt` and the docs carefully instead of replacing or weakening them.
