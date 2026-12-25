@@ -103,6 +103,21 @@ int main(int argc,char **argv){
     assert(write(fd,script,sizeof script-1)==(ssize_t)(sizeof script-1));assert(!fchmod(fd,0700));assert(!close(fd));
     assert(!sp_start(&p,fake,argv[2],"127.0.0.1",tick()));
     until(&p,SP_FAILED,"127.0.0.1");assert(!p.pid&&p.start_failed);assert(!unlink(fake));
+    /* The AP transport explicitly forwards the unlimited HTTP lifetime to
+     * both production access paths, without changing station invocation. */
+    char lifetime[]="/tmp/diskos-server-lifetime-XXXXXX";fd=mkstemp(lifetime);assert(fd>=0);
+    const char lifetime_script[]="#!/bin/sh\n"
+        "case \"$3\" in ap) [ \"$5\" = --hotspot-until-exit ] || exit 2;; station) [ \"$#\" = 4 ] || exit 2;; *) exit 2;; esac\n"
+        "case \"$4\" in --sd-library-read|--managed-files|--managed-native) ;; *) exit 2;; esac\n"
+        "trap 'exit 0' TERM\nprintf 'URL http://127.0.0.1:8080/\\nCODE ABCDEFGH2345\\n'\nwhile :; do sleep 1; done\n";
+    assert(write(fd,lifetime_script,sizeof lifetime_script-1)==(ssize_t)(sizeof lifetime_script-1));
+    assert(!fchmod(fd,0700)&&!close(fd));
+    const enum sp_access modes[]={SP_SD_LIBRARY_READ,SP_MANAGED_FILES,SP_MANAGED_NATIVE};
+    for(unsigned i=0;i<sizeof modes/sizeof modes[0];i++)for(int ap=0;ap<=1;ap++){
+        assert(!sp_start_session_lifetime(&p,lifetime,ap?"ap":"station","127.0.0.1",tick(),modes[i],NULL,1,1,ap));
+        until(&p,SP_RUNNING,"127.0.0.1");sp_stop(&p,tick());until(&p,SP_IDLE,"127.0.0.1");
+    }
+    assert(!unlink(lifetime));
     /* Recovery is an exit-status-only child: no URL, no listener and
      * independent of the now possibly disconnected station address. */
     assert(!sp_start_mode(&p,"/bin/true",argv[2],"127.0.0.1",tick(),SP_SD_RECOVER_ONLY));
