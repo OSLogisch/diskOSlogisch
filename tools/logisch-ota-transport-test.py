@@ -158,6 +158,92 @@ exec cp "$OTA_FIXTURE/$asset" "$7"
     assert not (updates/"incoming").exists() and not (updates/"pending.old").exists()
     assert (pending/"mq_ui").read_bytes()==original
 
+    # Offline transport uses the same signer, verifier and commit path, but
+    # never calls wget. Test actual package tooling and exact pending bytes.
+    local_c=d/"local.c"
+    local_c.write_text(r"""
+#include "ota.h"
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <errno.h>
+static int fault, reads;
+static ota_prog_t *progress;
+ssize_t __real_read(int,void *,size_t);
+ssize_t __wrap_read(int fd,void *buf,size_t size){
+    char fdpath[64],target[512];snprintf(fdpath,sizeof fdpath,"/proc/self/fd/%d",fd);
+    ssize_t n=readlink(fdpath,target,sizeof target-1);
+    if(n>0){target[n]=0;const char *name=strrchr(target,'/');
+        if(name&&!strcmp(name+1,OTA_LOCAL_NAME)&&++reads==3){
+            /* Header and first entry read; now simulate card I/O failure or
+             * cancellation during actual staging, not just before entry. */
+            if(fault==2)ota_request_cancel(progress);
+            if(fault==3){errno=EIO;return -1;}
+            if(fault==4)return 0;
+        }}
+    return __real_read(fd,buf,size);
+}
+int main(int argc,char **argv){
+    if(argc!=10)return 99;
+    ota_paths_t p=OTA_DEV;
+    p.updates=argv[1];p.rootpub=argv[2];p.epochs=argv[3];p.verifier=argv[4];p.data_root=argv[5];
+    ota_prog_t pg={0};progress=&pg;fault=atoi(argv[9]);if(fault==1)ota_request_cancel(&pg);
+    int rc=ota_stage_local(&p,argv[6],argv[7],&pg);
+    printf("local stage=%d version=%s\n",rc,pg.version);
+    if(rc!=atoi(argv[8]))return 96;
+    if(rc==OTA_OK){char v[40];if(!ota_pending(&p,v,sizeof v)||strcmp(v,pg.version))return 95;}
+    return 0;
+}
+""")
+    local_client=d/"local-client"
+    run("cc","-std=gnu11","-D_GNU_SOURCE","-DSYSTEM_CORE_ONLY","-O1","-Wall","-Wextra","-Werror",
+        "-ffunction-sections","-fdata-sections","-I"+str(repo/"ui"),str(local_c),str(repo/"ui/ota.c"),
+        str(repo/"ui/system.c"),"-Wl,--gc-sections,--wrap=read","-pthread","-o",str(local_client))
+    local_sd=d/"sd";local_sd.mkdir()
+    local_pkg=local_sd/"diskos-update.dos"
+    local_updates=d/"local-updates";local_updates.mkdir()
+    shutil.copytree(updates/"good", local_updates/"good")
+    shutil.copytree(pending,local_updates/"pending")
+    shutil.copyfile(updates/"accepted",local_updates/"accepted")
+    prior=snapshot(local_updates/"pending")
+    oldgood=snapshot(local_updates/"good")
+    def local_stage(expected=0,running="1.2.4",root=None,cancel=False,sd=local_sd):
+        run(str(local_client),str(local_updates),str(root or keys/"root.pub.pem"),str(epochs),
+            str(repo/"payload/diskos-verify.sh"),str(d),running,str(sd),str(expected),str(int(cancel)),
+            env=dict(os.environ,PATH=str(mockbin)+os.pathsep+os.environ["PATH"],FAIL_ASSET="diskos-ota-mq_ui"))
+        assert snapshot(local_updates/"good")==oldgood
+        assert not (local_updates/"incoming").exists() and not (local_updates/"pending.old").exists()
+        if expected: assert snapshot(local_updates/"pending")==prior
+    def pack(folder,out=local_pkg,root=None):
+        run("python3",str(repo/"tools/logisch-ota-pack-local.py"),"--assets",str(folder),
+            "--root",str(root or keys/"root.pub.pem"),"--out",str(out))
+    local_stage(11) # no file
+    local_stage(12,sd=d/"absent")
+    local_pkg.symlink_to(binary);local_stage(7);local_pkg.unlink()
+    os.mkfifo(local_pkg);local_stage(7);local_pkg.unlink()
+    local_pkg.mkdir();local_stage(7);local_pkg.rmdir()
+    pack(third);valid=local_pkg.read_bytes()
+    # The packer refuses replacing an existing package and wrong signing roots.
+    for out,root in [(local_pkg,keys/"root.pub.pem"),(d/"wrong.dos",other/"root.pub.pem")]:
+        p=subprocess.run(["python3",str(repo/"tools/logisch-ota-pack-local.py"),"--assets",str(third),
+            "--root",str(root),"--out",str(out)],capture_output=True,timeout=60)
+        assert p.returncode and local_pkg.read_bytes()==valid and not (d/"wrong.dos").exists()
+    for malformed in (b"",b"X"+valid[1:],valid[:-1],valid+b"x",valid[:8]+b"\xff"*4+valid[12:],
+                      valid[:8]+b"\0"*4+valid[12:]):
+        local_pkg.write_bytes(malformed);local_stage(7)
+    local_pkg.write_bytes(valid[:-1]+bytes([valid[-1]^1]));local_stage(7)
+    local_pkg.write_bytes(valid);local_stage(5,root=other/"root.pub.pem")
+    local_stage(6,running="1.2.6");local_stage(1,cancel=True)
+    local_stage(1,cancel=2);local_stage(12,cancel=3);local_stage(12,cancel=4)
+    (local_updates/"accepted").write_text("version=1.2.6\nepoch=1002006\n");local_stage(6)
+    shutil.copyfile(updates/"accepted",local_updates/"accepted")
+    (local_updates/"rejected").write_text(hashlib.sha256(original).hexdigest()+"\n");local_stage(10)
+    (local_updates/"rejected").unlink()
+    local_stage();assert snapshot(local_updates/"pending")==snapshot(pending)
+    assert local_pkg.read_bytes()==valid
+    print("PASS: local package, no network, wrong root, corruption, rollback, SD object checks, cancellation and exact staging bytes")
+
     # Exercise the actual legacy client from the pinned bootstrap commit,
     # rather than assuming the updated client's success proves compatibility.
     # The current MIPS candidate is signed with disposable keys and streamed
@@ -186,6 +272,11 @@ exec cp "$OTA_FIXTURE/$asset" "$7"
     assert staged_bytes["mq_ui"] == (released/"diskos-ota-mq_ui").read_bytes()
     if args.candidate:
         assert staged_bytes["mq_ui"] == args.candidate.read_bytes()
+    # Exact same candidate through the offline route. If --candidate was
+    # supplied this also tests the real complete cross-built MIPS binary.
+    local_pkg.unlink();pack(released)
+    local_stage(running="1.2.4")
+    assert snapshot(local_updates/"pending")==staged_bytes
     legacy_stage(version, 6)
     assert snapshot(staged) == staged_bytes
     legacy_stage(old_version, 2, fail="diskos-ota-mq_ui")

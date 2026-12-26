@@ -55,10 +55,10 @@ static int sp_sd_recovering,sp_sd_recovery_attempted,sp_sd_recovery_failed;
 static int sp_managed,sp_switch_pending;
 static smn_view sp_next;
 static char sp_managed_code[33];
-/* Hotspot supervisor owns the HTTP children; the UI owns storage phases. */
+/* AP transport and HTTP/SD ownership are independent. */
 #define SH_BASE "/tmp/diskos-hotspot-ui"
 #define SH_FENCE "/tmp/.diskos_hotspot_active"
-static int sp_hotspot_managed,sp_hotspot_network;
+static int sp_connection;
 #include "server_preview_hotspot_worker.h"
 static int sp_secure_path(const char *path,int dir){
     struct stat s;return lstat(path,&s)==0&&s.st_uid==geteuid()&&!(s.st_mode&022)&&
@@ -155,11 +155,26 @@ static int sp_wifi_ip(char out[INET_ADDRSTRLEN]){
     if(ok)ok=ioctl(fd,SIOCGIFFLAGS,&req)==0&&sp_lan_ready(connected,(unsigned short)req.ifr_flags,out);
     close(fd);return ok;
 }
+/* Both entry points and the live session use the same read-only transport gate. */
+static int sp_transport_ip(int connection,char out[INET_ADDRSTRLEN]){
+    if(connection==SP_CONNECTION_HOTSPOT){
+        if(!modes_hotspot_ready())return 0;
+        snprintf(out,INET_ADDRSTRLEN,"192.168.4.1");
+        return 1;
+    }
+    return connection==SP_CONNECTION_WIFI&&modes_hotspot_state()==HOTSPOT_OFF&&sp_wifi_ip(out);
+}
 static int sp_network_valid(void){
-    if(sp_hotspot_managed)return sp_hotspot_network&&cfg_get_int(SP_CONNECTION_KEY,SP_CONNECTION_WIFI)==SP_CONNECTION_HOTSPOT;
-    if(cfg_get_int(SP_CONNECTION_KEY,SP_CONNECTION_WIFI)!=SP_CONNECTION_WIFI)return 0;
+    if(sp_connection_effective(cfg_get_int(SP_CONNECTION_KEY,SP_CONNECTION_WIFI))!=sp_connection)return 0;
     char ip[INET_ADDRSTRLEN];
-    return sp_wifi_ip(ip)&&!strcmp(ip,sp_ip);
+    return sp_transport_ip(sp_connection,ip)&&!strcmp(ip,sp_ip);
+}
+static int sp_transport_admit(int connection,char out[INET_ADDRSTRLEN]){
+    if(sp_transport_ip(connection,out))return 1;
+    if(connection==SP_CONNECTION_HOTSPOT)ui_toast("Enable Hotspot in Wi-Fi settings first");
+    else if(modes_hotspot_state()!=HOTSPOT_OFF)ui_toast("Switch to Wi-Fi in network settings first");
+    else ui_toast("Connect to a private Wi-Fi and wait until connected");
+    return 0;
 }
 static int sp_context_valid(void){
     return power_shutdown_phase()==PW_OFF&&sp_network_valid()&&ui_get_source_mode()==0&&ui_detect_source_mode()==0&&
@@ -247,7 +262,7 @@ static int sp_phase_update(uint32_t now){
         /* Station Wi-Fi has no AP supervisor to recover a dead writer.
          * Only run recovery before starting Local return and while the
          * exact card/player lock is still independently proven. */
-        if(!sp_hotspot_managed&&sp_sd_library&&sp_sd_write&&!sp_sd_return_started&&
+        if(sp_sd_library&&sp_sd_write&&!sp_sd_return_started&&
            !sp_sd_recovery_attempted&&sp_album_recovery_needed()){
             sp_sd_recovery_attempted=1;sp_switch_pending=0;
             if(ui_server_sd_poll()==1&&sp_sd_root_ready("/tmp/sdcard")&&
@@ -267,24 +282,19 @@ static int sp_phase_update(uint32_t now){
             }
         }
         int request_scan=sp_sd_write?(sp.changed&&(sp_sd_library||sp_sd_clean)?1:0):sp_scan_test;
-        int recovery=sp_sd_library&&sp_sd_write&&(sp_sd_recovery_failed||sp_album_recovery_needed()||
-            (sp_hotspot_managed&&!sp_hotspot_network&&sp_hotspot_held()));
-        /* Like the original AP writer, request a scan on uncertain radio
-         * exit once the supervisor drained HTTP and the journal is clean. */
-        int ap_interrupted=sp_hotspot_managed&&!sp_hotspot_network&&!sp_hotspot_held();
-        int station_interrupted=!sp_hotspot_managed&&sp_sd_library&&sp_sd_write&&
-            (sp.state==SP_FAILED||sp_sd_recovery_attempted);
-        int done=ui_server_sd_end(recovery?-1:station_interrupted?1:ap_interrupted?(sp_sd_write&&(sp.changed||sp.state==SP_FAILED)):
+        int recovery=sp_sd_library&&sp_sd_write&&(sp_sd_recovery_failed||sp_album_recovery_needed());
+        int interrupted=sp_sd_library&&sp_sd_write&&(sp.state==SP_FAILED||sp_sd_recovery_attempted);
+        int done=ui_server_sd_end(recovery?-1:interrupted?1:
             !sp_sd_error&&sp.state==SP_IDLE&&(sp_sd_library||(sp_close_requested&&sp.requested_stop))?request_scan:0);
         if(done==0)restoring=1;
         else{sp_sd=0;if(done<0)sp_sd_error=1;}
     }
-    if(sp_status&&!sp_hotspot_managed){
+    if(sp_status){
         char msg[190];
         if(restoring)snprintf(msg,sizeof msg,"Restoring Local Playback...");
         else if(sp_sd_error)snprintf(msg,sizeof msg,sp_sd_write?"SD write interrupted\nCheck files; rescan after Local return":"SD handoff failed\nIf held, reboot the Disc");
         else if(sp_sd&&sp.pid<=0&&!sp_exiting)snprintf(msg,sizeof msg,"Waiting for player lock...");
-        else if(sp.state==SP_RUNNING)snprintf(msg,sizeof msg,"Server running\n%s\nAccess code\n%.16s\n%.16s\n%s",sp.url,sp.code,sp.code+16,sp_sd_library?(sp_sd_write?"SD library / write":"SD library / read-only"):sp_sd?(sp_sd_write?"SD test / write":"SD test / read-only"):sp_native?"Native playlists":"Temporary RAM folder");
+        else if(sp.state==SP_RUNNING)snprintf(msg,sizeof msg,"Server running\n%s\nAccess code\n%s\n%s",sp.url,sp.code,sp_sd_library?(sp_sd_write?"SD library / write":"SD library / read-only"):sp_sd?(sp_sd_write?"SD test / write":"SD test / read-only"):sp_native?"Native playlists":"Temporary RAM folder");
         else if(sp.state==SP_STARTING)snprintf(msg,sizeof msg,"Starting server...");
         else if(sp.state==SP_STOPPING)snprintf(msg,sizeof msg,"Stopping server...");
         else if(sp_network_lost)snprintf(msg,sizeof msg,"Wi-Fi lost or changed\nReconnect and reopen");
@@ -345,8 +355,8 @@ static void sp_mode_start(int suite_choice){
     }
 #endif
     if(opt<0||!sp_binary_ready()||(!opt&&!sp_scratch_ready())){ui_toast("Server files unavailable");return;}
-    if(cfg_get_int(SP_CONNECTION_KEY,SP_CONNECTION_WIFI)!=SP_CONNECTION_WIFI){ui_toast("Select Wi-Fi in Server Connection");return;}
-    if(!sp_wifi_ip(sp_ip)){ui_toast("Connect to a private Wi-Fi and wait until connected");return;}
+    sp_connection=sp_connection_effective(cfg_get_int(SP_CONNECTION_KEY,SP_CONNECTION_WIFI));
+    if(!sp_transport_admit(sp_connection,sp_ip))return;
     long pids[SP_NATIVE_SLOTS];unsigned count=0;
     if(native&&suite_choice!=2){
         FILE *f=fopen(SP_NATIVE_OPT,"r");long pid;int rc=0,ok=f!=NULL;
@@ -406,14 +416,15 @@ static void sp_choice_start(lv_event_t *e){
 static void sp_mode_open(void){
     if(sp_choice||sp_dialog||sp_timer){ui_toast("Close Server Mode first");return;}
     if(!ui_server_preview_can_start()){ui_toast("UI or shutdown transition pending");return;}
-    if(!sp_connection_supported(cfg_get_int(SP_CONNECTION_KEY,SP_CONNECTION_WIFI))){ui_toast("Select Wi-Fi in Server Connection");return;}
+    int connection=sp_connection_effective(cfg_get_int(SP_CONNECTION_KEY,SP_CONNECTION_WIFI));
+    char ip[INET_ADDRSTRLEN];
+    if(!sp_transport_admit(connection,ip))return;
 #ifdef DISKOS_SERVER_BUNDLED
     int fw=fw_os_ver(),storage=sp_storage_value(cfg_get_str(SP_STORAGE_KEY,NULL),fw);
     if(!sp_storage_supported(storage,fw)){ui_toast("Select supported Server Storage");return;}
     if(storage!=SP_STORAGE_RAM&&!sp_sd_root_ready("/tmp/sdcard")){ui_toast("Insert the SD card");return;}
     if(!sp_prepare_bundled()){ui_toast("Server storage unavailable");return;}
 #endif
-    if(cfg_get_int(SP_CONNECTION_KEY,SP_CONNECTION_WIFI)==SP_CONNECTION_HOTSPOT){sp_hotspot_open();return;}
     int suite=sp_marker(SP_SUITE);
     if(suite<=0){sp_mode_start(0);return;}
     if(!sp_binary_ready()||!sp_scratch_ready()||!sp_sd_root_ready(SP_SD_ROOT)){

@@ -700,7 +700,7 @@ static const char *const OPT_ALBUMVIEW[] = { "List", "Cover Flow" };
 static const char *const OPT_SERVER_CONNECTION[] = { "Wi-Fi", "Hotspot" };
 static const char *const OPT_SERVER_STORAGE[SP_STORAGE_COUNT] = { "Read Only", "Full Access" };
 #else
-static const char *const OPT_SERVER_CONNECTION[] = { "Wi-Fi", "Hotspot (test)" };
+static const char *const OPT_SERVER_CONNECTION[] = { "Wi-Fi", "Hotspot" };
 #endif
 static const char *const OPT_HOTSPOT_DURATION[SP_HOTSPOT_DURATION_COUNT] = { "2 min", "5 min", "10 min", "Until Exit" };
 #endif
@@ -763,7 +763,7 @@ static const setting_t TABLE[] = {
       OPT_SERVER_STORAGE, SP_STORAGE_COUNT, NULL, NULL, SP_STORAGE_FULL,
       "Full Access manages files, tags and playlists (beta)" },
 #endif
-    { "Network", "Server Mode", "Hotspot Duration", ST_CHOICE, SP_HOTSPOT_DURATION_KEY, 0,0,0,
+    { "Network", "Hotspot", "Hotspot Duration", ST_CHOICE, SP_HOTSPOT_DURATION_KEY, 0,0,0,
       OPT_HOTSPOT_DURATION, SP_HOTSPOT_DURATION_COUNT, NULL, NULL, SP_HOTSPOT_DURATION_DEFAULT },
 #endif
     /* ---- Display ---- */
@@ -817,6 +817,7 @@ static const setting_t TABLE[] = {
     { "Device", "Updates", "Allow diskOS Updates", ST_TOGGLE, "ota_allow", 0,1,1, NULL, 0, NULL, system_ota_allow_changed, 1 },
     { "Device", "Updates", "Automatic Update Checks", ST_TOGGLE, "ota_auto", 0,1,1, NULL, 0, NULL, system_ota_auto_changed, 0 },
     { "Device", "Updates", "Update diskOS", ST_ACTION, NULL, 0,0,0, NULL,0, "Check", system_check_update_open, 0 },
+    { "Device", "Updates", "Local diskOS Update", ST_ACTION, NULL, 0,0,0, NULL,0, LV_SYMBOL_RIGHT, system_local_update_open, 0, NULL },
     { "Device", "Updates", "Stock Update Guide", ST_ACTION, NULL, 0,0,0, NULL,0, LV_SYMBOL_RIGHT, system_update_sd_open, 0 },
     { "Device", "Maintenance", "Restart",     ST_ACTION, NULL, 0,0,0, NULL,0, "Restart", apply_restart, 0 },
     { "Device", "Maintenance", "Reset diskOS Settings", ST_ACTION, NULL, 0,0,0, NULL,0, "Reset", system_reset_open, 0 },
@@ -825,6 +826,10 @@ static const setting_t TABLE[] = {
 #define N_SETTINGS ((int)(sizeof(TABLE)/sizeof(TABLE[0])))
 
 static int get_val(const setting_t *s){
+#ifdef DISKOS_SERVER_PREVIEW
+    if(s->cfg_key && !strcmp(s->cfg_key, SP_CONNECTION_KEY))
+        return sp_connection_effective(cfg_get_int(SP_CONNECTION_KEY,SP_CONNECTION_WIFI));
+#endif
 #ifdef DISKOS_SERVER_BUNDLED
     if(s->cfg_key && !strcmp(s->cfg_key,SP_STORAGE_KEY))return sp_storage_value(cfg_get_str(SP_STORAGE_KEY,NULL),fw_os_ver());
 #endif
@@ -835,8 +840,14 @@ static int get_val(const setting_t *s){
     return s->cfg_key ? cfg_get_int(s->cfg_key, s->def) : 0;
 }
 static void set_val(const setting_t *s, int v){
+    /* The update coordinator owns staging until the result is presented.
+     * Do not persist opt-out or discard pending concurrently with commit. */
+    if(s->cfg_key && !strcmp(s->cfg_key,"ota_allow") && system_ota_update_busy()){
+        ui_toast(tr("Already updating"));lv_async_call(detail_refresh_async,NULL);return;
+    }
 #ifdef DISKOS_SERVER_PREVIEW
-    if(s->cfg_key && !strcmp(s->cfg_key, SP_CONNECTION_KEY) && !sp_connection_supported(v)){
+    if(s->cfg_key && ((!strcmp(s->cfg_key, SP_CONNECTION_KEY) && !sp_connection_supported(v)) ||
+        (!strcmp(s->cfg_key, SP_HOTSPOT_DURATION_KEY) && !sp_connection_supported(SP_CONNECTION_HOTSPOT)))){
         ui_toast("Hotspot not available");
         return; /* do not persist an unsupported mode or touch the radio */
     }
@@ -914,6 +925,9 @@ static void fmt_slider(const setting_t *s, int v, char *buf, int n){
  * firmware in fwcaps.c, and an unmapped firmware gets no command). The row stays visible so it is not a mystery,
  * but says so and is not editable - otherwise the menu would show a choice that silently does nothing. */
 static int setting_unavailable(const setting_t *s){
+#ifdef DISKOS_SERVER_PREVIEW
+    if(s->cfg_key && !strcmp(s->cfg_key, SP_HOTSPOT_DURATION_KEY) && !sp_connection_supported(SP_CONNECTION_HOTSPOT)) return 1;
+#endif
     return s->cfg_key && ((!strcmp(s->cfg_key, "audio_gain") && fw_gain_tag() == NULL)
                        || (!strcmp(s->cfg_key, "artist_class") && !fw_artist_class_settable())
                        || (!strcmp(s->cfg_key, "folder_jump") && !fw_folder_jump_settable())
@@ -926,6 +940,9 @@ static int setting_unavailable(const setting_t *s){
                             || !strcmp(s->cfg_key, "key_double") || !strcmp(s->cfg_key, "key_long")) && !ctl_supported()));
 }
 static const char *val_text(const setting_t *s, char *buf, int n){
+#ifdef DISKOS_SERVER_PREVIEW
+    if(s->cfg_key && !strcmp(s->cfg_key, SP_HOTSPOT_DURATION_KEY) && !sp_connection_supported(SP_CONNECTION_HOTSPOT)) return tr("Off");
+#endif
     if(setting_unavailable(s)) return tr(s->cfg_key && (!strcmp(s->cfg_key, "ota_allow") || !strcmp(s->cfg_key, "ota_auto")) ? "Not supported on this install" : "Not on this firmware");
     /* Outdoor Mode overrides these two while it is on: show what is really in effect, not the saved choice (which
      * stays untouched and comes back when Outdoor Mode is turned off) */
@@ -1814,6 +1831,13 @@ void setlist_refresh(void){
         lv_obj_set_style_text_font(lbl, TF(UI_16), 0);
         lv_obj_set_style_text_color(lbl, TC(TEXT_PRIMARY), 0);
 
+#ifdef DISKOS_SERVER_PREVIEW
+        if(s->cfg_key && !strcmp(s->cfg_key, SP_HOTSPOT_DURATION_KEY) && setting_unavailable(s)){
+            lv_obj_clear_flag(row, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_add_state(row, LV_STATE_DISABLED);
+            lv_obj_set_style_text_color(lbl, TC(TEXT_MUTED), 0);
+        }
+#endif
         char b[24]; const char *value = val_text(s, b, sizeof b);
         lv_obj_t *vl = lv_label_create(row);
         lv_label_set_text(vl, value);

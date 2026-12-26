@@ -49,7 +49,7 @@ MANAGE_NAV_SCRIPT
 "    drafts=next;kinds=modes;e('selection').replaceChildren();for(const [slot,body] of drafts)e('selection').append(new Option(parse(body).name+(parse(body).kind==='deleted'?' (delete pending)':parse(body).kind==='new'?' (create slot)':''),slot));\n"
 "    const slot=next.has(selected)?selected:files[0];show(slot,drafts.get(slot));e('login').hidden=true;e('editor').hidden=false;await loadArt();const view=await manageInfo();e('manageNav').hidden=!view;if(view){const p=view.view.split('/');e('managePlaylistPage').value=p[1];e('manageTrackPage').value=p[2];}\n"
 "}\n"
-"e('open').onclick=()=>run(async()=>{const r=await fetch('/api/session',{method:'POST',headers:{Authorization:'Bearer '+e('code').value.trim()},redirect:'error'});if(!r.ok)throw Error('Access refused');e('code').value='';await loadAll()});\n"
+"e('open').onclick=()=>run(async()=>{const r=await fetch('/api/session',{method:'POST',headers:{Authorization:'Bearer '+e('code').value.trim().toUpperCase()},redirect:'error'});if(!r.ok)throw Error(r.status===429?'Too many attempts. Wait 30 seconds.':'Access refused');e('code').value='';await loadAll()});\n"
 "e('selection').onchange=()=>{const target=e('selection').value;if(dirty()&&!confirm('Discard unsaved changes to this playlist?')){e('selection').value=selected;return}show(target,drafts.get(target));run(loadArt)};\n"
 "e('name').oninput=showDirty;e('code').onkeydown=ev=>{if(ev.key==='Enter'&&!busy)e('open').click()};\n"
 "e('search').oninput=()=>{catalogPage=0;renderCatalog()};e('catalogPrev').onclick=()=>{if(!busy&&catalogPage>0){catalogPage--;renderCatalog()}};e('catalogNext').onclick=()=>{if(!busy){catalogPage++;renderCatalog()}};\n"

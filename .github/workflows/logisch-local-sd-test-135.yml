@@ -1,0 +1,110 @@
+name: diskOSlogisch 1.3.5 signed SD test package
+# A local, owner-approved beta artifact only. Never publish to GitHub Releases
+# or to the WLAN channel. Existing release workflows and guards are unchanged.
+on:
+  push:
+    branches: [experimental/server-mode]
+    paths: ['.github/workflows/logisch-local-sd-test-135.yml']
+permissions:
+  contents: read
+concurrency:
+  group: logisch-local-sd-test-135
+  cancel-in-progress: false
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact reviewed candidate and compatibility
+        run: |
+          set -eu
+          test "$GITHUB_REPOSITORY" = OSLogisch/diskOSlogisch
+          test "$GITHUB_REF" = refs/heads/experimental/server-mode
+          test "$(git rev-parse HEAD^)" = 7a1c65e6c2b60becf63be07fa1317577813cc788
+          git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/logisch-local-sd-test-135.yml'
+          grep -Fx '#define DISKOS_VERSION "1.3.5"' ui/version.h
+          python3 tools/logisch-ota-compat.py
+  native:
+    needs: gate
+    uses: ./.github/workflows/native-tests.yml
+  target:
+    needs: gate
+    uses: ./.github/workflows/target-qualification.yml
+  server-proof:
+    needs: gate
+    uses: ./.github/workflows/server-preview.yml
+  server-browser:
+    needs: gate
+    uses: ./.github/workflows/server-browser-ui.yml
+  server-screenshots:
+    needs: gate
+    uses: ./.github/workflows/server-screenshots.yml
+  local-sd-test:
+    needs: [gate, native, target, server-proof, server-browser, server-screenshots]
+    if: github.repository == 'OSLogisch/diskOSlogisch' && github.ref == 'refs/heads/experimental/server-mode' && vars.DISKOS_OTA_RELEASE_V2_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    # Respect the existing environment's approval and deployment restrictions.
+    # If branch access is denied, do not alter those restrictions.
+    environment: diskoslogisch-release
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: v257-queue-preview-${{ github.sha }}
+          path: target
+      - name: Verify owner authorization, source, and enrolled root
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ROOT_HASH: ${{ vars.DISKOS_OTA_ROOT_SHA256 }}
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 7a1c65e6c2b60becf63be07fa1317577813cc788
+          git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/logisch-local-sd-test-135.yml'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/experimental/server-mode" --jq .object.sha)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" --jq 'any(.[]; .state == "approved" and (.user.login | ascii_downcase) == "oslogisch" and any(.environments[]; .name == "diskoslogisch-release"))')" = true
+          test "$(cat target/SOURCE_COMMIT)" = "$GITHUB_SHA"
+          (cd target && sha256sum -c SHA256SUMS)
+          test "$(sha256sum release-keys/root.pub.pem | cut -d' ' -f1)" = "$ROOT_HASH"
+          python3 tools/logisch-ota-compat.py
+      - name: Sign beta using enrolled leaf and verify device-compatible SD package
+        env:
+          LEAF_KEY: ${{ secrets.DISKOS_OTA_LEAF_PRIVATE }}
+        run: |
+          set -eu
+          umask 077
+          test -n "$LEAF_KEY"
+          key=$(mktemp "$RUNNER_TEMP/logisch-leaf.XXXXXX")
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$LEAF_KEY" > "$key"
+          unset LEAF_KEY
+          python3 tools/logisch-ota-sign.py --ui target/mq_ui --keys release-keys --leaf "$key" --version 1.3.5 --out signed
+          mkdir local-sd
+          python3 tools/logisch-ota-pack-local.py --assets signed --out local-sd/diskos-update.dos
+          cd local-sd
+          sha256sum diskos-update.dos > SHA256SUMS
+          cat > README.txt <<'EOF'
+          diskOSlogisch 1.3.5 - owner-approved local SD test
+          Software tests passed; physical FiiO hardware acceptance outstanding.
+          V2.57 fork installations with the enrolled root and Local diskOS Update only.
+          Back up SD card. Keep a recovery path and a charged device.
+          Copy diskos-update.dos (not the ZIP) to the root of your microSD card.
+          Pause playback, select Local source, open Settings > Device > Local diskOS Update.
+          Follow prompts, verify playback and WLAN/Hotspot, then Keep or Go back.
+          No WLAN release was published.
+          EOF
+      - uses: actions/upload-artifact@v4
+        with:
+          name: diskoslogisch-1.3.5-local-sd-update
+          path: local-sd/
+          if-no-files-found: error
+          retention-days: 30

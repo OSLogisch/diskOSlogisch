@@ -12,6 +12,7 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include "config.h"
+#include "bt_shortcuts.h"
 
 #define TDIR "/tmp/diskos_cfgtest"
 #define CFGP TDIR "/diskos.conf"
@@ -119,11 +120,30 @@ static void c_txn_rollback(void){
     CASE_DONE();
 }
 
+static void c_bt_shortcuts(void){
+    const char *a="AA:BB:CC:DD:EE:FF",*b="11:22:33:44:55:66";
+    CHECK(!bt_shortcut_get(0)[0] && !bt_shortcut_get(1)[0],"both slots empty");
+    CHECK(bt_shortcut_save(0,a,"Headphones")==0,"left saved");
+    CHECK(bt_shortcut_save(1,b,"Speaker")==0,"right saved");
+    CHECK(!strcmp(bt_shortcut_get(0),a) && !strcmp(bt_shortcut_get(1),b),"independent slots");
+    CHECK(!strcmp(bt_shortcut_name(1),"Speaker"),"friendly name");
+    CHECK(file_has("bt_shortcut_left=AA:BB:CC:DD:EE:FF") && file_has("bt_shortcut_right=11:22:33:44:55:66"),"durable storage");
+    CHECK(bt_shortcut_save(1,"aa:bb:cc:dd:ee:ff","duplicate")==-3,"duplicate blocked case-insensitively");
+    CHECK(bt_shortcut_save(0,"AA;malicious","bad")==-3,"malformed MAC rejected");
+    CHECK(bt_shortcut_save(-1,a,"bad")==-3,"invalid slot rejected");
+    CHECK(bt_shortcut_save(0,"",NULL)==0,"left cleared");
+    CHECK(!bt_shortcut_get(0)[0] && !strcmp(bt_shortcut_get(1),b),"clear only one");
+    CHECK(bt_shortcut_save(0,a,"test\nother=evil")==0 && !file_has("other=evil"),"config line injection blocked");
+    char str[52]; memset(str,'x',46); memcpy(str+46,"\xc3\xa4",3); char out[48];
+    bt_shortcut_name_clean(out,str); CHECK(strlen(out)==46,"UTF-8 boundary retained");
+    CASE_DONE();
+}
 int main(void){
     /* clean slate */
     if(system("rm -rf " TDIR " && mkdir -p " TDIR) != 0){ fprintf(stderr, "setup failed\n"); return 2; }
     struct { const char *name; void (*fn)(void); } cases[] = {
         {"basic_roundtrip",       c_basic},
+        {"bluetooth_shortcuts", c_bt_shortcuts},
         {"reject_too_long",       c_reject_too_long},
         {"overflow_rejected",     c_overflow},
         {"failed_persist_retry",  c_failed_persist_retry},

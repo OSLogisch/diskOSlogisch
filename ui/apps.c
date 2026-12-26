@@ -4,6 +4,7 @@
 #include "theme.h"
 #include "theme_kit.h"
 #include "anim.h"
+#include "bt_shortcuts.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -24,6 +25,7 @@ typedef struct { char name[320]; char exec[320]; } app_t;
 static app_t g_apps[MAX_APPS];
 static int g_napps;
 static lv_obj_t *g_list;
+static lv_obj_t *g_shortcut_icons[2];
 
 static void scan_apps(void){
     g_napps = 0;
@@ -65,7 +67,7 @@ static void settings_row_cb(lv_event_t *e){ if(lv_event_get_code(e)==LV_EVENT_CL
 static void make_tile(const char *icon, const lv_font_t *ifont, const char *name, lv_event_cb_t cb, void *ud){
     lv_obj_t *r = lv_button_create(g_list);
     lv_obj_remove_style_all(r);
-    lv_obj_set_size(r, 128, 108);
+    lv_obj_set_size(r, 128, 100);
     lv_obj_set_style_radius(r, 18, 0);
     lv_obj_set_style_bg_color(r, TC(SURFACE), 0);
     lv_obj_set_style_bg_opa(r, LV_OPA_COVER, 0);
@@ -77,12 +79,12 @@ static void make_tile(const char *icon, const lv_font_t *ifont, const char *name
     lv_label_set_text(ic, icon);
     lv_obj_set_style_text_font(ic, ifont, 0);
     lv_obj_set_style_text_color(ic, TC(TEXT_PRIMARY), 0);
-    lv_obj_align(ic, LV_ALIGN_TOP_MID, 0, 22);
+    lv_obj_align(ic, LV_ALIGN_TOP_MID, 0, 18);
     lv_obj_t *l = lv_label_create(r);
     lv_label_set_text(l, name);
     lv_obj_set_style_text_font(l, TF(UI_14), 0);
     lv_obj_set_style_text_color(l, TC(TEXT_SECONDARY), 0);
-    lv_obj_align(l, LV_ALIGN_BOTTOM_MID, 0, -14);
+    lv_obj_align(l, LV_ALIGN_BOTTOM_MID, 0, -12);
 }
 
 void apps_reload(void){
@@ -100,6 +102,47 @@ void apps_reload(void){
     make_tile(LV_SYMBOL_SETTINGS, TF(ICON_28), "Settings", settings_row_cb, NULL);
 }
 
+void apps_shortcuts_refresh(void){
+    for(int i=0;i<2;i++) if(g_shortcut_icons[i]){
+        const char *mac=bt_shortcut_get(i);
+        lv_obj_set_style_text_color(g_shortcut_icons[i], !mac[0] ? TC(TEXT_MUTED) :
+            !strcasecmp(mac,ui_route_mac()) ? TC(STATUS_INFO) : TC(TEXT_PRIMARY),0);
+    }
+}
+static void shortcut_cb(lv_event_t *e){
+    if(lv_event_get_code(e)==LV_EVENT_CLICKED) bt_shortcut_activate((int)(intptr_t)lv_event_get_user_data(e));
+}
+/* A circular cap at the bottom of the circular physical display. The two child
+ * buttons have independent hit regions and are clipped to the cap's contour. */
+static void make_shortcuts(lv_obj_t *root){
+    lv_obj_t *cap=lv_obj_create(root);
+    lv_obj_remove_style_all(cap);
+    lv_obj_set_pos(cap, 58, 290); lv_obj_set_size(cap,244,244);
+    lv_obj_set_style_radius(cap,LV_RADIUS_CIRCLE,0);
+    lv_obj_set_style_clip_corner(cap,true,0);
+    lv_obj_set_style_bg_color(cap,TC(SURFACE),0);
+    lv_obj_set_style_bg_opa(cap,LV_OPA_COVER,0);
+    lv_obj_clear_flag(cap,LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_CLICKABLE);
+    for(int i=0;i<2;i++){
+        lv_obj_t *b=lv_button_create(cap); lv_obj_remove_style_all(b);
+        lv_obj_set_pos(b, i*122,0); lv_obj_set_size(b,122,70);
+        lv_obj_set_style_bg_color(b,TC(SURFACE_PRESSED),LV_STATE_PRESSED);
+        lv_obj_set_style_bg_opa(b,LV_OPA_COVER,LV_STATE_PRESSED);
+        lv_obj_clear_flag(b,LV_OBJ_FLAG_SCROLLABLE);
+        ui_on(b,shortcut_cb,LV_EVENT_CLICKED,(void*)(intptr_t)i,"apps.bt.shortcut",UI_CORE);
+        lv_obj_t *ic=lv_label_create(b); g_shortcut_icons[i]=ic;
+        lv_label_set_text(ic,i?LV_SYMBOL_VOLUME_MAX:"\xEF\x80\xA5");
+        lv_obj_set_style_text_font(ic,i?theme_font_base(20):TF(ICON_20),0);
+        lv_obj_align(ic,LV_ALIGN_TOP_MID,i?-19:19,28);
+    }
+    lv_obj_t *line=lv_obj_create(cap); lv_obj_remove_style_all(line);
+    lv_obj_set_pos(line,121,0); lv_obj_set_size(line,1,70);
+    lv_obj_set_style_bg_color(line,TC(TEXT_MUTED),0);
+    lv_obj_set_style_bg_opa(line,LV_OPA_50,0);
+    lv_obj_clear_flag(line,LV_OBJ_FLAG_CLICKABLE|LV_OBJ_FLAG_SCROLLABLE);
+    apps_shortcuts_refresh();
+}
+
 void apps_create(lv_obj_t *root){
     lv_obj_set_style_bg_color(root, TC(CANVAS), 0);
     lv_obj_set_style_bg_opa(root, LV_OPA_COVER, 0);
@@ -108,8 +151,8 @@ void apps_create(lv_obj_t *root){
 
     g_list = lv_obj_create(root);
     lv_obj_remove_style_all(g_list);
-    lv_obj_set_pos(g_list, 44, 74); lv_obj_set_size(g_list, 272, 252);
-    lv_obj_set_style_pad_bottom(g_list, 44, 0);   /* bottom tile row scrolls clear of the round bezel */
+    lv_obj_set_pos(g_list, 44, 74); lv_obj_set_size(g_list, 272, 212);
+    lv_obj_set_style_pad_bottom(g_list, 2, 0);   /* fixed shortcut cap has its own space */
     lv_obj_set_style_bg_opa(g_list, LV_OPA_TRANSP, 0);
     lv_obj_set_style_pad_row(g_list, 10, 0);
     lv_obj_set_style_pad_column(g_list, 10, 0);
@@ -119,6 +162,7 @@ void apps_create(lv_obj_t *root){
     lv_obj_set_scrollbar_mode(g_list, LV_SCROLLBAR_MODE_OFF);
 
     apps_reload();
+    make_shortcuts(root);
 }
 
 lv_obj_t *apps_scroller(void){ return g_list; }

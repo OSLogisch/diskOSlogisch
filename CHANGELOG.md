@@ -4,6 +4,74 @@ All notable changes to diskOS are documented here.
 
 Entries follow the Keep a Changelog format, with Added, Changed, and Fixed categories where applicable.
 
+## [1.3.6] - Hotspot hardware diagnosis candidate
+
+- Preserve the non-secret helper exit phase after WLAN rollback, including
+  distinct AP readiness, DHCP, worker and startup timeouts. No credentials
+  or raw radio logs are displayed.
+- Allow bounded, fenced cold-radio interface startup retries and resolve
+  stock tools even when the graphical UI lacks the SSH login PATH.
+- Station WLAN logic and OTA trust remain unchanged. Actual hardware
+  hotspot start is still unverified; the reported warm failure is unresolved.
+
+## [1.3.5] - Independent Hotspot candidate
+
+- Switch to Hotspot from the Wi-Fi settings, independently of Server Mode.
+  Pause the WLAN worker at an idle boundary and reuse the temporary AP
+  supplicant/DHCP transaction instead of replacing the station implementation.
+- Server Connection selects an already-running WLAN or Hotspot; exiting Server
+  Mode leaves Hotspot running. Switching back drains the server first.
+- AP mode preserves the saved WLAN intent, uses ephemeral credentials and no
+  forwarding, and never opens the SD card by itself. Hardware qualification,
+  including cold start and repeated station restoration, is pending.
+- Fix stale Hotspot readiness after supervisor death and refresh the WLAN
+  settings once an inherited recovery fence clears. An unresponsive
+  network-only helper can no longer consume the SD shutdown deadline;
+  recovery fencing remains intact. Add native controller regressions.
+
+## [1.3.4] - WLAN rollback candidate
+
+- Restore the station WLAN implementation byte-for-byte from pre-hotfix
+  commit `c0146bf` (1.3.0).
+- Pause Hotspot in settings and at the server entry point; legacy saved
+  Hotspot selections fall back to ordinary Wi-Fi. SD updates and OTA trust
+  policy remain unchanged.
+- Physical WLAN recovery and SD import are not yet hardware-validated.
+
+## [1.3.3] - WLAN recovery candidate
+
+### Added
+- Local diskOS updates from `diskos-update.dos` in the SD card root. The
+  offline container wraps the six unchanged signed OTA assets, uses the
+  same internal staging and verification path as WLAN, and never writes
+  to the SD card. Restart/rollback semantics and enrolled keys are unchanged.
+- Generate and byte-check the optional offline asset during the existing
+  protected release job. Physical SD import acceptance is still pending.
+
+### Fixed
+- Restore the previously working 1.3.1 station Wi-Fi radio, process and
+  power handling; an unrelated unreadable rfkill entry must not block DHCP.
+- Re-enable Hotspot as a beta using the existing supplicant AP transaction
+  proven in the December 16 SSH session; isolate radio ownership checks
+  from the normal WLAN worker and support association without a station
+  DHCP lease.
+- Verify config-save protection before allocating the AP, and recover
+  partially allocated temporary networks without changing saved networks
+  or needlessly reselecting the station.
+- Accept dynamically allocated WLAN rfkill indices without letting an unrelated
+  disappearing node invalidate a known WLAN. Ignore unrelated long process
+  command lines without accepting an ambiguous owner.
+- Resume a verified empty, idle stock DHCP client with a fresh acquisition
+  instead of waiting indefinitely for release evidence.
+- Bound SD admission even after the radio lease is granted; atomically record
+  the radio fence owner so death during startup cannot strand normal Wi-Fi.
+- Recover a stale unsaved edit marker on cold Hotspot admission only after
+  independently proving stock radio shutdown and absence of both daemons.
+- Cover these failures with native and supervisor lifecycle regressions.
+
+Physical WLAN recovery and the integrated Hotspot are not yet validated.
+No signing or update trust changes.
+
 ## [1.3.2] - candidate
 
 ### Fixed

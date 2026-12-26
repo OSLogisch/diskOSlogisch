@@ -138,7 +138,7 @@ check-theme:
 # normal include/feature flags without needing the stock linker or MIPS compiler.
 .PHONY: check-feature-syntax
 check-feature-syntax:
-	cc $(filter-out -MMD -MP -static,$(CFLAGS)) -fsyntax-only $(addprefix $(APP)/,main.c ipc.c musicdb.c ui.c albumwall.c art.c library.c playlistview.c screenmgr.c settings.c theme.c theme_defs.c theme_kit.c theme_kits.c ui_dialog.c local_queue_ui.c upnext.c apps.c blackjack.c listening_stats.c release_type.c release_catalog.c artist_page.c artist_online.c procrun.c lyrics.c)
+	cc $(filter-out -MMD -MP -static,$(CFLAGS)) -fsyntax-only $(addprefix $(APP)/,main.c ipc.c musicdb.c ui.c albumwall.c art.c library.c playlistview.c screenmgr.c settings.c theme.c theme_defs.c theme_kit.c theme_kits.c ui_dialog.c local_queue_ui.c upnext.c apps.c bt.c blackjack.c listening_stats.c release_type.c release_catalog.c artist_page.c artist_online.c procrun.c lyrics.c)
 
 DEPS_RUNNER := $(APP)/tools/build-native-deps.py
 DEPS_ARGS := --app "$(APP)" --third-party "$(TLS_DIR)" --output "$(DEP_OUT)"
@@ -205,7 +205,7 @@ $(SV_MODE): $(APP)/modes.c $(APP)/server_preview_ui.h $(APP)/server_preview_proc
 $(SV_SETTINGS): $(APP)/settings.c $(APP)/server_preview_connection.h
 	mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -DDISKOS_SERVER_PREVIEW -c $< -o $@
-$(SV_WIFI): $(APP)/wifi.c $(APP)/wifi.h
+$(SV_WIFI): $(APP)/wifi.c $(APP)/wifi.h $(APP)/modes.h $(APP)/server_preview_hotspot_view.h
 	mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -DDISKOS_SERVER_PREVIEW -c $< -o $@
 $(SV_MAIN): $(APP)/main.c $(APP)/server_sd_gate.h $(APP)/sdio.h

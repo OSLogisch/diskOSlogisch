@@ -598,25 +598,62 @@ static int sha_rejected(int ufd, const char *sha){
     return 0;
 }
 
-int ota_stage(const ota_paths_t *p, const char *running, const char *tag, ota_prog_t *pg){
-    char kep[16], uep[16], path[300];
+/* Local imports are a single bounded, path-free container, never an archive
+ * extractor. The card is read-only; all staged bytes go to the private internal
+ * directory, and the installed rootfs verifier sees exactly those bytes. */
+static int local_read(int fd, void *buf, size_t size){
+    unsigned char *b=buf;
+    while(size){ ssize_t n=read(fd,b,size); if(n<0&&errno==EINTR)continue;
+        if(n<=0)return 0;
+        b+=n;size-=(size_t)n;
+    }
+    return 1;
+}
+static int local_copy(int fd,int ifd,const char *name,long long size,ota_prog_t *pg,long long base){
+    int out=openat(ifd,name,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
+    if(out<0)return OTA_E_IO;
+    unsigned char buf[16384];long long done=0;int rc=OTA_OK;
+    while(done<size){
+        if(atomic_load(&pg->cancel)){rc=OTA_E_CANCEL;break;}
+        size_t n=(size-done)>(long long)sizeof buf?sizeof buf:(size_t)(size-done);
+        if(!local_read(fd,buf,n)){rc=OTA_E_MEDIA;break;}
+        size_t pos=0;
+        while(pos<n){ssize_t w=write(out,buf+pos,n-pos);if(w<0&&errno==EINTR)continue;
+            if(w<=0){rc=OTA_E_IO;break;}pos+=(size_t)w;}
+        if(rc!=OTA_OK)break;
+        done+=(long long)n;atomic_store(&pg->done,(long)(base+done));
+    }
+    if(close(out)!=0&&rc==OTA_OK)rc=OTA_E_IO;
+    return rc;
+}
+static int ota_stage_impl(const ota_paths_t *p, const char *running, const char *tag, int local_fd,
+                          const uint32_t *local_sizes, ota_prog_t *pg){
+    const int local=local_fd>=0;
+    char kep[16], uep[16];
     atomic_store(&pg->done, 0); atomic_store(&pg->total, 0); atomic_store(&pg->phase, 1); pg->need_free = 0; pg->version[0] = 0;
 
     if(!ota_supported(p)) return OTA_E_UNSUPPORTED;
     if(read_epochs(p, kep, uep, sizeof kep) != 0) return OTA_E_UNSUPPORTED;
     int tv[3];
     if(ota_ver_parse(running, 0, tv) != 0) return OTA_E_OLDER;
-    if(ota_ver_parse(tag, 1, tv) != 0) return OTA_E_BAD;                       /* the whole tag must be vN.N.N */
-    if(ota_ver_cmp(running, 0, tag, 1) != -1) return OTA_E_OLDER;              /* only strictly newer */
+    if(!local && ota_ver_parse(tag, 1, tv) != 0) return OTA_E_BAD;                       /* the whole tag must be vN.N.N */
+    if(!local && ota_ver_cmp(running, 0, tag, 1) != -1) return OTA_E_OLDER;              /* only strictly newer */
     int64_t fr = ota_free_bytes(p->data_root);
     if(fr < OTA_MARGIN){ pg->need_free = OTA_MARGIN; return OTA_E_SPACE; }
+    if(local){
+        long long total=0;for(int i=0;i<OTA_NFILES;i++)total+=local_sizes[i];
+        pg->need_free=total+local_sizes[OTA_UI_IDX]+OTA_MARGIN;
+        if(fr<pg->need_free)return OTA_E_SPACE;
+        atomic_store(&pg->total,(long)total);
+        if(atomic_load(&pg->cancel))return OTA_E_CANCEL;
+    }
 
     int ufd = open_updates(p), ifd = -1;
     if(ufd < 0) return OTA_E_IO;                                               /* a link, a foreign owner or an unfixable mode: refuse */
     /* defence in depth: the last accepted epoch (wipeable, so never lower than the baked floor); same floor boot uses: accepted + 1 */
     char acc[128], av[16];
     if(read_at(ufd, "accepted", acc, sizeof acc) > 0 && sys_kv(acc, "epoch", av, sizeof av) == 0 && all_digits(av, 9) && atol(av) + 1 > atol(uep))
-        snprintf(uep, sizeof uep, "%ld", atol(av) + 1);
+        snprintf(uep, sizeof uep, "%u", (unsigned)atol(av) + 1u);
     /* an interrupted pending replacement: put the aside copy back, or drop a stale one */
     struct stat sb;
     if(fstatat(ufd, "pending", &sb, AT_SYMLINK_NOFOLLOW) != 0 && fstatat(ufd, "pending.old", &sb, AT_SYMLINK_NOFOLLOW) == 0) renameat(ufd, "pending.old", ufd, "pending");
@@ -640,14 +677,19 @@ int ota_stage(const ota_paths_t *p, const char *running, const char *tag, ota_pr
             int64_t need = 2 * ui_size + OTA_MARGIN;                            /* boot copies pending/mq_ui next to the live one */
             fr = ota_free_bytes(p->data_root);
             if(fr < need){ pg->need_free = need; return fin(ufd, ifd, OTA_E_SPACE); }
-            atomic_store(&pg->total, (long)(base + ui_size));
+            if(!local)atomic_store(&pg->total, (long)(base + ui_size));
             cap = ui_size;
         }
-        int rc = dl_file(p, tag, OTA_FILES[i].asset, ifd, OTA_FILES[i].local, cap, pg, base);
+        if(local && (local_sizes[i]>(uint64_t)cap || (i==OTA_UI_IDX && local_sizes[i]!=(uint64_t)cap)))
+            return fin(ufd,ifd,OTA_E_BAD);
+        int rc = local ? local_copy(local_fd,ifd,OTA_FILES[i].local,local_sizes[i],pg,base)
+                       : dl_file(p, tag, OTA_FILES[i].asset, ifd, OTA_FILES[i].local, cap, pg, base);
         if(rc != OTA_OK) return fin(ufd, ifd, rc);
         if(fstatat(ifd, OTA_FILES[i].local, &sb, AT_SYMLINK_NOFOLLOW) == 0) base += (long long)sb.st_size;
     }
 
+    if(local){ unsigned char extra;ssize_t n;do{n=read(local_fd,&extra,1);}while(n<0&&errno==EINTR);
+        if(n!=0)return fin(ufd,ifd,n<0?OTA_E_MEDIA:OTA_E_BAD); }
     /* verify BEFORE staging, with the RO root key and floors */
     atomic_store(&pg->phase, 2);
     if(atomic_load(&pg->cancel)) return fin(ufd, ifd, OTA_E_CANCEL);
@@ -660,7 +702,7 @@ int ota_stage(const ota_paths_t *p, const char *running, const char *tag, ota_pr
     if(strncmp(out, "OK ", 3) != 0 || tok(out, "version", ver, sizeof ver) != 0 || tok(out, "epoch", ep, sizeof ep) != 0 || !all_digits(ep, 18)) return fin(ufd, ifd, OTA_E_BAD);
     if(ota_ver_parse(ver, 0, tv) != 0) return fin(ufd, ifd, OTA_E_BAD);                  /* signed version must be strict N.N.N too */
     if(ota_ver_cmp(running, 0, ver, 0) != -1) return fin(ufd, ifd, OTA_E_OLDER);         /* a validly signed OLD bundle replayed under a new tag */
-    if(ota_ver_cmp(tag, 1, ver, 0) != 0) return fin(ufd, ifd, OTA_E_BAD);                /* signed version must be the release's */
+    if(!local && ota_ver_cmp(tag, 1, ver, 0) != 0) return fin(ufd, ifd, OTA_E_BAD);                /* signed version must be the release's */
 
     /* commit: ready last, fsync everything (errors are failures), keep the old pending until the new one is durable */
     if(!ota_begin_commit(pg)) return fin(ufd, ifd, OTA_E_CANCEL);
@@ -685,8 +727,40 @@ int ota_stage(const ota_paths_t *p, const char *running, const char *tag, ota_pr
     }
     if(had){ rm_at(ufd, "pending.old", 0); fsync(ufd); }                        /* the old bundle goes only now (best effort: a leftover is swept next time) */
     snprintf(pg->version, sizeof pg->version, "%s", ver);
-    (void)path;
     return fin(ufd, ifd, OTA_OK);
+}
+
+int ota_stage(const ota_paths_t *p,const char *running,const char *tag,ota_prog_t *pg){
+    return ota_stage_impl(p,running,tag,-1,NULL,pg);
+}
+int ota_stage_local(const ota_paths_t *p,const char *running,const char *sd_root,ota_prog_t *pg){
+    if(atomic_load(&pg->cancel))return OTA_E_CANCEL;
+    int dir=open(sd_root,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    if(dir<0)return OTA_E_MEDIA;
+    struct stat item;
+    if(fstatat(dir,OTA_LOCAL_NAME,&item,AT_SYMLINK_NOFOLLOW)!=0){int err=errno;close(dir);return err==ENOENT?OTA_E_LOCAL_FILE:OTA_E_MEDIA;}
+    if(!S_ISREG(item.st_mode)){close(dir);return OTA_E_BAD;}
+    int fd=openat(dir,OTA_LOCAL_NAME,O_RDONLY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC);
+    int err=errno;close(dir);
+    if(fd<0)return err==ENOENT?OTA_E_LOCAL_FILE:OTA_E_BAD;
+    struct stat st;unsigned char header[OTA_LOCAL_HEADER];uint32_t sizes[OTA_NFILES];
+    long long total=OTA_LOCAL_HEADER;int rc=OTA_E_BAD;
+    /* Reject devices, FIFOs, links and oversize files before reading anything. */
+    if(fstat(fd,&st)!=0||!S_ISREG(st.st_mode)||st.st_dev!=item.st_dev||st.st_ino!=item.st_ino||st.st_size<OTA_LOCAL_HEADER||
+       st.st_size>OTA_LOCAL_HEADER+OTA_MAX_UI+32768)goto done;
+    if(!local_read(fd,header,sizeof header)){rc=OTA_E_MEDIA;goto done;}
+    if(memcmp(header,OTA_LOCAL_MAGIC,8))goto done;
+    for(int i=0;i<OTA_NFILES;i++){
+        const unsigned char *b=header+8+4*i;
+        sizes[i]=(uint32_t)b[0]|(uint32_t)b[1]<<8|(uint32_t)b[2]<<16|(uint32_t)b[3]<<24;
+        long long cap=i==OTA_UI_IDX?OTA_MAX_UI:OTA_FILES[i].cap;
+        if(!sizes[i]||sizes[i]>(uint64_t)cap)goto done;
+        total+=sizes[i];
+    }
+    if(total!=st.st_size)goto done;
+    rc=ota_stage_impl(p,running,NULL,fd,sizes,pg);
+done:
+    close(fd);return rc;
 }
 
 int ota_allowed(void){ return cfg_get_int("ota_allow", 1) != 0; }
@@ -818,6 +892,8 @@ const char *ota_err_text(int code){
     case OTA_E_SIG: return "Update rejected - not signed by diskOS";
     case OTA_E_OLDER: return "Update refused - older than what you have";
     case OTA_E_BAD: return "Update rejected - the download is damaged";
+    case OTA_E_LOCAL_FILE: return "No diskos-update.dos in the SD card root";
+    case OTA_E_MEDIA: return "SD card unavailable or removed. Return to Local and try again.";
     case OTA_E_REJECTED: return "Update refused - this version was rolled back on this device";
     default: return "Couldn't save the update. Try again.";
     }

@@ -5,7 +5,7 @@
 #include "lvgl/lvgl.h"
 #include "ipc.h"
 #include <stdbool.h>
-enum { SCR_HOME, SCR_LIBRARY, SCR_NOWPLAYING, SCR_SETTINGS, SCR_SETTING_DETAIL, SCR_SEARCH, SCR_SAVER, SCR_QUICK, SCR_SONGINFO, SCR_NPMENU, SCR_TUNE, SCR_EQ, SCR_APPS, SCR_NPHUB, SCR_PLPICK, SCR_PLVIEW, SCR_WIFI, SCR_WIFI_INFO, SCR_BT, SCR_BT_INFO, SCR_WEATHER, SCR_LYRICS, SCR_COLORPICK, SCR_LASTFM, SCR_WORKMODE, SCR_DEBUG, SCR_FOLDER, SCR_BOOKS, SCR_CHAPTERS, SCR_SETLIST, SCR_QSCONFIG, SCR_ALBUMWALL, SCR_UPNEXT, SCR_DATETIME, SCR_CASTPICK, SCR_CUSTOM_PICKER, SCR_CUSTOM_PAGE, SCR_CUSTOM_OVERLAYS, SCR_CUSTOM_FONT, SCR_CUSTOM_PREVIEW, SCR_DEVICE_NAMES, SCR_BLACKJACK, SCR_LISTENING_STATS, SCR_COUNT };
+enum { SCR_HOME, SCR_LIBRARY, SCR_NOWPLAYING, SCR_SETTINGS, SCR_SETTING_DETAIL, SCR_SEARCH, SCR_SAVER, SCR_QUICK, SCR_SONGINFO, SCR_NPMENU, SCR_TUNE, SCR_EQ, SCR_APPS, SCR_NPHUB, SCR_PLPICK, SCR_PLVIEW, SCR_WIFI, SCR_WIFI_INFO, SCR_BT, SCR_BT_INFO, SCR_WEATHER, SCR_LYRICS, SCR_COLORPICK, SCR_LASTFM, SCR_WORKMODE, SCR_DEBUG, SCR_FOLDER, SCR_BOOKS, SCR_CHAPTERS, SCR_SETLIST, SCR_QSCONFIG, SCR_ALBUMWALL, SCR_UPNEXT, SCR_DATETIME, SCR_CASTPICK, SCR_CUSTOM_PICKER, SCR_CUSTOM_PAGE, SCR_CUSTOM_OVERLAYS, SCR_CUSTOM_FONT, SCR_CUSTOM_PREVIEW, SCR_DEVICE_NAMES, SCR_BLACKJACK, SCR_LISTENING_STATS, SCR_BT_SHORTCUTS, SCR_COUNT };
 void screens_init(void);
 void screen_show(int which);
 /* Return to the nearest visit in history, or open normally if it is absent. */
@@ -149,6 +149,9 @@ void wifi_info_open(void);
 /* bluetooth settings (bt.c) */
 void bt_create(lv_obj_t *root);
 void bt_open(void);
+void bt_shortcuts_create(lv_obj_t *root);
+void bt_shortcuts_enter(void);
+void bt_shortcut_activate(int slot);
 int  bt_toggle(void);          /* Quick Settings tile short-press: flip BT + persist, returns new state */
 int bt_radio_cached(void);     /* UI-published radio observation */
 int bt_radio_probe(void);      /* native rfkill; UI-published intent fallback, worker-safe */
@@ -189,6 +192,7 @@ const lv_font_t *ui_text_font(int px);     /* fallback-chained user-text font (1
 /* apps launcher (apps.c) + launch hook (main.c) */
 void apps_create(lv_obj_t *root);
 void apps_reload(void);
+void apps_shortcuts_refresh(void);
 void blackjack_create(lv_obj_t *root);
 void blackjack_open(void);
 lv_obj_t *blackjack_scroller(void);

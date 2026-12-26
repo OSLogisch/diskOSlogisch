@@ -25,6 +25,13 @@ int  modes_local_init(int with_gadget); /* route-aware local init: 0642/0666/065
 #ifdef DISKOS_SERVER_PREVIEW
 /* UI-owner-thread lifecycle, includes pending SD restoration. */
 int modes_server_active(void);
+enum { HOTSPOT_OFF, HOTSPOT_STARTING, HOTSPOT_ACTIVE, HOTSPOT_STOPPING, HOTSPOT_RECOVERY };
+int modes_hotspot_state(void);
+int modes_hotspot_ready(void);
+const char *modes_hotspot_password(void);
+void modes_hotspot_toggle(void);
+void modes_hotspot_stop(void);
+int modes_hotspot_busy(void);
 void modes_server_stop(void);
 int ui_server_preview_can_start(void);
 #endif

@@ -137,3 +137,68 @@ For Queue qualification, use the
 into `LIST_SONG_*` can be identified in the pinned player, but separate
 stock consumers still reference the custom playlist tables. A matching
 copy hash is insufficient to establish when those consumers release the slot.
+
+### 1.3.6 independent Hotspot follow-up
+
+The archived V2.57 SSH test recorded `freq=2437`, `mode=AP`,
+`wpa_state=COMPLETED` for 18 successive polls and requested station
+restoration. Its output was filtered: it establishes AP state, but not
+whether the status reply included an ID, nor iPhone DHCP success.
+The UI helper now also accepts an omitted status ID only when the SSID and
+a unique CURRENT profile in LIST_NETWORKS match its own temporary profile.
+An explicit wrong ID is still rejected. The cold Hotspot lease now lets
+the ordinary station worker finish shutdown before it parks.
+
+Re-test the warm and cold paths on V2.57. If startup fails, record the H-code
+shown after rollback (H46 is AP readiness, H26 is DHCP, H22 is cold radio
+readiness). The host regressions simulate both failures; they cannot establish
+which failure occurred on the physical Disc or qualify DHCP or RF operation.
+No station settings, driver files, or signature checks are changed by this
+follow-up.
+
+Cold-start compatibility follow-up: the fenced supervisor may now admit
+a confirmed soft-blocked radio with no stock daemons when the SDIO netdev
+is genuinely absent, rather than requiring `wlan0` before unblocking.
+An existing netdev with unknown flags, a hard block or an active WLAN
+owner still fails closed. Verify the AP and DHCP only after the interface
+appears, then verify rfkill is blocked and the interface is down or absent
+on exit. Cold helper startup is capped at 45 seconds; warm remains 30.
+UI dnsmasq no longer requires optional logging flags; indefinite sessions
+discard daemon logs to avoid unbounded tmpfs growth. Finite manual SSH
+proof retains its DHCP logs. These compatibility cases are host-mode
+regressions, not evidence that the physical Disc had these failures.
+
+### H26 DHCP recovery
+
+The original V2.57 dnsmasq 2.80 binary accepted the SSH arguments and
+bound UDP/67 in warm and cold MIPS-emulated interfaces (diagnostic run
+51547447943). This does not identify the cause of H26 on the actual Disc.
+The UI now requires the tracked DHCP child to own the real IPv4 UDP/67
+socket before publishing AP_ACTIVE. If dnsmasq exits or fails to bind
+within five polls, drain only that child, recheck the AP and forwarding
+fence, and try the stock BusyBox udhcpd in foreground mode on wlan0.
+The fallback uses the same address, subnet and lease pool, with no DNS
+or default gateway, and its configuration and leases reside only in RAM.
+A foreign UDP/67 listener is never stopped (H47); failed fallback is H48;
+unreadable socket state is H49. Startup deadlines are now 40 seconds
+warm and 55 seconds cold. Manual SSH proof remains dnsmasq-only.
+
+Hardware qualification: connect a phone in each path, verify an address
+192.168.4.20–49/24, access the authenticated server at 192.168.4.1:8080,
+switch back to WLAN and verify a known saved network, DHCP and internet.
+Repeat after a cold start and after ending a server session. Do not
+interpret a successful host or emulation check as an RF/hardware pass.
+
+The fallback was subsequently qualified against the extracted original
+V2.57 MIPS BusyBox 1.31.1 in isolated network namespaces (GitHub Actions
+run 51549924878). Both cold and warm veth cases completed real
+DHCP discovery/offer/request/ack with a 300-second lease in the
+192.168.4.20–49 pool, correct subnet and server identifier, and empty
+router/DNS options. This qualifies the fallback protocol and configuration,
+not the physical radio or actual H26 cause.
+
+For 1.3.8, DHCP ownership is checked again immediately before AP_ACTIVE
+and while the session runs. Two consecutive missing/foreign listener
+observations cause safe rollback, instead of advertising a nonfunctional
+hotspot indefinitely. The station worker, saved-profile selection and
+stock Wi-Fi driver paths are unchanged from the preceding fixes.

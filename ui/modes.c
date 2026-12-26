@@ -332,8 +332,7 @@ int modes_server_active(void){return sp_timer!=NULL;}
 void modes_server_stop(void){
     if(!sp_timer)return;
     sp_exiting=1;
-    if(sh_session)lv_timer_ready(sp_timer);
-    else sp_stop(&sp,lv_tick_get());
+    sp_worker_stop(lv_tick_get());
 }
 #endif
 

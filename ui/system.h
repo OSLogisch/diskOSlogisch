@@ -67,6 +67,7 @@ int  sys_reset_settings(void);           /* 0 ok, -1 nothing changed, -2 file ch
 /* Settings rows (settings.c). Each takes the row's (unused) value argument. */
 void system_about_open(int v);
 void system_update_sd_open(int v);
+void system_local_update_open(int v);
 void system_check_update_open(int v);
 /* UI thread only. The scheduler supplies eligibility and reserves the cooldown.
  * Start returns 1 when launched, 0 when busy/blocked or thread creation failed.
@@ -80,6 +81,7 @@ void system_ota_auto_changed(int v);
 int ui_screen_backlight_on(void); /* main.c: backlight state without waking the screen */
 int ui_ota_idle(void); /* main.c: lit, idle navigation, local media, no transition */
 void system_ota_check_cancel_auto(void);
+int system_ota_update_busy(void); /* UI thread: download or SD import owns staging */
 void system_ota_allow_changed(int v);  /* row hook: OFF with a staged update asks to discard it (switch stays ON until Discard) */
 void settings_row_values_refresh(void);  /* settings.c: re-read every visible row value */
 void system_reset_open(int v);

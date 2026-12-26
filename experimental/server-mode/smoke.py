@@ -45,7 +45,7 @@ with tempfile.TemporaryDirectory() as tmp:
     try:
         assert p.stdout.readline().startswith("URL ")
         code=p.stdout.readline().strip().split()[1]
-        assert len(code)==32
+        assert len(code)==6 and set(code)<=set("0123456789ABCDEFGHJKMNPQRSTVWXYZ")
         def request(path, headers=None, method="GET"):
             conn=http.client.HTTPConnection("127.0.0.1",port,timeout=8)
             try:
@@ -66,6 +66,8 @@ with tempfile.TemporaryDirectory() as tmp:
         assert request("/api/mkdir?path=blocked",{**auth,"X-Server-Preview":"1"},"POST")[0]==403
         assert not (root/"blocked").exists()
         assert request("/api/files",{"Authorization":"Bearer "+"0"*32})[0]==401
+        wrong=("1" if code[0]=="0" else "0")+code[1:]
+        assert request("/api/session",{"Authorization":"Bearer "+wrong},"POST")[0]==401
         assert request("/api/files",{**auth,"Host":"attacker.example"})[0]==400
         assert request("/api/session",method="POST")[0]==401
         status,body,h=request("/api/session",auth,"POST")
@@ -214,6 +216,17 @@ with tempfile.TemporaryDirectory() as tmp:
         assert status==204 and "Max-Age=" not in headers["Set-Cookie"]
         cookie={"Cookie":headers["Set-Cookie"].split(";")[0]}
         assert request("/api/files",cookie)[0]==200
+        wrong=("1" if code[0]=="0" else "0")+code[1:]
+        for i in range(5):
+            h={"Authorization":"Bearer "+wrong} if i%2==0 else {"Cookie":"diskos_preview="+wrong}
+            assert request("/api/files",h)[0]==401
+            if i<4: assert request("/api/files",cookie)[0]==200
+        assert request("/api/files",cookie)[0]==429
+        assert request("/api/session",{"Authorization":"Bearer "+code},"POST")[0]==429
+        assert request("/api/files",{"Authorization":"Bearer "+wrong})[0]==429
+        assert request("/api/files",{"Cookie":"diskos_preview="+wrong})[0]==429
+        assert request("/")[0]==200 and request("/api/files")[0]==401
+        print("PASS: six-character access code and shared bearer/cookie guess limit")
     finally:
         p.terminate()
         assert p.wait(timeout=6)==0

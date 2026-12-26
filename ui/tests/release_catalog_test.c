@@ -84,7 +84,7 @@ int main(void){
     assert(release_catalog_get(&r)==7); /* same generation, no extra scan */
     assert(atomic_load(&parsed)==4+extra); /* repeated paths share persistent entry */
     atomic_fetch_add(&library,1);assert(release_catalog_get(&r)==-2);assert(ready(&r)==7);
-    assert(atomic_load(&parsed)==4+extra); /* unchanged files need stat only */
+    assert(atomic_load(&parsed)==5+extra); /* retry one negative, keep positive cache hits */
     /* Simulate a cache from the old parser, including a wrong but otherwise
      * valid cached classification. A new generation must rebuild it. */
     sqlite3 *old=NULL;assert(sqlite3_open(RC_CACHE_PATH,&old)==SQLITE_OK);
@@ -92,11 +92,11 @@ int main(void){
     sqlite3_close(old);
     atomic_fetch_add(&library,1);assert(release_catalog_get(&r)==-2);n=ready(&r);
     assert(n==7 && find(r,n,"Artist B","Shared")->kind==RELEASE_EP);
-    assert(atomic_load(&parsed)==8+2*extra);
+    assert(atomic_load(&parsed)==9+2*extra);
     tags(p[1],"RELEASETYPE=album");atomic_fetch_add(&library,1);
     assert(release_catalog_get(&r)==-2);n=ready(&r);
     assert(n==7 && find(r,n,"Artist B","Shared")->kind==RELEASE_ALBUM);
-    assert(atomic_load(&parsed)==9+2*extra); /* only edited file opened */
+    assert(atomic_load(&parsed)==11+2*extra); /* edited file plus negative re-read */
     tags(p[1],"RELEASETYPE=ep");atomic_fetch_add(&sd_generation,1);
     assert(release_catalog_get(&r)==-2);n=ready(&r);
     assert(find(r,n,"Artist B","Shared")->kind==RELEASE_EP);
@@ -106,10 +106,10 @@ int main(void){
     atomic_fetch_add(&library,1);assert(release_catalog_get(&r)==-2);n=ready(&r);
     assert(find(r,n,"Artist A","Shared")->kind==RELEASE_UNKNOWN);
     assert(find(r,n,"Artist A","Shared")->unreadable==1 && !find(r,n,"Artist A","Shared")->untagged);
-    tags(p[0],"RELEASETYPE=album");
+    tags(p[0],"RELEASETYPE=ep");
     assert(release_catalog_get(&r)==7);
     release_catalog_retry();assert(release_catalog_get(&r)==-2);n=ready(&r);
-    assert(find(r,n,"Artist A","Shared")->kind==RELEASE_ALBUM);
+    assert(find(r,n,"Artist A","Shared")->kind==RELEASE_EP);
     release_catalog_retry();assert(release_catalog_get(&r)==7);
     atomic_fetch_add(&media,1);atomic_store(&allowed,0);
     assert(release_catalog_get(&r)==-1 && !r);
@@ -141,6 +141,9 @@ int main(void){
     assert(release_catalog_override(&key)==RELEASE_SINGLE);
     assert(release_catalog_get(&r)==-2);n=ready(&r);
     assert(find(r,n,"Souly","Album with unindexed paths")->kind==RELEASE_SINGLE);
+    rc_release info;
+    assert(release_catalog_cached_info(&key,&info) && info.kind==RELEASE_SINGLE &&
+           info.detected_kind==RELEASE_ALBUM && info.unreadable==2);
     assert(find(r,n,"Other artist","Album with unindexed paths")->kind==RELEASE_ALBUM);
     assert(find(r,n,"Souly","Unknown path")->kind==RELEASE_UNKNOWN);
     assert(unlink(RC_CACHE_PATH)==0);
@@ -151,6 +154,98 @@ int main(void){
     assert(release_catalog_override(&key)==RC_RELEASE_AUTOMATIC);
     assert(release_catalog_get(&r)==-2);n=ready(&r);
     assert(find(r,n,"Souly","Album with unindexed paths")->kind==RELEASE_ALBUM);
+    /* Unknown stays Unclassified, including after clearing an override. */
+    mdb_album_key_t unknown=find(r,n,"Souly","Unknown path")->key;
+    assert(release_catalog_set_override(&unknown,RELEASE_UNKNOWN));
+    assert(release_catalog_get(&r)==-2);n=ready(&r);
+    assert(find(r,n,"Souly","Unknown path")->kind==RELEASE_UNKNOWN);
+    assert(release_catalog_set_override(&unknown,RC_RELEASE_AUTOMATIC));
+    assert(release_catalog_get(&r)==-2);n=ready(&r);
+    assert(find(r,n,"Souly","Unknown path")->kind==RELEASE_UNKNOWN);
+    /* Exercise the exact catalogue path, optionally with a real reference
+     * supplied locally. Never copy user music into the repository. */
+    const char *reference=getenv("DISKOS_REFERENCE_FLAC");
+    if(!reference)reference=p[0];
+    assert(sqlite3_open(RC_DB_PATH,&db)==SQLITE_OK);
+    assert(sqlite3_exec(db,"DELETE FROM SONG",NULL,NULL,NULL)==SQLITE_OK);
+    row(db,"Reference artist","Reference album",reference,1);
+    sqlite3_close(db);
+    atomic_fetch_add(&library,1);assert(release_catalog_get(&r)==-2);n=ready(&r);
+    assert(n==1 && rc_matches(&r[0],RELEASE_ALBUM) && !r[0].untagged && !r[0].unreadable);
+    /* Model a negative entry whose stat identity still matches (e.g. a tag
+     * edit with preserved timestamps). Old code skips reading the file. */
+    assert(sqlite3_open(RC_CACHE_PATH,&old)==SQLITE_OK);
+    assert(sqlite3_exec(old,"UPDATE TAGS SET KIND=0",NULL,NULL,NULL)==SQLITE_OK);
+    sqlite3_close(old);
+    atomic_fetch_add(&library,1);assert(release_catalog_get(&r)==-2);n=ready(&r);
+    assert(n==1 && rc_matches(&r[0],RELEASE_ALBUM) && !r[0].untagged && !r[0].unreadable);
+    assert(!rc_matches(&r[0],RELEASE_UNKNOWN));
+    assert(sqlite3_open(RC_CACHE_PATH,&old)==SQLITE_OK);
+    assert(sqlite3_exec(old,"UPDATE TAGS SET KIND=4",NULL,NULL,NULL)==SQLITE_OK);
+    sqlite3_close(old);
+    atomic_fetch_add(&library,1);assert(release_catalog_get(&r)==-2);n=ready(&r);
+    assert(n==1 && rc_matches(&r[0],RELEASE_ALBUM) && r[0].detected_kind==RELEASE_ALBUM);
+    assert(!rc_matches(&r[0],RELEASE_UNKNOWN));
+    puts("reference album: direct catalogue and stale negative/conflict cache regressions passed");
+
+    /* Both positive tag hits (including those hidden by manual categories)
+     * must be bypassed on a manual scan, but not on an automatic scan. */
+    tags(p[1],"RELEASETYPE=ep");
+    assert(sqlite3_open(RC_DB_PATH,&db)==SQLITE_OK);
+    row(db,"Reference artist","Second release",p[1],1);
+    sqlite3_close(db);
+    atomic_fetch_add(&library,1);assert(release_catalog_get(&r)==-2);n=ready(&r);
+    assert(n==2 && find(r,n,"Reference artist","Second release")->kind==RELEASE_EP);
+    key=find(r,n,"Reference artist","Second release")->key;
+    assert(release_catalog_set_override(&key,RELEASE_SINGLE));
+    n=ready(&r);assert(n==2);
+    assert(sqlite3_open(RC_CACHE_PATH,&old)==SQLITE_OK);
+    assert(sqlite3_exec(old,"UPDATE TAGS SET KIND=3",NULL,NULL,NULL)==SQLITE_OK);
+    sqlite3_close(old);
+    int reads=atomic_load(&parsed);
+    atomic_fetch_add(&library,1);assert(release_catalog_get(&r)==-2);n=ready(&r);
+    assert(n==2 && find(r,n,"Reference artist","Reference album")->kind==RELEASE_SINGLE);
+    assert(atomic_load(&parsed)==reads); /* automatic scan preserves positive hits */
+    atomic_fetch_add(&library,1);release_catalog_request_refresh();
+    assert(!release_catalog_cached_info(&key,&info));
+    release_catalog_service_refresh(); /* background pass without opening a category */
+    for(int i=0;i<3000&&!release_catalog_cached_info(&key,&info);i++){
+        release_catalog_poll();usleep(1000);
+    }
+    assert(release_catalog_cached_info(&key,&info));
+    n=release_catalog_get(&r);
+    assert(n==2 && atomic_load(&parsed)==reads+2);
+    assert(find(r,n,"Reference artist","Reference album")->kind==RELEASE_ALBUM);
+    assert(release_catalog_cached_info(&key,&info) && info.kind==RELEASE_SINGLE &&
+           info.detected_kind==RELEASE_EP); /* explicit override is preserved */
+    reads=atomic_load(&parsed);
+    atomic_fetch_add(&library,1);assert(release_catalog_get(&r)==-2);n=ready(&r);
+    assert(n==2 && atomic_load(&parsed)==reads); /* normal cache restored */
+    /* Request while a worker is in-flight: an older result cannot consume
+     * the new request, even if its library epoch is still current. */
+    atomic_fetch_add(&library,1);assert(release_catalog_get(&r)==-2);
+    release_catalog_request_refresh();
+    release_catalog_service_refresh();
+    n=ready(&r);assert(n==2 && atomic_load(&parsed)==reads+2);
+    release_catalog_service_refresh();
+    assert(release_catalog_get(&r)==2 && atomic_load(&parsed)==reads+2);
+    /* An unreadable path must not force re-reading every good file on
+     * subsequent automatic updates. Its stale entry is dropped atomically. */
+    assert(sqlite3_open(RC_DB_PATH,&db)==SQLITE_OK);
+    row(db,"Reference artist","Missing release",p[2],1);
+    sqlite3_close(db);
+    atomic_fetch_add(&library,1);release_catalog_request_refresh();
+    release_catalog_service_refresh();n=ready(&r);
+    assert(n==3 && find(r,n,"Reference artist","Missing release")->unreadable==1);
+    reads=atomic_load(&parsed);
+    atomic_fetch_add(&library,1);assert(release_catalog_get(&r)==-2);n=ready(&r);
+    assert(n==3 && atomic_load(&parsed)==reads);
+    tags(p[2],"RELEASETYPE=album");
+    release_catalog_retry();n=ready(&r);
+    assert(n==3 && atomic_load(&parsed)==reads+1 &&
+           find(r,n,"Reference artist","Missing release")->kind==RELEASE_ALBUM);
+    puts("manual scan: all positive tags refreshed, automatic cache and overrides preserved");
+    unlink(p[2]);unlink(p[1]);
     unlink(RC_CACHE_PATH ".overrides");
     unlink(p[0]);unlink(RC_DB_PATH);rmdir(dir);
     unlink(RC_CACHE_PATH);

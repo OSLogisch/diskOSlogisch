@@ -10,6 +10,7 @@
 extern int ui_screen_backlight_on(void);
 #include "theme.h"
 #include "theme_kit.h"
+#include "bt_shortcuts.h"
 #include "config.h"       /* cfg_get_int/cfg_set_int: persist the BT on/off intent */
 #include "bt_codec_observe.h"
 #include "bt_prepare.h"
@@ -73,6 +74,9 @@ static void scan_abort(void);             /* fwd */
 static void scan_kick(void);              /* fwd - off-thread re-enumerate (no discovery window) */
 static void bt_autoroute_start(void);      /* fwd */
 static void bt_autoroute_stop(void);       /* fwd */
+static void shortcut_cancel(void);
+static void shortcut_power_failed(void);
+static void shortcut_render(void);
 static void bootrestore_cancel(void);      /* fwd - every explicit enable/disable supersedes boot observation */
 
 /* The refresh glyph INSIDE the "Scanning" message spins while a scan runs. It lives
@@ -478,6 +482,7 @@ static void bt_enable(void){
      * bluetoothd), not here, so it never races the patchram attach. */
 }
 static void bt_disable(void){
+    shortcut_cancel();
     bootrestore_cancel();   /* Off must also cancel the independent boot observer */
 #ifdef DISKOS_TEST_BT_PREPARE
     ui_bt_route_prepare_cancel();
@@ -699,7 +704,7 @@ static int bt_info_prop(const char *buf, const char *key, char *out, int cap){
 #define BT_CONNECT_MS 12000
 #define BT_INFO_MS     1500
 #define BT_JOB_MS      6000
-enum { AT_IDLE, AT_PAIR, AT_TRUST, AT_CONNECT, AT_ROUTE };   /* AT_ROUTE: error naming only */
+enum { AT_IDLE, AT_VERIFY_PAIRED, AT_PAIR, AT_TRUST, AT_CONNECT, AT_ROUTE };   /* AT_ROUTE: error naming only */
 static struct { unsigned h; int stage; char mac[20]; uint32_t begin; } g_at;   /* the one current attempt */
 static struct { unsigned h; int kind; char mac[20]; } g_jobs[PROC_SLOTS];                    /* each holds a facility slot */
 static struct { unsigned h; int on; char cmd[128]; uint32_t begin; } g_inf;    /* the details query */
@@ -732,7 +737,14 @@ static void bt_jobs_step(void){
         if(!r) continue;
         int kind = g_jobs[i].kind;
         g_jobs[i].h = 0;
-        if(kind == JOB_FORGET){ ui_toast(r == PROC_COMPLETE ? "Device forgotten" : "Couldn't forget device"); scan_kick(); }
+        if(kind == JOB_FORGET){
+            if(r == PROC_COMPLETE){
+                for(int slot=0;slot<2;slot++) if(!strcasecmp(bt_shortcut_get(slot),g_jobs[i].mac))
+                    if(bt_shortcut_save(slot,"",NULL)!=0) ui_toast(tr("Couldn't save shortcut"));
+                apps_shortcuts_refresh();
+            }
+            ui_toast(r == PROC_COMPLETE ? "Device forgotten" : "Couldn't forget device"); scan_kick();
+        }
     }
 }
 static int bt_disconnect_job(const char *mac){      /* 0: not submitted (every facility slot is in use) */
@@ -755,6 +767,7 @@ static void bt_attempt_cancel(int cleanup){
 }
 static const char *bt_stage_error(int stage){
     switch(stage){
+    case AT_VERIFY_PAIRED: return tr("Device unavailable or not paired");
     case AT_PAIR:    return tr("Pairing failed");
     case AT_TRUST:   return tr("Trust failed");
     case AT_CONNECT: return tr("Connection failed");
@@ -771,17 +784,20 @@ static void bt_attempt_fail(void){
  * exit status alone is never trusted. Only the verified Connected of the CURRENT attempt authorizes routing. */
 static void bt_attempt_step(void){
     static const struct { const char *verb, *prop; int ms; } S[] = {
-        {0, 0, 0}, {"pair", "Paired:", BT_PAIR_MS}, {"trust", "Trusted:", BT_TRUST_MS}, {"connect", "Connected:", BT_CONNECT_MS} };
+        {0, 0, 0}, {NULL, "Paired:", BT_INFO_MS}, {"pair", "Paired:", BT_PAIR_MS}, {"trust", "Trusted:", BT_TRUST_MS}, {"connect", "Connected:", BT_CONNECT_MS} };
     if(g_at.stage == AT_IDLE) return;
-    if(g_at.stage == AT_PAIR && !g_at.h && bt_job_pending(g_at.mac)){
-        g_at.begin = lv_tick_get();
+    if((g_at.stage == AT_PAIR || g_at.stage == AT_VERIFY_PAIRED) && !g_at.h && bt_job_pending(g_at.mac)){
+        if(g_at.stage==AT_VERIFY_PAIRED && lv_tick_elaps(g_at.begin)>BT_JOB_MS) bt_attempt_fail();
+        else if(g_at.stage==AT_PAIR) g_at.begin = lv_tick_get();
         return;
     }
     int left = S[g_at.stage].ms - (int)lv_tick_elaps(g_at.begin);
     if(!g_at.h){                        /* not submitted yet (or no facility slot free): retry until the stage budget ends */
         char cmd[256];
         if(left <= 0){ bt_attempt_fail(); return; }
-        snprintf(cmd, sizeof cmd, "bluetoothctl %s %s >/dev/null 2>&1; bluetoothctl info %s 2>/dev/null",
+        if(g_at.stage == AT_VERIFY_PAIRED)
+            snprintf(cmd,sizeof cmd,"bluetoothctl info %s 2>/dev/null",g_at.mac);
+        else snprintf(cmd, sizeof cmd, "bluetoothctl %s %s >/dev/null 2>&1; bluetoothctl info %s 2>/dev/null",
                  S[g_at.stage].verb, g_at.mac, g_at.mac);
         g_at.h = proc_start(cmd, left, 2048);
         return;
@@ -791,7 +807,7 @@ static void bt_attempt_step(void){
     if(!r) return;
     g_at.h = 0;
     if(r != PROC_COMPLETE || !bt_info_prop(out, S[g_at.stage].prop, v, sizeof v) || strcmp(v, "yes")){ bt_attempt_fail(); return; }
-    if(g_at.stage < AT_CONNECT){ g_at.stage++; g_at.begin = lv_tick_get(); return; }
+    if(g_at.stage < AT_CONNECT){ g_at.stage = g_at.stage == AT_VERIFY_PAIRED ? AT_TRUST : g_at.stage+1; g_at.begin = lv_tick_get(); return; }
     /* Connected at the BT layer. Only now authorize and route; a failed route keeps the authorization so the
      * autoroute poll retries (g_bt_autorouted stays unset). */
     char mac[20];
@@ -804,6 +820,7 @@ static void bt_attempt_step(void){
     } else {
         ui_toast(bt_stage_error(AT_ROUTE));
     }
+    apps_shortcuts_refresh();
     scan_kick();                        /* instant re-list (device already known) -> checkmark, no 13s re-scan */
 }
 /* Details: a pending query shows "Checking..."; any incomplete query (timeout, failure, no slot) shows Unknown. */
@@ -880,17 +897,20 @@ static void bt_ops_ensure(void){ if(!g_ops_timer) g_ops_timer = lv_timer_create(
 /* ---- end operations ---- */
 
 /* A new attempt (or a cancel) supersedes the old one; pairing can be slow, so each stage has its own budget. */
-static void bt_connect(const char *mac){
+static void bt_connect_stage(const char *mac,int stage){
+    shortcut_cancel();
     if(!bt_mac_valid(mac)){ ui_toast("Bad device address"); return; }
     bt_attempt_cancel(strcmp(g_at.mac, mac) != 0);   /* a re-tap of the same device needs no disconnect */
     bt_route_own(NULL);                               /* before submission: nothing is authorized while this is pending */
     snprintf(g_at.mac, sizeof g_at.mac, "%s", mac);
-    g_at.stage = AT_PAIR; g_at.h = 0; g_at.begin = lv_tick_get();
+    g_at.stage = stage; g_at.h = 0; g_at.begin = lv_tick_get();
     ui_toast("Connecting...");
     bt_ops_ensure();
     bt_attempt_step();
 }
+static void bt_connect(const char *mac){ bt_connect_stage(mac,AT_PAIR); }
 static void bt_disconnect(const char *mac){
+    shortcut_cancel();
     if(!bt_mac_valid(mac)) return;
     if(!strcmp(mac, g_bt_autorouted)) g_bt_autorouted[0] = 0;
     bt_route_revoke(mac);
@@ -900,6 +920,7 @@ static void bt_disconnect(const char *mac){
 }
 /* Forget = remove (BlueZ drops the link first). The result toast arrives when the job finishes. */
 static void bt_forget(const char *mac){
+    shortcut_cancel();
     if(!bt_mac_valid(mac)) return;
     if(!strcmp(mac, g_bt_autorouted)) g_bt_autorouted[0] = 0;
     bt_route_revoke(mac);
@@ -914,6 +935,7 @@ static void bt_forget(const char *mac){
 /* Tapping a connected sink is an explicit choice: it replaces any earlier ownership, ends an older attempt and
  * authorizes this MAC. */
 static void bt_route_select(const char *mac){
+    shortcut_cancel();
     if(bt_job_pending(mac)){
         bt_connect(mac);
         return;
@@ -1212,6 +1234,7 @@ static void scan_render(void){
     for(int i = 0; i < n; i++) if(local[i].connected & 1)  add_dev_row(local[i].mac, local[i].name, local[i].connected);  /* connected first */
     for(int i = 0; i < n; i++) if(!(local[i].connected & 1)) add_dev_row(local[i].mac, local[i].name, local[i].connected);
     if(n == 0) list_msg("No audio devices found");
+    if(screen_current()==SCR_BT_SHORTCUTS) shortcut_render();
     /* NOTE: audio output routing to the BT sink is intentionally DISABLED.
      * bluez+bluealsa does SBC encoding in software, which is too heavy for this
      * MIPS CPU (laggy audio + watchdog reboots), and the 0666 output-mux command
@@ -1318,6 +1341,7 @@ static void radio_on_poll_cb(lv_timer_t *t){
          * sync the screen switch. */
         cfg_set_int("bt_on", 0);
         if(g_sw) lv_obj_clear_state(g_sw, LV_STATE_CHECKED);
+        shortcut_power_failed();
         bt_disable();
         list_msg("Couldn't turn on Bluetooth");
     }
@@ -1432,6 +1456,136 @@ void bt_boot_restore(void){
     g_bootrestore_timer = lv_timer_create(bootrestore_poll_cb, 1000, NULL);
 }
 
+/* ---- persistent Bluetooth shortcuts ---- */
+static lv_timer_t *g_shortcut_timer;
+static char g_shortcut_pending[20];
+static uint32_t g_shortcut_start;
+static void shortcut_cancel(void){
+    if(g_shortcut_timer){ lv_timer_del(g_shortcut_timer); g_shortcut_timer=NULL; }
+    g_shortcut_pending[0]=0;
+}
+static void shortcut_power_failed(void){ if(g_shortcut_pending[0]) ui_toast(tr("Connection failed")); }
+static void shortcut_wait_cb(lv_timer_t *t){
+    (void)t;
+    if(!bt_control_on() || lv_tick_elaps(g_shortcut_start)>35000){
+        shortcut_cancel(); ui_toast(tr("Connection failed")); return;
+    }
+    if(!bt_on() || access("/tmp/bt_enabling",F_OK)==0) return;
+    char mac[20]; snprintf(mac,sizeof mac,"%s",g_shortcut_pending);
+    shortcut_cancel();
+    bt_ensure_services(); bt_autoroute_start();
+    bt_connect_stage(mac,AT_VERIFY_PAIRED);
+}
+void bt_shortcut_activate(int slot){
+    char mac[20]; snprintf(mac,sizeof mac,"%s",bt_shortcut_get(slot));
+    if(!mac[0]){ screen_show(SCR_BT_SHORTCUTS); return; }
+    for(int i=0;mac[i];i++) if(mac[i]>='a' && mac[i]<='f') mac[i]-=32;
+    if(!strcasecmp(mac,g_shortcut_pending) || (g_at.stage!=AT_IDLE && !strcasecmp(mac,g_at.mac))) return;
+    shortcut_cancel();
+    bt_attempt_cancel(1); bt_route_own(NULL);
+    if(bt_control_on() && bt_on() && access("/tmp/bt_enabling",F_OK)!=0){
+        bt_ensure_services(); bt_autoroute_start(); bt_connect_stage(mac,AT_VERIFY_PAIRED); return;
+    }
+    snprintf(g_shortcut_pending,sizeof g_shortcut_pending,"%s",mac);
+    g_shortcut_start=lv_tick_get();
+    if(!bt_control_on() && !g_radio_timer && !g_bootrestore_timer && !g_scanwait_timer && access("/tmp/bt_enabling",F_OK)!=0)
+        bt_power_set(1);
+    g_shortcut_timer=lv_timer_create(shortcut_wait_cb,500,NULL);
+    ui_toast(tr("Connecting..."));
+}
+
+static lv_obj_t *g_shortcut_list, *g_shortcut_title;
+static int g_shortcut_slot=-1;
+static bt_scan_dev_t g_shortcut_devices[40]; /* main-thread picker snapshot */
+static int g_shortcut_count;
+static const char *shortcut_slot_title(int slot){ return tr(slot==0?"Headphones":"Speaker"); }
+static void shortcut_pick_cb(lv_event_t *e);
+static void shortcut_slot_cb(lv_event_t *e);
+static void shortcut_row(const char *title,const char *detail,lv_event_cb_t cb,int id,int selected){
+    lv_obj_t *row=lv_button_create(g_shortcut_list); lv_obj_remove_style_all(row);
+    lv_obj_set_size(row,260,detail?56:46); lv_obj_set_style_radius(row,10,0);
+    lv_obj_set_style_bg_color(row,selected?TC(CONNECTED_SURFACE):TC(SURFACE),0);
+    lv_obj_set_style_bg_opa(row,LV_OPA_COVER,0);
+    lv_obj_set_style_bg_color(row,TC(SURFACE_PRESSED),LV_STATE_PRESSED);
+    lv_obj_clear_flag(row,LV_OBJ_FLAG_SCROLLABLE);
+    ui_on(row,cb,LV_EVENT_CLICKED,(void*)(intptr_t)id,"bt.shortcut.pick",UI_CORE);
+    lv_obj_t *l=lv_label_create(row); lv_label_set_text(l,title); lv_label_set_long_mode(l,LV_LABEL_LONG_DOT);
+    lv_obj_set_width(l,205); lv_obj_set_pos(l,12,detail?5:13);
+    lv_obj_set_style_text_font(l,TF(USER_16),0); lv_obj_set_style_text_color(l,TC(TEXT_PRIMARY),0);
+    if(detail){ lv_obj_t *d=lv_label_create(row); lv_label_set_text(d,detail); lv_label_set_long_mode(d,LV_LABEL_LONG_DOT);
+        lv_obj_set_width(d,225); lv_obj_set_pos(d,12,30); lv_obj_set_style_text_font(d,TF(USER_16),0);
+        lv_obj_set_style_text_color(d,TC(TEXT_SECONDARY),0); }
+    lv_obj_t *icon=lv_label_create(row); lv_label_set_text(icon,selected?LV_SYMBOL_OK:LV_SYMBOL_RIGHT);
+    lv_obj_set_style_text_font(icon,TF(UI_14),0); lv_obj_set_style_text_color(icon,TC(STATUS_INFO),0);
+    lv_obj_align(icon,LV_ALIGN_RIGHT_MID,-12,0);
+}
+static void shortcut_note(const char *text){
+    lv_obj_t *n=lv_label_create(g_shortcut_list); lv_label_set_text(n,tr(text)); lv_obj_set_width(n,248);
+    lv_obj_set_style_text_align(n,LV_TEXT_ALIGN_CENTER,0); lv_obj_set_style_text_font(n,TF(UI_14),0);
+    lv_obj_set_style_text_color(n,TC(TEXT_MUTED),0);
+}
+static void shortcut_render(void){
+    if(!g_shortcut_list) return;
+    lv_obj_clean(g_shortcut_list); lv_obj_scroll_to_y(g_shortcut_list,0,LV_ANIM_OFF);
+    if(g_shortcut_slot<0){
+        theme_title_text(g_shortcut_title,tr("Configure shortcuts"));
+        for(int i=0;i<2;i++) shortcut_row(shortcut_slot_title(i),bt_shortcut_get(i)[0]?bt_shortcut_name(i):tr("None"),shortcut_slot_cb,i,0);
+        return;
+    }
+    theme_title_text(g_shortcut_title,shortcut_slot_title(g_shortcut_slot));
+    const char *current=bt_shortcut_get(g_shortcut_slot);
+    shortcut_row(tr("None"),NULL,shortcut_pick_cb,-1,!current[0]);
+    int running;
+    pthread_mutex_lock(&g_scan_mu);
+    running=g_scan_running;
+    g_shortcut_count=g_scan_n;
+    memcpy(g_shortcut_devices,g_scan_res,(size_t)g_shortcut_count*sizeof g_shortcut_devices[0]);
+    pthread_mutex_unlock(&g_scan_mu);
+    if(!bt_control_on()){ shortcut_note("Turn on Bluetooth to select devices"); return; }
+    int n=0;
+    for(int i=0;i<g_shortcut_count;i++) if(g_shortcut_devices[i].connected&2){
+        bt_scan_dev_t *d=&g_shortcut_devices[i];
+        shortcut_row(d->name,NULL,shortcut_pick_cb,i,!strcasecmp(d->mac,current)); n++;
+    }
+    if(!n) shortcut_note(running?"Checking paired devices...":"Pair an audio device first");
+}
+static void shortcut_pick_cb(lv_event_t *e){
+    if(lv_event_get_code(e)!=LV_EVENT_CLICKED || g_shortcut_slot<0) return;
+    int id=(int)(intptr_t)lv_event_get_user_data(e);
+    if(id>=g_shortcut_count || id<-1) return;
+    if(id>=0 && (!(g_shortcut_devices[id].connected&2) || !bt_control_on())) return;
+    const char *mac=id<0?"":g_shortcut_devices[id].mac;
+    const char *name=id<0?NULL:g_shortcut_devices[id].name;
+    int r=bt_shortcut_save(g_shortcut_slot,mac,name);
+    if(r){ ui_toast(tr(r==-3?"Already assigned to other shortcut":"Couldn't save shortcut")); return; }
+    g_shortcut_slot=-1; shortcut_render(); apps_shortcuts_refresh();
+}
+static void shortcut_slot_cb(lv_event_t *e){
+    if(lv_event_get_code(e)!=LV_EVENT_CLICKED) return;
+    g_shortcut_slot=(int)(intptr_t)lv_event_get_user_data(e);
+    if(bt_control_on()) scan_kick();
+    shortcut_render();
+}
+static void shortcut_back_cb(lv_event_t *e){
+    if(lv_event_get_code(e)!=LV_EVENT_CLICKED) return;
+    if(g_shortcut_slot>=0){ g_shortcut_slot=-1; shortcut_render(); } else screen_back();
+}
+static void shortcut_config_cb(lv_event_t *e){
+    if(lv_event_get_code(e)==LV_EVENT_CLICKED) screen_show(SCR_BT_SHORTCUTS);
+}
+void bt_shortcuts_enter(void){ g_shortcut_slot=-1; shortcut_render(); }
+void bt_shortcuts_create(lv_obj_t *root){
+    lv_obj_set_style_bg_color(root,TC(CANVAS),0); lv_obj_set_style_bg_opa(root,LV_OPA_COVER,0);
+    g_shortcut_title=ui_header_cb(root,"Configure shortcuts",shortcut_back_cb);
+    g_shortcut_list=lv_obj_create(root); lv_obj_remove_style_all(g_shortcut_list);
+    lv_obj_set_pos(g_shortcut_list,46,72); lv_obj_set_size(g_shortcut_list,268,248);
+    lv_obj_set_style_pad_row(g_shortcut_list,6,0); lv_obj_set_style_pad_bottom(g_shortcut_list,44,0);
+    lv_obj_set_flex_flow(g_shortcut_list,LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(g_shortcut_list,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_scroll_dir(g_shortcut_list,LV_DIR_VER); lv_obj_set_scrollbar_mode(g_shortcut_list,LV_SCROLLBAR_MODE_OFF);
+    shortcut_render();
+}
+
 static void rescan_cb(lv_event_t *e){ if(lv_event_get_code(e)==LV_EVENT_CLICKED) start_scan(); }
 static void back_cb(lv_event_t *e){ if(lv_event_get_code(e)==LV_EVENT_CLICKED) screen_back(); }
 
@@ -1477,18 +1631,23 @@ void bt_create(lv_obj_t *root){
     lv_obj_set_style_text_color(rl, TC(TEXT_SECONDARY), 0);
     lv_obj_center(rl);
 
-    /* Honesty: audio routing to a BT speaker works now (auto-routes on connect), but SBC
-     * sw-encode on this MIPS CPU can be rough (occasional artifacts) - label it beta. */
-    lv_obj_t *note = lv_label_create(root);
-    lv_label_set_text(note, "Connect a speaker to play audio (beta)");
-    lv_obj_set_pos(note, 30, 120); lv_obj_set_width(note, 300);   /* clear of the card (and a theme's edge under it) */
-    lv_obj_set_style_text_align(note, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_text_font(note, TF(UI_12), 0);
-    lv_obj_set_style_text_color(note, TC(TEXT_FOOTNOTE), 0);
+    lv_obj_t *sc=lv_button_create(root); lv_obj_remove_style_all(sc);
+    lv_obj_set_pos(sc,46,118); lv_obj_set_size(sc,268,36);
+    lv_obj_set_style_radius(sc,9,0); lv_obj_set_style_bg_color(sc,TC(SURFACE),0);
+    lv_obj_set_style_bg_opa(sc,LV_OPA_70,0); lv_obj_set_style_bg_color(sc,TC(SURFACE_PRESSED),LV_STATE_PRESSED);
+    lv_obj_clear_flag(sc,LV_OBJ_FLAG_SCROLLABLE);
+    ui_on(sc,shortcut_config_cb,LV_EVENT_CLICKED,NULL,"bt.shortcut.config",UI_CORE);
+    lv_obj_t *sl=lv_label_create(sc); lv_label_set_text(sl,tr("Configure shortcuts"));
+    lv_obj_set_style_text_font(sl,TF(UI_14),0); lv_obj_set_style_text_color(sl,TC(TEXT_PRIMARY),0); lv_obj_center(sl);
 
+    lv_obj_t *note=lv_label_create(root);
+    lv_label_set_text(note,"Connect a speaker to play audio (beta)");
+    lv_obj_set_pos(note,30,157); lv_obj_set_width(note,300);
+    lv_obj_set_style_text_align(note,LV_TEXT_ALIGN_CENTER,0); lv_obj_set_style_text_font(note,TF(UI_12),0);
+    lv_obj_set_style_text_color(note,TC(TEXT_FOOTNOTE),0);
     g_list = lv_obj_create(root);
     lv_obj_remove_style_all(g_list);
-    lv_obj_set_pos(g_list, 40, 138); lv_obj_set_size(g_list, 280, 180);
+    lv_obj_set_pos(g_list, 40, 175); lv_obj_set_size(g_list, 280, 143);
     lv_obj_set_style_pad_bottom(g_list, 44, 0);   /* last row scrolls clear of the round bottom bezel */
     lv_obj_set_style_bg_opa(g_list, LV_OPA_TRANSP, 0);
     lv_obj_set_style_pad_row(g_list, 6, 0);
@@ -1571,6 +1730,8 @@ void bt_event_deliver(unsigned topics){
     if(done && g_scanpoll_timer && ui_screen_backlight_on())scanpoll_cb(g_scanpoll_timer);
     if(watch && (changed || (topics&UI_WAKE_BT)))(void)bt_on();
     if(changed){
+        if(screen_current()==SCR_APPS) apps_shortcuts_refresh();
+        if(screen_current()==SCR_BT_SHORTCUTS && !bt_control_on()) shortcut_render();
         dnui_radio();
         if(g_scanwait_timer)lv_timer_ready(g_scanwait_timer);
     }

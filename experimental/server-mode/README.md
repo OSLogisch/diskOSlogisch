@@ -255,10 +255,19 @@ bytes against the source before resuming. Cancel interrupts the retry delay
 and retains the server checkpoint.
 
 Settings > Network > Server Mode > Hotspot Duration offers 2, 5 and 10 minutes
-or Until Exit. The selected duration applies to the next hotspot session,
-including startup with Wi-Fi off. Until Exit keeps the HTTP worker and its
-browser session active until the supervisor stops them. Exiting still runs
-the WLAN restoration checks. The default remains 10 minutes.
+or Until Exit (the default). The selected duration is an idle AP timeout,
+starting when the hotspot becomes ready and restarting after Server Mode
+closes. It never runs down during an active Server Mode session. The AP is
+independent of player IPC generations; the HTTP worker on AP transport lives
+until the user exits or a session safety check requires shutdown. Station
+WLAN retains its existing HTTP lifetime and connection handling. Exiting still
+runs the WLAN restoration checks. The UI creates a device-local random WPA2
+password once in a root-owned mode-0600 file, then reuses it across starts and
+reboots. The WebUI access code is separate: 6 random Base32 characters per
+server session (30 bits), retained across managed view switches. Five failed
+credential attempts within 30 seconds block credential-bearing requests for
+30 seconds, including direct API and cookie authentication. Use a trusted
+private network only.
 The RAM-only hotspot allows existing local playback to continue, including an
 already connected Bluetooth audio output. Radio coexistence still requires an
 on-device playback and transfer test.
@@ -336,23 +345,43 @@ H27 (HTTP), H28 (connection lost), H29 (uncertain restoration; reboot
 before retry), H31 (AP capability), H32 (configuration snapshot), H33
 (SD handoff), H34 (timeout), H36 (helper launch), or H01 (unexpected).
 During the bounded (45 second) WLAN admission wait the dialog shows the
-last blocking observation: H37 (worker or radio transition busy), H38
-(radio still enabled), H39 (station still running), H40 (DHCP still running),
-H41 (unsaved configuration marker), H42 (pending WLAN edit), H43 (station
-not settled), H44 (rfkill state unreadable), H45 (DHCP state unreadable).
-A transient refusal is retried while normal WLAN housekeeping continues;
-the worker parks only after all existing admission checks pass. WLAN rfkill
-is discovered by type, including dynamically allocated indices; ambiguous
-or unreadable radio state still refuses admission. An explicit Off can
-discard stale in-memory edit/save markers only after stock shutdown succeeds,
-rfkill confirms blocked and all supplicant/DHCP processes are proven absent.
-A running DHCP lease script prevents station handoff even if its process
-name contains spaces. Address rollback uses a write-ahead intent to cover
-cancellation or supervisor death during the IPv4 address addition.
-Report the code without sharing any access credentials. A cold start can
-proceed without initializing an absent station daemon only when WLAN is
-blocked, no station/DHCP daemon owns it and no unsaved configuration marker
-exists. Existing hardware and rollback checks remain mandatory.
+last blocking observation: H37 (worker or radio transition busy), H39
+(station still running), H41 (unsaved configuration marker), H42 (pending
+WLAN edit), or H43 (station control socket not ready). The 1.3.3 recovery
+candidate restores the 1.3.1 station path and fixes independently reproduced
+radio discovery, process identity and idle-DHCP acquisition defects.
+The normal WLAN worker never needs to qualify a Hotspot; its AP-specific
+gate only hands off at a clean iteration boundary, blocks in-progress or
+unsaved network edits, and checks the existing supplicant control socket.
+The AP supervisor independently validates actual daemon identities, DHCP
+child ownership, station configuration and cold radio state before
+mutating anything. Association without a DHCP lease and idle/scanning
+stations are eligible; DHCP success on a router is not required.
+Cold startup checks the discovered WLAN rfkill node and interface, and
+waits briefly for stock shutdown. It never guesses an index or changes
+the driver/firmware; if off-state ownership cannot be proved, enable
+ordinary Wi-Fi, then retry Hotspot without connecting to a router.
+
+The AP transaction follows the Dec 16 on-device SSH proof: a temporary
+WPA2 network in the same station supplicant, select AP, remove it and
+restore the saved station candidates. Verify config saving is disabled
+before allocating the AP. A partial or lost ADD reply can be recovered
+using the exact pre-session set of network IDs, and a failed AP setup
+before selection does not unnecessarily reselect the station. Re-enable
+config saving only after the AP is absent and the station IDs, enabled
+set and non-AP mode are verified. Release the stock DHCP client and
+resume the unchanged station worker; reset only pre-AP lease evidence.
+The radio fence is an atomically linked owner record rather than a
+directory plus a later flag; a supervisor death immediately after acquiring
+it is recoverable by the independent watchdog. Admission also times out if
+the radio lease was granted but SD handoff stalls. A stale station-edit
+marker can be cleared on cold admission only with independently confirmed
+blocked radio and no possible supplicant or DHCP owner. Uncertain
+restoration still retains the fence and requests a reboot.
+The historical SSH evidence confirms AP mode and reconnect, not this
+integrated supervisor or the current cold-start behavior.
+Hotspot is exposed as a beta candidate, not as hardware-qualified.
+Report the H-code without sharing access credentials.
 
 Bundled V2.57 Hotspot uses the selected Server Storage setting. Read Only
 and Full Access require paused playback
@@ -479,3 +508,57 @@ feature; all card and player-admission checks still apply. RAM-only sessions
 remain available in the diagnostic preview build. The isolated `server-preview-ui` build remains available for
 the diagnostic staging instructions above. See
 [the regular beta installation guide](../../docs/regular-beta-install.md).
+
+
+### 1.3.5 transport separation (hardware validation pending)
+
+In Settings > Network > Wi-Fi, tap **Switch to Hotspot**. The ordinary
+station intent and saved credentials are not changed. The station worker
+waits for an idle transaction boundary, then pauses. The same temporary AP
+selection and DHCP parking used by the SSH proof takes over the existing
+supplicant when WLAN is enabled; if WLAN is already off, the isolated cold
+helper first verifies shutdown and starts its temporary supplicant. No
+driver reload or persistent configuration edits are introduced.
+
+The network-only supervisor verifies AP/DHCP, exposes a fresh WPA2 password
+and QR on the Wi-Fi screen, and starts **no HTTP process or SD operation**.
+Hotspot is independent of Source; select Hotspot in Server Connection and
+open Server Mode only after the network is active. The ordinary server
+process owns SD access and recovery in either transport. Closing Server
+Mode leaves the AP active. Switch to Wi-Fi drains any server session before
+the supervisor restores station configuration and resumes the normal worker.
+Until Exit is the new default; an explicitly saved shorter duration still
+expires automatically. The previous WLAN on/off preference is preserved.
+
+Host simulations cannot qualify the physical radio, phone association,
+DHCP exchange or restored station connection. Verify those on the Disc
+before publishing a signed update.
+
+### Hotspot admission simplification after the physical H35 report
+
+H35 is the UI worker-admission deadline, before the SSH-derived AP helper
+has even started. The handoff now waits only for a clean worker iteration
+boundary, known WLAN intent, no in-progress/unsaved configuration edit, and
+a settled stock launcher. A pending scan result, cached DHCP release/acquire
+phase or an unconsumed initial-reload housekeeping flag (with the unsaved
+marker proven absent) no longer prevents a clean warm handoff. Actual
+DHCP ownership, child-script quiescence, station identity, configuration
+snapshots and recovery are still independently checked by the same
+supervisor before it mutates the station. Cold starts still require positive
+radio-off and DHCP-absent evidence.
+
+A stale launcher PID is reaped at the boundary. A live launcher can be
+retired using the same wrapper-only policy as theme reload **only** after
+the exact station supplicant and stock DHCP processes are observed, the
+supplicant answers, and both daemon identities are revalidated. The final
+signal requires the original pending request under the cancellation lock;
+reaping is nonblocking so cancellation cannot race a stale authorization. The process
+group and station daemons are not terminated. This does not call normal
+WLAN up/down scripts, alter the saved WLAN setting or edit saved networks.
+
+Admission timeouts now distinguish H37 (pending WLAN edit), H38 (launcher),
+H39 (cold shutdown), H40 (intent/reconciliation) and H35 (unresponsive
+worker). Host tests reproduce the previous false refusals and check
+the preserved edit/ownership guards. The Dec 16 SSH AP and reconnect
+evidence does not qualify the integrated hardware path; RF, DHCP and
+repeated switch/reconnect still need testing on the Disc.

@@ -1,4 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+#ifndef _FILE_OFFSET_BITS
+#define _FILE_OFFSET_BITS 64
+#endif
 #include "release_catalog.h"
 #include "ipc.h"
 #include "sdio.h"
@@ -36,6 +39,7 @@ static rc_release *cache,*result;
 static int cache_n=-1,result_n=-1,known,running,cache_incomplete,result_incomplete;
 static uint64_t cache_library,cache_media,job_library,job_media;
 static unsigned override_revision,job_override_revision,force_revision,job_force_revision,completed_force_revision;
+static int refresh_pending,result_force_cache_reset;
 static uint64_t cache_sd_generation,job_sd_generation;
 static pthread_t worker;
 static atomic_int done;
@@ -118,13 +122,24 @@ static void apply_overrides(rc_release *rows,size_t count){
 typedef struct {
     sqlite3 *db;sqlite3_stmt *get,*put;int writing;
 } rc_store;
-static void store_close(rc_store *s,int commit){
+static int store_close(rc_store *s,int commit){
+    int committed=0;
     sqlite3_finalize(s->get);sqlite3_finalize(s->put);
     if(s->db){
-        if(s->writing)sqlite3_exec(s->db,commit?"COMMIT":"ROLLBACK",NULL,NULL,NULL);
+        if(s->writing){
+            int rc=sqlite3_exec(s->db,commit?"COMMIT":"ROLLBACK",NULL,NULL,NULL);
+            committed=commit&&rc==SQLITE_OK;
+        }
         sqlite3_close(s->db);
     }
     memset(s,0,sizeof *s);
+    return committed;
+}
+static void store_reset(rc_store *s){
+    if(!s->db)return;
+    if(sqlite3_exec(s->db,"BEGIN IMMEDIATE",NULL,NULL,NULL)!=SQLITE_OK){store_close(s,0);return;}
+    s->writing=1;
+    if(sqlite3_exec(s->db,"DELETE FROM TAGS",NULL,NULL,NULL)!=SQLITE_OK)store_close(s,0);
 }
 static void store_open(rc_store *s){
     if(sqlite3_open_v2(RC_CACHE_PATH,&s->db,SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE|SQLITE_OPEN_NOMUTEX,NULL)!=SQLITE_OK){store_close(s,0);return;}
@@ -138,9 +153,9 @@ static void store_open(rc_store *s){
     if(sqlite3_prepare_v2(s->db,"PRAGMA user_version",-1,&version,NULL)==SQLITE_OK &&
        sqlite3_step(version)==SQLITE_ROW)v=sqlite3_column_int(version,0);
     sqlite3_finalize(version);
-    if(v<0 || v>5){store_close(s,0);return;}
-    if(v!=5 && sqlite3_exec(s->db,"BEGIN IMMEDIATE; DROP TABLE IF EXISTS TAGS; "
-        "PRAGMA user_version=5; COMMIT;",NULL,NULL,NULL)!=SQLITE_OK){
+    if(v<0 || v>6){store_close(s,0);return;}
+    if(v!=6 && sqlite3_exec(s->db,"BEGIN IMMEDIATE; DROP TABLE IF EXISTS TAGS; "
+        "PRAGMA user_version=6; COMMIT;",NULL,NULL,NULL)!=SQLITE_OK){
         sqlite3_exec(s->db,"ROLLBACK",NULL,NULL,NULL);store_close(s,0);return;
     }
     if(sqlite3_exec(s->db,"CREATE TABLE IF NOT EXISTS TAGS(PATH TEXT PRIMARY KEY,DEV INTEGER,INO INTEGER,SIZE INTEGER,"
@@ -169,7 +184,10 @@ static int store_get(rc_store *s,const char *path,const struct stat *st,enum rel
     int ok=bind_file(s->get,path,st) && sqlite3_step(s->get)==SQLITE_ROW;
     int k=ok?sqlite3_column_int(s->get,0):-1;
     sqlite3_reset(s->get);sqlite3_clear_bindings(s->get);
-    if(k<RELEASE_UNKNOWN || k>RELEASE_CONFLICT)return 0;
+    /* Negative and conflicting results must not mask a real release tag
+     * forever: file identity alone is not proof that metadata is unchanged.
+     * Re-read these on a new catalogue pass; navigation reuses RAM. */
+    if(k<=RELEASE_UNKNOWN || k>=RELEASE_CONFLICT)return 0;
     *kind=(enum release_kind)k;return 1;
 }
 static void store_put(rc_store *s,const char *path,const struct stat *st,enum release_kind kind){
@@ -266,7 +284,12 @@ static void *build(void *unused){
     if(step!=SQLITE_DONE)ok=0;
     sqlite3_finalize(s);if(d)sqlite3_close(d);
     rc_store store={0};
-    if(ok && nt)store_open(&store);
+    int force=job_force_revision!=completed_force_revision;
+    if(ok && (nt||force))store_open(&store);
+    /* Replace the disposable cache in a single transaction on a forced pass.
+     * Unreadable files must not retain stale positive hits; successfully read
+     * files should still be cached if a different path is temporarily missing. */
+    if(ok&&force)store_reset(&store);
     for(size_t i=0;ok && i<nt;i++){
         enum release_kind kind;
         int failed=0;
@@ -278,11 +301,12 @@ static void *build(void *unused){
             else if(kind==RELEASE_UNKNOWN)r->untagged++;
         }
     }
-    store_close(&store,ok && current());
+    result_force_cache_reset=store_close(&store,ok && current())&&force;
     for(size_t i=0;i<nt;i++)free(tracks[i].path);
     free(tracks);
     if(ok && current()){
         if(nr>1)qsort(rows,nr,sizeof *rows,cmp);
+        for(size_t i=0;i<nr;i++)rows[i].detected_kind=rows[i].kind;
         apply_overrides(rows,nr);
         if(nr && nr<rcap){rc_release *p=realloc(rows,nr*sizeof *rows);if(p)rows=p;}
         result=rows;result_n=(int)nr;result_incomplete=incomplete;
@@ -293,15 +317,14 @@ int release_catalog_poll(void){
     if(!running || !atomic_load_explicit(&done,memory_order_acquire))return 0;
     pthread_join(worker,NULL);running=0;
     free(cache);cache=NULL;cache_n=-1;known=0;
-    if(job_library==ipc_library_epoch() && job_media==sd_io_media_generation() && job_sd_generation==sd_io_generation() && job_override_revision==override_revision){
+    if(job_library==ipc_library_epoch() && job_media==sd_io_media_generation() && job_sd_generation==sd_io_generation() && job_override_revision==override_revision && job_force_revision==force_revision){
         cache=result;cache_n=result_n;cache_library=job_library;cache_media=job_media;cache_sd_generation=job_sd_generation;cache_incomplete=result_incomplete;known=1;
-        if(result_n>=0&&!result_incomplete)completed_force_revision=job_force_revision;
+        if(result_n>=0&&result_force_cache_reset)completed_force_revision=job_force_revision;
     }else free(result);
     result=NULL;return 1;
 }
-/* Only explicit re-entry retries failed reads. Genuine untagged files are
- * stable cache hits, while transiently unavailable FLACs are not frozen as
- * Unclassified for the remainder of the library epoch. */
+/* Explicit re-entry retries failed reads. Genuine untagged files remain
+ * in the current RAM snapshot; a new generation reads negative tags again. */
 void release_catalog_retry(void){if(known && (cache_n<0 || cache_incomplete))known=0;}
 int release_catalog_get(const rc_release **rows){
     *rows=NULL;release_catalog_poll();
@@ -315,4 +338,31 @@ int release_catalog_get(const rc_release **rows){
     atomic_store_explicit(&done,0,memory_order_relaxed);
     if(pthread_create(&worker,NULL,build,NULL)!=0)return -1;
     running=1;return -2;
+}
+
+/* Only an explicitly committed manual scan requests this. Supersede any
+ * earlier worker result; ordinary library generations still use the cache. */
+void release_catalog_request_refresh(void){
+    force_revision++;known=0;refresh_pending=1;
+}
+void release_catalog_service_refresh(void){
+    if(!refresh_pending)return;
+    release_catalog_poll();
+    if(running||!sd_io_allowed())return;
+    const rc_release *rows=NULL;
+    int n=release_catalog_get(&rows);
+    /* One background pass is enough; use the existing incomplete-read retry
+     * on entry, rather than spinning on permanently unreadable files. */
+    if(n>=0||running)refresh_pending=0;
+}
+
+/* Main-thread, nonblocking diagnostic; never trigger a new scan from a dialog. */
+int release_catalog_cached_info(const mdb_album_key_t *key,rc_release *out){
+    if(!key||!out||!known||cache_n<=0||cache_library!=ipc_library_epoch()||
+       cache_media!=sd_io_media_generation()||cache_sd_generation!=sd_io_generation()||
+       !sd_io_allowed())return 0;
+    rc_release needle={.key=*key};
+    const rc_release *match=bsearch(&needle,cache,(size_t)cache_n,sizeof *cache,cmp);
+    if(!match)return 0;
+    *out=*match;return 1;
 }
