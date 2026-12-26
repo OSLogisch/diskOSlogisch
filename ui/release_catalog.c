@@ -39,6 +39,7 @@ static rc_release *cache,*result;
 static int cache_n=-1,result_n=-1,known,running,cache_incomplete,result_incomplete;
 static uint64_t cache_library,cache_media,job_library,job_media;
 static unsigned override_revision,job_override_revision,force_revision,job_force_revision,completed_force_revision;
+static int refresh_pending,result_force_cache_reset;
 static uint64_t cache_sd_generation,job_sd_generation;
 static pthread_t worker;
 static atomic_int done;
@@ -121,13 +122,24 @@ static void apply_overrides(rc_release *rows,size_t count){
 typedef struct {
     sqlite3 *db;sqlite3_stmt *get,*put;int writing;
 } rc_store;
-static void store_close(rc_store *s,int commit){
+static int store_close(rc_store *s,int commit){
+    int committed=0;
     sqlite3_finalize(s->get);sqlite3_finalize(s->put);
     if(s->db){
-        if(s->writing)sqlite3_exec(s->db,commit?"COMMIT":"ROLLBACK",NULL,NULL,NULL);
+        if(s->writing){
+            int rc=sqlite3_exec(s->db,commit?"COMMIT":"ROLLBACK",NULL,NULL,NULL);
+            committed=commit&&rc==SQLITE_OK;
+        }
         sqlite3_close(s->db);
     }
     memset(s,0,sizeof *s);
+    return committed;
+}
+static void store_reset(rc_store *s){
+    if(!s->db)return;
+    if(sqlite3_exec(s->db,"BEGIN IMMEDIATE",NULL,NULL,NULL)!=SQLITE_OK){store_close(s,0);return;}
+    s->writing=1;
+    if(sqlite3_exec(s->db,"DELETE FROM TAGS",NULL,NULL,NULL)!=SQLITE_OK)store_close(s,0);
 }
 static void store_open(rc_store *s){
     if(sqlite3_open_v2(RC_CACHE_PATH,&s->db,SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE|SQLITE_OPEN_NOMUTEX,NULL)!=SQLITE_OK){store_close(s,0);return;}
@@ -272,7 +284,12 @@ static void *build(void *unused){
     if(step!=SQLITE_DONE)ok=0;
     sqlite3_finalize(s);if(d)sqlite3_close(d);
     rc_store store={0};
-    if(ok && nt)store_open(&store);
+    int force=job_force_revision!=completed_force_revision;
+    if(ok && (nt||force))store_open(&store);
+    /* Replace the disposable cache in a single transaction on a forced pass.
+     * Unreadable files must not retain stale positive hits; successfully read
+     * files should still be cached if a different path is temporarily missing. */
+    if(ok&&force)store_reset(&store);
     for(size_t i=0;ok && i<nt;i++){
         enum release_kind kind;
         int failed=0;
@@ -284,7 +301,7 @@ static void *build(void *unused){
             else if(kind==RELEASE_UNKNOWN)r->untagged++;
         }
     }
-    store_close(&store,ok && current());
+    result_force_cache_reset=store_close(&store,ok && current())&&force;
     for(size_t i=0;i<nt;i++)free(tracks[i].path);
     free(tracks);
     if(ok && current()){
@@ -300,9 +317,9 @@ int release_catalog_poll(void){
     if(!running || !atomic_load_explicit(&done,memory_order_acquire))return 0;
     pthread_join(worker,NULL);running=0;
     free(cache);cache=NULL;cache_n=-1;known=0;
-    if(job_library==ipc_library_epoch() && job_media==sd_io_media_generation() && job_sd_generation==sd_io_generation() && job_override_revision==override_revision){
+    if(job_library==ipc_library_epoch() && job_media==sd_io_media_generation() && job_sd_generation==sd_io_generation() && job_override_revision==override_revision && job_force_revision==force_revision){
         cache=result;cache_n=result_n;cache_library=job_library;cache_media=job_media;cache_sd_generation=job_sd_generation;cache_incomplete=result_incomplete;known=1;
-        if(result_n>=0&&!result_incomplete)completed_force_revision=job_force_revision;
+        if(result_n>=0&&result_force_cache_reset)completed_force_revision=job_force_revision;
     }else free(result);
     result=NULL;return 1;
 }
@@ -321,6 +338,22 @@ int release_catalog_get(const rc_release **rows){
     atomic_store_explicit(&done,0,memory_order_relaxed);
     if(pthread_create(&worker,NULL,build,NULL)!=0)return -1;
     running=1;return -2;
+}
+
+/* Only an explicitly committed manual scan requests this. Supersede any
+ * earlier worker result; ordinary library generations still use the cache. */
+void release_catalog_request_refresh(void){
+    force_revision++;known=0;refresh_pending=1;
+}
+void release_catalog_service_refresh(void){
+    if(!refresh_pending)return;
+    release_catalog_poll();
+    if(running||!sd_io_allowed())return;
+    const rc_release *rows=NULL;
+    int n=release_catalog_get(&rows);
+    /* One background pass is enough; use the existing incomplete-read retry
+     * on entry, rather than spinning on permanently unreadable files. */
+    if(n>=0||running)refresh_pending=0;
 }
 
 /* Main-thread, nonblocking diagnostic; never trigger a new scan from a dialog. */

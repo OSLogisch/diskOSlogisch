@@ -63,7 +63,7 @@ static int g_active;          /* a scan is running */
 static int g_done;            /* files inserted so far */
 static int g_total;           /* files found (0 until the walk completes) */
 static int g_finished_seq;    /* bumped when a scan finishes (UI edge-detect) */
-static int g_committed_pending; /* a scan committed since the UI last took it; a start never clears it (under g_mu) */
+static int g_committed_pending; /* commit flags since UI last took them; a start never clears them (under g_mu) */
 static int g_no_sd;           /* last scan aborted because the SD wasn't mounted */
 static int g_commit_decided;  /* worker passed the commit decision: a cancel is no longer accepted (under g_mu) */
 #define OUT_NONE SCAN_OUT_NONE
@@ -2246,8 +2246,11 @@ static int scan_sql_cancel(void *p){
     (void)p;
     return atomic_load(&g_abort) != 0;
 }
+enum { SCAN_ARG_MANUAL=4 }; /* old-tag mode occupies values 0..2 */
 static void *scan_thread(void *arg){
-    g_decode_old_tags = (int)(intptr_t)arg;   /* immutable for this whole scan */
+    const int flags=(int)(intptr_t)arg;
+    const int manual=(flags&SCAN_ARG_MANUAL)!=0;
+    g_decode_old_tags = flags&~SCAN_ARG_MANUAL;   /* immutable for this whole scan */
     int ok=0, found=0;
     sd_io_check_media();
     uint64_t scan_media = sd_io_media_generation();
@@ -2429,7 +2432,7 @@ static void *scan_thread(void *arg){
     pthread_mutex_lock(&g_mu);
     g_skipped_result = g_skipped;
     g_outcome = ok ? OUT_COMMITTED : (g_cancelled ? OUT_CANCELLED : OUT_FAILED);
-    if(ok) g_committed_pending = 1;   /* held until scanner_take_committed(): a later start must not hide it */
+    if(ok) g_committed_pending |= SCAN_COMMITTED | (manual?SCAN_COMMITTED_MANUAL:0); /* held until taken */
     g_total = ok ? g_done : 0;    /* committed count; 0 signals a failed rebuild (library kept) */
     g_active=0; g_finished_seq++;
     pthread_mutex_unlock(&g_mu);
@@ -2451,7 +2454,7 @@ int scanner_cancel(void){
     if(accepted) atomic_store(&g_abort, 1);
     return accepted;
 }
-int scanner_start(void){
+static int scanner_start_mode(int manual){
     if(!sd_io_begin()) return -1;
     pthread_mutex_lock(&g_mu);
     /* Refuse an overlapping start BEFORE touching the cancellation flag: clearing it first erased a
@@ -2462,13 +2465,16 @@ int scanner_start(void){
     pthread_mutex_unlock(&g_mu);
     int mode = atomic_load(&g_old_tags);
     pthread_t th;
-    if(pthread_create(&th,NULL,scan_thread,(void *)(intptr_t)mode)!=0){
+    if(pthread_create(&th,NULL,scan_thread,(void *)(intptr_t)(mode|(manual?SCAN_ARG_MANUAL:0)))!=0){
         pthread_mutex_lock(&g_mu); g_active=0; pthread_mutex_unlock(&g_mu);
         sd_io_end(); return -1;
     }
     pthread_detach(th);
     return 0;
 }
+
+int scanner_start(void){return scanner_start_mode(0);}
+int scanner_start_manual(void){return scanner_start_mode(1);}
 
 /* ===================== [isolated test harness] =========================== */
 #ifdef SCANNER_TEST

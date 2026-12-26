@@ -63,3 +63,5 @@ Souly file was previously parsed as Album; the on-device cause remains to
 be confirmed rather than assuming a parser failure.
 
 The supplied reference FLAC has RELEASETYPE=album and is recognised by the production reader. The catalogue regression reproduces a stale negative cache hit with the correct reference file; the catalogue now re-reads such entries. Category shows the detected type (before any override), unreadable paths and untagged paths. The exact cause on the physical Disc remains to be confirmed.
+
+A successfully committed manual Rescan Library requests a complete release-tag pass, even when a matching positive cache entry exists. The release catalogue worker runs after the scan, without blocking the UI or requiring the category to be opened. Automatic scans keep the existing cache policy. A cancelled or unsuccessful scan does not request the full pass; explicit category overrides are preserved.

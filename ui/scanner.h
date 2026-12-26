@@ -10,11 +10,13 @@ void scanner_abort(void);                     /* stop a running walk (SD access 
 int  scanner_cancel(void);                    /* user cancel: 1 = accepted (stops within ~1 s, DB rolled back), 0 = refused (not scanning / already committing) */
 enum { SCAN_OUT_NONE, SCAN_OUT_COMMITTED, SCAN_OUT_CANCELLED, SCAN_OUT_FAILED, SCAN_OUT_NO_SD };
 int  scanner_outcome(void);                   /* the finished scan's terminal outcome (SCAN_OUT_*) */
-int  scanner_start(void);                     /* begin a rescan; 0 = started, -1 = busy/failed */
+int  scanner_start(void);                     /* automatic/incremental scan; 0 = started, -1 = busy/failed */
+int  scanner_start_manual(void);              /* user-requested full release-tag refresh on commit */
 int  scanner_active(void);                    /* 1 while a scan is running */
 void scanner_progress(int *done, int *total); /* files done so far; total is 0 until finished */
 int  scanner_take_finished(void);             /* returns 1 exactly once after a scan finishes */
-int  scanner_take_committed(void);            /* 1 once if any scan committed since the last call (survives a new start) */
+enum { SCAN_COMMITTED=1, SCAN_COMMITTED_MANUAL=2 };
+int  scanner_take_committed(void);            /* commit flags since last call (survive a new start) */
 int  scanner_no_sd(void);                     /* 1 if the last scan aborted: no SD mounted (library kept) */
 int  scanner_skipped(void);                   /* unreadable/overlong files from the completed scan */
 int  scanner_unsupported(void);               /* count of audio files present but not indexable (AAC/M4A/OGG/...) */

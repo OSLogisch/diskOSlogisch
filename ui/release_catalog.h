@@ -16,6 +16,9 @@ static inline int rc_matches(const rc_release *r,int kind){
 int release_catalog_get(const rc_release **rows);
 int release_catalog_poll(void);
 void release_catalog_retry(void);
+/* Main-thread manual-scan hook: force one full pass, serviced on worker wakes. */
+void release_catalog_request_refresh(void);
+void release_catalog_service_refresh(void);
 /* Read the current effective and detected category without starting I/O. */
 int release_catalog_cached_info(const mdb_album_key_t *key,rc_release *out);
 /* Persistent preference scoped to the exact release key. Automatic restores tag classification. */

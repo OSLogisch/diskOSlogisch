@@ -51,6 +51,7 @@
 #include "config.h"
 #include "lastfm.h"
 #include "scanner.h"
+#include "release_catalog.h"
 #include "playstate.h"
 #include "playback.h"
 #include "local_queue_live.h"
@@ -2027,7 +2028,7 @@ void ui_rescan_library(void){
     if(scanner_active()){ if(scanner_cancel()) ui_toast("Cancelling scan..."); return; }   /* refused once it is committing: completion reports */   /* the row reads "Stop" while a scan runs */
     if(!ui_local_playback_allowed()){ ui_toast("Return to local playback to scan"); return; }
     if(!sd_io_allowed()){ ui_toast("SD card is not ready"); return; }
-    if(scanner_start() != 0){ ui_toast("Couldn't start library scan"); return; }
+    if(scanner_start_manual() != 0){ ui_toast("Couldn't start library scan"); return; }
     ui_toast("Scanning library...");
 }
 /* Poll for scan completion: reload the library from the rebuilt DB, refresh the view, toast. */
@@ -2084,7 +2085,9 @@ static void scanner_poll(lv_timer_t *t){
     if(scanner_take_finished()){
         int oc = scanner_outcome();
         /* Preserve a commit across a newer running scan or unavailable SD. */
-        if(scanner_take_committed()) g_library_reload = 1;
+        int committed=scanner_take_committed();
+        if(committed) g_library_reload = 1;
+        if(committed&SCAN_COMMITTED_MANUAL) release_catalog_request_refresh();
         library_poll_changes();
         int done=0, total=0; scanner_progress(&done, &total);
         int skipped = scanner_skipped();
@@ -5619,6 +5622,9 @@ int main(int argc, char **argv){
         if((delivery&UI_WAKE_QUEUE) && playback_source()==PB_SRC_LOCAL && ui_queue_slot_qualified())
             volume_reader_open=sender_keys();
         if(delivery&UI_WAKE_SCAN){scanner_poll(NULL);delivery&=~UI_WAKE_SCAN;}
+        /* A manual scan refreshes release tags even without opening a category.
+         * A previous catalogue worker may finish later and wake this loop. */
+        if((delivery&UI_WAKE_ART)&&!scanner_active())release_catalog_service_refresh();
         if(delivery&UI_WAKE_NAMES){dnui_deliver();delivery&=~UI_WAKE_NAMES;}
         if(delivery&UI_WAKE_QUEUE){lqui_deliver();delivery&=~UI_WAKE_QUEUE;}
         if((delivery&(UI_WAKE_IPC|UI_WAKE_STILL)) ||
