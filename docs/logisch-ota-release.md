@@ -213,3 +213,18 @@ or failed review check blocks signing and publication. The root fingerprint,
 leaf authorization, signed byte verification, version monotonicity and
 ordinary exact-physical-qualification policy remain unchanged. No later
 version inherits this test-only route.
+
+
+### One-time 1.3.11 WLAN test (pending owner approval)
+
+The integrated candidate is `54e6bfa6788c93ab5b021140bd18587834132eb1` (development source
+`1970996d21848dd88590e6a5a2f114cda03f6af9`). Its direct release-only child
+must complete the full existing native, installer, MIPS, emulated boot/rollback,
+browser and server-proof qualification. Physical device acceptance remains outstanding.
+The owner must positively approve the protected `diskoslogisch-release` environment
+for this exact workflow run, independently checked against the GitHub approval record
+before signing. The existing root fingerprint, leaf authorization, signature checks,
+artifact provenance, monotonic version, and draft download checks remain mandatory.
+The WLAN release is explicitly labeled hardware-unvalidated and marked latest only
+for compatibility with the installed device updater. No later version inherits this
+one-time test-only route, and ordinary pushed tags still require exact physical qualification.

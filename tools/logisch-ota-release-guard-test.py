@@ -64,6 +64,26 @@ for changes in ({}, {"OWNER_TEST_APPROVED": "false"},
         pass
     else:
         raise AssertionError(changes)
+pending = {**test_env, "GITHUB_REF_NAME": "v1.3.11", "GITHUB_REF": "refs/tags/v1.3.11"}
+validate({**pending, "OWNER_TEST_APPROVED": "true"}, sha + "\n")
+for changes in ({}, {"OWNER_TEST_APPROVED": "false"},
+                {"OWNER_TEST_APPROVED": "true", "GITHUB_EVENT_NAME": "push"},
+                {"OWNER_TEST_APPROVED": "true", "SOFTWARE_TEST_RELEASE": "false"},
+                {"OWNER_TEST_APPROVED": "true", "GITHUB_REF_NAME": "v1.3.12", "GITHUB_REF": "refs/tags/v1.3.12"}):
+    try:
+        validate({**pending, **changes}, sha + "\n")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(changes)
+for tag in ("v1.3.2", "v1.3.11"):
+    try:
+        validate({**test_env, "GITHUB_REF_NAME": tag, "GITHUB_REF": "refs/tags/" + tag,
+                  "OWNER_TEST_APPROVED": "true", "GITHUB_EVENT_NAME": "push"}, sha + "\n")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("test approval cannot authorize an ordinary tag push")
 for artifact in ("", sha, "b" * 40 + "\n", sha + "\nextra\n"):
     try:
         validate(env, artifact)

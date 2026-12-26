@@ -27,7 +27,7 @@ jobs:
           git merge-base --is-ancestor d49a19d132bd8840a64472839beeec3868ad92ff "$GITHUB_SHA"
           version=$(sed -n 's/^#define DISKOS_VERSION "\([^"]*\)"$/\1/p' ui/version.h)
           test "$GITHUB_REF_NAME" = "v$version"
-          # Dispatch is restricted to pinned one-time WLAN tests; 1.3.2 requires owner approval before signing.
+          # Dispatch is restricted to pinned one-time WLAN tests; 1.3.2 and 1.3.11 require owner approval before signing.
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             case "$GITHUB_REF" in
               refs/tags/v1.3.0)
@@ -41,6 +41,10 @@ jobs:
               refs/tags/v1.3.2)
                 test "$(git rev-parse HEAD^)" = 64c9966a9f05ed3b7a1600c2b3cfef1bb1d23fc9
                 git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/logisch-release.yml' ':!.github/workflows/logisch-test-release-132.yml' ':!tools/logisch-ota-release-guard.py' ':!tools/logisch-ota-release-guard-test.py' ':!docs/logisch-ota-release.md'
+                ;;
+              refs/tags/v1.3.11)
+                test "$(git rev-parse HEAD^)" = 54e6bfa6788c93ab5b021140bd18587834132eb1
+                git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/logisch-release.yml' ':!.github/workflows/logisch-test-release-1311.yml' ':!tools/logisch-ota-release-guard.py' ':!tools/logisch-ota-release-guard-test.py' ':!docs/logisch-ota-release.md'
                 ;;
               *) exit 1;;
             esac
@@ -65,7 +69,7 @@ jobs:
   publish:
     needs: [gate, native, target, server-proof, server-browser, server-screenshots]
     # Legacy release authorization must not enable this pipeline (or vice versa).
-    if: github.ref_type == 'tag' && vars.DISKOS_OTA_RELEASE_V2_ENABLED == 'true' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (github.ref_name == 'v1.3.0' || github.ref_name == 'v1.3.1' || github.ref_name == 'v1.3.2')))
+    if: github.ref_type == 'tag' && vars.DISKOS_OTA_RELEASE_V2_ENABLED == 'true' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (github.ref_name == 'v1.3.0' || github.ref_name == 'v1.3.1' || (github.ref_name == 'v1.3.2' || github.ref_name == 'v1.3.11'))))
     runs-on: ubuntu-24.04
     # Configure the environment with required approval and permitted tags.
     environment: diskoslogisch-release
@@ -85,14 +89,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ROOT_HASH: ${{ vars.DISKOS_OTA_ROOT_SHA256 }}
           QUALIFIED_SHA: ${{ vars.DISKOS_OTA_QUALIFIED_SHA }}
-          SOFTWARE_TEST_RELEASE: ${{ github.event_name == 'workflow_dispatch' && (github.ref_name == 'v1.3.0' || github.ref_name == 'v1.3.1' || github.ref_name == 'v1.3.2') }}
+          SOFTWARE_TEST_RELEASE: ${{ github.event_name == 'workflow_dispatch' && (github.ref_name == 'v1.3.0' || github.ref_name == 'v1.3.1' || (github.ref_name == 'v1.3.2' || github.ref_name == 'v1.3.11')) }}
         run: |
           set -eu
           test "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" = false
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          # A hardware-unvalidated 1.3.2 may not sign without an explicit
+          # A hardware-unvalidated 1.3.2 or 1.3.11 may not sign without an explicit
           # approved review by the owner of this exact workflow run.
-          if [ "$GITHUB_EVENT_NAME:$GITHUB_REF_NAME" = workflow_dispatch:v1.3.2 ]; then
+          if [ "$GITHUB_EVENT_NAME:$GITHUB_REF_NAME" = workflow_dispatch:v1.3.2 ] || [ "$GITHUB_EVENT_NAME:$GITHUB_REF_NAME" = workflow_dispatch:v1.3.11 ]; then
             OWNER_TEST_APPROVED=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" --jq 'any(.[]; .state == "approved" and (.user.login | ascii_downcase) == "oslogisch" and any(.environments[]; .name == "diskoslogisch-release"))')
             test "$OWNER_TEST_APPROVED" = true
             export OWNER_TEST_APPROVED
