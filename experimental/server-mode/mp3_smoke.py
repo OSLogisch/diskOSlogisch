@@ -84,6 +84,12 @@ with tempfile.TemporaryDirectory() as tmp:
         # Picard's alternate release type description is read and replaced.
         (root/"alias.mp3").write_bytes(tag(frame(b"TXXX",b"\x03MUSICBRAINZ_ALBUMTYPE\0single"))+audio)
         assert req("alias.mp3")== (200,b"RELEASETYPE\tsingle\n")
+        assert req("alias.mp3",endpoint="summary")== (200,b"RELEASETYPE\tsingle\n")
+        multi=tag(frame(b"TPE1",b"\x03Alice\0Bob")+frame(b"TPE2",b"\x03Alice")+frame(b"TXXX",b"\x03RELEASETYPE\0album"))+audio
+        (root/"multi.mp3").write_bytes(multi)
+        status,summary=req("multi.mp3",endpoint="summary")
+        assert status==200 and b"ARTIST\tAlice%3B%20Bob\n" in summary and b"RELEASETYPE\talbum\n" in summary
+        assert req("multi.mp3")[0]==422 and (root/"multi.mp3").read_bytes()==multi
         assert edit("alias.mp3","RELEASETYPE\talbum")==200
         assert b"MUSICBRAINZ_ALBUMTYPE" not in (root/"alias.mp3").read_bytes()
         assert req("alias.mp3")== (200,b"RELEASETYPE\talbum\n")

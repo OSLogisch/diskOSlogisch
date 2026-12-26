@@ -398,24 +398,31 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
             const folder=path.join(moreMusic,'Album '+String(n).padStart(2,'0'));
             fs.mkdirSync(folder);
             const original=path.join(root,'ODESZA','A Moment Apart','01.mp3');
-            execFileSync('ffmpeg',['-v','error','-i',original,'-c:a','copy','-metadata','album=Page test '+n,path.join(folder,'song.mp3')]);
+            execFileSync('ffmpeg',['-v','error','-i',original,'-c:a','copy','-metadata','album=Page test '+n,'-metadata','RELEASETYPE='+(n%2?'album':'ep'),...(n===1?['-metadata','artist=Alice; Bob']:[]),path.join(folder,'song.mp3')]);
         }
         await page.locator('#libraryRefresh').click();
         await page.locator('#libraryRefresh:not([aria-busy])').waitFor();
         assert.equal(await page.locator('#trackCount').innerText(),'34');
         assert.equal(await page.locator('#albumCountStat').innerText(),'30');
         const musicRows=page.locator('#libraryRows .musicRow');
-        const firstPage=await musicRows.allTextContents();
-        assert.equal(firstPage.length,24);
-        assert(await page.locator('#libraryPrevious').isDisabled());
-        await page.locator('#libraryMore').click();
-        const secondPage=await musicRows.allTextContents();
-        assert.equal(secondPage.length,6);
-        assert.equal(new Set([...firstPage,...secondPage]).size,30);
-        assert(await page.locator('#libraryMore').isDisabled());
-        await page.locator('#libraryPrevious').click();
-        assert.deepEqual(await musicRows.allTextContents(),firstPage);
-        await page.locator('#libraryMore').click();
+        const continuous=await musicRows.allTextContents();
+        assert.equal(continuous.length,30);
+        assert.equal(new Set(continuous).size,30);
+        assert(await page.locator('#libraryPages').isHidden());
+        await page.locator('#releaseFilter').selectOption('album');
+        assert.equal(await musicRows.count(),13);
+        await page.locator('#releaseFilter').selectOption('ep');
+        assert.equal(await musicRows.count(),13);
+        await page.locator('#releaseFilter').selectOption('');
+        assert.equal(await musicRows.count(),30);
+        await page.locator('#libraryGroup').selectOption('artists');
+        await page.locator('#librarySearch').fill('Alice');
+        assert.equal(await musicRows.count(),1);
+        await musicRows.first().click();
+        assert.equal(await musicRows.count(),1);
+        assert.match(await page.locator('#libraryDetail').innerText(),/Alice/);
+        await page.locator('#libraryDetail').getByRole('button',{name:'‹ Back'}).click();
+        await page.locator('#libraryGroup').selectOption('albums');
         await page.locator('#librarySearch').fill('Meteora');
         assert.equal(await musicRows.count(),1);
         assert(await page.locator('#libraryPages').isHidden());
@@ -477,3 +484,4 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         console.log('PASS: dedicated native playlist browser, order/remove/save RAM draft and artwork');
     }finally{if(persistent)await persistent.close();if(browser)await browser.close();if(server){server.kill('SIGTERM');await new Promise(r=>server.once('exit',r));}fs.rmSync(root,{recursive:true,force:true});fs.rmSync(profile,{recursive:true,force:true});}
 })().catch(e=>{console.error(e);process.exitCode=1});
+

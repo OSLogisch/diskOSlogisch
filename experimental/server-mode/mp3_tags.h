@@ -212,6 +212,33 @@ static int mp_encode_special(const ft_edit *e,int ver,unsigned char *out,size_t 
 done:free(tmp);return ok;
 }
 
+/* Read multi-value artist frames into a display-only summary. Editing
+ * still uses the strict, lossless single-field reader. */
+static int mp_summary_artist(const unsigned char *p,uint32_t z,int ver,unsigned char *out,size_t *used){
+    if(z<1)return -1;
+    const unsigned char *b=p+10;unsigned enc=b[0];
+    if(enc>3||(ver==3&&enc>1))return -1;
+    size_t len=z-1,off=0;const unsigned char *value=b+1;
+    size_t sep=(enc==1||enc==2)?2:1;
+    int order=mp_order(enc,value,len);
+    unsigned char *tmp=malloc(16384);if(!tmp)return -1;
+    *used=0;int rc=-1;
+    while(off<len){
+        size_t term=0,n=0;
+        int separated=mp_term(value+off,len-off,enc,&term)==0;
+        size_t bytes=separated?term-sep:len-off;
+        if(bytes){
+            if(mp_part(enc,value+off,bytes,ver,order,tmp,&n)<0)goto done;
+            if(n){size_t extra=*used?2:0;if(n+extra>16384-*used)goto done;
+                if(extra){out[(*used)++]=';';out[(*used)++]=' ';}
+                memcpy(out+*used,tmp,n);*used+=n;
+            }
+        }
+        off+=separated?term:bytes;
+    }
+    rc=0;
+done:free(tmp);return rc;
+}
 static void mp_get(int client,char *path,long long until,int summary){
     int fd=open_path(path,0);struct stat st;mp_info m;
     if(fd<0||fstat(fd,&st)<0){if(fd>=0)close(fd);plain(client,404,"Not Found","File unavailable\n",until);return;}
@@ -222,9 +249,9 @@ static void mp_get(int client,char *path,long long until,int summary){
     uint32_t seen=0;
     for(size_t at=0;at<m.frames;){
         const unsigned char *p=m.data+at;uint32_t z=0;(void)mp_size(p+4,m.version,&z);at+=10+z;
-        int k=summary?mp_key(p,m.version):mp_special_key(p,z,m.version,value);if(summary&&!ft_summary_key(k))continue;if(k==-2){plain(client,422,"Unprocessable Content","Invalid ID3 descriptor\n",until);goto done;}if(k<0)continue;
+        int k=summary&&memcmp(p,"TXXX",4)?mp_key(p,m.version):mp_special_key(p,z,m.version,value);if(summary&&!ft_summary_key(k))continue;if(k==-2){plain(client,422,"Unprocessable Content","Invalid ID3 descriptor\n",until);goto done;}if(k<0)continue;
         size_t n;
-        if((seen&(1u<<(unsigned)k))||mp_read_special(p,z,m.version,k,value,&n)<0){plain(client,422,"Unprocessable Content","Unsupported repeated or encoded ID3 text\n",until);goto done;}
+        if(((seen&(1u<<(unsigned)k))&&!(summary&&(k==1||k==2||k==10)))||(summary&&(k==1||k==2)?mp_summary_artist(p,z,m.version,value,&n):mp_read_special(p,z,m.version,k,value,&n))<0){plain(client,422,"Unprocessable Content","Unsupported repeated or encoded ID3 text\n",until);goto done;}
         seen|=1u<<(unsigned)k;
         size_t kn=strlen(ft_keys[k]);if(used+kn+2+n*3>cap){plain(client,422,"Unprocessable Content","Tag view too large\n",until);goto done;}
         memcpy(out+used,ft_keys[k],kn);used+=kn;out[used++]='\t';

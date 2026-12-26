@@ -40,7 +40,7 @@ const {folderEntries,collectAlbum,parseTagValues,mergeAlbumValues,tagPatch,tagVa
     assert.match(tagValidation(invalid,false,false),/Unicode/);
     assert(html.includes('Edit this album')&&html.includes('Edit song')&&!html.includes('Edit selected FLAC tags'));
     const lib=script.split('/* LIBRARY_HELPERS_BEGIN */')[1].split('/* LIBRARY_HELPERS_END */')[0];
-    vm.runInContext(lib+';globalThis.lib={scanMusic,libraryResults};',context);
+    vm.runInContext(lib+';globalThis.lib={scanMusic,libraryResults,artistNames,releaseKind,albumRelease};',context);
     async function collect(...args){let tracks=[],last;for await(const b of context.lib.scanMusic(...args)){tracks.push(...b.tracks);last=b;}return {...last,tracks};}
     const result=await collect(root,async p=>p.length===1?top:folderEntries('F\t02.FLAC\n'),async p=>parseTagValues('TITLE\tSong\nARTIST\tArtist\nALBUM\tAlbum\n'),()=>true);
     assert.equal(result.tracks.length,3);assert.equal(result.partial,false);
@@ -48,6 +48,15 @@ const {folderEntries,collectAlbum,parseTagValues,mergeAlbumValues,tagPatch,tagVa
     assert.equal(context.lib.libraryResults(result.tracks,'absent','tracks').length,0);
     assert.equal(context.lib.libraryResults(result.tracks,'','artists').length,1);
     assert.equal(context.lib.libraryResults(result.tracks,'','albums').length,1);
+    assert.deepEqual(Array.from(context.lib.artistNames(['Alice; Bob, Carol','alice'])),['Alice','Bob','Carol']);
+    assert.equal(context.lib.releaseKind(['album; live']),'album');
+    assert.equal(context.lib.releaseKind(['album','single']),'conflict');
+    assert.equal(context.lib.releaseKind([]),'unclassified');
+    const collab=[{...result.tracks[0],artist:'Alice; Bob',artists:['Alice','Bob'],albumArtist:'Alice',albumArtists:['Alice'],release:'album'}];
+    assert.equal(context.lib.libraryResults(collab,'','artists').length,2);
+    assert.equal(context.lib.libraryResults(collab,'','albums',false,'album').length,1);
+    assert.equal(context.lib.libraryResults(collab,'','albums',false,'single').length,0);
+
     const big=Array.from({length:1500},(_,i)=>({type:'F',encoded:i+'.flac',label:i+'.flac'}));
     const large=await collect(root,async()=>big,async()=>new Map(),()=>true);
     assert.equal(large.tracks.length,1500);assert(!large.partial&&large.done);
@@ -69,5 +78,16 @@ const {folderEntries,collectAlbum,parseTagValues,mergeAlbumValues,tagPatch,tagVa
     assert.equal(calls,64);
     const ordered=context.lib.libraryResults([{...result.tracks[0],title:'Z',track:'1/2',disc:'1'},{...result.tracks[1],title:'A',track:'2/2',disc:'1'}],'','tracks',true);
     assert.equal(ordered[0].label,'Z');
+    const cacheCode=script.slice(script.indexOf('let artAbort='),script.indexOf('function stopArtwork('));
+    let requests=0;
+    const cacheContext=vm.createContext({fetch:async route=>{requests++;return route==='missing'?{ok:false,status:404}:{ok:true,blob:async()=>({size:1024,type:'image/png'})}}});
+    vm.runInContext(cacheCode+';globalThis.cache={cachedArtwork,artForget,clearArtworkCache};',cacheContext);
+    const cache=cacheContext.cache;
+    await cache.cachedArtwork('album');await cache.cachedArtwork('album');
+    await cache.cachedArtwork('missing');await cache.cachedArtwork('missing');
+    assert.equal(requests,2);
+    cache.artForget('album');await cache.cachedArtwork('album');assert.equal(requests,3);
+    cache.clearArtworkCache();await cache.cachedArtwork('album');assert.equal(requests,4);
     console.log('PASS: embedded browser syntax, album scope/recursion, incomplete/oversized refusal, mixed tags, album field protection');
 })().catch(e=>{console.error(e);process.exitCode=1});
+

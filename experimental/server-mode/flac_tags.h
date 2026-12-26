@@ -115,7 +115,7 @@ static int ft_parse_patch(char *p,ft_edit *ed,unsigned *count,uint32_t *mask){
 }
 static int ft_extension(const char *path){size_t n=strlen(path);return n>5&&!strcasecmp(path+n-5,".flac");}
 /* Library views only need these fields, not lyrics or artwork. */
-static int ft_summary_key(int k){return k>=0&&(k<=3||k==6||k==8);}
+static int ft_summary_key(int k){return k>=0&&(k<=12||k==14);}
 static void ft_get(int client,char *path,long long until,int summary){
     if(!ft_extension(path)){plain(client,415,"Unsupported Media Type","FLAC only\n",until);return;}
     int fd=open_path(path,0);struct stat st;ft_info f;
