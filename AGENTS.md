@@ -19,8 +19,8 @@ sessions and supplement the existing project rules; they do not replace them.
    Do not break working features or supported devices/firmware; keep the fail-closed contracts
    and documented hardware constraints intact.
 4. **Test changes thoroughly and avoid regressions.**
-   Run the relevant tests/checks extensively before handing over. State plainly what was
-   tested and what could not be tested.
+   Use the appropriate existing CI and targeted checks as described below. State plainly
+   what passed, what is pending and what could not be tested. Required release gates remain mandatory.
 5. **No releases, OTA updates, or firmware signing without explicit owner approval.**
    Do not trigger release/qualification workflows, publish tags or releases, roll out OTA
    updates, or sign firmware unless the owner has explicitly approved that specific action.
@@ -30,6 +30,36 @@ sessions and supplement the existing project rules; they do not replace them.
 7. **Do not overwrite existing project rules.**
    `agents/AGENTS.md`, `CONTRIBUTING.md`, `RECOVERY.txt` and the docs stay authoritative;
    extend them carefully instead of replacing or weakening them.
+
+## Efficient development: GitHub first
+
+- **Automate before doing the work yourself.** Prefer existing GitHub tools (connector/API,
+  `gh`, GitHub Actions, scripts and reusable workflows) whenever they perform the task
+  reliably and efficiently. Reuse existing automation rather than reimplementing it.
+- **Spend AI context on engineering.** Implement complete, coherent changes in large
+  useful steps. Make routine technical decisions independently, fix related problems,
+  and ask only when necessary (including the owner approval and conflict rules above).
+  Avoid repetitive planning, rereading unchanged files and dumping entire CI logs.
+- **Use CI for routine verification.** Delegate regression suites, cross-compilation,
+  builds, static checks, packaging and other automated validation to existing workflows.
+  Prefer targeted local checks only when they give faster actionable feedback, cover a
+  gap in CI, or are needed to prevent a known regression. Add missing regression tests
+  to the existing suite when useful; do not duplicate equivalent checks.
+- **Finish development without waiting unnecessarily.** Once the implementation is
+  complete and the necessary targeted checks are done, commit and push in accordance
+  with the Git rules. Let normal CI run; if needed, start the appropriate existing
+  workflow once. Do not poll, watch or repeatedly query CI merely to wait for results.
+  Unless the owner explicitly requests completed verification or a release, conclude
+  the task without waiting for CI, or continue other requested productive work.
+- **Report accurately and briefly.** State what changed, the commit, what was actually
+  checked and any pending CI or hardware validation. Never claim that pending tests
+  passed. Investigate failed CI when the outcome is needed for the current task or
+  requested in a subsequent task; retrieve relevant failed-job output rather than
+  rerunning or reading everything by default.
+- **Efficiency does not override safety.** Preserve all existing release, signing,
+  hardware, regression and owner approval requirements. Ordinary development may
+  finish with CI pending; a release may not publish until its required gates pass.
+  Do not launch release or signing workflows without explicit authorization.
 
 ## Parallel development with Codex and OpenCode
 

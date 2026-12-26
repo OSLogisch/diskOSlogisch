@@ -92,7 +92,8 @@ These apply to every session and supplement the rules above without replacing th
 - **Preserve existing functionality and hardware compatibility.** Keep working features,
   supported devices/firmware, fail-closed contracts and documented hardware constraints intact.
 - **Test changes thoroughly and avoid regressions.** State plainly what was tested and what
-  was not.
+  was not; delegate routine automated checks to existing CI and report pending results
+  honestly, following the GitHub-first policy in [../AGENTS.md](../AGENTS.md).
 - **No releases, OTA updates, or firmware signing without explicit owner approval.** Do not
   trigger release/qualification workflows, publish tags/releases, roll out OTA updates, or
   sign firmware without a specific, explicit approval.
@@ -100,6 +101,14 @@ These apply to every session and supplement the rules above without replacing th
   force-pushes, branch/tag deletion or history rewrites without explicit approval.
 - **Do not overwrite existing project rules.** Extend this file, `CONTRIBUTING.md`,
   `RECOVERY.txt` and the docs carefully instead of replacing or weakening them.
+
+## Efficient development
+
+Follow the repository-wide [GitHub-first development policy](../AGENTS.md#efficient-development-github-first).
+Prefer existing GitHub tools, workflows and scripts for automatable work, use local
+checks where they add concrete value, and avoid unnecessary CI waiting or polling.
+Focus on implementation and debugging. Required hardware, release and signing
+checks stay in force; report pending or unverified results honestly.
 
 ## Parallel development with Codex and OpenCode
 
