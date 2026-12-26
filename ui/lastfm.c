@@ -936,6 +936,13 @@ void lastfm_init(void){
     g_connected  = g_have_creds && g_sk[0];
     g_auth_state = LFM_AUTH_IDLE;
 }
+/* Auth/provisioning, outstanding worker results and failed durable settings
+ * writes must still be serviced even if scrobbling is disabled. */
+int lastfm_poll_needed(void){
+    return g_inited && ((g_enabled && g_connected) || g_setup_th_live ||
+        g_auth_want_token || g_auth_state==LFM_AUTH_WAIT ||
+        g_cfg_pending || lfm_busy());
+}
 void lastfm_poll(void){
     if(!g_inited) return;
     lfm_setup_consume();                    /* pick up creds posted by the setup server thread */

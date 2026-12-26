@@ -563,6 +563,15 @@ static void lyrics_commit_title(const track_state_t *st)
     if(g_q_title[0] && cfg_get_int("online_lyrics", 1)) start_fetch();
 }
 
+/* Keep the existing 200/500ms cadence for visible lyrics and for draining
+ * background results; there is no reason to poll an unopened idle view. */
+int lyrics_poll_needed(void){
+    if(screen_current()==SCR_LYRICS) return 1;
+    pthread_mutex_lock(&g_ly_mu);
+    int work=g_linflight || g_lready;
+    pthread_mutex_unlock(&g_ly_mu);
+    return work;
+}
 void lyrics_poll(lv_timer_t *t)
 {
     (void)t;

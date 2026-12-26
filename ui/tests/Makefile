@@ -12,6 +12,9 @@ DEFS := -DCFG_PATH='"$(TDIR)/diskos.conf"' -DCFG_DIR='"$(TDIR)"' \
 config_test: ../config.c config_test.c ../config.h ../bt_shortcuts.h
 	$(CC) $(CFLAGS) $(DEFS) -I.. ../config.c config_test.c -o $@
 
+ui_wake_test: ../ui_wake.c ../ui_wake.h ui_wake_test.c
+	$(CC) $(CFLAGS) -Werror -pthread ui_wake_test.c -o $@
+
 playstate_test: ../playstate.c playstate_test.c ../playstate.h
 	$(CC) $(CFLAGS) -I.. ../playstate.c playstate_test.c -o $@
 
@@ -93,7 +96,7 @@ artist_page_logic_test: artist_page_logic_test.c ../artist_page_logic.h ../music
 	$(CC) $(CFLAGS) -Werror $< -o $@
 
 .PHONY: run clean
-run: artist_online_test artist_page_logic_test release_catalog_test scanner_rescan_kind_test release_type_test listening_stats_test blackjack_test local_queue_mode_test local_queue_epoch_test local_queue_lease_test local_queue_perf_test local_queue_watch_test local_queue_boundary_test reserved_slot_gate_test local_queue_follow_test local_queue_live_test menu_row_layout_test config_test playstate_test immersive_scrub_test immersive_vinyl_test albumwall_round_test playlist_cover_test local_queue_test local_queue_bridge_test local_queue_slot_test local_queue_controller_test local_queue_actions_test
+run: ui_wake_test artist_online_test artist_page_logic_test release_catalog_test scanner_rescan_kind_test release_type_test listening_stats_test blackjack_test local_queue_mode_test local_queue_epoch_test local_queue_lease_test local_queue_perf_test local_queue_watch_test local_queue_boundary_test reserved_slot_gate_test local_queue_follow_test local_queue_live_test menu_row_layout_test config_test playstate_test immersive_scrub_test immersive_vinyl_test albumwall_round_test playlist_cover_test local_queue_test local_queue_bridge_test local_queue_slot_test local_queue_controller_test local_queue_actions_test
 	./artist_online_test
 	./artist_page_logic_test
 	./release_catalog_test
@@ -111,6 +114,7 @@ run: artist_online_test artist_page_logic_test release_catalog_test scanner_resc
 	./local_queue_follow_test
 	./local_queue_live_test
 	./menu_row_layout_test
+	./ui_wake_test
 	./config_test
 	@echo "--- playstate ---"
 	./playstate_test
@@ -128,7 +132,7 @@ run: artist_online_test artist_page_logic_test release_catalog_test scanner_resc
 
 clean:
 	rm -rf .touch-build
-	rm -f artist_online_test artist_page_logic_test release_catalog_test scanner_rescan_kind_test release_type_test listening_stats_test blackjack_test local_queue_mode_test local_queue_epoch_test local_queue_lease_test local_queue_perf_test local_queue_watch_test local_queue_boundary_test reserved_slot_gate_test local_queue_follow_test local_queue_live_test menu_row_layout_test config_test playstate_test immersive_scrub_test immersive_vinyl_test albumwall_round_test playlist_cover_test local_queue_test local_queue_bridge_test local_queue_slot_test local_queue_controller_test local_queue_actions_test
+	rm -f ui_wake_test artist_online_test artist_page_logic_test release_catalog_test scanner_rescan_kind_test release_type_test listening_stats_test blackjack_test local_queue_mode_test local_queue_epoch_test local_queue_lease_test local_queue_perf_test local_queue_watch_test local_queue_boundary_test reserved_slot_gate_test local_queue_follow_test local_queue_live_test menu_row_layout_test config_test playstate_test immersive_scrub_test immersive_vinyl_test albumwall_round_test playlist_cover_test local_queue_test local_queue_bridge_test local_queue_slot_test local_queue_controller_test local_queue_actions_test
 
 # Real native LVGL input harness; kept separate from lightweight logic tests.
 TOUCH_DIR := .touch-build

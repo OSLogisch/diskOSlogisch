@@ -120,6 +120,34 @@ static void c_txn_rollback(void){
     CASE_DONE();
 }
 
+static int remove_even(const char *key){
+    return key[0]=='h' && !(atoi(key+1)&1);
+}
+static void c_index_compaction(void){
+    char key[16];
+    for(int i=0;i<256;i++){
+        snprintf(key,sizeof key,"h%d",i);
+        CHECK(cfg_set_int_deferred(key,i)==0,"fill index");
+    }
+    CHECK(cfg_flush()==0,"persist index");
+    for(int i=0;i<256;i++){
+        snprintf(key,sizeof key,"h%d",i);
+        CHECK(cfg_get_int(key,-1)==i,"read every indexed key");
+    }
+    CHECK(cfg_remove_if(remove_even)==0,"compact and rebuild");
+    for(int i=0;i<256;i++){
+        snprintf(key,sizeof key,"h%d",i);
+        CHECK(cfg_get_int(key,-1)==(i&1?i:-1),"lookup after compact");
+        if(!(i&1)) CHECK(cfg_set_int_deferred(key,i+1000)==0,"reuse removed slot");
+    }
+    for(int i=0;i<256;i++){
+        snprintf(key,sizeof key,"h%d",i);
+        CHECK(cfg_get_int(key,-1)==(i&1?i:i+1000),"lookup after reinsertion");
+    }
+    CHECK(cfg_flush()==0,"persist reused index");
+    CASE_DONE();
+}
+
 static void c_bt_shortcuts(void){
     const char *a="AA:BB:CC:DD:EE:FF",*b="11:22:33:44:55:66";
     CHECK(!bt_shortcut_get(0)[0] && !bt_shortcut_get(1)[0],"both slots empty");
@@ -150,6 +178,7 @@ int main(void){
         {"deferred_atomic_creds", c_deferred_atomic},
         {"new_empty_key_dirty",   c_new_empty_key_dirty},
         {"txn_rollback",          c_txn_rollback},
+        {"index_compaction",      c_index_compaction},
     };
     int pass = 0, total = sizeof cases / sizeof cases[0];
     for(int i = 0; i < total; i++){
