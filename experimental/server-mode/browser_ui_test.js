@@ -61,6 +61,25 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         await page.locator('#libraryPause').waitFor({state:'hidden'});
         assert.equal(await page.locator('#trackCount').innerText(),'8');
         assert.equal(await page.locator('#libraryRefresh svg').count(),1);
+        // Review layout and icon semantics at small-phone, standard-phone, tablet,
+        // desktop and landscape widths without reloading the library.
+        const navIcons=await page.locator('#bottomNav button svg').evaluateAll(icons=>icons.map(i=>({color:getComputedStyle(i).color,cap:i.getAttribute('stroke-linecap'),join:i.getAttribute('stroke-linejoin'),hidden:i.getAttribute('aria-hidden')})));
+        assert.equal(navIcons.length,4);assert.equal(new Set(navIcons.map(i=>i.color)).size,4);
+        assert(navIcons.every(i=>i.cap==='round'&&i.join==='round'&&i.hidden==='true'));
+        assert.equal(await page.locator('#libraryRows .musicCover .icon-albums').count(),4);
+        for(const [width,height] of [[320,640],[393,852],[768,1024],[1280,800],[852,393]]){
+            await page.setViewportSize({width,height});await noOverflow(page);
+            const bounds=await page.locator('#bottomNav').boundingBox();
+            assert(bounds&&bounds.x>=-1&&bounds.x+bounds.width<=width+1);
+            const targets=await page.locator('#bottomNav button').evaluateAll(bs=>bs.map(b=>b.getBoundingClientRect().height));
+            assert(targets.every(h=>h>=44));
+            await page.locator('#libraryRows .rowMenu').first().click();
+            const dialog=await page.locator('#rowActions').evaluate(d=>({x:d.getBoundingClientRect().x,right:d.getBoundingClientRect().right,scroll:d.scrollWidth,client:d.clientWidth}));
+            assert(dialog.x>=0&&dialog.right<=width+1&&dialog.scroll<=dialog.client+1,JSON.stringify(dialog));
+            await page.locator('#rowActionClose').click();
+            await page.screenshot({path:path.join(out,'library-'+width+'x'+height+'.png')});
+        }
+        await page.setViewportSize(mobileOptions.viewport);
         await noOverflow(page);await page.screenshot({path:path.join(out,'library-dark.png')});
         await page.locator('#librarySearch').fill('Meteora');assert.equal(await page.locator('#libraryRows .musicRow').count(),1);
         await page.locator('#librarySearch').fill('');
@@ -421,7 +440,7 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         await musicRows.first().click();
         assert.equal(await musicRows.count(),1);
         assert.match(await page.locator('#libraryDetail').innerText(),/Alice/);
-        await page.locator('#libraryDetail').getByRole('button',{name:'‹ Back'}).click();
+        await page.locator('#libraryDetail').getByRole('button',{name:'Back'}).click();
         await page.locator('#libraryGroup').selectOption('albums');
         await page.locator('#librarySearch').fill('Meteora');
         assert.equal(await musicRows.count(),1);
