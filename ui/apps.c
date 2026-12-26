@@ -5,6 +5,7 @@
 #include "theme_kit.h"
 #include "anim.h"
 #include "bt_shortcuts.h"
+#include "bt_shortcut_icons.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -112,12 +113,15 @@ void apps_shortcuts_refresh(void){
 static void shortcut_cb(lv_event_t *e){
     if(lv_event_get_code(e)==LV_EVENT_CLICKED) bt_shortcut_activate((int)(intptr_t)lv_event_get_user_data(e));
 }
-/* A circular cap at the bottom of the circular physical display. The two child
- * buttons have independent hit regions and are clipped to the cap's contour. */
+/* Shallow circular segment: start at y=308 (52 visible pixels on the
+ * 360px glass). A 180px radius instead of 122px makes the upper contour
+ * noticeably flatter. Keep two independent, broad touch targets. */
+enum { BT_CAP_Y=308, BT_CAP_DIAMETER=360, BT_CAP_VISIBLE=360-BT_CAP_Y,
+       BT_SHORTCUT_WIDTH=100, BT_SHORTCUT_LEFT=180-BT_SHORTCUT_WIDTH };
 static void make_shortcuts(lv_obj_t *root){
     lv_obj_t *cap=lv_obj_create(root);
     lv_obj_remove_style_all(cap);
-    lv_obj_set_pos(cap, 58, 290); lv_obj_set_size(cap,244,244);
+    lv_obj_set_pos(cap, 0, BT_CAP_Y); lv_obj_set_size(cap,BT_CAP_DIAMETER,BT_CAP_DIAMETER);
     lv_obj_set_style_radius(cap,LV_RADIUS_CIRCLE,0);
     lv_obj_set_style_clip_corner(cap,true,0);
     lv_obj_set_style_bg_color(cap,TC(SURFACE),0);
@@ -125,20 +129,22 @@ static void make_shortcuts(lv_obj_t *root){
     lv_obj_clear_flag(cap,LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_CLICKABLE);
     for(int i=0;i<2;i++){
         lv_obj_t *b=lv_button_create(cap); lv_obj_remove_style_all(b);
-        lv_obj_set_pos(b, i*122,0); lv_obj_set_size(b,122,70);
+        lv_obj_set_pos(b, BT_SHORTCUT_LEFT+i*BT_SHORTCUT_WIDTH,0);
+        lv_obj_set_size(b,BT_SHORTCUT_WIDTH,BT_CAP_VISIBLE);
         lv_obj_set_style_bg_color(b,TC(SURFACE_PRESSED),LV_STATE_PRESSED);
         lv_obj_set_style_bg_opa(b,LV_OPA_COVER,LV_STATE_PRESSED);
         lv_obj_clear_flag(b,LV_OBJ_FLAG_SCROLLABLE);
         ui_on(b,shortcut_cb,LV_EVENT_CLICKED,(void*)(intptr_t)i,"apps.bt.shortcut",UI_CORE);
         lv_obj_t *ic=lv_label_create(b); g_shortcut_icons[i]=ic;
-        lv_label_set_text(ic,i?LV_SYMBOL_VOLUME_MAX:"\xEF\x80\xA5");
-        lv_obj_set_style_text_font(ic,i?theme_font_base(20):TF(ICON_20),0);
-        lv_obj_align(ic,LV_ALIGN_TOP_MID,i?-19:19,28);
+        lv_label_set_text(ic,i?BT_SHORTCUT_SPEAKER:BT_SHORTCUT_HEADPHONES);
+        lv_obj_set_style_text_font(ic,&bt_shortcut_font,0);
+        /* Keep both 24px glyphs in the safe visible area of the round glass. */
+        lv_obj_align(ic,LV_ALIGN_TOP_MID,i?-8:8,11);
     }
     lv_obj_t *line=lv_obj_create(cap); lv_obj_remove_style_all(line);
-    lv_obj_set_pos(line,121,0); lv_obj_set_size(line,1,70);
+    lv_obj_set_pos(line,179,2); lv_obj_set_size(line,2,BT_CAP_VISIBLE-2);
     lv_obj_set_style_bg_color(line,TC(TEXT_MUTED),0);
-    lv_obj_set_style_bg_opa(line,LV_OPA_50,0);
+    lv_obj_set_style_bg_opa(line,LV_OPA_30,0);
     lv_obj_clear_flag(line,LV_OBJ_FLAG_CLICKABLE|LV_OBJ_FLAG_SCROLLABLE);
     apps_shortcuts_refresh();
 }

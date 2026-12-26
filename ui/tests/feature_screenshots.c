@@ -441,8 +441,35 @@ static void render_features(void){
     lv_obj_t *tile=lv_obj_get_child(apps_scroller(),2);
     assert(tile && !strcmp(lv_label_get_text(lv_obj_get_child(tile,1)),"Blackjack"));
     lv_font_glyph_dsc_t audio;assert(lv_font_get_glyph_dsc(theme_font_base(20),&audio,0xf001,0) && !audio.is_placeholder);
-    lv_font_glyph_dsc_t hp; assert(lv_font_get_glyph_dsc(TF(ICON_20),&hp,0xf025,0) && !hp.is_placeholder);
-    assert(lv_font_get_glyph_dsc(theme_font_base(20),&hp,0xf028,0) && !hp.is_placeholder);
+    lv_font_glyph_dsc_t hp;
+    assert(lv_font_get_glyph_dsc(&bt_shortcut_font,&hp,0xe100,0) && hp.box_w==24 && hp.box_h==24 && !hp.is_placeholder);
+    assert(lv_font_get_glyph_dsc(&bt_shortcut_font,&hp,0xe101,0) && hp.box_w==24 && hp.box_h==24 && !hp.is_placeholder);
+    lv_obj_update_layout(root);
+    lv_area_t grid,cap,buttons[2],glyphs[2];
+    lv_obj_get_coords(apps_scroller(),&grid);
+    lv_obj_get_coords(lv_obj_get_parent(lv_obj_get_parent(g_shortcut_icons[0])),&cap);
+    assert(cap.y1==308 && cap.x2-cap.x1+1==360 && grid.y2<cap.y1);
+    for(int slot=0;slot<2;slot++){
+        lv_obj_get_coords(lv_obj_get_parent(g_shortcut_icons[slot]),&buttons[slot]);
+        lv_obj_get_coords(g_shortcut_icons[slot],&glyphs[slot]);
+        assert(buttons[slot].y1==308 && buttons[slot].y2==359);
+        assert(buttons[slot].x2-buttons[slot].x1+1==100);
+        assert(lv_obj_get_style_text_font(g_shortcut_icons[slot],0)==&bt_shortcut_font);
+        /* All corners of the glyph box must fit both the physical circle
+         * and the visible upper curve, including antialiased outlines. */
+        for(int x=0;x<2;x++)for(int y=0;y<2;y++){
+            int px=x?glyphs[slot].x2:glyphs[slot].x1;
+            int py=y?glyphs[slot].y2:glyphs[slot].y1;
+            int dx=px-180,dy=py-180,curve_y=py-(308+180);
+            assert(dx*dx+dy*dy<180*180);
+            assert(dx*dx+curve_y*curve_y<180*180);
+        }
+    }
+    assert(buttons[0].x2+1==buttons[1].x1);
+    assert((lv_color_to_u32(lv_obj_get_style_text_color(g_shortcut_icons[0],0))&0xffffffu)==
+           (lv_color_to_u32(TC(STATUS_INFO))&0xffffffu));
+    assert((lv_color_to_u32(lv_obj_get_style_text_color(g_shortcut_icons[1],0))&0xffffffu)==
+           (lv_color_to_u32(TC(TEXT_PRIMARY))&0xffffffu));
     lv_obj_send_event(lv_obj_get_parent(g_shortcut_icons[0]),LV_EVENT_CLICKED,NULL);assert(shortcut_pressed==0);
     lv_obj_send_event(lv_obj_get_parent(g_shortcut_icons[1]),LV_EVENT_CLICKED,NULL);assert(shortcut_pressed==1);
     capture("apps-bluetooth-shortcuts");
