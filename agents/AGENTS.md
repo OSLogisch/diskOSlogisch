@@ -80,3 +80,55 @@ See `docs/HARDWARE.md` for the full map and the reproducible probe commands.
   touch how they are bundled, keep the source and `NOTICE.md` in sync.
 - Command-tag meanings differ across firmware versions. Add explicit firmware mappings and
   retain refusals for unknown versions; a wrong command can misbehave.
+
+## Permanent owner directives
+
+These apply to every session and supplement the rules above without replacing them.
+
+- **Push only to `origin`, never to `upstream`.** `upstream` (`b0hemia/diskOS`) is read-only
+  reference; pushes go exclusively to `origin` (`OSLogisch/diskOSlogisch`).
+- **Check the current state before starting work.** Inspect branch, working tree and recent
+  commits first (`git status`, `git branch -vv`, `git log`).
+- **Preserve existing functionality and hardware compatibility.** Keep working features,
+  supported devices/firmware, fail-closed contracts and documented hardware constraints intact.
+- **Test changes thoroughly and avoid regressions.** State plainly what was tested and what
+  was not; delegate routine automated checks to existing CI and report pending results
+  honestly, following the GitHub-first policy in [../AGENTS.md](../AGENTS.md).
+- **No releases, OTA updates, or firmware signing without explicit owner approval.** Do not
+  trigger release/qualification workflows, publish tags/releases, roll out OTA updates, or
+  sign firmware without a specific, explicit approval.
+- **No destructive Git commands without checking back.** No `reset --hard`, `clean -fd`,
+  force-pushes, branch/tag deletion or history rewrites without explicit approval.
+- **Do not overwrite existing project rules.** Extend this file, `CONTRIBUTING.md`,
+  `RECOVERY.txt` and the docs carefully instead of replacing or weakening them.
+
+## Efficient development
+
+Follow the repository-wide [GitHub-first development policy](../AGENTS.md#efficient-development-github-first).
+Prefer existing GitHub tools, workflows and scripts for automatable work, use local
+checks where they add concrete value, and avoid unnecessary CI waiting or polling.
+Focus on implementation and debugging. Required hardware, release and signing
+checks stay in force; report pending or unverified results honestly.
+
+## Parallel development with Codex and OpenCode
+
+Permanent rules for every session in which Codex, OpenCode, or another coding assistant works
+in this repository. The rules above remain in force unchanged - in particular push only to
+`origin` (never `upstream`) and no destructive Git commands without explicit approval.
+
+- **Fetch before every new work order.** At the start of each new task, run `git fetch origin`
+  automatically before inspecting or changing anything.
+- **Check branch, local changes, and remote state.** After fetching, inspect the current branch,
+  the working tree (including untracked files), and the relation to the remote branch
+  (e.g. `git status`, `git branch -vv`, `git log --oneline HEAD..origin/main`).
+- **Fast-forward automatically when safe.** If the working tree is clean and the local branch is
+  only behind its remote (no divergence, no conflicts), sync automatically with a fast-forward
+  only (`git merge --ff-only origin/<branch>` or `git pull --ff-only`).
+- **Never overwrite or delete other assistants' work.** Changes from Codex, OpenCode, or other
+  contributors must be preserved; inspect existing changes and build on them instead of
+  reverting, discarding, or replacing them.
+- **Stop and ask on conflicts or divergence.** If there are conflicts, uncommitted changes that
+  block a fast-forward, or local and remote branches have diverged, do not merge, rebase, reset,
+  or force anything - check back with the owner first.
+- **Re-check the remote immediately before every push.** Run `git fetch origin` again, confirm
+  the push will be a fast-forward, and only then push to `origin` (per the push rule above).
