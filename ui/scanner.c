@@ -55,6 +55,7 @@
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 /* Published by Settings on the main thread; workers never read the config store. */
 static atomic_int g_old_tags;
+static int g_full_metadata_scan; /* scanner worker only; true for explicit control-centre rescan */
 static _Thread_local int g_decode_old_tags = -1;   /* -1 = non-scan reader */
 void scanner_set_old_tags(int mode){
     atomic_store(&g_old_tags, mode >= OLD_TAGS_AUTO && mode <= OLD_TAGS_CYRILLIC ? mode : OLD_TAGS_AUTO);
@@ -1334,12 +1335,14 @@ static const char *UPD_SONG =
      * so existing rows never gained the metadata). */
     "UPDATE SONG SET NAME=?1,TITLE=?2,ALBUM=?3,ARTIST=?4,GENRE=?5,"
     "NAME_CODE=?6,TITLE_CODE=?7,ALBUM_CODE=?8,ARTIST_CODE=?9,GENRE_CODE=?10,"
-    /* Only FILL IN disc/track/album-artist we actually extracted; keep any existing (e.g. stock-written)
-     * value when our read yields nothing, so a rescan never clobbers richer metadata with 0/NULL. */
-    "DISC=CASE WHEN ?12>0 THEN ?12 ELSE DISC END,"
-    "TRACK=CASE WHEN ?13>0 THEN ?13 ELSE TRACK END,"
-    "ALBUM_ARTIST=CASE WHEN ?14 IS NOT NULL THEN ?14 ELSE ALBUM_ARTIST END,"
-    "ALBUM_ARTIST_CODE=CASE WHEN ?14 IS NOT NULL THEN ?15 ELSE ALBUM_ARTIST_CODE END,"
+    /* Automatic scans fill in missing metadata conservatively. On an explicit
+     * full refresh of a successfully parsed tag format, absent fields are
+     * authoritative too (otherwise a removed album artist splits a release
+     * into stale exact-key groups forever). Parameter 18 selects replacement. */
+    "DISC=CASE WHEN ?18 OR ?12>0 THEN ?12 ELSE DISC END,"
+    "TRACK=CASE WHEN ?18 OR ?13>0 THEN ?13 ELSE TRACK END,"
+    "ALBUM_ARTIST=CASE WHEN ?18 OR ?14 IS NOT NULL THEN ?14 ELSE ALBUM_ARTIST END,"
+    "ALBUM_ARTIST_CODE=CASE WHEN ?18 OR ?14 IS NOT NULL THEN ?15 ELSE ALBUM_ARTIST_CODE END,"
     /* Store this opened file's length, including 0 on inspection failure; cancellation rolls back. */
     "DURATION=?16,TITLE_TAG=?17 "
     "WHERE PATH=?11;";
@@ -1534,6 +1537,12 @@ static void upsert_song(const char *path, const char *fname){
         bind_meta(g_upd, 12, disc, track, album_artist);
         sqlite3_bind_int64(g_upd, 16, (sqlite3_int64)dur_ms);
         sqlite3_bind_int(g_upd,17,title_tag);
+        /* These readers understand the optional disc/track/album-artist
+         * fields. Do not clear stock-only metadata for other containers. */
+        sqlite3_bind_int(g_upd,18,g_full_metadata_scan&&
+            (has_ext(fname,".flac")||has_ext(fname,".mp3")||has_ext(fname,".m4a")||
+             has_ext(fname,".m4b")||has_ext(fname,".ogg")||has_ext(fname,".opus")||
+             has_ext(fname,".oga")||has_ext(fname,".ape")));
         if(sqlite3_step(g_upd)!=SQLITE_DONE){ g_scan_err=1; return; }
         if(sqlite3_changes(g_db) > 0){
             if(!libsort_write(g_db,path,&g_tag_sort)){ g_scan_err=1; return; }                     /* existing PATH updated in place */
@@ -2250,6 +2259,7 @@ enum { SCAN_ARG_MANUAL=4 }; /* old-tag mode occupies values 0..2 */
 static void *scan_thread(void *arg){
     const int flags=(int)(intptr_t)arg;
     const int manual=(flags&SCAN_ARG_MANUAL)!=0;
+    g_full_metadata_scan=manual;
     g_decode_old_tags = flags&~SCAN_ARG_MANUAL;   /* immutable for this whole scan */
     int ok=0, found=0;
     sd_io_check_media();

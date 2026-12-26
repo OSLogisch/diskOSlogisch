@@ -2087,7 +2087,12 @@ static void scanner_poll(lv_timer_t *t){
         /* Preserve a commit across a newer running scan or unavailable SD. */
         int committed=scanner_take_committed();
         if(committed) g_library_reload = 1;
-        if(committed&SCAN_COMMITTED_MANUAL) release_catalog_request_refresh();
+        if(committed&SCAN_COMMITTED_MANUAL){
+            /* Release-only edits may leave the SONG rows byte-identical.
+             * Still rebuild the visible library/category from the new tags. */
+            g_library_views_dirty=1;
+            release_catalog_request_refresh();
+        }
         library_poll_changes();
         int done=0, total=0; scanner_progress(&done, &total);
         int skipped = scanner_skipped();
@@ -5621,10 +5626,11 @@ int main(int argc, char **argv){
         int volume_reader_open = -1;
         if((delivery&UI_WAKE_QUEUE) && playback_source()==PB_SRC_LOCAL && ui_queue_slot_qualified())
             volume_reader_open=sender_keys();
+        /* Start the forced release pass on the scan's own completion wake,
+         * not only on an unrelated artwork completion. The service is a
+         * cheap no-op unless a manual refresh is pending. */
         if(delivery&UI_WAKE_SCAN){scanner_poll(NULL);delivery&=~UI_WAKE_SCAN;}
-        /* A manual scan refreshes release tags even without opening a category.
-         * A previous catalogue worker may finish later and wake this loop. */
-        if((delivery&UI_WAKE_ART)&&!scanner_active())release_catalog_service_refresh();
+        if(!scanner_active())release_catalog_service_refresh();
         if(delivery&UI_WAKE_NAMES){dnui_deliver();delivery&=~UI_WAKE_NAMES;}
         if(delivery&UI_WAKE_QUEUE){lqui_deliver();delivery&=~UI_WAKE_QUEUE;}
         if((delivery&(UI_WAKE_IPC|UI_WAKE_STILL)) ||

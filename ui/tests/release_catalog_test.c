@@ -9,8 +9,14 @@
 #include <unistd.h>
 
 static atomic_uint_fast64_t library=1,media=1,sd_generation=1;
-static atomic_int allowed=1,leases=0,parsed=0;
-void rc_test_parsed(void){atomic_fetch_add(&parsed,1);}
+static atomic_int allowed=1,leases=0,parsed=0,hold_read=0,entered_read=0;
+void rc_test_parsed(void){
+    atomic_fetch_add(&parsed,1);
+    if(atomic_load(&hold_read)){
+        atomic_store(&entered_read,1);
+        while(atomic_load(&hold_read))usleep(1000);
+    }
+}
 uint64_t ipc_library_epoch(void){return atomic_load(&library);}
 uint64_t sd_io_media_generation(void){return atomic_load(&media);}
 uint64_t sd_io_generation(void){return atomic_load(&sd_generation);}
@@ -229,6 +235,20 @@ int main(void){
     n=ready(&r);assert(n==2 && atomic_load(&parsed)==reads+2);
     release_catalog_service_refresh();
     assert(release_catalog_get(&r)==2 && atomic_load(&parsed)==reads+2);
+    /* A library generation can change during the forced pass. Exercise the
+     * noninteractive service only: no category getter may rescue the request. */
+    atomic_store(&entered_read,0);atomic_store(&hold_read,1);
+    release_catalog_request_refresh();release_catalog_service_refresh();
+    for(int i=0;i<3000&&!atomic_load(&entered_read);i++)usleep(1000);
+    assert(atomic_load(&entered_read));
+    atomic_fetch_add(&library,1);
+    atomic_store(&hold_read,0);
+    for(int i=0;i<3000&&!release_catalog_cached_info(&key,&info);i++){
+        release_catalog_service_refresh();usleep(1000);
+    }
+    assert(release_catalog_cached_info(&key,&info));
+    assert(info.detected_kind==RELEASE_EP);
+    assert(release_catalog_get(&r)==2);
     /* An unreadable path must not force re-reading every good file on
      * subsequent automatic updates. Its stale entry is dropped atomically. */
     assert(sqlite3_open(RC_DB_PATH,&db)==SQLITE_OK);

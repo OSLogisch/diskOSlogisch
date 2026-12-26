@@ -146,16 +146,16 @@ static void store_open(rc_store *s){
     sqlite3_busy_timeout(s->db,0);
     /* Bound the disposable cache's SQLite page cache on the small player. */
     sqlite3_exec(s->db,"PRAGMA cache_size=-256",NULL,NULL,NULL);
-    /* Parser semantics changed: invalidate old cached classifications once,
+    /* Full-refresh semantics changed: invalidate old cached classifications once,
      * not the music files. Keep the existing cache path and migrate atomically. */
     sqlite3_stmt *version=NULL;
     int v=-1;
     if(sqlite3_prepare_v2(s->db,"PRAGMA user_version",-1,&version,NULL)==SQLITE_OK &&
        sqlite3_step(version)==SQLITE_ROW)v=sqlite3_column_int(version,0);
     sqlite3_finalize(version);
-    if(v<0 || v>6){store_close(s,0);return;}
-    if(v!=6 && sqlite3_exec(s->db,"BEGIN IMMEDIATE; DROP TABLE IF EXISTS TAGS; "
-        "PRAGMA user_version=6; COMMIT;",NULL,NULL,NULL)!=SQLITE_OK){
+    if(v<0 || v>7){store_close(s,0);return;}
+    if(v!=7 && sqlite3_exec(s->db,"BEGIN IMMEDIATE; DROP TABLE IF EXISTS TAGS; "
+        "PRAGMA user_version=7; COMMIT;",NULL,NULL,NULL)!=SQLITE_OK){
         sqlite3_exec(s->db,"ROLLBACK",NULL,NULL,NULL);store_close(s,0);return;
     }
     if(sqlite3_exec(s->db,"CREATE TABLE IF NOT EXISTS TAGS(PATH TEXT PRIMARY KEY,DEV INTEGER,INO INTEGER,SIZE INTEGER,"
@@ -320,6 +320,9 @@ int release_catalog_poll(void){
     if(job_library==ipc_library_epoch() && job_media==sd_io_media_generation() && job_sd_generation==sd_io_generation() && job_override_revision==override_revision && job_force_revision==force_revision){
         cache=result;cache_n=result_n;cache_library=job_library;cache_media=job_media;cache_sd_generation=job_sd_generation;cache_incomplete=result_incomplete;known=1;
         if(result_n>=0&&result_force_cache_reset)completed_force_revision=job_force_revision;
+        /* Only an accepted result from the requested generation completes
+         * the outstanding refresh. An invalidated worker cannot consume it. */
+        refresh_pending=0;
     }else free(result);
     result=NULL;return 1;
 }
@@ -343,17 +346,19 @@ int release_catalog_get(const rc_release **rows){
 /* Only an explicitly committed manual scan requests this. Supersede any
  * earlier worker result; ordinary library generations still use the cache. */
 void release_catalog_request_refresh(void){
-    force_revision++;known=0;refresh_pending=1;
+    force_revision++;known=0;refresh_pending=1;ui_notify(UI_WAKE_ART);
 }
 void release_catalog_service_refresh(void){
     if(!refresh_pending)return;
     release_catalog_poll();
-    if(running||!sd_io_allowed())return;
+    if(!refresh_pending||running||!sd_io_allowed())return;
     const rc_release *rows=NULL;
     int n=release_catalog_get(&rows);
-    /* One background pass is enough; use the existing incomplete-read retry
-     * on entry, rather than spinning on permanently unreadable files. */
-    if(n>=0||running)refresh_pending=0;
+    /* Keep the request while its worker runs. If the library or SD epoch
+     * changes, the next service wake starts a fresh pass. An accepted result
+     * (including a failed read) consumes the request; do not spin on bad files.
+     * A synchronous start failure is likewise terminal until explicit retry. */
+    if(n!=-2)refresh_pending=0;
 }
 
 /* Main-thread, nonblocking diagnostic; never trigger a new scan from a dialog. */
