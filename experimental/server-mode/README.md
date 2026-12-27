@@ -562,3 +562,9 @@ worker). Host tests reproduce the previous false refusals and check
 the preserved edit/ownership guards. The Dec 16 SSH AP and reconnect
 evidence does not qualify the integrated hardware path; RF, DHCP and
 repeated switch/reconnect still need testing on the Disc.
+
+## Companion library refresh and navigation
+
+The library uses a continuous, incrementally rendered list, with a primary release-type filter (album, EP, single, unclassified) and independent artist/song browsing. Artist pages group individual artist names from repeated fields, semicolons, commas, and common explicit separators; ambiguous names containing punctuation may need corrected tags. Artist pages show complete matching releases. Album details show indexed shared metadata and an explicit album edit action using exact indexed track paths, capped at 256; per-track editing continues to use the existing guarded editor. Unsupported tag layouts are not silently rewritten.
+
+Artwork is fetched only near the visible viewport, sequentially, and cached in browser memory across navigation (48 MiB / 1024 entries, least recently used). Refresh clears that cache; known artwork changes invalidate affected entries, and locking clears session data. The authenticated HTTP endpoints remain no-store; images are not persisted to disk or anonymously exposed. The on-device Server Mode heading reads the existing battery gauge every ten seconds while open. Neither WLAN/hotspot handoff nor SD ownership/signature checks are changed.

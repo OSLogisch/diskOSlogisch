@@ -7,6 +7,8 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <stdlib.h>
+#include <sqlite3.h>
 #define ROOT SCAN_ROOT
 #define DB DB_PATH
 static atomic_int leases,commits,paused,entered,mounted=1;
@@ -23,6 +25,38 @@ static void wait_scan(void){
     assert(!"scan timed out");
 }
 static void le(FILE *f,unsigned v,int n){for(int i=0;i<n;i++)fputc((int)((v>>(8*i))&255),f);}
+static void flac_tags(int optional){
+    FILE *f=fopen(ROOT "/tagged.flac","wb");assert(f);
+    const char *tags[]={"TITLE=Song","ARTIST=Artist","ALBUM=Album","RELEASETYPE=album",
+                        "ALBUMARTIST=Old owner","DISCNUMBER=2","TRACKNUMBER=4"};
+    unsigned count=optional?7:4,bytes=8;
+    for(unsigned i=0;i<count;i++)bytes+=4+(unsigned)strlen(tags[i]);
+    fwrite("fLaC",1,4,f);fputc(0,f);fputc(0,f);fputc(0,f);fputc(34,f);
+    for(int i=0;i<34;i++)fputc(0,f);
+    fputc(0x84,f);fputc((int)(bytes>>16),f);fputc((int)(bytes>>8),f);fputc((int)bytes,f);
+    le(f,0,4);le(f,count,4);
+    for(unsigned i=0;i<count;i++){le(f,(unsigned)strlen(tags[i]),4);fwrite(tags[i],1,strlen(tags[i]),f);}
+    assert(fclose(f)==0);
+}
+static int inspect_tags(int expected,int old_id){
+    sqlite3 *db=NULL;sqlite3_stmt *q=NULL;
+    assert(sqlite3_open(DB,&db)==SQLITE_OK);
+    assert(sqlite3_prepare_v2(db,"SELECT ID,ALBUM_ARTIST,DISC,TRACK,TITLE,ARTIST,ALBUM FROM SONG WHERE PATH=?",-1,&q,NULL)==SQLITE_OK);
+    sqlite3_bind_text(q,1,ROOT "/tagged.flac",-1,SQLITE_STATIC);
+    assert(sqlite3_step(q)==SQLITE_ROW);
+    int id=sqlite3_column_int(q,0);assert(id>0&&(!old_id||id==old_id));
+    if(expected){
+        assert(!strcmp((const char*)sqlite3_column_text(q,1),"Old owner"));
+        assert(sqlite3_column_int(q,2)==2&&sqlite3_column_int(q,3)==4);
+    }else{
+        assert(sqlite3_column_type(q,1)==SQLITE_NULL);
+        assert(sqlite3_column_int(q,2)==0&&sqlite3_column_int(q,3)==0);
+    }
+    assert(!strcmp((const char*)sqlite3_column_text(q,4),"Song"));
+    assert(!strcmp((const char*)sqlite3_column_text(q,5),"Artist"));
+    assert(!strcmp((const char*)sqlite3_column_text(q,6),"Album"));
+    sqlite3_finalize(q);sqlite3_close(db);return id;
+}
 int main(void){
     assert(mkdir(ROOT,0700)==0);assert(access(DB,F_OK)!=0);
     FILE *f=fopen(ROOT "/test.wav","wb");assert(f);
@@ -37,6 +71,15 @@ int main(void){
     for(int i=0;i<3000&&!atomic_load(&entered);i++)usleep(1000);
     assert(atomic_load(&entered));assert(scanner_cancel());atomic_store(&paused,0);
     wait_scan();assert(scanner_outcome()==SCAN_OUT_CANCELLED);assert(!scanner_take_committed());assert(atomic_load(&commits)==3);
+    /* A tag edit that removes optional grouping fields must not leave a
+     * phantom album artist / stale track and disc on an explicit full scan. */
+    flac_tags(1);assert(scanner_start()==0);wait_scan();assert(scanner_outcome()==SCAN_OUT_COMMITTED);
+    int id=inspect_tags(1,0);
+    flac_tags(0);assert(scanner_start()==0);wait_scan();assert(scanner_outcome()==SCAN_OUT_COMMITTED);
+    inspect_tags(1,id); /* automatic scan retains optional stock metadata */
+    assert(scanner_start_manual()==0);wait_scan();assert(scanner_outcome()==SCAN_OUT_COMMITTED);
+    inspect_tags(0,id); /* full refresh, same song ID */
+    assert(unlink(ROOT "/tagged.flac")==0);
     assert(unlink(ROOT "/test.wav")==0);assert(rmdir(ROOT)==0);assert(unlink(DB)==0);
     puts("scanner: automatic, manual, coalesced commits, no-card and cancelled outcomes passed");
 }

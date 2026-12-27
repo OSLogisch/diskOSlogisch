@@ -2087,7 +2087,12 @@ static void scanner_poll(lv_timer_t *t){
         /* Preserve a commit across a newer running scan or unavailable SD. */
         int committed=scanner_take_committed();
         if(committed) g_library_reload = 1;
-        if(committed&SCAN_COMMITTED_MANUAL) release_catalog_request_refresh();
+        if(committed&SCAN_COMMITTED_MANUAL){
+            /* Release-only edits may leave the SONG rows byte-identical.
+             * Still rebuild the visible library/category from the new tags. */
+            g_library_views_dirty=1;
+            release_catalog_request_refresh();
+        }
         library_poll_changes();
         int done=0, total=0; scanner_progress(&done, &total);
         int skipped = scanner_skipped();
@@ -3507,7 +3512,7 @@ static int run_bounded(char *const argv[], int timeout_ms){
 
 /* the frequent polls (album-art 120ms, lyrics 500ms, weather 1s); paused while the
  * screen is fully off so the main loop can deep-idle instead of waking ~8x/s. */
-static lv_timer_t *g_t_art, *g_t_lyr, *g_t_wx, *g_t_status, *g_t_clock, *g_t_storage, *g_t_book;
+static lv_timer_t *g_t_art, *g_t_lyr, *g_t_wx, *g_t_status, *g_t_clock, *g_t_storage, *g_t_book, *g_t_lastfm;
 static void polls_set_paused(int paused){
     if(!g_t_art) return;
     /* IMPORTANT: g_t_status (battery/wifi/BT, 3s) is DELIBERATELY left running at screen-off. Its
@@ -3518,7 +3523,12 @@ static void polls_set_paused(int paused){
      * never freezes; pausing this poll at screen-off is what introduced the freeze). Only the visual
      * polls (art/lyrics/weather) pause - they wake nothing useful behind a dark screen. */
     if(paused){ lv_timer_pause(g_t_art); lv_timer_pause(g_t_clock); lv_timer_pause(g_t_lyr); lv_timer_pause(g_t_wx); }
-    else { lv_timer_resume(g_t_clock); lv_timer_resume(g_t_lyr); lv_timer_resume(g_t_wx); }
+    else {
+        int lyrics_poll_needed(void);
+        lv_timer_resume(g_t_clock); lv_timer_resume(g_t_wx);
+        if(lyrics_poll_needed()) lv_timer_resume(g_t_lyr);
+        else lv_timer_pause(g_t_lyr);
+    }
 }
 
 /* Periodic RTC save WITHOUT blocking the UI thread. It used to run `hwclock -w` through run_bounded, which
@@ -5452,7 +5462,7 @@ int main(int argc, char **argv){
     if(cfg_get_int("weather_on", 1)) weather_fetch_async();   /* first fetch - only with Weather on (Settings off = no network use) */
     g_t_lyr = lv_timer_create(lyrics_poll, 500, NULL);    /* apply finished lyrics fetch */
     lastfm_init();                                        /* load Last.fm config + offline queue */
-    lv_timer_create(lastfm_tick, 1000, NULL);            /* watch play-state + drive scrobbles */
+    g_t_lastfm=lv_timer_create(lastfm_tick, 1000, NULL);            /* watch play-state + drive scrobbles */
     /* Scanner completion is delivered from its durable mailbox. */
 
     if(!books_ensure_migrated())                         /* move any .m4b left in SONG out to BOOKS (upgrade / no-rescan devices) so books never sit in the music queue */
@@ -5621,10 +5631,11 @@ int main(int argc, char **argv){
         int volume_reader_open = -1;
         if((delivery&UI_WAKE_QUEUE) && playback_source()==PB_SRC_LOCAL && ui_queue_slot_qualified())
             volume_reader_open=sender_keys();
+        /* Start the forced release pass on the scan's own completion wake,
+         * not only on an unrelated artwork completion. The service is a
+         * cheap no-op unless a manual refresh is pending. */
         if(delivery&UI_WAKE_SCAN){scanner_poll(NULL);delivery&=~UI_WAKE_SCAN;}
-        /* A manual scan refreshes release tags even without opening a category.
-         * A previous catalogue worker may finish later and wake this loop. */
-        if((delivery&UI_WAKE_ART)&&!scanner_active())release_catalog_service_refresh();
+        if(!scanner_active())release_catalog_service_refresh();
         if(delivery&UI_WAKE_NAMES){dnui_deliver();delivery&=~UI_WAKE_NAMES;}
         if(delivery&UI_WAKE_QUEUE){lqui_deliver();delivery&=~UI_WAKE_QUEUE;}
         if((delivery&(UI_WAKE_IPC|UI_WAKE_STILL)) ||
@@ -6314,6 +6325,10 @@ int main(int argc, char **argv){
         {void saver_poll_sync(int);saver_poll_sync(bl_state!=2);}
         {void ui_receiver_poll_sync(void);ui_receiver_poll_sync();}
         {void upnext_fill_sync(int);upnext_fill_sync(bl_state!=2);}
+        if(g_t_lastfm){
+            if(lastfm_poll_needed()) lv_timer_resume(g_t_lastfm);
+            else lv_timer_pause(g_t_lastfm);
+        }
         if(g_t_book){
             /* A playing orphaned book still needs adoption after UI restart;
              * ordinary music has no audiobook checkpoint work. */

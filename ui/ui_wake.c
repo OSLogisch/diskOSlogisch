@@ -13,14 +13,21 @@ int ui_wake_init(void){
     return wake_pipe[0]>=0 ? 0 : pipe2(wake_pipe,O_CLOEXEC|O_NONBLOCK);
 }
 void ui_wake_signal(unsigned topics){
-    atomic_fetch_or_explicit(&pending,topics,memory_order_release);
+    /* The mailbox is authoritative; the pipe only wakes a sleeping consumer.
+     * One byte per empty-to-nonempty transition is enough, even when many
+     * workers publish during a render. A racing take either consumes our
+     * topic or resets pending before this RMW, in which case we write. */
+    if(!topics || atomic_fetch_or_explicit(&pending,topics,memory_order_acq_rel)) return;
     char b=0;
     if(wake_pipe[1]>=0)
         while(write(wake_pipe[1],&b,1)<0 && errno==EINTR){}
 }
 unsigned ui_wake_take(void){
     char b[256];
-    if(wake_pipe[0]>=0) while(read(wake_pipe[0],b,sizeof b)>0){}
+    if(wake_pipe[0]>=0){
+        ssize_t n;
+        do { n=read(wake_pipe[0],b,sizeof b); } while(n>0 || (n<0 && errno==EINTR));
+    }
     return atomic_exchange_explicit(&pending,0,memory_order_acquire);
 }
 uint64_t ui_wake_now(void){

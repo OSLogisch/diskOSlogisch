@@ -5,7 +5,7 @@
     ".reorder{touch-action:none;cursor:grab}.reorder:active{cursor:grabbing}.reorderTarget{outline:2px solid var(--accent);outline-offset:-2px}\n"
 #define PLAYLIST_DRAG_SCRIPT \
     "function reorderGrip(rows,index,disabled,apply){\n" \
-    "    const b=document.createElement('button');b.type='button';b.className='reorder';b.textContent='↕';b.setAttribute('aria-label','Drag track '+(index+1));b.disabled=disabled;\n" \
+    "    const b=document.createElement('button');b.type='button';b.className='reorder';b.innerHTML='<svg class=\"uiIcon icon-grip\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M9 5h6M9 9h6M9 15h6M9 19h6\"/></svg>';b.setAttribute('aria-label','Drag track '+(index+1));b.disabled=disabled;\n" \
     "    let pointer=null,target=null,frame=0,x=0,y=0;\n" \
     "    const scroller=rows.closest('dialog')||document.scrollingElement;\n" \
     "    function mark(row){if(row===target)return;if(target)target.classList.remove('reorderTarget');target=row;if(target)target.classList.add('reorderTarget')}\n" \

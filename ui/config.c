@@ -7,6 +7,7 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <errno.h>
+#include <stdint.h>
 
 /* Paths are overridable at compile time (-D...) so the off-device host test can point them at a
  * temp file; the device build uses these defaults. */
@@ -33,6 +34,10 @@
 typedef struct { char k[KLEN]; char v[VLEN]; } cfg_entry_t;
 static cfg_entry_t g_cfg[CFG_MAX];
 static int g_n = 0;
+/* At most 50% full. Store slot+1 (0 = empty), not pointers; preserve
+ * insertion order and all existing durable-write/rollback semantics. */
+#define CFG_INDEX_SIZE (CFG_MAX * 2u)
+static uint16_t g_index[CFG_INDEX_SIZE];
 static int g_loaded = 0;
 
 static int g_save_err = 0;   /* sticky until cfg_take_save_error() reads it */
@@ -53,9 +58,28 @@ static int g_load_failed = 0;   /* cfg_load hit a transient open/read error (NOT
                                  * else a single boot-time read glitch would overwrite a good diskos.conf
                                  * (all EQ/wifi/lastfm/UI settings) with an empty one. */
 
+static unsigned key_bucket(const char *key){
+    uint32_t h=2166136261u;
+    for(const unsigned char *p=(const unsigned char *)key;*p;p++) h=(h^*p)*16777619u;
+    return h & (CFG_INDEX_SIZE-1u);
+}
 static cfg_entry_t *find(const char *key){
-    for(int i=0;i<g_n;i++) if(!strcmp(g_cfg[i].k,key)) return &g_cfg[i];
+    unsigned b=key_bucket(key);
+    for(unsigned n=0;n<CFG_INDEX_SIZE;n++,b=(b+1)&(CFG_INDEX_SIZE-1u)){
+        unsigned slot=g_index[b];
+        if(!slot) return NULL;
+        if(!strcmp(g_cfg[slot-1].k,key)) return &g_cfg[slot-1];
+    }
     return NULL;
+}
+static void index_insert(unsigned slot){
+    unsigned b=key_bucket(g_cfg[slot].k);
+    while(g_index[b]) b=(b+1)&(CFG_INDEX_SIZE-1u);
+    g_index[b]=(uint16_t)(slot+1);
+}
+static void index_rebuild(void){
+    memset(g_index,0,sizeof g_index);
+    for(int i=0;i<g_n;i++) index_insert((unsigned)i);
 }
 
 /* Atomic, durable rewrite: write a temp file, fsync it, rename over the real file
@@ -101,6 +125,7 @@ static int put(const char *key, const char *val){
         e = &g_cfg[g_n++];
         e->k[0] = 0; e->v[0] = 0;
         snprintf(e->k, KLEN, "%s", key);
+        index_insert((unsigned)(g_n-1));
         isnew = 1;
     }
     /* a NEW key is always a change - even value "" - so it must mark dirty (else adding an empty key
@@ -222,6 +247,7 @@ int cfg_commit(void){
     if(g_snap_n > 0)
         memcpy(g_cfg, g_snap, (size_t)g_snap_n * sizeof g_cfg[0]);
     g_n = g_snap_n;
+    index_rebuild();
     g_dirty = g_snap_dirty;
     g_save_err = 1;
     return -1;
@@ -254,17 +280,17 @@ int cfg_remove_if(int (*match)(const char *key)){
     int old_n = g_n, old_dirty = g_dirty, w = 0;
     for(int i = 0; i < g_n; i++) if(!match(g_cfg[i].k)) g_cfg[w++] = g_cfg[i];
     if(w == g_n) return 0;
-    g_n = w; g_dirty = 1;
+    g_n = w; index_rebuild(); g_dirty = 1;
     if(rewrite() != 0){
         if(g_renamed){   /* the new file is in place (only the directory fsync failed): memory must follow the disk */
-            g_n = 0;
+            g_n = 0; index_rebuild();
             FILE *f = fopen(CFG_PATH, "r");
             if(f){ if(cfg_parse_stream(f) < 0) g_load_failed = 1; fclose(f); } else g_load_failed = 1;
             g_dirty = 1;   /* the rename is not yet durable: the next save retries it */
             return -2;
         }
         memcpy(g_cfg, g_snap, (size_t)old_n * sizeof g_cfg[0]);
-        g_n = old_n; g_dirty = old_dirty;
+        g_n = old_n; index_rebuild(); g_dirty = old_dirty;
         return -1;
     }
     return 0;

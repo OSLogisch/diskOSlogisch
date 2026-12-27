@@ -45,7 +45,8 @@ int ui_server_sd_end(int request_scan);
 #define SP_TMPFS_MAGIC 0x01021994
 static sp_process sp;
 static lv_timer_t *sp_timer;
-static lv_obj_t *sp_dialog,*sp_status,*sp_choice;
+static lv_obj_t *sp_dialog,*sp_status,*sp_choice,*sp_heading;
+static uint32_t sp_battery_at;
 static char sp_ip[INET_ADDRSTRLEN];
 static uint32_t sp_last_probe;
 static int sp_network_lost;
@@ -181,7 +182,7 @@ static int sp_context_valid(void){
         !ui_source_switch_pending()&&!ui_is_playing()&&screen_current()==SCR_WORKMODE;
 }
 static void sp_dialog_deleted(lv_event_t *e){
-    (void)e;sp_dialog=sp_status=NULL;sp_switch_pending=0;sp_exiting=1;if(!sp_sd_recovering)sp_stop(&sp,lv_tick_get());
+    (void)e;sp_dialog=sp_status=sp_heading=NULL;sp_switch_pending=0;sp_exiting=1;if(!sp_sd_recovering)sp_stop(&sp,lv_tick_get());
 }
 static void sp_exit_cb(lv_event_t *e){
     (void)e;
@@ -320,9 +321,18 @@ static int sp_phase_update(uint32_t now){
     }
     return 0;
 }
+static void sp_battery_heading(uint32_t now){
+    sp_battery_at=now;
+    if(!sp_heading)return;
+    int percent=power_battery_capacity();char text[48];
+    if(percent>=0)snprintf(text,sizeof text,"Server Mode · %d%%",percent);
+    else snprintf(text,sizeof text,"Server Mode");
+    if(strcmp(lv_label_get_text(sp_heading),text))lv_label_set_text(sp_heading,text);
+}
 static void sp_update(lv_timer_t *t){
-    (void)t;
-    if(!sp_phase_update(lv_tick_get()))return;
+    (void)t;uint32_t now=lv_tick_get();
+    if(sp_heading&&(uint32_t)(now-sp_battery_at)>=10000u)sp_battery_heading(now);
+    if(!sp_phase_update(now))return;
     lv_timer_del(sp_timer);sp_timer=NULL;power_set_hold(POWER_HOLD_SERVER,0);mark_selected();
     if(sp_close_requested&&!sp_sd_error&&sp.state!=SP_FAILED&&sp_dialog)lv_obj_delete(sp_dialog);
 }
@@ -391,7 +401,7 @@ static void sp_mode_start(int suite_choice){
     ui_dialog_t d=ui_dialog_create(lv_layer_top(),&cfg);sp_dialog=d.scrim;
     lv_obj_add_event_cb(sp_dialog,sp_dialog_deleted,LV_EVENT_DELETE,NULL);
     lv_obj_set_style_pad_row(d.content,6,0);
-    lv_obj_t *heading=ui_dialog_label(&d,"Server Mode");
+    lv_obj_t *heading=ui_dialog_label(&d,"Server Mode");sp_heading=heading;sp_battery_heading(now);
     lv_obj_set_style_text_font(heading,TF(UI_18),0);
     lv_obj_set_style_text_color(heading,TC(TEXT_PRIMARY),0);
     sp_status=ui_dialog_label(&d,"Starting server...");
@@ -441,3 +451,4 @@ static void sp_mode_open(void){
     (void)ui_dialog_menu_button(&d,"Cancel",THEME_CLR_TEXT_PRIMARY,sp_choice_close,"server.suite.cancel");
     ui_dialog_finalize(&d);
 }
+
