@@ -228,3 +228,12 @@ artifact provenance, monotonic version, and draft download checks remain mandato
 The WLAN release is explicitly labeled hardware-unvalidated and marked latest only
 for compatibility with the installed device updater. No later version inherits this
 one-time test-only route, and ordinary pushed tags still require exact physical qualification.
+
+### One-time 1.3.12 WLAN test (owner-authorized; signing review required)
+
+The owner explicitly requested publication of 1.3.12 as a WLAN test despite
+outstanding physical device acceptance. The release-only child of
+`8fc8fd88470cf7d304ebba27ea69e8ed11140f5e` must pass all existing qualification jobs and obtain an
+approved review of the protected signing environment by OSLogisch on this
+exact run. The release is labeled hardware-unvalidated and made latest only
+for compatibility with the installed updater. No ordinary release gate is relaxed.
