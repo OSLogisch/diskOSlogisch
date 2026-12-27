@@ -16,11 +16,13 @@ static lv_display_t *display;
 static int sp_sd=0,sp_exiting=0,sp_sd_error=0,sp_native=0,sp_sd_write=0,sp_sd_library=0;
 static int sp_network_lost;
 static sp_process sp;
-static lv_obj_t *sp_dialog,*sp_status,*sp_choice;
+static lv_obj_t *sp_dialog,*sp_status,*sp_choice,*sp_heading;
+static uint32_t sp_battery_at;
+int power_battery_capacity(void){return 73;}
 static void sp_choice_deleted(lv_event_t *e){(void)e;sp_choice=NULL;}
 static void sp_choice_close(lv_event_t *e){(void)e;if(sp_choice)lv_obj_delete(sp_choice);}
 static void sp_choice_start(lv_event_t *e){(void)e;}
-static void sp_dialog_deleted(lv_event_t *e){(void)e;sp_dialog=sp_status=NULL;}
+static void sp_dialog_deleted(lv_event_t *e){(void)e;sp_dialog=sp_status=sp_heading=NULL;}
 static void sp_exit_cb(lv_event_t *e){(void)e;}
 static void row_cb(lv_event_t *e){(void)e;}
 int cfg_get_int(const char *key,int def){(void)key;return def;}
@@ -97,7 +99,7 @@ int main(void){
     assert(row.y1>=view.y1&&row.y2<=view.y2);
     capture("server-source");
     fixture_choice_open();assert(sp_choice&&menu_count==3);capture("server-suite");for(unsigned k=0;k<menu_count;k++){lv_area_t a,r,view;lv_obj_get_coords(lv_obj_get_child(menu_rows[k],0),&a);lv_obj_get_coords(menu_rows[k],&r);lv_obj_get_coords(lv_obj_get_parent(lv_obj_get_parent(menu_rows[k])),&view);assert(a.y1>=r.y1&&a.y2<=r.y2&&a.x1>=r.x1&&a.x2<=r.x2);assert(r.y1>=view.y1&&r.y2<=view.y2);}lv_obj_delete(sp_choice);assert(!sp_choice);
-    fixture_dialog_open();mark_pending(i);
+    fixture_dialog_open();assert(sp_heading&&strstr(lv_label_get_text(sp_heading),"73%"));mark_pending(i);
     sp.state=SP_RUNNING;sp.pid=123;
     snprintf(sp.url,sizeof sp.url,"http://192.168.1.24:8080/");
     snprintf(sp.code,sizeof sp.code,"a81f26b9e174c0829b375fd28061ac42");

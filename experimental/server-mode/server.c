@@ -1132,7 +1132,7 @@ MANAGE_NAV_SCRIPT
 "    }\n"
 "    pane.append(meta);\n"
 "    const item={label:tracks[0].album,folder:albumFolder(tracks[0]),tracks};\n"
-"    if(writeEnabled){detailButton(actions,'Edit album metadata / cover',()=>openIndexedAlbum(item));detailButton(actions,'Add to playlist',()=>addPlaylistTracks(tracks.slice().sort(trackOrder).map(t=>t.path)))}\n"
+"    if(writeEnabled){detailButton(actions,'Edit album metadata / cover',()=>openIndexedAlbum(item));detailButton(actions,'Add album to playlist',()=>addPlaylistTracks(tracks.slice().sort(trackOrder).map(t=>t.path)))}\n"
 "    pane.append(actions);\n"
 "}\n"
 "function updateStats(){\n"
