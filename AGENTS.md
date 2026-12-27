@@ -24,6 +24,8 @@ sessions and supplement the existing project rules; they do not replace them.
 5. **No releases, OTA updates, or firmware signing without explicit owner approval.**
    Do not trigger release/qualification workflows, publish tags or releases, roll out OTA
    updates, or sign firmware unless the owner has explicitly approved that specific action.
+   An explicit request for a finished WLAN update counts as approval for that version's
+   software-qualified test release under [the WLAN release policy](agents/WLAN_RELEASE_POLICY.md).
 6. **No destructive Git commands without checking back.**
    Do not run `reset --hard`, `clean -fd`, force-pushes, branch/tag deletion, history rewrites,
    or similar destructive commands without explicit approval.
