@@ -57,6 +57,14 @@ const {folderEntries,collectAlbum,parseTagValues,mergeAlbumValues,tagPatch,tagVa
     assert.equal(context.lib.libraryResults(collab,'','albums',false,'album').length,1);
     assert.equal(context.lib.libraryResults(collab,'','albums',false,'single').length,0);
 
+    // A matching song selects its whole album, even when the other songs
+    // do not match; artist search must not match only a song title.
+    const queryTracks=[{...collab[0],title:'Needle'},{...collab[0],title:'Other',path:[...collab[0].path.slice(0,-1),'other.flac']}];
+    const releases=context.lib.libraryResults(queryTracks,'Needle','albums');
+    assert.equal(releases.length,1);assert.equal(releases[0].tracks.length,2);
+    assert.equal(context.lib.libraryResults(queryTracks,'Needle','artists').length,0);
+    assert.equal(context.lib.libraryResults(queryTracks,'Bob','artists').length,1);
+    assert.equal(context.lib.libraryResults(queryTracks,'Bob','artists')[0].tracks.length,2);
     const big=Array.from({length:1500},(_,i)=>({type:'F',encoded:i+'.flac',label:i+'.flac'}));
     const large=await collect(root,async()=>big,async()=>new Map(),()=>true);
     assert.equal(large.tracks.length,1500);assert(!large.partial&&large.done);

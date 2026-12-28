@@ -24,7 +24,7 @@ static const char *mp_frame(unsigned k,int ver){
 static int mp_key(const unsigned char *p,int ver){
     for(unsigned k=0;k<FT_KEYS;k++){const char *id=mp_frame(k,ver);if(id&&k!=10&&!memcmp(p,id,4))return (int)k;}return -1;
 }
-static int mp_scan(int fd,off_t size,mp_info *m){
+static int mp_header(int fd,off_t size,mp_info *m){
     memset(m,0,sizeof *m);m->version=4;
     unsigned char h[10];if(size<10||ft_read(fd,h,10,0)<0)return -1;
     if(memcmp(h,"ID3",3)){
@@ -35,6 +35,11 @@ static int mp_scan(int fd,off_t size,mp_info *m){
     uint32_t z;
     if((h[3]!=3&&h[3]!=4)||h[4]||h[5]||mp_sync(h+6,&z)<0||z>MP_MAX||(off_t)z+10>=size)return -1;
     m->version=h[3];m->len=z;m->audio=(off_t)z+10;
+    return 0;
+}
+static int mp_scan_body(int fd,mp_info *m){
+    size_t z=m->len;
+    if(!m->audio)return 0;
     m->data=malloc(z?z:1);if(!m->data||ft_read(fd,m->data,z,10)<0)goto fail;
     size_t at=0;unsigned count=0;
     while(at<z){
@@ -46,6 +51,51 @@ static int mp_scan(int fd,off_t size,mp_info *m){
     }
     m->frames=at;return 0;
 fail:free(m->data);m->data=NULL;return -1;
+}
+/* For large tags the library only needs text. Read and validate all frame
+ * headers and padding, but seek past irrelevant payloads (especially APIC).
+ * Editing/full-tag reads still use the original complete reader. Small tags
+ * take the single-read path, avoiding one syscall per frame on ordinary files. */
+#define MP_SUMMARY_DIRECT (32u*1024u)
+static int mp_scan_summary(int fd,off_t size,mp_info *m){
+    if(mp_header(fd,size,m)<0)return -1;
+    if(m->len<=MP_SUMMARY_DIRECT)return mp_scan_body(fd,m);
+    size_t at=0,used=0,cap=0;unsigned count=0;unsigned char h[10],padding[4096];
+    while(at<m->len){
+        size_t remain=m->len-at,take=remain<sizeof h?remain:sizeof h;
+        if(ft_read(fd,h,take,10+(off_t)at)<0)goto fail;
+        if(!h[0]){
+            while(at<m->len){
+                size_t n=m->len-at;if(n>sizeof padding)n=sizeof padding;
+                if(ft_read(fd,padding,n,10+(off_t)at)<0)goto fail;
+                for(size_t i=0;i<n;i++)if(padding[i])goto fail;
+                at+=n;
+            }
+            break;
+        }
+        uint32_t n;
+        if(remain<10||++count>4096||!mp_id(h)||h[8]||h[9]||
+           mp_size(h+4,m->version,&n)<0||!n||n>remain-10)goto fail;
+        if(!memcmp(h,"TXXX",4)||ft_summary_key(mp_key(h,m->version))){
+            size_t need=used+10+n;
+            if(need>cap){
+                size_t next=cap?cap:4096;
+                while(next<need)next*=2;
+                if(next>MP_MAX)next=MP_MAX;
+                unsigned char *p=realloc(m->data,next);if(!p)goto fail;
+                m->data=p;cap=next;
+            }
+            memcpy(m->data+used,h,10);
+            if(ft_read(fd,m->data+used+10,n,20+(off_t)at)<0)goto fail;
+            used=need;
+        }
+        at+=10+n;
+    }
+    m->frames=used;return 0;
+fail:free(m->data);m->data=NULL;return -1;
+}
+static int mp_scan(int fd,off_t size,mp_info *m){
+    return mp_header(fd,size,m)<0?-1:mp_scan_body(fd,m);
 }
 static int mp_utf8put(unsigned char *out,size_t cap,size_t *n,uint32_t cp){
     unsigned char b[4];size_t z;
@@ -242,7 +292,7 @@ done:free(tmp);return rc;
 static void mp_get_to(int client,char *path,long long until,int summary,tag_sink *sink){
     int fd=open_path(path,0);struct stat st;mp_info m;
     if(fd<0||fstat(fd,&st)<0){if(fd>=0)close(fd);tag_error(sink,client,404,"Not Found","File unavailable\n",until);return;}
-    if(mp_scan(fd,st.st_size,&m)<0){close(fd);tag_error(sink,client,422,"Unprocessable Content","Unsupported ID3 layout\n",until);return;}close(fd);
+    if((summary?mp_scan_summary(fd,st.st_size,&m):mp_scan(fd,st.st_size,&m))<0){close(fd);tag_error(sink,client,422,"Unprocessable Content","Unsupported ID3 layout\n",until);return;}close(fd);
     size_t cap=summary?65536:MP_MAX;char *out=malloc(cap+1);unsigned char *value=malloc(16384);size_t used=0;
     if(!out||!value){tag_error(sink,client,503,"Unavailable","Memory unavailable\n",until);goto done;}
     static const char hex[]="0123456789ABCDEF";

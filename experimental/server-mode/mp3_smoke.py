@@ -42,6 +42,22 @@ with tempfile.TemporaryDirectory() as tmp:
             finally:conn.close()
         def edit(name,patch):return req(name,patch.encode())[0]
         assert req("four.mp3")== (200,b"TITLE\tOld\n")
+        # Large artwork must not be read into the summary buffer, while the
+        # frame structure, flags, padding and text remain just as strict.
+        for ver in (3,4):
+            text=frame(b"TIT2",b"\x00Large cover",ver)+frame(b"TXXX",b"\x00RELEASETYPE\0album",ver)
+            art=frame(b"APIC",b"\0image/jpeg\0\x03\0"+bytes(1024*1024),ver)
+            name=f"large-{ver}.mp3"
+            original=tag(art+text+bytes(128),ver)+audio
+            (root/name).write_bytes(original)
+            expected=(200,b"TITLE\tLarge%20cover\nRELEASETYPE\talbum\n")
+            assert req(name,endpoint="summary")==expected and req(name)==expected
+            assert req(name,endpoint="summaries")== (200,b"@200\n"+expected[1])
+            assert (root/name).read_bytes()==original
+            for i,broken in enumerate((art+text+b"\0\x01",art+text+frame(b"PRIV",b"bad",ver)[:8]+b"\0\x01bad",art+text+b"TIT2"+b"\x7f\x7f\x7f\x7f\0\0x")):
+                bad=f"large-bad-{ver}-{i}.mp3";(root/bad).write_bytes(tag(broken,ver)+audio)
+                assert req(bad,endpoint="summary")[0]==422 and req(bad)[0]==422
+
         names=("four.mp3","three.mp3","bare.mp3","bad.mp3","real.mp3")
         expected=b"".join(f"@{status}\n".encode()+(body if status==200 else b"") for status,body in (req(name,endpoint="summary") for name in names))
         assert req("&path=".join(names),endpoint="summaries")== (200,expected)

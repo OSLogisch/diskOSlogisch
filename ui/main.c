@@ -3513,6 +3513,13 @@ static int run_bounded(char *const argv[], int timeout_ms){
 /* the frequent polls (album-art 120ms, lyrics 500ms, weather 1s); paused while the
  * screen is fully off so the main loop can deep-idle instead of waking ~8x/s. */
 static lv_timer_t *g_t_art, *g_t_lyr, *g_t_wx, *g_t_status, *g_t_clock, *g_t_storage, *g_t_book, *g_t_lastfm;
+/* Avoid re-arming already-running timers on every UI wake. Preserve every
+ * original period and the hardware-critical status keepalive. */
+static void timer_set_running(lv_timer_t *timer,int running){
+    if(!timer)return;
+    if(running){if(timer->paused)lv_timer_resume(timer);}
+    else if(!timer->paused)lv_timer_pause(timer);
+}
 static void polls_set_paused(int paused){
     if(!g_t_art) return;
     /* IMPORTANT: g_t_status (battery/wifi/BT, 3s) is DELIBERATELY left running at screen-off. Its
@@ -3522,12 +3529,11 @@ static void polls_set_paused(int paused){
      * controller and the whole SoC (device-verified 2026-08-26: stock never sleeps the screen and
      * never freezes; pausing this poll at screen-off is what introduced the freeze). Only the visual
      * polls (art/lyrics/weather) pause - they wake nothing useful behind a dark screen. */
-    if(paused){ lv_timer_pause(g_t_art); lv_timer_pause(g_t_clock); lv_timer_pause(g_t_lyr); lv_timer_pause(g_t_wx); }
+    if(paused){ timer_set_running(g_t_art,0); timer_set_running(g_t_clock,0); timer_set_running(g_t_lyr,0); timer_set_running(g_t_wx,0); }
     else {
         int lyrics_poll_needed(void);
-        lv_timer_resume(g_t_clock); lv_timer_resume(g_t_wx);
-        if(lyrics_poll_needed()) lv_timer_resume(g_t_lyr);
-        else lv_timer_pause(g_t_lyr);
+        timer_set_running(g_t_clock,1); timer_set_running(g_t_wx,1);
+        timer_set_running(g_t_lyr,lyrics_poll_needed());
     }
 }
 
@@ -6319,21 +6325,19 @@ int main(int argc, char **argv){
         if(g_t_storage){
             int active=g_sd_phase==SD_DRAIN || g_sd_phase==SD_WAIT_HOST || g_sd_phase==SD_WAIT_LOCAL ||
                 (g_sd_phase==SD_LOCAL && !sd_io_allowed());
-            if(active)lv_timer_resume(g_t_storage);else lv_timer_pause(g_t_storage);
+            timer_set_running(g_t_storage,active);
             if(active)wait=ui_deadline_min(wait,now,now+100);
         }
         {void saver_poll_sync(int);saver_poll_sync(bl_state!=2);}
         {void ui_receiver_poll_sync(void);ui_receiver_poll_sync();}
         {void upnext_fill_sync(int);upnext_fill_sync(bl_state!=2);}
         if(g_t_lastfm){
-            if(lastfm_poll_needed()) lv_timer_resume(g_t_lastfm);
-            else lv_timer_pause(g_t_lastfm);
+            timer_set_running(g_t_lastfm,lastfm_poll_needed());
         }
         if(g_t_book){
             /* A playing orphaned book still needs adoption after UI restart;
              * ordinary music has no audiobook checkpoint work. */
-            if(book_session_active() || (playing && mdb_is_book_path(st.path)))lv_timer_resume(g_t_book);
-            else lv_timer_pause(g_t_book);
+            timer_set_running(g_t_book,book_session_active() || (playing && mdb_is_book_path(st.path)));
         }
 #ifdef DISKOS_PROFILE
         { struct timespec pc; clock_gettime(CLOCK_MONOTONIC, &pc);
