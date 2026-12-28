@@ -69,6 +69,7 @@
 #include "custom_saver_apply.h"
 #include "custom_picker_ui.h"
 #include "art.h"
+#include "artcache.h"
 #include "power.h"
 #include "shutdown_anim.h"
 #include "artist_page.h"
@@ -2031,6 +2032,13 @@ void ui_rescan_library(void){
     if(scanner_start_manual() != 0){ ui_toast("Couldn't start library scan"); return; }
     ui_toast("Scanning library...");
 }
+void ui_rebuild_library(void){
+    if(scanner_active()){ ui_toast("A library scan is already running"); return; }
+    if(!ui_local_playback_allowed() || ui_is_playing()){ ui_toast("Return to Local and pause to rebuild"); return; }
+    if(!sd_io_allowed()){ ui_toast("SD card is not ready"); return; }
+    if(scanner_start_rebuild(artcache_rebuild)!=0){ ui_toast("Couldn't start library rebuild"); return; }
+    ui_toast("Rebuilding library...");
+}
 /* Poll for scan completion: reload the library from the rebuilt DB, refresh the view, toast. */
 /* 1 once every .m4b has been moved out of SONG into BOOKS. Until then a music play (which the stock player
  * builds server-side from the unfiltered SONG table) could queue a book, so the play path gates on this. */
@@ -2094,6 +2102,10 @@ static void scanner_poll(lv_timer_t *t){
             release_catalog_request_refresh();
         }
         library_poll_changes();
+        if(committed&SCAN_COMMITTED_REBUILD){
+            ui_art_redo(); /* reread the current cover rather than reuse displayed derivatives */
+            if(screen_current()==SCR_LYRICS) lyrics_open();
+        }
         int done=0, total=0; scanner_progress(&done, &total);
         int skipped = scanner_skipped();
         int unsup = scanner_unsupported();   /* AAC/M4A/OGG/... present but not indexable yet */
@@ -2102,10 +2114,11 @@ static void scanner_poll(lv_timer_t *t){
         else if(oc == SCAN_OUT_CANCELLED) snprintf(b, sizeof b, "Scan cancelled");   /* rolled back: the library is exactly as it was */
         else if(oc == SCAN_OUT_NO_SD)  snprintf(b, sizeof b, "Insert an SD card to scan");    /* SD not mounted; library kept */
         else if(oc == SCAN_OUT_FAILED) snprintf(b, sizeof b, "Scan failed - library kept");   /* before any count branch: a failure with 0 files counted is not "No music found" */
+        else if(committed&SCAN_REBUILD_CACHE_FAILED) snprintf(b,sizeof b,"Library scanned - cache cleanup incomplete");
         else if(total>0 && skipped>0) snprintf(b, sizeof b, "Scanned %d song%s; %d files skipped", total, total==1?"":"s", skipped);
         else if(total>0 && unsup>0)
                              snprintf(b, sizeof b, "Scanned %d song%s (%d unsupported)", total, total==1?"":"s", unsup);
-        else if(total>0)     snprintf(b, sizeof b, "Scanned %d song%s", total, total==1?"":"s");
+        else if(total>0)     snprintf(b, sizeof b, (committed&SCAN_COMMITTED_REBUILD)?"Rebuilt %d song%s":"Scanned %d song%s", total, total==1?"":"s");
         else if(done>0)      snprintf(b, sizeof b, "Scan failed - library kept");   /* rolled back */
         else if(skipped>0)   snprintf(b, sizeof b, "Couldn't read %d files - library kept", skipped);
         else if(unsup>0)     snprintf(b, sizeof b, "No music found (%d unsupported file%s)", unsup, unsup==1?"":"s");

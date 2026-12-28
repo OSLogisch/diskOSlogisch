@@ -18,6 +18,8 @@ int artcache_resolution(const char *track, art_resolution *out);
 /* UI publication guard; eviction alone does not invalidate a completed request. */
 int artcache_resolution_current(const char *track, const art_resolution *expected);
 void artcache_resolution_invalidate(void);
+/* Worker-only, reset disposable artwork caches under SD ownership guards. */
+int artcache_rebuild(void);
 /* Worker-only wake check. Returns 1 if a retained source changed or cannot be
  * verified. Include the displayed proof even if the bounded table evicted it. */
 int artcache_revalidate(const char *track, const art_resolution *displayed);
@@ -76,3 +78,4 @@ int  sd_write_begin(void);
 void sd_write_end(void);
 
 #endif
+

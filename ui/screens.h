@@ -311,6 +311,7 @@ void ui_glyph_center_ink(lv_obj_t *label);                /* a one-icon label ce
 int  ui_pp_icon_playing(int real_playing);   /* returns the play/pause glyph state: prediction if held, else real */
 const char *ui_eq_name(int i);   /* EQ preset name for index 0..20 (drawer toast) */
 void ui_rescan_library(void);
+void ui_rebuild_library(void);
 int ui_theme_reload_setting(const char *screen,const char *key,int previous);
 int  ui_theme_reload(const char *screen);   /* re-launch the UI to apply a theme change (main.c) */
 int  ui_play_mode_now(void);           /* the play mode the player is using (0..4), -1 unknown (main.c) */
@@ -455,3 +456,4 @@ void library_reset_top(void);
 /* Verified picture reuse; books additionally retain full path ownership. */
 void sharp_cover_set_identity(const char *path, const art_picture_id *picture, int book);
 #endif
+

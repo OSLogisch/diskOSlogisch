@@ -147,6 +147,67 @@ static int store_open(int create){
     }
     return 1;
 }
+/* Deliberately only known cache artifacts: no recursive removal, no source
+ * pictures, playlists, .lrc, artist portraits or other .diskos files. */
+static int generated_name(const char *name);
+static int reset_file(int dir,const char *name){
+    struct stat st;
+    if(fstatat(dir,name,&st,AT_SYMLINK_NOFOLLOW)) return errno==ENOENT;
+    if(!S_ISREG(st.st_mode) || st.st_nlink!=1) return 0;
+    return unlinkat(dir,name,0)==0 || errno==ENOENT;
+}
+int artstore_reset(void){
+    pthread_mutex_lock(&store_mu);
+    if(!sd_io_begin()){ pthread_mutex_unlock(&store_mu); return 0; }
+    if(!sd_write_begin()){ sd_io_end(); pthread_mutex_unlock(&store_mu); return 0; }
+    int ok=1;
+    uint64_t media=sd_io_generation();
+    int root=open(ARTSTORE_ROOT,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    int dir=root<0?-1:openat(root,".diskos",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    if(root<0 || (dir<0 && errno!=ENOENT)) ok=0;
+    if(root>=0) close(root);
+    if(dir>=0){
+        int legacy=openat(dir,"artcache",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+        if(legacy<0 && errno!=ENOENT) ok=0;
+        if(legacy>=0){
+            DIR *walk=fdopendir(legacy);
+            if(!walk){ close(legacy); ok=0; }
+            else{
+                struct dirent *e;
+                for(;;){
+                    if(!sd_io_allowed() || media!=sd_io_generation()){ ok=0; break; }
+                    errno=0; e=readdir(walk);
+                    if(!e){ if(errno) ok=0; break; }
+                    if(strlen(e->d_name)!=16 || strspn(e->d_name,"0123456789abcdef")!=16) continue;
+                    int entry=openat(legacy,e->d_name,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+                    if(entry<0){ ok=0; continue; }
+                    DIR *files=fdopendir(entry);
+                    if(!files){ close(entry); ok=0; continue; }
+                    for(;;){
+                        if(!sd_io_allowed() || media!=sd_io_generation()){ ok=0; break; }
+                        errno=0; struct dirent *file=readdir(files);
+                        if(!file){ if(errno) ok=0; break; }
+                        if(generated_name(file->d_name) && !reset_file(entry,file->d_name)) ok=0;
+                    }
+                    closedir(files);
+                    if(unlinkat(legacy,e->d_name,AT_REMOVEDIR) && errno!=ENOTEMPTY && errno!=ENOENT) ok=0;
+                }
+                closedir(walk);
+            }
+        }
+        /* Delete the packed cache only under the same mutex its VFS uses.
+         * A corrupt disposable DB can be reset without opening it. */
+        if(sd_io_allowed() && media==sd_io_generation()){
+            if(!reset_file(dir,"artcache-v2.sqlite")) ok=0;
+            if(!reset_file(dir,"artcache-v2.sqlite-journal")) ok=0;
+            if(fsync(dir) && errno!=EINVAL && errno!=ENOSYS && errno!=EOPNOTSUPP) ok=0;
+        }else ok=0;
+        close(dir);
+    }
+    memset(touches,0,sizeof touches); touch_next=0; touch_clock=0; touch_media=UINT64_MAX;
+    sd_write_end(); sd_io_end(); pthread_mutex_unlock(&store_mu);
+    return ok;
+}
 uint64_t artstore_pin_key(const char *track){ return pin_key(track); }
 void artstore_protect_keys(int group,const uint64_t *keys,int n){
     if(group<0 || group>=3) return;

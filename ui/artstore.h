@@ -24,6 +24,8 @@ void artstore_snapshot_begin(uint64_t library);
 int artstore_snapshot_add(const char *key);
 void artstore_snapshot_finish(int complete);
 void artstore_idle(void);
+int artstore_reset(void); /* worker-only, disposable cache files only */
 int artstore_maintain(uint64_t library);
 int artstore_maintain_checked(uint64_t library, int (*current)(void));
 #endif
+

@@ -11,7 +11,19 @@
 #include <sqlite3.h>
 #define ROOT SCAN_ROOT
 #define DB DB_PATH
-static atomic_int leases,commits,paused,entered,mounted=1;
+static atomic_int leases,commits,paused,entered,mounted=1,cache_calls,cache_result=1;
+static int reset_cache(void){ atomic_fetch_add(&cache_calls,1); return atomic_load(&cache_result); }
+static void exec_db(const char *sql){
+    sqlite3 *db=NULL;assert(sqlite3_open(DB,&db)==SQLITE_OK);
+    assert(sqlite3_exec(db,sql,NULL,NULL,NULL)==SQLITE_OK);sqlite3_close(db);
+}
+static int scalar(const char *sql){
+    sqlite3 *db=NULL;sqlite3_stmt *q=NULL;
+    assert(sqlite3_open(DB,&db)==SQLITE_OK);
+    assert(sqlite3_prepare_v2(db,sql,-1,&q,NULL)==SQLITE_OK);
+    assert(sqlite3_step(q)==SQLITE_ROW);
+    int n=sqlite3_column_int(q,0);sqlite3_finalize(q);sqlite3_close(db);return n;
+}
 int sd_io_begin(void){atomic_fetch_add(&leases,1);return 1;}
 void sd_io_end(void){assert(atomic_fetch_sub(&leases,1)==1);}
 uint64_t sd_io_media_generation(void){return 1;}
@@ -79,6 +91,26 @@ int main(void){
     inspect_tags(1,id); /* automatic scan retains optional stock metadata */
     assert(scanner_start_manual()==0);wait_scan();assert(scanner_outcome()==SCAN_OUT_COMMITTED);
     inspect_tags(0,id); /* full refresh, same song ID */
+    scanner_take_committed();
+    exec_db("UPDATE SONG SET ACCENT=123; CREATE TABLE USER_DATA(ID INTEGER); INSERT INTO USER_DATA VALUES(42);");
+    assert(scanner_start_manual()==0);wait_scan();scanner_take_committed();
+    assert(scalar("SELECT min(ACCENT) FROM SONG")==123);
+    assert(scanner_start_rebuild(reset_cache)==0);wait_scan();
+    assert(scanner_take_committed()==(SCAN_COMMITTED|SCAN_COMMITTED_MANUAL|SCAN_COMMITTED_REBUILD));
+    assert(atomic_load(&cache_calls)==1);
+    assert(scalar("SELECT max(ACCENT) FROM SONG")==0);
+    assert(scalar("SELECT ID FROM USER_DATA")==42);inspect_tags(0,id);
+    atomic_store(&cache_result,0);
+    assert(scanner_start_rebuild(reset_cache)==0);wait_scan();
+    assert(scanner_take_committed()==(SCAN_COMMITTED|SCAN_COMMITTED_MANUAL|SCAN_COMMITTED_REBUILD|SCAN_REBUILD_CACHE_FAILED));
+    assert(atomic_load(&cache_calls)==2);
+    exec_db("UPDATE SONG SET ACCENT=321;");
+    atomic_store(&entered,0);atomic_store(&paused,1);
+    assert(scanner_start_rebuild(reset_cache)==0);
+    for(int i=0;i<3000&&!atomic_load(&entered);i++)usleep(1000);
+    assert(scanner_rebuilding()&&atomic_load(&entered)&&scanner_cancel());atomic_store(&paused,0);
+    wait_scan();assert(scanner_outcome()==SCAN_OUT_CANCELLED);assert(!scanner_take_committed());
+    assert(atomic_load(&cache_calls)==2&&scalar("SELECT min(ACCENT) FROM SONG")==321);
     assert(unlink(ROOT "/tagged.flac")==0);
     assert(unlink(ROOT "/test.wav")==0);assert(rmdir(ROOT)==0);assert(unlink(DB)==0);
     puts("scanner: automatic, manual, coalesced commits, no-card and cancelled outcomes passed");

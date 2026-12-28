@@ -12,10 +12,12 @@ enum { SCAN_OUT_NONE, SCAN_OUT_COMMITTED, SCAN_OUT_CANCELLED, SCAN_OUT_FAILED, S
 int  scanner_outcome(void);                   /* the finished scan's terminal outcome (SCAN_OUT_*) */
 int  scanner_start(void);                     /* automatic/incremental scan; 0 = started, -1 = busy/failed */
 int  scanner_start_manual(void);              /* user-requested full release-tag refresh on commit */
+int  scanner_start_rebuild(int (*reset_cache)(void)); /* worker callback after successful database commit; 1 = cleared */
+int  scanner_rebuilding(void);                /* active explicit rebuild */
 int  scanner_active(void);                    /* 1 while a scan is running */
 void scanner_progress(int *done, int *total); /* files done so far; total is 0 until finished */
 int  scanner_take_finished(void);             /* returns 1 exactly once after a scan finishes */
-enum { SCAN_COMMITTED=1, SCAN_COMMITTED_MANUAL=2 };
+enum { SCAN_COMMITTED=1, SCAN_COMMITTED_MANUAL=2, SCAN_COMMITTED_REBUILD=4, SCAN_REBUILD_CACHE_FAILED=8 };
 int  scanner_take_committed(void);            /* commit flags since last call (survive a new start) */
 int  scanner_no_sd(void);                     /* 1 if the last scan aborted: no SD mounted (library kept) */
 int  scanner_skipped(void);                   /* unreadable/overlong files from the completed scan */
@@ -40,3 +42,4 @@ int  scan_read_chapters(const char *path, chapter_t *out, int max);   /* count r
 int  scan_cue_files(const char *cue_path, char (*out)[1024], int max, int (*seen)(const char *));   /* Browse Files: the library files a .cue sheet names (the scanner's bounded resolver); count */
 int  scan_read_narrator(const char *path, char *out, int cap);        /* 1 if the m4b names a narrator (composer/0xA9 + "wrt") */
 #endif
+

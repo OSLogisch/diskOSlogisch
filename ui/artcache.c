@@ -214,6 +214,14 @@ static uint64_t res_epoch = 1;
 void artcache_resolution_invalidate(void){
     pthread_mutex_lock(&res_mu); res_epoch++; memset(resolutions, 0, sizeof resolutions); pthread_mutex_unlock(&res_mu);
 }
+int artcache_rebuild(void){
+    pthread_mutex_lock(&cache_write_mu);
+    int ok=artstore_reset();
+    artcache_resolution_invalidate();
+    atomic_fetch_add(&g_ac_gen,1);
+    pthread_mutex_unlock(&cache_write_mu);
+    return ok;
+}
 int artcache_resolution(const char *track, art_resolution *out){
     uint64_t media = sd_io_generation();
     int found = 0; memset(out, 0, sizeof *out);

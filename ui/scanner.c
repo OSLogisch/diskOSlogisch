@@ -60,6 +60,8 @@ static _Thread_local int g_decode_old_tags = -1;   /* -1 = non-scan reader */
 void scanner_set_old_tags(int mode){
     atomic_store(&g_old_tags, mode >= OLD_TAGS_AUTO && mode <= OLD_TAGS_CYRILLIC ? mode : OLD_TAGS_AUTO);
 }
+static int (*g_reset_cache)(void); /* snapshotted by the worker; published before pthread_create */
+static int g_rebuilding;
 static int g_active;          /* a scan is running */
 static int g_done;            /* files inserted so far */
 static int g_total;           /* files found (0 until the walk completes) */
@@ -84,6 +86,7 @@ static int g_unsupported;     /* audio-ish files present but not indexable (AAC/
 static int g_prune_blocked;   /* preservation infrastructure failed: retain globally */
 
 int scanner_active(void){ pthread_mutex_lock(&g_mu); int a=g_active; pthread_mutex_unlock(&g_mu); return a; }
+int scanner_rebuilding(void){ pthread_mutex_lock(&g_mu); int a=g_active && g_rebuilding; pthread_mutex_unlock(&g_mu); return a; }
 void scanner_progress(int *done, int *total){
     pthread_mutex_lock(&g_mu);
     if(done)*done=g_done;
@@ -2255,12 +2258,14 @@ static int scan_sql_cancel(void *p){
     (void)p;
     return atomic_load(&g_abort) != 0;
 }
-enum { SCAN_ARG_MANUAL=4 }; /* old-tag mode occupies values 0..2 */
+enum { SCAN_ARG_MANUAL=4, SCAN_ARG_REBUILD=8 }; /* old-tag mode occupies values 0..2 */
 static void *scan_thread(void *arg){
     const int flags=(int)(intptr_t)arg;
     const int manual=(flags&SCAN_ARG_MANUAL)!=0;
     g_full_metadata_scan=manual;
-    g_decode_old_tags = flags&~SCAN_ARG_MANUAL;   /* immutable for this whole scan */
+    const int rebuild=(flags&SCAN_ARG_REBUILD)!=0;
+    int (*reset_cache)(void)=rebuild?g_reset_cache:NULL;
+    g_decode_old_tags = flags&~(SCAN_ARG_MANUAL|SCAN_ARG_REBUILD);   /* immutable for this whole scan */
     int ok=0, found=0;
     sd_io_check_media();
     uint64_t scan_media = sd_io_media_generation();
@@ -2420,6 +2425,8 @@ static void *scan_thread(void *arg){
                     /* A replacement card at the same mountpoint cannot validate this walk. */
                     sd_io_check_media();
                     if(del_ok && !libsort_finish(g_db)){ g_scan_err=1; del_ok=0; }
+                    /* Derived artwork colours only; keep IDs, add times, playlists and user tables. */
+                    if(del_ok && rebuild && sqlite3_exec(g_db,"UPDATE SONG SET ACCENT=0 WHERE ACCENT IS NOT NULL AND ACCENT<>0;",0,0,0)!=SQLITE_OK) del_ok=0;
                     del_ok = del_ok && scan_root_ready() && scan_media == sd_io_media_generation();
                     scan_decide(del_ok, &go); decided = 1;
                     if(go) ok = (sqlite3_exec(g_db,"COMMIT;",0,0,0)==SQLITE_OK);
@@ -2437,12 +2444,19 @@ static void *scan_thread(void *arg){
         sqlite3_finalize(g_durok); g_durok=NULL;
         sqlite3_finalize(g_protect); g_protect=NULL;
     }
-    if(ok) ipc_note_library_commit();
     sqlite3_close(g_db); g_db=NULL;   /* close even on a failed open: sqlite3_open_v2 may still return a handle */
+    /* Never clear caches on a cancelled or rolled-back scan. Cache cleanup is
+     * separate from the song transaction and failure is reported independently. */
+    int cache_ok=1;
+    if(ok && rebuild){
+        sd_io_check_media();
+        cache_ok=scan_root_ready() && scan_media==sd_io_media_generation() && !atomic_load(&g_abort) && reset_cache && reset_cache();
+    }
+    if(ok) ipc_note_library_commit();
     pthread_mutex_lock(&g_mu);
     g_skipped_result = g_skipped;
     g_outcome = ok ? OUT_COMMITTED : (g_cancelled ? OUT_CANCELLED : OUT_FAILED);
-    if(ok) g_committed_pending |= SCAN_COMMITTED | (manual?SCAN_COMMITTED_MANUAL:0); /* held until taken */
+    if(ok) g_committed_pending |= SCAN_COMMITTED | (manual?SCAN_COMMITTED_MANUAL:0) | (rebuild?SCAN_COMMITTED_REBUILD:0) | (!cache_ok?SCAN_REBUILD_CACHE_FAILED:0); /* held until taken */
     g_total = ok ? g_done : 0;    /* committed count; 0 signals a failed rebuild (library kept) */
     g_active=0; g_finished_seq++;
     pthread_mutex_unlock(&g_mu);
@@ -2464,18 +2478,19 @@ int scanner_cancel(void){
     if(accepted) atomic_store(&g_abort, 1);
     return accepted;
 }
-static int scanner_start_mode(int manual){
+static int scanner_start_mode(int manual,int (*reset_cache)(void)){
     if(!sd_io_begin()) return -1;
     pthread_mutex_lock(&g_mu);
     /* Refuse an overlapping start BEFORE touching the cancellation flag: clearing it first erased a
      * cancellation aimed at the scan that is already running. */
     if(g_active){ pthread_mutex_unlock(&g_mu); sd_io_end(); return -1; }   /* already scanning */
     atomic_store(&g_abort, 0);
+    g_reset_cache=reset_cache; g_rebuilding=reset_cache!=NULL;
     g_active=1; g_done=0; g_total=0; g_no_sd=0; g_cancelled=0; g_commit_decided=0; g_outcome=OUT_NONE; g_skipped=0; g_skipped_result=0; g_scan_err=0; g_unsupported=0;
     pthread_mutex_unlock(&g_mu);
     int mode = atomic_load(&g_old_tags);
     pthread_t th;
-    if(pthread_create(&th,NULL,scan_thread,(void *)(intptr_t)(mode|(manual?SCAN_ARG_MANUAL:0)))!=0){
+    if(pthread_create(&th,NULL,scan_thread,(void *)(intptr_t)(mode|(manual?SCAN_ARG_MANUAL:0)|(reset_cache?SCAN_ARG_REBUILD:0)))!=0){
         pthread_mutex_lock(&g_mu); g_active=0; pthread_mutex_unlock(&g_mu);
         sd_io_end(); return -1;
     }
@@ -2483,8 +2498,9 @@ static int scanner_start_mode(int manual){
     return 0;
 }
 
-int scanner_start(void){return scanner_start_mode(0);}
-int scanner_start_manual(void){return scanner_start_mode(1);}
+int scanner_start(void){return scanner_start_mode(0,NULL);}
+int scanner_start_manual(void){return scanner_start_mode(1,NULL);}
+int scanner_start_rebuild(int (*reset_cache)(void)){return reset_cache?scanner_start_mode(1,reset_cache):-1;}
 
 /* ===================== [isolated test harness] =========================== */
 #ifdef SCANNER_TEST

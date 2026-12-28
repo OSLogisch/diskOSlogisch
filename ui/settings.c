@@ -28,6 +28,7 @@
 #include "sdio.h"
 #include "art.h"
 #include "scanner.h"
+#include "ui_dialog.h"
 #include "power.h"
 #include "system.h"
 #include "ota.h"
@@ -195,7 +196,33 @@ static void old_tags_rescan_watch(lv_obj_t *bt){
     lv_obj_add_event_cb(bt, old_tags_rescan_del_cb, LV_EVENT_DELETE, t);
 }
 static void apply_rescan(int v){ (void)v;
+    if(scanner_rebuilding()){ ui_toast("Library rebuild is running"); return; }
     ui_rescan_library();
+}
+
+static lv_obj_t *g_rebuild_dialog;
+static void rebuild_dialog_deleted(lv_event_t *e){
+    if(lv_event_get_target(e)==g_rebuild_dialog) g_rebuild_dialog=NULL;
+}
+static void rebuild_close(lv_event_t *e){
+    (void)e;
+    if(g_rebuild_dialog){ lv_obj_delete_async(g_rebuild_dialog); g_rebuild_dialog=NULL; }
+}
+static void rebuild_confirm(lv_event_t *e){ rebuild_close(e); ui_rebuild_library(); }
+static void apply_rebuild(int v){
+    (void)v;
+    if(scanner_rebuilding()){ if(scanner_cancel()) ui_toast("Cancelling scan..."); return; }
+    if(scanner_active()){ ui_toast("A library scan is already running"); return; }
+    if(g_rebuild_dialog) return;
+    ui_dialog_cfg_t cfg={.width=280,.margin=8,.scrim=1,.actions=1,.fit_width=1};
+    ui_dialog_t d=ui_dialog_create(lv_layer_top(),&cfg);
+    g_rebuild_dialog=d.scrim;
+    lv_obj_add_event_cb(d.scrim,rebuild_dialog_deleted,LV_EVENT_DELETE,NULL);
+    ui_dialog_label(&d,tr("Rebuild Library?"));
+    ui_dialog_label(&d,tr("Rescan all tags and clear generated artwork. Music, lyrics, playlists and favorites are kept."));
+    ui_dialog_button(&d,tr("Cancel"),THEME_CLR_TEXT_SECONDARY,rebuild_close,"library.rebuild_cancel");
+    ui_dialog_button(&d,tr("Rebuild"),THEME_CLR_ACCENT_EMPHASIS,rebuild_confirm,"library.rebuild_confirm");
+    ui_dialog_finalize(&d);
 }
 
 /* ---- Date & Time (parity with stock: automatic time switch, set by hand, time zone) ---------------------------- */
@@ -796,6 +823,7 @@ static const setting_t TABLE[] = {
     { "Library", "Maintenance", "Tag Encoding", ST_CYCLER, "old_tags", 0,0,0, OPT_OLDTAGS, 3, NULL, apply_old_tags, OLD_TAGS_AUTO,
       "Text encoding of old tags" },
     { "Library", "Maintenance", "Rescan Library", ST_ACTION, NULL, 0,0,0, NULL,0, "Scan", apply_rescan, 0 },
+    { "Library", "Maintenance", "Rebuild Library", ST_ACTION, NULL, 0,0,0, NULL,0, "Rebuild", apply_rebuild, 0 },
     { "Library", "Maintenance", "Import Playlists", ST_ACTION, NULL, 0,0,0, NULL,0, "Import", apply_import_m3u, 0 },
     /* ---- Controls ---- */
     { "Controls", NULL, "Quick Settings", ST_ACTION, NULL, 0,0,0, NULL,0, LV_SYMBOL_RIGHT, apply_qsconfig, 0 },
@@ -954,7 +982,7 @@ static const char *val_text(const setting_t *s, char *buf, int n){
         case ST_SLIDER:   fmt_slider(s, v, buf, n); break;
         case ST_CYCLER: case ST_CHOICE: return (v>=0&&v<s->nopts)?tr(s->opts[v]):"?";
         case ST_READONLY: return tr(s->ro_val?s->ro_val:"");
-        case ST_ACTION:   return tr((s->apply==apply_rescan && scanner_active()) ? "Stop" : (s->ro_val?s->ro_val:""));
+        case ST_ACTION:   return tr(((s->apply==apply_rescan && scanner_active() && !scanner_rebuilding()) || (s->apply==apply_rebuild && scanner_rebuilding())) ? "Stop" : (s->ro_val?s->ro_val:""));
     }
     return buf;
 }
@@ -980,19 +1008,19 @@ static void ota_dot_refresh(void){
 
 /* Rescan Library row: title shows "Scanning... N songs" and the action word reads "Stop" ("Cancel" is cut off in the 96 px box) while the scanner thread
  * runs. The timer lives and dies with the row, so leaving the screen and coming back rebuilds it from the counter. */
-typedef struct { lv_obj_t *lbl, *vl; lv_timer_t *tm; } rescan_row_t;
+typedef struct { lv_obj_t *lbl, *vl; lv_timer_t *tm; int rebuild; } rescan_row_t;
 static void rescan_row_tick(lv_timer_t *t){
     rescan_row_t *rr = lv_timer_get_user_data(t);
     char b[40];
-    if(scanner_active()){
+    if(scanner_active() && rr->rebuild==scanner_rebuilding()){
         int done = 0; scanner_progress(&done, NULL);
-        if(done >= 1000) snprintf(b, sizeof b, "Scanning... %d,%03d", done / 1000, done % 1000);
-        else             snprintf(b, sizeof b, "Scanning... %d", done);
+        if(done >= 1000) snprintf(b, sizeof b, "%s... %d,%03d", rr->rebuild?"Rebuild":"Scanning", done / 1000, done % 1000);
+        else             snprintf(b, sizeof b, "%s... %d", rr->rebuild?"Rebuild":"Scanning", done);
         lv_label_set_text(rr->lbl, b);
         lv_label_set_text(rr->vl, tr("Stop"));
     } else {
-        lv_label_set_text(rr->lbl, tr(mdb_sort_rescan_needed() ? "Rescan for sort tags" : "Rescan Library"));
-        lv_label_set_text(rr->vl, tr("Scan"));
+        lv_label_set_text(rr->lbl, tr(rr->rebuild?"Rebuild Library":mdb_sort_rescan_needed() ? "Rescan for sort tags" : "Rescan Library"));
+        lv_label_set_text(rr->vl, tr(rr->rebuild?"Rebuild":"Scan"));
     }
 }
 static void rescan_row_del_cb(lv_event_t *e){
@@ -1948,10 +1976,10 @@ void setlist_refresh(void){
             g_list_rows[i] = sw;
         } else g_list_rows[i] = vl;
         lv_obj_add_event_cb(g_list_rows[i], setting_value_deleted, LV_EVENT_DELETE, (void *)(uintptr_t)i);
-        if(s->apply == apply_rescan){                  /* live scan progress on this row while a scan runs */
+        if(s->apply == apply_rescan || s->apply == apply_rebuild){ /* live scan progress on this row while a scan runs */
             rescan_row_t *rr = malloc(sizeof *rr);
             if(rr){
-                rr->lbl = lbl; rr->vl = vl;
+                rr->lbl = lbl; rr->vl = vl; rr->rebuild=s->apply==apply_rebuild;
                 rr->tm = lv_timer_create(rescan_row_tick, 400, rr);
                 lv_obj_add_event_cb(row, rescan_row_del_cb, LV_EVENT_DELETE, rr);
                 rescan_row_tick(rr->tm);
@@ -2000,3 +2028,4 @@ int settings_host_row(int i, const char **group, const char **section, const cha
 }
 const char *settings_host_category(int i){ return i >= 0 && i < N_GROUPS ? GROUPS[i] : NULL; }
 #endif
+
