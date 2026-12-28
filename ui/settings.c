@@ -1006,27 +1006,41 @@ static void ota_dot_refresh(void){
     else lv_obj_add_flag(g_ota_dot, LV_OBJ_FLAG_HIDDEN);
 }
 
-/* Rescan Library row: title shows "Scanning... N songs" and the action word reads "Stop" ("Cancel" is cut off in the 96 px box) while the scanner thread
- * runs. The timer lives and dies with the row, so leaving the screen and coming back rebuilds it from the counter. */
-typedef struct { lv_obj_t *lbl, *vl; lv_timer_t *tm; int rebuild; } rescan_row_t;
-static void rescan_row_tick(lv_timer_t *t){
-    rescan_row_t *rr = lv_timer_get_user_data(t);
-    char b[40];
-    if(scanner_active() && rr->rebuild==scanner_rebuilding()){
-        int done = 0; scanner_progress(&done, NULL);
-        if(done >= 1000) snprintf(b, sizeof b, "%s... %d,%03d", rr->rebuild?"Rebuild":"Scanning", done / 1000, done % 1000);
-        else             snprintf(b, sizeof b, "%s... %d", rr->rebuild?"Rebuild":"Scanning", done);
-        lv_label_set_text(rr->lbl, b);
-        lv_label_set_text(rr->vl, tr("Stop"));
-    } else {
-        lv_label_set_text(rr->lbl, tr(rr->rebuild?"Rebuild Library":mdb_sort_rescan_needed() ? "Rescan for sort tags" : "Rescan Library"));
-        lv_label_set_text(rr->vl, tr(rr->rebuild?"Rebuild":"Scan"));
+/* One progress timer for both rows. Scan notifications wake it only while
+ * the Library settings page is open. Re-entry rebuilds the rows. */
+static lv_obj_t *scan_title[2], *scan_value[2];
+static lv_timer_t *scan_timer;
+static void scan_text(lv_obj_t *label,const char *text){
+    if(strcmp(lv_label_get_text(label),text)) lv_label_set_text(label,text);
+}
+void settings_scan_changed(void){
+    if(!scan_timer) return;
+    int active=scanner_active() && screen_current()==SCR_SETLIST;
+    if(!active) lv_timer_pause(scan_timer);
+    else lv_timer_resume(scan_timer);
+    if(!ui_screen_backlight_on() && active) return;
+    int rebuild=scanner_rebuilding(), done=0;
+    if(active) scanner_progress(&done,NULL);
+    for(int i=0;i<2;i++){
+        if(!scan_title[i]) continue;
+        if(active && i==rebuild){
+            char b[40];
+            snprintf(b,sizeof b,"%s... %d",i?"Rebuild":"Scanning",done);
+            scan_text(scan_title[i],b);
+            scan_text(scan_value[i],tr("Stop"));
+        }else{
+            scan_text(scan_title[i],tr(i?"Rebuild Library":mdb_sort_rescan_needed()?"Rescan for sort tags":"Rescan Library"));
+            scan_text(scan_value[i],tr(i?"Rebuild":"Scan"));
+        }
     }
 }
-static void rescan_row_del_cb(lv_event_t *e){
-    rescan_row_t *rr = lv_event_get_user_data(e);
-    lv_timer_delete(rr->tm);
-    free(rr);
+static void scan_tick(lv_timer_t *t){ (void)t; settings_scan_changed(); }
+static void scan_rows_deleted(lv_event_t *e){
+    (void)e;
+    if(scan_timer) lv_timer_delete(scan_timer);
+    scan_timer=NULL;
+    memset(scan_title,0,sizeof scan_title);
+    memset(scan_value,0,sizeof scan_value);
 }
 static const setting_t *g_active;           /* setting shown in the detail screen */
 static lv_obj_t *g_detail_root;
@@ -1976,16 +1990,17 @@ void setlist_refresh(void){
             g_list_rows[i] = sw;
         } else g_list_rows[i] = vl;
         lv_obj_add_event_cb(g_list_rows[i], setting_value_deleted, LV_EVENT_DELETE, (void *)(uintptr_t)i);
-        if(s->apply == apply_rescan || s->apply == apply_rebuild){ /* live scan progress on this row while a scan runs */
-            rescan_row_t *rr = malloc(sizeof *rr);
-            if(rr){
-                rr->lbl = lbl; rr->vl = vl; rr->rebuild=s->apply==apply_rebuild;
-                rr->tm = lv_timer_create(rescan_row_tick, 400, rr);
-                lv_obj_add_event_cb(row, rescan_row_del_cb, LV_EVENT_DELETE, rr);
-                rescan_row_tick(rr->tm);
-            }
+        if(s->apply==apply_rescan || s->apply==apply_rebuild){
+            int slot=s->apply==apply_rebuild;
+            scan_title[slot]=lbl;
+            scan_value[slot]=vl;
         }
         theme_list_row(row);
+    }
+    if(scan_title[0] || scan_title[1]){
+        lv_obj_add_event_cb(list,scan_rows_deleted,LV_EVENT_DELETE,NULL);
+        scan_timer=lv_timer_create(scan_tick,400,NULL);
+        if(scan_timer && !scanner_active()) settings_scan_changed();
     }
     if(radio_rows){                            /* the list owns the timer; cleaning the page deletes both */
         lv_timer_t *t = lv_timer_create(radio_rows_tick, 1000, NULL);

@@ -5653,7 +5653,7 @@ int main(int argc, char **argv){
         /* Start the forced release pass on the scan's own completion wake,
          * not only on an unrelated artwork completion. The service is a
          * cheap no-op unless a manual refresh is pending. */
-        if(delivery&UI_WAKE_SCAN){scanner_poll(NULL);delivery&=~UI_WAKE_SCAN;}
+        if(delivery&UI_WAKE_SCAN){scanner_poll(NULL);settings_scan_changed();delivery&=~UI_WAKE_SCAN;}
         if(!scanner_active())release_catalog_service_refresh();
         if(delivery&UI_WAKE_NAMES){dnui_deliver();delivery&=~UI_WAKE_NAMES;}
         if(delivery&UI_WAKE_QUEUE){lqui_deliver();delivery&=~UI_WAKE_QUEUE;}

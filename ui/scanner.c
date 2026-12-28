@@ -2495,6 +2495,7 @@ static int scanner_start_mode(int manual,int (*reset_cache)(void)){
         sd_io_end(); return -1;
     }
     pthread_detach(th);
+    ui_notify(UI_WAKE_SCAN);
     return 0;
 }
 

@@ -312,6 +312,7 @@ int  ui_pp_icon_playing(int real_playing);   /* returns the play/pause glyph sta
 const char *ui_eq_name(int i);   /* EQ preset name for index 0..20 (drawer toast) */
 void ui_rescan_library(void);
 void ui_rebuild_library(void);
+void settings_scan_changed(void);
 int ui_theme_reload_setting(const char *screen,const char *key,int previous);
 int  ui_theme_reload(const char *screen);   /* re-launch the UI to apply a theme change (main.c) */
 int  ui_play_mode_now(void);           /* the play mode the player is using (0..4), -1 unknown (main.c) */
