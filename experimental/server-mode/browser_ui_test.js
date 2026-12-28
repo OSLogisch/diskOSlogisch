@@ -2,6 +2,8 @@
 'use strict';
 const {chromium,webkit}=require('playwright');
 const engine=process.env.BROWSER_ENGINE==='webkit'?webkit:chromium;
+async function folderAction(page,label){await page.locator('#fileOptions:enabled').click();await page.locator('#rowActions').getByRole('button',{name:label,exact:true}).click()}
+async function itemAction(page,name,action){await page.getByRole('button',{name:'Actions for '+name,exact:true}).click();await page.locator('#rowActions').getByRole('button',{name:action,exact:true}).click()}
 async function noOverflow(page){const size=await page.evaluate(()=>({width:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth}));assert(size.scroll<=size.width+1,JSON.stringify(size));}
 const {spawn,execFileSync}=require('node:child_process'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),assert=require('node:assert/strict'),readline=require('node:readline'),net=require('node:net');
 async function dragFirstDown(page,selector){
@@ -89,7 +91,7 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         await page.screenshot({path:path.join(out,'album-detail-dark.png')});
         await page.locator('#libraryRows .rowMenu').first().click();await page.getByRole('button',{name:'Add to playlist',exact:true}).click();
         await page.locator('#libraryRows .rowMenu').nth(1).click();await page.getByRole('button',{name:'Add to playlist',exact:true}).click();
-        await page.locator('#tab-tags').click();await page.locator('#playlistOpen').click();assert.match(await page.locator('#playlistNotice').innerText(),/2 tracks/);const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMoXzUTAANWAbt0PVBdAAAAAElFTkSuQmCC','base64');
+        await page.locator('#tab-tags').click();await folderAction(page,'Playlist files');assert.match(await page.locator('#playlistNotice').innerText(),/2 tracks/);const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMoXzUTAANWAbt0PVBdAAAAAElFTkSuQmCC','base64');
         await page.locator('#playlistSearch').fill('Fieber');assert.equal(await page.locator('#playlistPickerRows li').count(),2);await page.locator('#playlistSearch').fill('');
         await dragFirstDown(page,'#playlistRows li');
         await page.locator('#playlistCoverPick').evaluate(e=>e.closest('details').open=true);
@@ -140,16 +142,13 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         await page.locator('#libraryRows .musicRow').filter({hasText:'Meteora'}).click();
         await page.locator('#libraryRows .rowMenu').first().click();
         await page.getByRole('button',{name:'Open folder',exact:true}).click();
-        await page.getByRole('button',{name:'Edit song',exact:true}).first().waitFor({state:'visible'});
-        for(const filename of await page.locator('#files li>span').all()){
-            const geometry=await filename.evaluate(el=>{
-                const row=el.parentElement,style=getComputedStyle(row);
-                return {width:el.getBoundingClientRect().width,inner:row.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight)};
-            });
-            assert(geometry.width>=geometry.inner-2,'filename must fill the content line: '+JSON.stringify(geometry));
+        await page.locator('#files .fileLabel').first().waitFor({state:'visible'});
+        for(const row of await page.locator('#files li').all()){
+            const geometry=await row.evaluate(el=>{const a=el.querySelector('.fileName').getBoundingClientRect(),b=el.querySelector('.fileMenu').getBoundingClientRect();return {nameRight:a.right,menuLeft:b.left,menuWidth:b.width}});
+            assert(geometry.nameRight<=geometry.menuLeft+1&&geometry.menuWidth>=44,JSON.stringify(geometry));
         }
         await noOverflow(page);await page.screenshot({path:path.join(out,'file-manager-dark.png')});
-        await page.getByRole('button',{name:'Edit song',exact:true}).first().click();
+        await itemAction(page,await page.locator('#files .fileLabel').first().innerText(),'Edit song');
         await page.locator('#tagClose:enabled').waitFor({state:'visible'});
         assert(await page.locator('#tagSave').isEnabled());
         await page.screenshot({path:path.join(out,'song-tags-dark.png')});
@@ -164,7 +163,7 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         await page.screenshot({path:path.join(out,'song-cover-dark.png')});
         await page.locator('#tagClose').click();
         page.once('dialog',d=>d.accept());
-        await page.locator('#albumEdit').click();
+        await folderAction(page,'Edit this album');
         await page.locator('#tagClose:enabled').waitFor({state:'visible'});
         assert(await page.locator('#tagSave').isEnabled());
         await page.locator('#albumScope summary').click();
@@ -178,7 +177,7 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
             if(range){ranges.push(range);if(range.startsWith('bytes=4194304-')&&!interrupted){interrupted=true;await route.abort();return}}
             await route.continue();
         });
-        const link=page.locator('#files li').filter({hasText:'resume-test.bin'}).getByRole('link',{name:'Download',exact:true});
+        const link=page.locator('#files li').filter({hasText:'resume-test.bin'}).getByRole('link',{name:'Download resume-test.bin',exact:true});
         await link.click();await page.locator('#downloadSave').waitFor({state:'visible'});
         assert(interrupted);assert.deepEqual(ranges,['bytes=0-4194303','bytes=4194304-4194436','bytes=4194304-4194436']);
         const saved=await page.evaluate(async()=>{const bytes=await downloadJob.blob.arrayBuffer();const digest=await crypto.subtle.digest('SHA-256',bytes);return {size:bytes.byteLength,hash:Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,'0')).join('')}});
@@ -196,7 +195,7 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         await resumePage.locator('#code').fill(code);await resumePage.locator('#open').click();
         await resumePage.locator('#libraryRows .musicRow').first().waitFor({state:'visible'});
         await resumePage.locator('#tab-tags').click();
-        const resumeLink=resumePage.locator('#files li').filter({hasText:'resume-test.bin'}).getByRole('link',{name:'Download',exact:true});
+        const resumeLink=resumePage.locator('#files li').filter({hasText:'resume-test.bin'}).getByRole('link',{name:'Download resume-test.bin',exact:true});
         // Independently test the real storage policy/quota before asserting
         // the checkpoint path. Private/disabled storage must restart safely.
         const storage=await resumePage.evaluate(async()=>{
@@ -261,7 +260,7 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         await link.click();await page.locator('#downloadStatus').filter({hasText:'The file or Disc session changed'}).waitFor({state:'visible'});
         assert(changed&&await page.locator('#downloadSave').isHidden()&&await page.locator('#downloadResume').isHidden());
         await page.locator('#downloadClose').click();await page.unroute(downloadRoute);
-        await page.getByRole('button',{name:'Folder: Many files',exact:true}).click();
+        await page.getByRole('button',{name:'Open folder Many files',exact:true}).click();
         await page.locator('#fileNext:enabled').waitFor({state:'visible'});
         assert.equal(await page.locator('#files li').count(),64);
         await page.locator('#fileNext').click();await page.locator('#filePrevious:enabled').waitFor({state:'visible'});
@@ -269,12 +268,25 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         await page.screenshot({path:path.join(out,'files-next-page.png')});
         await page.locator('#filePrevious').click();await page.locator('#fileNext:enabled').waitFor({state:'visible'});
         assert.equal(await page.locator('#files li').count(),64);
-        const removed=await page.locator('#files li span').first().innerText();
+        // Select, copy and paste two files using the normal file browser.
+        const copyNames=await page.locator('#files .fileLabel').allTextContents();
+        await page.locator('#fileSearch').fill(copyNames[0]);assert.equal(await page.locator('#files li').count(),1);await page.locator('#fileSearch').fill('');
+        await page.locator('#fileSelect').click();
+        for(const name of copyNames.slice(0,2))await page.getByRole('checkbox',{name:'Select '+name,exact:true}).click();
+        assert.equal(await page.locator('#fileSelectedCount').innerText(),'2 selected');await page.locator('#fileCopy').click();
+        await page.locator('#paste').click();assert.match(await page.locator('#fileStatus').innerText(),/different destination/);
+        await page.locator('#path').getByRole('button',{name:'microSD',exact:true}).click();
+        await page.locator('#fileOptions:enabled').waitFor({state:'visible'});page.once('dialog',d=>d.accept('File batch destination'));await page.locator('#mkdir').click();
+        await page.getByRole('button',{name:'Open folder File batch destination',exact:true}).click();
+        await page.locator('#paste:enabled').click();await page.locator('#fileStatus').filter({hasText:'2 of 2 completed'}).waitFor({state:'visible'});
+        for(const name of copyNames.slice(0,2)){assert(fs.existsSync(path.join(root,'File batch destination',name)));assert(fs.existsSync(path.join(many,name)))}
+        await page.locator('#up').click();await page.getByRole('button',{name:'Open folder Many files',exact:true}).click();await page.locator('#fileNext:enabled').waitFor({state:'visible'});
+        const removed=await page.locator('#files li .fileLabel').first().innerText();
         const trashMove=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().includes('/api/trash?path='));
-        page.once('dialog',d=>d.accept());await page.getByLabel('Actions for '+removed,{exact:true}).selectOption('delete');
+        page.once('dialog',d=>d.accept());await itemAction(page,removed,'Move to Trash');
         const trashMoved=await trashMove;assert.equal(trashMoved.status(),200,await trashMoved.text());
         assert(!fs.existsSync(path.join(many,removed)));
-        await page.locator('#trashOpen:enabled').click();await page.locator('#trashRows li').waitFor({state:'visible'});
+        await folderAction(page,'Trash');await page.locator('#trashRows li').waitFor({state:'visible'});
         assert.match(await page.locator('#trashRows').innerText(),new RegExp(removed));
         await page.getByRole('button',{name:'Restore',exact:true}).click();
         await page.locator('#trashRows li').waitFor({state:'detached'});
@@ -282,16 +294,16 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         assert(fs.existsSync(path.join(many,removed)));
         await page.locator('#fileNext:enabled').waitFor({state:'visible'});
         async function moveToTrash(){
-            const name=await page.locator('#files li span').first().innerText();
+            const name=await page.locator('#files li .fileLabel').first().innerText();
             const response=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().includes('/api/trash?path='));
             page.once('dialog',d=>d.accept());
-            await page.getByLabel('Actions for '+name,{exact:true}).selectOption('delete');
+            await itemAction(page,name,'Move to Trash');
             assert.equal((await response).status(),200);
-            await page.locator('#trashOpen:enabled').waitFor({state:'visible'});
+            await page.locator('#fileOptions:enabled').waitFor({state:'visible'});
             return name;
         }
         const permanent=await moveToTrash();
-        await page.locator('#trashOpen:enabled').click();
+        await folderAction(page,'Trash');
         await page.getByRole('button',{name:'Delete permanently',exact:true}).waitFor({state:'visible'});
         page.once('dialog',d=>d.accept());
         await page.getByRole('button',{name:'Delete permanently',exact:true}).click();
@@ -299,7 +311,7 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         await page.locator('#trashClose:enabled').click();
         assert(!fs.existsSync(path.join(many,permanent)));
         await moveToTrash();await moveToTrash();
-        await page.locator('#trashOpen:enabled').click();
+        await folderAction(page,'Trash');
         await page.getByRole('button',{name:'Delete permanently',exact:true}).first().waitFor({state:'visible'});
         page.once('dialog',d=>d.accept());await page.locator('#trashEmpty').click();
         await page.locator('#trashRows li').first().waitFor({state:'detached'});
@@ -307,7 +319,7 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         assert.equal(fs.readdirSync(path.join(path.dirname(many),'.diskos-trash')).length,0);
         const orphan=path.join(many,'.diskos-resume-'+'e'.repeat(32));
         fs.mkdirSync(orphan);fs.writeFileSync(path.join(orphan,'data'),'partial');
-        await page.locator('#transfersOpen:enabled').click();
+        await folderAction(page,'Incomplete uploads');
         await page.getByRole('button',{name:'Discard transfer',exact:true}).waitFor({state:'visible'});
         page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'Discard transfer',exact:true}).click();
         await page.locator('#transfersStatus').filter({hasText:/^Transfer discarded$/}).waitFor({state:'visible'});
