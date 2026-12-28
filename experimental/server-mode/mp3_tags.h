@@ -239,28 +239,29 @@ static int mp_summary_artist(const unsigned char *p,uint32_t z,int ver,unsigned 
     rc=0;
 done:free(tmp);return rc;
 }
-static void mp_get(int client,char *path,long long until,int summary){
+static void mp_get_to(int client,char *path,long long until,int summary,tag_sink *sink){
     int fd=open_path(path,0);struct stat st;mp_info m;
-    if(fd<0||fstat(fd,&st)<0){if(fd>=0)close(fd);plain(client,404,"Not Found","File unavailable\n",until);return;}
-    if(mp_scan(fd,st.st_size,&m)<0){close(fd);plain(client,422,"Unprocessable Content","Unsupported ID3 layout\n",until);return;}close(fd);
+    if(fd<0||fstat(fd,&st)<0){if(fd>=0)close(fd);tag_error(sink,client,404,"Not Found","File unavailable\n",until);return;}
+    if(mp_scan(fd,st.st_size,&m)<0){close(fd);tag_error(sink,client,422,"Unprocessable Content","Unsupported ID3 layout\n",until);return;}close(fd);
     size_t cap=summary?65536:MP_MAX;char *out=malloc(cap+1);unsigned char *value=malloc(16384);size_t used=0;
-    if(!out||!value){plain(client,503,"Unavailable","Memory unavailable\n",until);goto done;}
+    if(!out||!value){tag_error(sink,client,503,"Unavailable","Memory unavailable\n",until);goto done;}
     static const char hex[]="0123456789ABCDEF";
     uint32_t seen=0;
     for(size_t at=0;at<m.frames;){
         const unsigned char *p=m.data+at;uint32_t z=0;(void)mp_size(p+4,m.version,&z);at+=10+z;
-        int k=summary&&memcmp(p,"TXXX",4)?mp_key(p,m.version):mp_special_key(p,z,m.version,value);if(summary&&!ft_summary_key(k))continue;if(k==-2){plain(client,422,"Unprocessable Content","Invalid ID3 descriptor\n",until);goto done;}if(k<0)continue;
+        int k=summary&&memcmp(p,"TXXX",4)?mp_key(p,m.version):mp_special_key(p,z,m.version,value);if(summary&&!ft_summary_key(k))continue;if(k==-2){tag_error(sink,client,422,"Unprocessable Content","Invalid ID3 descriptor\n",until);goto done;}if(k<0)continue;
         size_t n;
-        if(((seen&(1u<<(unsigned)k))&&!(summary&&(k==1||k==2||k==10)))||(summary&&(k==1||k==2)?mp_summary_artist(p,z,m.version,value,&n):mp_read_special(p,z,m.version,k,value,&n))<0){plain(client,422,"Unprocessable Content","Unsupported repeated or encoded ID3 text\n",until);goto done;}
+        if(((seen&(1u<<(unsigned)k))&&!(summary&&(k==1||k==2||k==10)))||(summary&&(k==1||k==2)?mp_summary_artist(p,z,m.version,value,&n):mp_read_special(p,z,m.version,k,value,&n))<0){tag_error(sink,client,422,"Unprocessable Content","Unsupported repeated or encoded ID3 text\n",until);goto done;}
         seen|=1u<<(unsigned)k;
-        size_t kn=strlen(ft_keys[k]);if(used+kn+2+n*3>cap){plain(client,422,"Unprocessable Content","Tag view too large\n",until);goto done;}
+        size_t kn=strlen(ft_keys[k]);if(used+kn+2+n*3>cap){tag_error(sink,client,422,"Unprocessable Content","Tag view too large\n",until);goto done;}
         memcpy(out+used,ft_keys[k],kn);used+=kn;out[used++]='\t';
         for(size_t j=0;j<n;j++){unsigned char b=value[j];if(unreserved(b))out[used++]=(char)b;else{out[used++]='%';out[used++]=hex[b>>4];out[used++]=hex[b&15];}}
         out[used++]='\n';
     }
-    reply(client,200,"OK","text/plain; charset=utf-8",out,used,until);
+    tag_reply(sink,client,200,"OK","text/plain; charset=utf-8",out,used,until);
 done:free(out);free(value);free(m.data);
 }
+static void mp_get(int client,char *path,long long until,int summary){mp_get_to(client,path,until,summary,NULL);}
 static int mp_publish(int client,int dir,const char *name,int in,const struct stat *st,const mp_info *m,const unsigned char *data,size_t used,long long until){
     size_t at=0;unsigned count=0;
     while(at<used){uint32_t z=0;if(used-at<10||++count>4096||mp_size(data+at+4,m->version,&z)<0||!z||z>used-at-10){plain(client,422,"Unprocessable Content","Edited ID3 exceeds reader frame limits\n",until);return -1;}at+=10+z;}

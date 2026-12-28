@@ -60,6 +60,13 @@ with tempfile.TemporaryDirectory() as tmp:
             finally:conn.close()
         def save(name,patch,headers=guard):return req(name,"PUT",patch.encode(),headers)[0]
         assert req("test.flac",headers={})[0]==401
+        names=("test.flac","no.flac","bad.flac","missing.flac")
+        expected=b"".join(f"@{status}\n".encode()+(body if status==200 else b"") for status,body in (req(name,endpoint="summary") for name in names))
+        conn=http.client.HTTPConnection("127.0.0.1",port,timeout=10)
+        try:
+            conn.request("GET","/api/summaries?path="+"&path=".join(names),headers=auth)
+            r=conn.getresponse();assert r.status==200 and r.read()==expected
+        finally:conn.close()
         assert save("test.flac","TITLE\tNew",auth)==403
         assert req("test.flac")[0]==200 and b"ARTIST\tFirst\nARTIST\tSecond\n" in req("test.flac")[1]
         assert save("test.flac","TITLE\tNew%20%C3%BC\nARTIST\tOne\nARTIST\tTwo\nGENRE")==200

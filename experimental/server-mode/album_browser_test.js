@@ -60,6 +60,13 @@ const {folderEntries,collectAlbum,parseTagValues,mergeAlbumValues,tagPatch,tagVa
     const big=Array.from({length:1500},(_,i)=>({type:'F',encoded:i+'.flac',label:i+'.flac'}));
     const large=await collect(root,async()=>big,async()=>new Map(),()=>true);
     assert.equal(large.tracks.length,1500);assert(!large.partial&&large.done);
+    let singles=0,batches=0;
+    const batched=await collect(root,async()=>big,async()=>{singles++;return new Map()},()=>true,{
+        readBatch:async paths=>{batches++;assert(paths.length<=8);return paths.map(()=>new Map())}
+    });
+    assert.equal(batched.tracks.length,large.tracks.length);assert.equal(batches,188);assert.equal(singles,0);
+    const limited=await collect(root,async()=>big,async()=>new Map(),()=>true,{tracks:5,readBatch:async paths=>{assert.equal(paths.length,5);return paths.map((_,i)=>i===2?null:new Map())}});
+    assert.equal(limited.tracks.length,5);assert.equal(limited.unreadable,1);assert.equal(limited.tracks[2].tagReadable,false);
     const folders=Array.from({length:4100},(_,i)=>({type:'D',encoded:'d'+i,label:'d'+i}));
     const full=await collect(root,async p=>p.length===root.length?folders:big.slice(0,5),async()=>new Map(),()=>true);
     assert.equal(full.tracks.length,20500);assert(!full.partial&&full.done);

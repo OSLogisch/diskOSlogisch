@@ -42,6 +42,9 @@ with tempfile.TemporaryDirectory() as tmp:
             finally:conn.close()
         def edit(name,patch):return req(name,patch.encode())[0]
         assert req("four.mp3")== (200,b"TITLE\tOld\n")
+        names=("four.mp3","three.mp3","bare.mp3","bad.mp3","real.mp3")
+        expected=b"".join(f"@{status}\n".encode()+(body if status==200 else b"") for status,body in (req(name,endpoint="summary") for name in names))
+        assert req("&path=".join(names),endpoint="summaries")== (200,expected)
         assert edit("four.mp3","TITLE\tNew%20%C3%BC\nARTIST\tA")==200
         b,a=split((root/"four.mp3").read_bytes());assert a==audio and apic in b and unknown in b
         assert b"TITLE\tNew%20%C3%BC" in req("four.mp3")[1]

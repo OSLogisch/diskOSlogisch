@@ -116,30 +116,31 @@ static int ft_parse_patch(char *p,ft_edit *ed,unsigned *count,uint32_t *mask){
 static int ft_extension(const char *path){size_t n=strlen(path);return n>5&&!strcasecmp(path+n-5,".flac");}
 /* Library views only need these fields, not lyrics or artwork. */
 static int ft_summary_key(int k){return k>=0&&(k<=12||k==14);}
-static void ft_get(int client,char *path,long long until,int summary){
-    if(!ft_extension(path)){plain(client,415,"Unsupported Media Type","FLAC only\n",until);return;}
+static void ft_get_to(int client,char *path,long long until,int summary,tag_sink *sink){
+    if(!ft_extension(path)){tag_error(sink,client,415,"Unsupported Media Type","FLAC only\n",until);return;}
     int fd=open_path(path,0);struct stat st;ft_info f;
-    if(fd<0||fstat(fd,&st)<0){if(fd>=0)close(fd);plain(client,404,"Not Found","File unavailable\n",until);return;}
-    if(ft_scan(fd,st.st_size,&f)<0){close(fd);plain(client,422,"Unprocessable Content","Invalid or unsupported FLAC metadata\n",until);return;}
+    if(fd<0||fstat(fd,&st)<0){if(fd>=0)close(fd);tag_error(sink,client,404,"Not Found","File unavailable\n",until);return;}
+    if(ft_scan(fd,st.st_size,&f)<0){close(fd);tag_error(sink,client,422,"Unprocessable Content","Invalid or unsupported FLAC metadata\n",until);return;}
     close(fd);
-    if(!f.data){reply(client,200,"OK","text/plain; charset=utf-8","",0,until);return;}
-    ft_view v;if(ft_view_parse(f.data,f.comment_len,&v)<0){free(f.data);plain(client,422,"Unprocessable Content","Invalid tags\n",until);return;}
+    if(!f.data){tag_reply(sink,client,200,"OK","text/plain; charset=utf-8","",0,until);return;}
+    ft_view v;if(ft_view_parse(f.data,f.comment_len,&v)<0){free(f.data);tag_error(sink,client,422,"Unprocessable Content","Invalid tags\n",until);return;}
     size_t cap=(size_t)f.comment_len*4+64,used=0,at=v.entries;if(summary&&cap>65536)cap=65536;char *out=malloc(cap);
-    if(!out){free(f.data);plain(client,503,"Unavailable","Memory unavailable\n",until);return;}
+    if(!out){free(f.data);tag_error(sink,client,503,"Unavailable","Memory unavailable\n",until);return;}
     static const char hex[]="0123456789ABCDEF";
     for(uint32_t i=0;i<v.count;i++){
         unsigned z=ft_le(f.data+at);at+=4;const unsigned char *p=f.data+at;at+=z;int k=ft_entry_key(p,z);
         if(k<0||(summary&&!ft_summary_key(k)))continue;
         const unsigned char *val=memchr(p,'=',z)+1;size_t n=(size_t)(p+z-val);
         /* Refuse to present a lossy editable view of a known malformed field. */
-        if(!ft_utf8(val,n)||n>16384){free(out);free(f.data);plain(client,422,"Unprocessable Content","Unsupported existing tag value\n",until);return;}
-        size_t kn=strlen(ft_keys[k]);if(used+kn+2+n*3>cap){free(out);free(f.data);plain(client,503,"Unavailable","Tag view too large\n",until);return;}
+        if(!ft_utf8(val,n)||n>16384){free(out);free(f.data);tag_error(sink,client,422,"Unprocessable Content","Unsupported existing tag value\n",until);return;}
+        size_t kn=strlen(ft_keys[k]);if(used+kn+2+n*3>cap){free(out);free(f.data);tag_error(sink,client,503,"Unavailable","Tag view too large\n",until);return;}
         memcpy(out+used,ft_keys[k],kn);used+=kn;out[used++]='\t';
         for(size_t j=0;j<n;j++){unsigned char b=val[j];if(unreserved(b))out[used++]=(char)b;else{out[used++]='%';out[used++]=hex[b>>4];out[used++]=hex[b&15];}}
         out[used++]='\n';
     }
-    reply(client,200,"OK","text/plain; charset=utf-8",out,used,until);free(out);free(f.data);
+    tag_reply(sink,client,200,"OK","text/plain; charset=utf-8",out,used,until);free(out);free(f.data);
 }
+static void ft_get(int client,char *path,long long until,int summary){ft_get_to(client,path,until,summary,NULL);}
 static unsigned char *ft_build(const ft_info *f,const ft_edit *ed,unsigned count,uint32_t mask,size_t *length){
     static const unsigned char vendor[]="diskOSlogisch";
     ft_view v={vendor,sizeof vendor-1,0,0};
