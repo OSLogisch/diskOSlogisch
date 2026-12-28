@@ -88,9 +88,9 @@ int main(void){
     assert(find(r,n,"","Unknown")->kind==RELEASE_SINGLE);
     assert(find(r,n,"Artist A","MP3")->kind==RELEASE_ALBUM);
     assert(release_catalog_get(&r)==7); /* same generation, no extra scan */
-    assert(atomic_load(&parsed)==4+extra); /* repeated paths share persistent entry */
+    assert(atomic_load(&parsed)==4+extra+2); /* two reads verify the mixed release */
     atomic_fetch_add(&library,1);assert(release_catalog_get(&r)==-2);assert(ready(&r)==7);
-    assert(atomic_load(&parsed)==5+extra); /* retry one negative, keep positive cache hits */
+    assert(atomic_load(&parsed)==5+extra+4); /* retry one negative and verify the conflict */
     /* Simulate a cache from the old parser, including a wrong but otherwise
      * valid cached classification. A new generation must rebuild it. */
     sqlite3 *old=NULL;assert(sqlite3_open(RC_CACHE_PATH,&old)==SQLITE_OK);
@@ -98,11 +98,11 @@ int main(void){
     sqlite3_close(old);
     atomic_fetch_add(&library,1);assert(release_catalog_get(&r)==-2);n=ready(&r);
     assert(n==7 && find(r,n,"Artist B","Shared")->kind==RELEASE_EP);
-    assert(atomic_load(&parsed)==9+2*extra);
+    assert(atomic_load(&parsed)==9+2*extra+6);
     tags(p[1],"RELEASETYPE=album");atomic_fetch_add(&library,1);
     assert(release_catalog_get(&r)==-2);n=ready(&r);
     assert(n==7 && find(r,n,"Artist B","Shared")->kind==RELEASE_ALBUM);
-    assert(atomic_load(&parsed)==11+2*extra); /* edited file plus negative re-read */
+    assert(atomic_load(&parsed)==11+2*extra+8); /* edited file plus negative re-read */
     tags(p[1],"RELEASETYPE=ep");atomic_fetch_add(&sd_generation,1);
     assert(release_catalog_get(&r)==-2);n=ready(&r);
     assert(find(r,n,"Artist B","Shared")->kind==RELEASE_EP);
@@ -265,6 +265,32 @@ int main(void){
     assert(n==3 && atomic_load(&parsed)==reads+1 &&
            find(r,n,"Reference artist","Missing release")->kind==RELEASE_ALBUM);
     puts("manual scan: all positive tags refreshed, automatic cache and overrides preserved");
+    /* An album can have a stale positive cache hit even when every current
+     * file explicitly says Album. A genuine mixed release must stay mixed. */
+    const char *title="Ich wünschte, es würd' mich kümmern";
+    char paths[17][160];
+    assert(sqlite3_open(RC_DB_PATH,&db)==SQLITE_OK);
+    assert(sqlite3_exec(db,"DELETE FROM SONG",NULL,NULL,NULL)==SQLITE_OK);
+    for(int i=0;i<17;i++){
+        snprintf(paths[i],sizeof paths[i],"%s/%02d - ü's.flac",dir,i+1);
+        tags(paths[i],"RELEASETYPE=album");
+        row(db,"Souly",title,paths[i],1);
+    }
+    sqlite3_close(db);
+    atomic_fetch_add(&library,1);n=ready(&r);
+    assert(n==1 && r->count==17 && rc_matches(r,RELEASE_ALBUM));
+    assert(sqlite3_open(RC_CACHE_PATH,&old)==SQLITE_OK);
+    assert(sqlite3_exec(old,"UPDATE TAGS SET KIND=3 WHERE PATH LIKE '%/04 - ü%'",NULL,NULL,NULL)==SQLITE_OK);
+    assert(sqlite3_changes(old)==1);sqlite3_close(old);
+    atomic_fetch_add(&library,1);n=ready(&r);
+    assert(n==1 && r->detected_kind==RELEASE_ALBUM && !rc_matches(r,RELEASE_UNKNOWN));
+    reads=atomic_load(&parsed);atomic_fetch_add(&library,1);n=ready(&r);
+    assert(n==1 && r->kind==RELEASE_ALBUM && atomic_load(&parsed)==reads);
+    tags(paths[3],"RELEASETYPE=single");
+    atomic_fetch_add(&library,1);n=ready(&r);
+    assert(n==1 && r->detected_kind==RELEASE_CONFLICT && rc_matches(r,RELEASE_UNKNOWN));
+    for(int i=0;i<17;i++)unlink(paths[i]);
+    puts("17-track release: stale positive repaired, real conflict preserved");
     unlink(p[2]);unlink(p[1]);
     unlink(RC_CACHE_PATH ".overrides");
     unlink(p[0]);unlink(RC_DB_PATH);rmdir(dir);

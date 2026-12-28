@@ -204,7 +204,7 @@ static void store_put(rc_store *s,const char *path,const struct stat *st,enum re
 #ifdef RC_TEST
 extern void rc_test_parsed(void);
 #endif
-static int read_type(rc_store *store,const char *path,enum release_kind *kind,int *incomplete){
+static int read_type(rc_store *store,const char *path,enum release_kind *kind,int *incomplete,int *cached){
     *kind=RELEASE_UNKNOWN;
     release_reader read_release=release_reader_for_path(path);
     if(!read_release)return 1;
@@ -212,7 +212,8 @@ static int read_type(rc_store *store,const char *path,enum release_kind *kind,in
     if(!current()){sd_io_end();return 0;}
     struct stat before,opened,after;int save=0,valid=0;
     if(stat(path,&before)==0 && S_ISREG(before.st_mode)){
-        if(job_force_revision==completed_force_revision&&store_get(store,path,&before,kind))valid=1;
+        if(cached && job_force_revision==completed_force_revision && store_get(store,path,&before,kind))
+            *cached=valid=1;
         else{
             int fd=open(path,O_RDONLY|O_NONBLOCK|O_CLOEXEC);
             if(fd>=0){
@@ -290,16 +291,40 @@ static void *build(void *unused){
      * Unreadable files must not retain stale positive hits; successfully read
      * files should still be cached if a different path is temporarily missing. */
     if(ok&&force)store_reset(&store);
-    for(size_t i=0;ok && i<nt;i++){
-        enum release_kind kind;
-        int failed=0;
-        ok=read_type(&store,tracks[i].path,&kind,&failed);
-        if(ok){
-            rc_release *r=&rows[tracks[i].release];
+    /* Tracks are contiguous by exact release key. A positive cached kind
+     * can outlive an in-place edit with unchanged stat fields. Verify only
+     * groups where cached evidence would turn a release into a conflict.
+     * Keep the original result on I/O failure; never erase a real conflict
+     * just because a file disappeared during verification. */
+    for(size_t first=0;ok && first<nt;){
+        size_t end=first+1;
+        while(end<nt && tracks[end].release==tracks[first].release)end++;
+        rc_release *r=&rows[tracks[first].release];
+        int cached=0;
+        for(size_t i=first;ok && i<end;i++){
+            enum release_kind kind;
+            int failed=0;
+            ok=read_type(&store,tracks[i].path,&kind,&failed,&cached);
+            if(!ok)break;
             r->kind=release_merge(r->kind,kind);
             if(failed){r->unreadable++;incomplete=1;}
             else if(kind==RELEASE_UNKNOWN)r->untagged++;
         }
+        if(ok && cached && r->kind==RELEASE_CONFLICT && !r->unreadable){
+            enum release_kind verified=RELEASE_UNKNOWN;
+            unsigned untagged=0;
+            int failed=0;
+            for(size_t i=first;ok && !failed && i<end;i++){
+                enum release_kind kind;
+                ok=read_type(&store,tracks[i].path,&kind,&failed,NULL);
+                if(!ok)break;
+                verified=release_merge(verified,kind);
+                if(kind==RELEASE_UNKNOWN)untagged++;
+            }
+            if(failed){r->unreadable++;incomplete=1;}
+            else if(ok){r->kind=verified;r->untagged=untagged;}
+        }
+        first=end;
     }
     result_force_cache_reset=store_close(&store,ok && current())&&force;
     for(size_t i=0;i<nt;i++)free(tracks[i].path);
