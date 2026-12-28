@@ -237,3 +237,14 @@ outstanding physical device acceptance. The release-only child of
 approved review of the protected signing environment by OSLogisch on this
 exact run. The release is labeled hardware-unvalidated and made latest only
 for compatibility with the installed updater. No ordinary release gate is relaxed.
+
+
+### One-time 1.3.13 WLAN test (pending owner approval)
+
+The owner requested a WLAN update on 28 December 2026 (Sydney time). The direct
+release-only child of `b39e24647e03d87c830500b6401791c5dac3a847` must pass all existing qualification jobs and obtain an approved review of the
+protected signing environment by OSLogisch on this exact run. Physical device
+acceptance remains outstanding. The release is labeled hardware-unvalidated and
+made latest only for compatibility with the installed updater. The enrolled key,
+artifact provenance, signatures, version monotonicity and ordinary release gates
+remain mandatory. No later version inherits this one-time route.
