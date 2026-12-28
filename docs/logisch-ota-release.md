@@ -260,3 +260,16 @@ The release is labeled hardware-unvalidated and made latest only for compatibili
 with the installed updater. Existing enrolled-key, artifact provenance, signature,
 version monotonicity and ordinary release gates remain mandatory. This one-time
 route does not authorize future versions.
+
+
+### One-time 1.3.15 WLAN test (pending owner approval)
+
+The owner requested that 1.3.15 include the library progress polling optimization
+on 29 December 2026 (Sydney time). The direct release-only child of
+`7ee753f1c45cd124a306e53d73bb9f25e7c5c556` must pass all existing qualification jobs and obtain the approved
+OSLogisch review of the protected signing environment for that exact run. The
+orchestrator retires only the superseded, still-waiting 1.3.14 review (run
+52279779715), retaining the original tag and all artifacts. Prior completed
+releases are unchanged. Physical device acceptance is outstanding. All enrolled-key,
+artifact, signature, anti-rollback and publication checks remain required. This
+one-time route does not authorize later versions.
