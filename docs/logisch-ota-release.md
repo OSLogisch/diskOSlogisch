@@ -288,3 +288,10 @@ Node artwork-cache smoke harness (missing browser globals). Source `71e1f7bf7236
 updates that harness and preserves all checks, including cancellation, cache
 invalidation, missing artwork and same-origin validation. Physical acceptance
 remains unvalidated; protected signing approval is still required.
+
+### One-time 1.3.18 WLAN test (pending owner approval)
+
+Supersedes the failed 1.3.17 WebKit run. Source `67397af6809826e55e14d21a52bdcff0e9df85c3`
+finishes the active artwork transfer across view changes and checks cache
+completion before reload. Protected signing review and all software gates
+remain required. Physical Disc acceptance is outstanding.
