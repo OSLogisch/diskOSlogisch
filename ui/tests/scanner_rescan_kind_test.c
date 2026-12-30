@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "../scanner.h"
+#include "../release_catalog.h"
 #include <assert.h>
 #include <stdatomic.h>
 #include <stdint.h>
@@ -24,6 +25,9 @@ static int scalar(const char *sql){
     assert(sqlite3_step(q)==SQLITE_ROW);
     int n=sqlite3_column_int(q,0);sqlite3_finalize(q);sqlite3_close(db);return n;
 }
+uint64_t ipc_library_epoch(void){return atomic_load(&commits);}
+uint64_t sd_io_generation(void){return 1;}
+int sd_io_allowed(void){return atomic_load(&mounted);}
 int sd_io_begin(void){atomic_fetch_add(&leases,1);return 1;}
 void sd_io_end(void){assert(atomic_fetch_sub(&leases,1)==1);}
 uint64_t sd_io_media_generation(void){return 1;}
@@ -37,11 +41,10 @@ static void wait_scan(void){
     assert(!"scan timed out");
 }
 static void le(FILE *f,unsigned v,int n){for(int i=0;i<n;i++)fputc((int)((v>>(8*i))&255),f);}
-static void flac_tags(int optional){
-    FILE *f=fopen(ROOT "/tagged.flac","wb");assert(f);
-    const char *tags[]={"TITLE=Song","ARTIST=Artist","ALBUM=Album","RELEASETYPE=album",
-                        "ALBUMARTIST=Old owner","DISCNUMBER=2","TRACKNUMBER=4"};
-    unsigned count=optional?7:4,bytes=8;
+static void write_flac(const char *path,const char **tags,unsigned count,int prefix){
+    FILE *f=fopen(path,"wb");assert(f);
+    if(prefix)fwrite("ID3\004\0\0\0\0\0\001\0",1,11,f);
+    unsigned bytes=8;
     for(unsigned i=0;i<count;i++)bytes+=4+(unsigned)strlen(tags[i]);
     fwrite("fLaC",1,4,f);fputc(0,f);fputc(0,f);fputc(0,f);fputc(34,f);
     for(int i=0;i<34;i++)fputc(0,f);
@@ -49,6 +52,42 @@ static void flac_tags(int optional){
     le(f,0,4);le(f,count,4);
     for(unsigned i=0;i<count;i++){le(f,(unsigned)strlen(tags[i]),4);fwrite(tags[i],1,strlen(tags[i]),f);}
     assert(fclose(f)==0);
+}
+static void flac_tags(int optional){
+    const char *tags[]={"TITLE=Song","ARTIST=Artist","ALBUM=Album","RELEASETYPE=album",
+                        "ALBUMARTIST=Old owner","DISCNUMBER=2","TRACKNUMBER=4"};
+    write_flac(ROOT "/tagged.flac",tags,optional?7:4,0);
+}
+static void rebuild_album(void){
+    const char *tags[]={"ARTIST=Souly","ALBUM=Ich wünschte, es würd' mich kümmern","RELEASETYPE=album"};
+    char path[256];
+    /* First index an untagged album, then repair stale grouping fields.
+     * Finally change only the release comments while keeping SONG identical. */
+    for(int pass=0;pass<3;pass++){
+        if(pass==2)tags[2]="RELEASETYPE=Album Live";
+        for(int i=0;i<17;i++){
+            snprintf(path,sizeof path,ROOT "/%02d - ü's.FLAC",i);
+            write_flac(path,tags,pass?3:2,pass && i%2);
+        }
+        assert(scanner_start_rebuild(reset_cache)==0);wait_scan();
+        assert(scanner_take_committed()&SCAN_COMMITTED_REBUILD);
+        assert(scalar("SELECT count(*) FROM SONG WHERE ARTIST='Souly'")==17);
+        release_catalog_request_refresh();
+        release_catalog_service_refresh();
+        const rc_release *rows=NULL;
+        int n=-2;
+        for(int i=0;i<5000&&n==-2;i++){usleep(1000);n=release_catalog_get(&rows);}
+        assert(n==1 && rows->count==17 && !rows->unreadable);
+        assert(!strcmp(rows->key.album,tags[1]+6) && !strcmp(rows->key.owner,"Souly"));
+        assert(rc_matches(rows,pass?RELEASE_ALBUM:RELEASE_UNKNOWN));
+        assert(rows->untagged==(pass?0:17));
+        if(!pass)exec_db("UPDATE SONG SET ARTIST='Stale', ALBUM='Stale'");
+    }
+    for(int i=0;i<17;i++){
+        snprintf(path,sizeof path,ROOT "/%02d - ü's.FLAC",i);
+        assert(unlink(path)==0);
+    }
+    unlink(RC_CACHE_PATH);
 }
 static int inspect_tags(int expected,int old_id){
     sqlite3 *db=NULL;sqlite3_stmt *q=NULL;
@@ -112,6 +151,9 @@ int main(void){
     wait_scan();assert(scanner_outcome()==SCAN_OUT_CANCELLED);assert(!scanner_take_committed());
     assert(atomic_load(&cache_calls)==2&&scalar("SELECT min(ACCENT) FROM SONG")==321);
     assert(unlink(ROOT "/tagged.flac")==0);
-    assert(unlink(ROOT "/test.wav")==0);assert(rmdir(ROOT)==0);assert(unlink(DB)==0);
+    assert(unlink(ROOT "/test.wav")==0);
+    atomic_store(&cache_result,1);
+    rebuild_album();
+    assert(rmdir(ROOT)==0);assert(unlink(DB)==0);
     puts("scanner: automatic, manual, coalesced commits, no-card and cancelled outcomes passed");
 }

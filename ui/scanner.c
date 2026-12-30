@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "ui_wake.h"
+#include "flac_marker.h"
 /* Copyright (C) 2026 diskOS contributors */
 #include "sdio.h"
 #include "ipc.h"
@@ -522,8 +523,7 @@ static int vorbis_comments(const unsigned char *b, uint32_t len, char *title,cha
  * TITLE/ARTIST/ALBUM/GENRE (UTF-8, little-endian lengths). Bounded like the ID3 path. */
 static void flac_read(FILE *f, char *title,char *artist,char *album,char *genre,
                       char *album_artist, int *track, int *disc, int *rerr){
-    unsigned char magic[4];
-    if(fread(magic,1,4,f)!=4 || memcmp(magic,"fLaC",4)!=0) { if(rerr)*rerr=1; return; }
+    if(!flac_marker(f)) { if(rerr)*rerr=1; return; }
     struct stat st;
     if(fstat(fileno(f),&st)!=0){ if(rerr)*rerr=1; return; }
     for(int guard=0; guard<256; guard++){

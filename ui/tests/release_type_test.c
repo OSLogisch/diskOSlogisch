@@ -183,6 +183,9 @@ int main(int argc,char **argv){
         assert(release_flac_read(real,&actual)&&actual==RELEASE_ALBUM);
         fclose(real);puts("real FLAC: explicit album tag recognized");return 0;
     }
+    assert(tag("RELEASETYPE=Album Live")==RELEASE_ALBUM);
+    assert(tag("RELEASETYPE=EP\tSingle")==RELEASE_CONFLICT);
+    assert(tag("RELEASETYPE=albumish")==RELEASE_UNKNOWN);
     assert(tag("RELEASETYPE=Album;Compilation")==RELEASE_ALBUM);
     assert(tag("musicbrainz_albumtype=EP")==RELEASE_EP);
     assert(tag("RELEASETYPE= Single / Live")==RELEASE_SINGLE);
