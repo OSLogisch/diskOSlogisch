@@ -59,6 +59,11 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         assert.match(await page.locator('#storageValue').innerText(),/\d/);
         assert.equal(await page.locator('#libraryRows .musicRow').count(),4);
         const boxes=await Promise.all(['library','upload','tags','settings'].map(k=>page.locator('#tab-'+k).boundingBox()));assert(boxes.every(b=>b&&Math.abs(b.width-boxes[0].width)<2&&Math.abs(b.y-boxes[0].y)<2));
+        // Wait for actual artwork completion before tearing down the document.
+        // Row visibility alone races IntersectionObserver and the serial image queue.
+        await page.locator('#libraryRows .musicRow').last().scrollIntoViewIfNeeded();
+        await page.waitForFunction(()=>{const covers=document.querySelectorAll('#libraryRows img[data-art-route]');return covers.length===4&&Array.from(covers).every(img=>artCache.has(img.dataset.artRoute))});
+        assert.deepEqual(errors,[]);
         await page.reload();await page.locator('#code').fill(code);await page.locator('#open').click();await page.locator('#libraryRows .musicRow').nth(3).waitFor({state:'visible'});await page.locator('#libraryPause').waitFor({state:'hidden'});assert.equal(summaryBatches,4,'same session should use cached summaries');
         // Force an interrupted same-origin artwork request. A missing image must
         // leave the placeholder and the remaining library usable without a page error.
@@ -234,6 +239,7 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         if(!storage.ok)console.log('Browser persistence unavailable, testing safe restart:',storage.error);
         const checkpointId=checkpoint.id;
         assert(checkpointId);
+        await resumePage.evaluate(()=>artIO);
         await resumePage.reload();
         await resumePage.unroute(downloadRoute);
         await resumePage.locator('#code').fill(code);await resumePage.locator('#open').click();
