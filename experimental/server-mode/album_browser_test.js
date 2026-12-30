@@ -95,14 +95,32 @@ const {folderEntries,collectAlbum,parseTagValues,mergeAlbumValues,tagPatch,tagVa
     assert.equal(ordered[0].label,'Z');
     const cacheCode=script.slice(script.indexOf('let artAbort='),script.indexOf('function stopArtwork('));
     let requests=0;
-    const cacheContext=vm.createContext({fetch:async route=>{requests++;return route==='missing'?{ok:false,status:404}:{ok:true,blob:async()=>({size:1024,type:'image/png'})}}});
-    vm.runInContext(cacheCode+';globalThis.cache={cachedArtwork,artForget,clearArtworkCache};',cacheContext);
+    const origin='http://127.0.0.1:8080';
+    const album='/api/art?path=album.mp3',missing='/api/art?path=missing.mp3';
+    class ArtworkXHR {
+        open(method,url,async){assert.equal(method,'GET');assert.equal(async,true);this.url=url;}
+        send(){
+            requests++;
+            this.responseURL=this.url;
+            this.status=this.url.includes('missing')?404:200;
+            this.response={size:1024,type:'image/png'};
+            queueMicrotask(()=>{if(!this.aborted)this.onload()});
+        }
+        abort(){this.aborted=true;this.onabort()}
+    }
+    const cacheContext=vm.createContext({URL,location:{origin},XMLHttpRequest:ArtworkXHR});
+    vm.runInContext(cacheCode+';globalThis.cache={cachedArtwork,artForget,clearArtworkCache,requestArtwork};',cacheContext);
     const cache=cacheContext.cache;
-    await cache.cachedArtwork('album');await cache.cachedArtwork('album');
-    await cache.cachedArtwork('missing');await cache.cachedArtwork('missing');
+    await cache.cachedArtwork(album);await cache.cachedArtwork(album);
+    await cache.cachedArtwork(missing);await cache.cachedArtwork(missing);
     assert.equal(requests,2);
-    cache.artForget('album');await cache.cachedArtwork('album');assert.equal(requests,3);
-    cache.clearArtworkCache();await cache.cachedArtwork('album');assert.equal(requests,4);
+    cache.artForget(album);await cache.cachedArtwork(album);assert.equal(requests,3);
+    cache.clearArtworkCache();await cache.cachedArtwork(album);assert.equal(requests,4);
+    const controller=new AbortController();
+    const interrupted=cache.requestArtwork(album,controller.signal);controller.abort();
+    await assert.rejects(interrupted,/Artwork cancelled/);
+    await assert.rejects(cache.requestArtwork('https://example.com/api/art?path=album.mp3'),/Invalid artwork route/);
+    assert.equal(requests,5);
     console.log('PASS: embedded browser syntax, album scope/recursion, incomplete/oversized refusal, mixed tags, album field protection');
 })().catch(e=>{console.error(e);process.exitCode=1});
 
