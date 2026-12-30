@@ -280,3 +280,11 @@ Supersedes the failed 1.3.15 qualification (WebKit artwork loading). Pinned
 source `697e9a4f7df3165a80a0ee7b4e16c3b643be80c8` retains the previous optimizations and fixes the
 artwork request lifecycle. All automated release gates and protected signing
 review remain mandatory; physical Disc acceptance remains unvalidated.
+
+### One-time 1.3.17 WLAN test (pending owner approval)
+
+Supersedes 1.3.16, which passed both real-browser tests but failed the
+Node artwork-cache smoke harness (missing browser globals). Source `71e1f7bf7236d0d4f00b174017588c55dad5387a`
+updates that harness and preserves all checks, including cancellation, cache
+invalidation, missing artwork and same-origin validation. Physical acceptance
+remains unvalidated; protected signing approval is still required.
