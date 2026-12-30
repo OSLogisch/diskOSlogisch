@@ -273,3 +273,10 @@ orchestrator retires only the superseded, still-waiting 1.3.14 review (run
 releases are unchanged. Physical device acceptance is outstanding. All enrolled-key,
 artifact, signature, anti-rollback and publication checks remain required. This
 one-time route does not authorize later versions.
+
+### One-time 1.3.16 WLAN test (pending owner approval)
+
+Supersedes the failed 1.3.15 qualification (WebKit artwork loading). Pinned
+source `697e9a4f7df3165a80a0ee7b4e16c3b643be80c8` retains the previous optimizations and fixes the
+artwork request lifecycle. All automated release gates and protected signing
+review remain mandatory; physical Disc acceptance remains unvalidated.
