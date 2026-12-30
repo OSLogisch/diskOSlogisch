@@ -60,6 +60,16 @@ const albums=[['A Moment Apart','ODESZA'],['Fieber','Peter Fox'],['Meteora','Lin
         assert.equal(await page.locator('#libraryRows .musicRow').count(),4);
         const boxes=await Promise.all(['library','upload','tags','settings'].map(k=>page.locator('#tab-'+k).boundingBox()));assert(boxes.every(b=>b&&Math.abs(b.width-boxes[0].width)<2&&Math.abs(b.y-boxes[0].y)<2));
         await page.reload();await page.locator('#code').fill(code);await page.locator('#open').click();await page.locator('#libraryRows .musicRow').nth(3).waitFor({state:'visible'});await page.locator('#libraryPause').waitFor({state:'hidden'});assert.equal(summaryBatches,4,'same session should use cached summaries');
+        // Force an interrupted same-origin artwork request. A missing image must
+        // leave the placeholder and the remaining library usable without a page error.
+        const interruptedArt=await page.evaluate(async()=>{
+            const controller=new AbortController();
+            const pending=requestArtwork('/api/art?path=RIN/Kleinstadt/02.mp3',controller.signal);
+            controller.abort();
+            try{await pending;return 'unexpected success'}catch(e){return e.message}
+        });
+        assert.equal(interruptedArt,'Artwork cancelled');
+        assert.deepEqual(errors,[]);
         await page.getByRole('button',{name:'Refresh library',exact:true}).click();
         await page.locator('#libraryRows .musicRow').nth(3).waitFor({state:'visible'});
         await page.locator('#libraryPause').waitFor({state:'hidden'});
