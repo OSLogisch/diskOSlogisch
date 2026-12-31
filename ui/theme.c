@@ -759,3 +759,32 @@ const theme_kit_t *theme_kit_for_active(void){ return (g_def && g_def->kit) ? g_
 
 /* Machine-readable QR codes must retain dark modules on an opaque white quiet zone. */
 lv_color_t theme_qr_color(int dark){return dark?lv_color_black():lv_color_white();}
+
+/* The reference game uses its own fixed dark table and conventional suit colours.
+ * Centralise them here, rather than introducing raw RGB values in screen code. */
+lv_color_t theme_blackjack_color(theme_blackjack_role_t role){
+    static const uint32_t rgb[BJ_COLOR_COUNT]={
+        [BJ_COLOR_CANVAS]=0x000000,
+        [BJ_COLOR_ART]=0x403b30,
+        [BJ_COLOR_BUTTON]=0x252525,
+        [BJ_COLOR_CARD_BACK]=0x172c24,
+        [BJ_COLOR_CARD_BLACK]=0x111110,
+        [BJ_COLOR_CARD_BORDER]=0x597c68,
+        [BJ_COLOR_CARD_FACE]=0xf1f0e8,
+        [BJ_COLOR_CARD_INSET]=0x395a49,
+        [BJ_COLOR_CARD_MARK]=0x91b8a2,
+        [BJ_COLOR_CARD_RED]=0xb43c41,
+        [BJ_COLOR_DIVIDER]=0x353535,
+        [BJ_COLOR_GOLD]=0xe4bd7d,
+        [BJ_COLOR_GREEN]=0x16382b,
+        [BJ_COLOR_INK]=0xf4f3ee,
+        [BJ_COLOR_MINT]=0xa4d9bd,
+        [BJ_COLOR_MUTED]=0xa0a09e,
+        [BJ_COLOR_PANEL]=0x161616,
+        [BJ_COLOR_PROGRESS]=0xdcdcdc,
+        [BJ_COLOR_PROGRESS_BG]=0x3e3e3e,
+        [BJ_COLOR_RED]=0x432529,
+        [BJ_COLOR_ROSE]=0xe6a9ad,
+    };
+    return lv_color_hex(rgb[(unsigned)role<BJ_COLOR_COUNT?role:BJ_COLOR_CANVAS]);
+}

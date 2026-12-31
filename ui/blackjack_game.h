@@ -87,31 +87,51 @@ static inline int bj_split(bj_game *g){
     if(aces || bj_value(&g->player)==21)bj_stand(g);
     return 1;
 }
-/* Session-local practice points. No money, persistence or external services. */
-enum { BJ_START_POINTS=1250, BJ_BET=50 };
-typedef struct { int points, stake[2], settled, wins, losses, pushes; } bj_points;
-static inline void bj_points_reset(bj_points *p){memset(p,0,sizeof *p);p->points=BJ_START_POINTS;}
-static inline int bj_points_deal(bj_points *p){
-    if(p->points<BJ_BET)return 0;
-    p->points-=BJ_BET;p->stake[0]=BJ_BET;p->stake[1]=0;p->settled=0;return 1;
+/* Offline virtual chips only. One bankroll per run, high score across runs. */
+enum { BJ_START_POINTS=1000, BJ_BET=50, BJ_MAX_POINTS=1000000000 };
+typedef struct { int points, stake[2], settled, wins, losses, pushes, best; } bj_points;
+static inline void bj_points_reset(bj_points *p){
+    memset(p,0,sizeof *p);p->points=p->best=BJ_START_POINTS;p->settled=1;
+}
+static inline void bj_points_restart(bj_points *p){
+    int best=p->best;bj_points_reset(p);if(best>p->best)p->best=best;
+}
+/* Final balance is always a valid all-in bet, even if below the usual step. */
+static inline int bj_bet_clamp(const bj_points *p,int bet){
+    if(p->points<=0)return 0;
+    if(bet<BJ_BET)bet=BJ_BET;
+    return bet>p->points?p->points:bet;
+}
+static inline int bj_bet_adjust(const bj_points *p,int bet,int up){
+    int64_t next=(int64_t)bj_bet_clamp(p,bet)+(up?BJ_BET:-BJ_BET);
+    if(next>p->points)next=p->points;
+    return bj_bet_clamp(p,(int)next);
+}
+static inline int bj_points_deal(bj_points *p,int bet){
+    if(!p->settled||bet<=0||bet!=bj_bet_clamp(p,bet))return 0;
+    p->points-=bet;p->stake[0]=bet;p->stake[1]=0;p->settled=0;return 1;
 }
 static inline int bj_points_split(bj_points *p,bj_game *g){
-    if(p->points<BJ_BET||!bj_split(g))return 0;
-    p->points-=BJ_BET;p->stake[1]=BJ_BET;return 1;
+    int stake=p->stake[0];
+    if(p->settled||stake<=0||p->points<stake||!bj_split(g))return 0;
+    p->points-=stake;p->stake[1]=stake;return 1;
 }
 static inline int bj_points_double(bj_points *p,bj_game *g){
     unsigned i=g->active;
-    if(p->points<p->stake[i]||!bj_double(g))return 0;
+    if(p->settled||p->stake[i]<=0||p->points<p->stake[i]||!bj_double(g))return 0;
     p->points-=p->stake[i];p->stake[i]*=2;return 1;
 }
 static inline void bj_points_settle(bj_points *p,const bj_game *g){
     if(p->settled||g->result==BJ_PLAY)return;
     p->settled=1;
+    int64_t cash=p->points;
     for(unsigned i=0;i<g->hands;i++){
         int r=g->hand_result[i];
-        if(r==BJ_WIN){p->points+=p->stake[i]*2;p->wins++;}
-        else if(r==BJ_PUSH){p->points+=p->stake[i];p->pushes++;}
+        if(r==BJ_WIN){cash+=(int64_t)p->stake[i]*2;p->wins++;}
+        else if(r==BJ_PUSH){cash+=p->stake[i];p->pushes++;}
         else p->losses++;
     }
+    p->points=cash>BJ_MAX_POINTS?BJ_MAX_POINTS:(int)cash;
+    if(p->points>p->best)p->best=p->points;
 }
 #endif

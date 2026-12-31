@@ -102,6 +102,32 @@ void        theme_screen_solid(lv_obj_t *root);    /* this screen is plain canva
 const lv_font_t *theme_font_base(int px);          /* Montserrat 14/16/18/20: the symbol-carrying base of the
                                                     * international/CJK fallback chains (never themed) */
 lv_color_t  theme_color(theme_color_role_t role);
+/* Fixed Blackjack table roles keep red/green and card suits legible regardless of theme. */
+typedef enum {
+    BJ_COLOR_CANVAS,
+    BJ_COLOR_ART,
+    BJ_COLOR_BUTTON,
+    BJ_COLOR_CARD_BACK,
+    BJ_COLOR_CARD_BLACK,
+    BJ_COLOR_CARD_BORDER,
+    BJ_COLOR_CARD_FACE,
+    BJ_COLOR_CARD_INSET,
+    BJ_COLOR_CARD_MARK,
+    BJ_COLOR_CARD_RED,
+    BJ_COLOR_DIVIDER,
+    BJ_COLOR_GOLD,
+    BJ_COLOR_GREEN,
+    BJ_COLOR_INK,
+    BJ_COLOR_MINT,
+    BJ_COLOR_MUTED,
+    BJ_COLOR_PANEL,
+    BJ_COLOR_PROGRESS,
+    BJ_COLOR_PROGRESS_BG,
+    BJ_COLOR_RED,
+    BJ_COLOR_ROSE,
+    BJ_COLOR_COUNT
+} theme_blackjack_role_t;
+lv_color_t theme_blackjack_color(theme_blackjack_role_t role);
 lv_color_t  theme_qr_color(int dark); /* scanner-readable fixed contrast, not a theme surface */
 lv_color_t  theme_color_from_rgb(uint32_t rgb);     /* runtime colours: album accent, user-picked RGB */
 lv_color_t  theme_on_color(lv_color_t bg);          /* readable text on a fill of bg (ON_ACCENT, else black/white) */
