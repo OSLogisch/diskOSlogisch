@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "../release_catalog.h"
+#include <sys/stat.h>
 #include <sqlite3.h>
 #include <assert.h>
 #include <stdatomic.h>
@@ -47,7 +48,7 @@ static int ready(const rc_release **r){
 static const rc_release *find(const rc_release *r,int n,const char *owner,const char *album){
     mdb_album_key_t k={0};k.owner_null=!owner;
     snprintf(k.owner,sizeof k.owner,"%s",owner?owner:"");snprintf(k.album,sizeof k.album,"%s",album);
-    for(int i=0;i<n;i++)if(rc_key_equal(&r[i].key,&k))return &r[i];
+    for(int i=0;i<n;i++)if(rc_same_title(&r[i].key,&k))return &r[i];
     assert(!"release not found");return NULL;
 }
 int main(void){
@@ -289,6 +290,24 @@ int main(void){
     tags(paths[3],"RELEASETYPE=single");
     atomic_fetch_add(&library,1);n=ready(&r);
     assert(n==1 && r->detected_kind==RELEASE_CONFLICT && rc_matches(r,RELEASE_UNKNOWN));
+    tags(paths[3],"RELEASETYPE=album");
+    char single[160];snprintf(single,sizeof single,"%s/single",dir);
+    assert(!mkdir(single,0700));
+    snprintf(p[3],sizeof p[3],"%s/single/01.flac",dir);tags(p[3],"RELEASETYPE=single");
+    assert(sqlite3_open(RC_DB_PATH,&db)==SQLITE_OK);
+    row(db,"Souly",title,p[3],1);sqlite3_close(db);
+    atomic_fetch_add(&library,1);n=ready(&r);
+    assert(n==2 && r[0].count==17 && r[0].kind==RELEASE_ALBUM && r[1].count==1 && r[1].kind==RELEASE_SINGLE);
+    assert(sqlite3_open(RC_CACHE_PATH ".overrides",&old)==SQLITE_OK);
+    assert(sqlite3_exec(old,"CREATE TABLE RELEASE_OVERRIDES(OWNER,ALBUM,OWNER_NULL,KIND)",NULL,NULL,NULL)==SQLITE_OK);
+    char *legacy=sqlite3_mprintf("INSERT INTO RELEASE_OVERRIDES VALUES('Souly',%Q,0,1)",title);
+    assert(sqlite3_exec(old,legacy,NULL,NULL,NULL)==SQLITE_OK);sqlite3_free(legacy);sqlite3_close(old);
+    assert(release_catalog_override(&r[1].key)==RELEASE_ALBUM);
+    key=r[1].key;assert(release_catalog_set_override(&key,RELEASE_EP));
+    n=ready(&r);assert(n==2 && r[0].kind==RELEASE_ALBUM && r[1].kind==RELEASE_EP);
+    assert(release_catalog_set_override(&key,RC_RELEASE_AUTOMATIC));
+    n=ready(&r);assert(n==2 && r[1].kind==RELEASE_SINGLE);
+    unlink(p[3]);rmdir(single);
     for(int i=0;i<17;i++)unlink(paths[i]);
     puts("17-track release: stale positive repaired, real conflict preserved");
     unlink(p[2]);unlink(p[1]);

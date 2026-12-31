@@ -5,8 +5,11 @@
 #include <string.h>
 #include "release_type.h"
 typedef struct { mdb_album_key_t key; int count; enum release_kind kind,detected_kind; unsigned unreadable,untagged; } rc_release;
-static inline int rc_key_equal(const mdb_album_key_t *a,const mdb_album_key_t *b){
+static inline int rc_same_title(const mdb_album_key_t *a,const mdb_album_key_t *b){
     return a->owner_null==b->owner_null && !strcmp(a->owner,b->owner) && !strcmp(a->album,b->album);
+}
+static inline int rc_key_equal(const mdb_album_key_t *a,const mdb_album_key_t *b){
+    return rc_same_title(a,b) && !strcmp(a->folder,b->folder);
 }
 static inline int rc_matches(const rc_release *r,int kind){
     return (int)r->kind==kind || (kind==RELEASE_UNKNOWN && r->kind==RELEASE_CONFLICT);

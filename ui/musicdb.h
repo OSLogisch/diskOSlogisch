@@ -69,12 +69,13 @@ int               mdb_current_play(mdb_song_t *out, int *pos_ms, int *is_playing
 /* Distinct albums (with a representative artist + track count). */
 int  mdb_albums(char names[][MDB_STR], char artists[][MDB_STR], int *counts, int cap); /* each output optional */
 /* ---- Album identity + play plans (Artist -> Albums, stage 1) ----------------------------------------------------
- * An album is (raw COALESCE(ALBUM_ARTIST,ARTIST), raw ALBUM): exact values, no trim/case-folding, so two artists'
+ * An album is (raw COALESCE(ALBUM_ARTIST,ARTIST), raw ALBUM, physical release folder): exact values, no trim/case-folding, so two artists'
  * same-named albums never merge and the key matches the player's own SQL. */
 typedef struct {
     char owner[MDB_STR];   /* raw COALESCE(ALBUM_ARTIST,ARTIST) */
     int  owner_null;       /* 1 when both ALBUM_ARTIST and ARTIST are NULL */
     char album[MDB_STR];   /* raw ALBUM (never NULL/empty for a keyed album) */
+    char folder[TRACK_PATH_MAX];
 } mdb_album_key_t;
 typedef struct {
     int  list_type;        /* 3 = stock album queue, 7 = stock artist+album queue, 5 = exact reserved-slot queue */

@@ -295,3 +295,11 @@ Supersedes the failed 1.3.17 WebKit run. Source `67397af6809826e55e14d21a52bdcff
 finishes the active artwork transfer across view changes and checks cache
 completion before reload. Protected signing review and all software gates
 remain required. Physical Disc acceptance is outstanding.
+
+### One-time 1.3.19 WLAN test (pending owner approval)
+
+Source `ffffe3c2f12093afe408424003c3b8d8640fac8b` scopes native release categories,
+covers and queues to the album folder. Preserve this commit when merging.
+The workflow checks ancestry and the full source diff against this pin
+before tagging. Protected owner approval and software gates remain required.
+Physical Disc acceptance is outstanding.

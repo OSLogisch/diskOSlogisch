@@ -3,6 +3,7 @@
 #define _FILE_OFFSET_BITS 64
 #endif
 #include "release_catalog.h"
+#include "release_folder.h"
 #include "ipc.h"
 #include "sdio.h"
 #include "ui_wake.h"
@@ -53,7 +54,8 @@ static int cmp(const void *a,const void *b){
     if(!c)c=strcmp(x->key.album,y->key.album);
     if(!c)c=strcasecmp(x->key.owner,y->key.owner);
     if(!c)c=strcmp(x->key.owner,y->key.owner);
-    return c?c:x->key.owner_null-y->key.owner_null;
+    if(!c)c=x->key.owner_null-y->key.owner_null;
+    return c?c:strcmp(x->key.folder,y->key.folder);
 }
 static int override_bind(sqlite3_stmt *stmt,const mdb_album_key_t *key){
     return sqlite3_bind_text(stmt,1,key->owner,-1,SQLITE_TRANSIENT)==SQLITE_OK &&
@@ -61,18 +63,30 @@ static int override_bind(sqlite3_stmt *stmt,const mdb_album_key_t *key){
         sqlite3_bind_int(stmt,3,key->owner_null)==SQLITE_OK;
 }
 
+/* Read old title-wide preferences first. A folder choice (including an
+ * explicit return to automatic) takes precedence without rewriting legacy data. */
+#define RC_LEGACY "RELEASE_OVERRIDES"
+#define RC_SCOPED "FOLDER_OVERRIDES"
 int release_catalog_override(const mdb_album_key_t *key){
     if(!key)return RC_RELEASE_AUTOMATIC;
     sqlite3 *db=NULL;
-    sqlite3_stmt *stmt=NULL;
     int kind=RC_RELEASE_AUTOMATIC;
-    if(sqlite3_open_v2(RC_OVERRIDE_PATH,&db,SQLITE_OPEN_READONLY|SQLITE_OPEN_NOMUTEX,NULL)==SQLITE_OK &&
-       sqlite3_prepare_v2(db,"SELECT KIND FROM RELEASE_OVERRIDES WHERE OWNER=? AND ALBUM=? AND OWNER_NULL=?",
-                          -1,&stmt,NULL)==SQLITE_OK && override_bind(stmt,key) && sqlite3_step(stmt)==SQLITE_ROW){
-        int saved=sqlite3_column_int(stmt,0);
-        if(saved>=RELEASE_UNKNOWN&&saved<=RELEASE_SINGLE)kind=saved;
+    const char *queries[]={
+        "SELECT KIND FROM " RC_LEGACY " WHERE OWNER=? AND ALBUM=? AND OWNER_NULL=?",
+        "SELECT KIND FROM " RC_SCOPED " WHERE OWNER=? AND ALBUM=? AND OWNER_NULL=? AND FOLDER=?"
+    };
+    if(sqlite3_open_v2(RC_OVERRIDE_PATH,&db,SQLITE_OPEN_READONLY|SQLITE_OPEN_NOMUTEX,NULL)==SQLITE_OK){
+        for(int i=0;i<2;i++){
+            sqlite3_stmt *stmt=NULL;
+            if(sqlite3_prepare_v2(db,queries[i],-1,&stmt,NULL)==SQLITE_OK && override_bind(stmt,key) &&
+               (!i || sqlite3_bind_text(stmt,4,key->folder,-1,SQLITE_STATIC)==SQLITE_OK) &&
+               sqlite3_step(stmt)==SQLITE_ROW){
+                int saved=sqlite3_column_int(stmt,0);
+                if(saved>=RC_RELEASE_AUTOMATIC&&saved<=RELEASE_SINGLE)kind=saved;
+            }
+            sqlite3_finalize(stmt);
+        }
     }
-    sqlite3_finalize(stmt);
     if(db)sqlite3_close(db);
     return kind;
 }
@@ -82,14 +96,13 @@ int release_catalog_set_override(const mdb_album_key_t *key,int kind){
     sqlite3 *db=NULL;
     sqlite3_stmt *stmt=NULL;
     int ok=sqlite3_open_v2(RC_OVERRIDE_PATH,&db,SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE|SQLITE_OPEN_NOMUTEX,NULL)==SQLITE_OK;
-    if(ok)ok=sqlite3_exec(db,"CREATE TABLE IF NOT EXISTS RELEASE_OVERRIDES("
+    if(ok)ok=sqlite3_exec(db,"CREATE TABLE IF NOT EXISTS " RC_SCOPED "("
         "OWNER TEXT NOT NULL, ALBUM TEXT NOT NULL, OWNER_NULL INTEGER NOT NULL, KIND INTEGER NOT NULL,"
-        "PRIMARY KEY(OWNER,ALBUM,OWNER_NULL)) WITHOUT ROWID",NULL,NULL,NULL)==SQLITE_OK;
-    const char *sql=kind==RC_RELEASE_AUTOMATIC?
-        "DELETE FROM RELEASE_OVERRIDES WHERE OWNER=? AND ALBUM=? AND OWNER_NULL=?":
-        "INSERT OR REPLACE INTO RELEASE_OVERRIDES VALUES(?,?,?,?)";
-    if(ok)ok=sqlite3_prepare_v2(db,sql,-1,&stmt,NULL)==SQLITE_OK&&override_bind(stmt,key);
-    if(ok&&kind!=RC_RELEASE_AUTOMATIC)ok=sqlite3_bind_int(stmt,4,kind)==SQLITE_OK;
+        "FOLDER TEXT NOT NULL, PRIMARY KEY(OWNER,ALBUM,OWNER_NULL,FOLDER)) WITHOUT ROWID",NULL,NULL,NULL)==SQLITE_OK;
+    const char *sql="INSERT OR REPLACE INTO " RC_SCOPED " VALUES(?,?,?,?,?)";
+    if(ok)ok=sqlite3_prepare_v2(db,sql,-1,&stmt,NULL)==SQLITE_OK&&override_bind(stmt,key)
+        &&sqlite3_bind_int(stmt,4,kind)==SQLITE_OK
+        &&sqlite3_bind_text(stmt,5,key->folder,-1,SQLITE_STATIC)==SQLITE_OK;
     if(ok)ok=sqlite3_step(stmt)==SQLITE_DONE;
     sqlite3_finalize(stmt);
     if(db)sqlite3_close(db);
@@ -99,9 +112,14 @@ int release_catalog_set_override(const mdb_album_key_t *key,int kind){
 
 static void apply_overrides(rc_release *rows,size_t count){
     sqlite3 *db=NULL;
-    sqlite3_stmt *stmt=NULL;
-    if(count&&sqlite3_open_v2(RC_OVERRIDE_PATH,&db,SQLITE_OPEN_READONLY|SQLITE_OPEN_NOMUTEX,NULL)==SQLITE_OK &&
-       sqlite3_prepare_v2(db,"SELECT OWNER,ALBUM,OWNER_NULL,KIND FROM RELEASE_OVERRIDES",-1,&stmt,NULL)==SQLITE_OK){
+    const char *queries[]={
+        "SELECT OWNER,ALBUM,OWNER_NULL,KIND FROM " RC_LEGACY,
+        "SELECT OWNER,ALBUM,OWNER_NULL,KIND,FOLDER FROM " RC_SCOPED
+    };
+    if(count&&sqlite3_open_v2(RC_OVERRIDE_PATH,&db,SQLITE_OPEN_READONLY|SQLITE_OPEN_NOMUTEX,NULL)==SQLITE_OK)
+    for(int scoped=0;scoped<2;scoped++){
+        sqlite3_stmt *stmt=NULL;
+        if(sqlite3_prepare_v2(db,queries[scoped],-1,&stmt,NULL)!=SQLITE_OK)continue;
         while(sqlite3_step(stmt)==SQLITE_ROW){
             rc_release key={0};
             const char *owner=(const char*)sqlite3_column_text(stmt,0);
@@ -109,14 +127,22 @@ static void apply_overrides(rc_release *rows,size_t count){
             key.key.owner_null=sqlite3_column_int(stmt,2);
             int kind=sqlite3_column_int(stmt,3);
             if(!owner||!album||strlen(owner)>=sizeof key.key.owner||strlen(album)>=sizeof key.key.album||
-               kind<RELEASE_UNKNOWN||kind>RELEASE_SINGLE)continue;
+               kind<(scoped?RC_RELEASE_AUTOMATIC:RELEASE_UNKNOWN)||kind>RELEASE_SINGLE)continue;
             snprintf(key.key.owner,sizeof key.key.owner,"%s",owner);
             snprintf(key.key.album,sizeof key.key.album,"%s",album);
-            rc_release *row=bsearch(&key,rows,count,sizeof *rows,cmp);
-            if(row)row->kind=(enum release_kind)kind;
+            if(scoped){
+                const char *folder=(const char*)sqlite3_column_text(stmt,4);
+                if(!folder||strlen(folder)>=sizeof key.key.folder)continue;
+                snprintf(key.key.folder,sizeof key.key.folder,"%s",folder);
+                rc_release *row=bsearch(&key,rows,count,sizeof *rows,cmp);
+                if(row)row->kind=kind==RC_RELEASE_AUTOMATIC?row->detected_kind:(enum release_kind)kind;
+            }else{
+                for(size_t i=0;i<count;i++)
+                    if(rc_same_title(&rows[i].key,&key.key))rows[i].kind=(enum release_kind)kind;
+            }
         }
+        sqlite3_finalize(stmt);
     }
-    sqlite3_finalize(stmt);
     if(db)sqlite3_close(db);
 }
 typedef struct {
@@ -249,9 +275,10 @@ static void *build(void *unused){
     int ok=current() && sqlite3_open_v2(RC_DB_PATH,&d,SQLITE_OPEN_READONLY|SQLITE_OPEN_NOMUTEX,NULL)==SQLITE_OK;
     if(ok){
         sqlite3_busy_timeout(d,150);
-        ok=sqlite3_prepare_v2(d,"SELECT COALESCE(ALBUM_ARTIST,ARTIST) O,ALBUM,PATH FROM SONG "
+        ok=register_release_folder(d)==SQLITE_OK &&
+          sqlite3_prepare_v2(d,"SELECT COALESCE(ALBUM_ARTIST,ARTIST) O,ALBUM,PATH,release_folder(PATH,ALBUM) F FROM SONG "
           "WHERE ALBUM IS NOT NULL AND ALBUM<>'' AND (PATH IS NULL OR lower(PATH) NOT LIKE '%.m4b') "
-          "ORDER BY O COLLATE BINARY,ALBUM COLLATE BINARY,PATH COLLATE BINARY",-1,&s,NULL)==SQLITE_OK;
+          "ORDER BY O COLLATE BINARY,ALBUM COLLATE BINARY,IFNULL(PATH,'')='',F,PATH COLLATE BINARY",-1,&s,NULL)==SQLITE_OK;
     }
     int step=SQLITE_DONE;
     while(ok && (step=sqlite3_step(s))==SQLITE_ROW){
@@ -262,6 +289,13 @@ static void *build(void *unused){
         if(!owner)owner="";
         if(strlen(owner)>=sizeof k.owner || strlen(album)>=sizeof k.album)continue; /* exact key not representable; original view remains */
         snprintf(k.owner,sizeof k.owner,"%s",owner);snprintf(k.album,sizeof k.album,"%s",album);
+        const char *folder=(const char*)sqlite3_column_text(s,3);
+        if(!folder || strlen(folder)>=sizeof k.folder)continue;
+        /* Pathless rows carry no tag evidence. Keep their unreadable count
+         * with the preceding release, or create an unknown if none exists. */
+        if((!path||!*path) && nr && rc_same_title(&rows[nr-1].key,&k))
+            folder=rows[nr-1].key.folder;
+        snprintf(k.folder,sizeof k.folder,"%s",folder);
         if(!nr || !rc_key_equal(&rows[nr-1].key,&k)){
             if(nr==rcap){size_t nc=rcap?rcap*2:64;
                 if(nr>=RC_MAX_TRACKS){ok=0;break;}
