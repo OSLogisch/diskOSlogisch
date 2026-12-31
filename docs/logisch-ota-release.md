@@ -295,3 +295,10 @@ Supersedes the failed 1.3.17 WebKit run. Source `67397af6809826e55e14d21a52bdcff
 finishes the active artwork transfer across view changes and checks cache
 completion before reload. Protected signing review and all software gates
 remain required. Physical Disc acceptance is outstanding.
+
+### One-time 1.3.19 WLAN test (pending owner approval)
+
+Pinned source `10a81e191ded967e94a50ced6462947610d1ac38` includes the native FLAC scanner and release-type
+fix from `7856a2261159c15fc9716b22a6cf4555fd7683ef`, plus the full-library rebuild regression test.
+All automated qualification and protected signing checks remain mandatory.
+Physical Disc acceptance remains outstanding.
