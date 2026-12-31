@@ -19,7 +19,8 @@ static inline int ap_song_slot_find(const ap_song_slot *slots,int n,int id){
 static inline int ap_key_cmp(const void *a,const void *b){
     const mdb_album_key_t *x=a,*y=b;int c=x->owner_null-y->owner_null;
     if(!c)c=strcmp(x->owner,y->owner);
-    return c?c:strcmp(x->album,y->album);
+    if(!c)c=strcmp(x->album,y->album);
+    return c?c:strcmp(x->folder,y->folder);
 }
 static inline int ap_step(int cur,int count,int delta){
     if(count<=0 || cur<0 || cur>=count)return 0;

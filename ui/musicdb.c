@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include "reserved_slot_gate.h"
 #include "sqlite3.h"
+#include "release_folder.h"
 #include "library.h"
 #include "playlist_cover.h"
 #include <stdint.h>
@@ -98,6 +99,7 @@ static sqlite3 *db(void){
     if(!g_db){
         sqlite3 *tmp = NULL;
         if(sqlite3_open_v2(DB_PATH, &tmp, SQLITE_OPEN_READWRITE|SQLITE_OPEN_FULLMUTEX, NULL) == SQLITE_OK){
+            register_release_folder(tmp);
             sqlite3_busy_timeout(tmp, 0);
             int busy=0, rc;
             /* persistent per-song accent cache (computed once from album art, survives reboot).
@@ -801,7 +803,7 @@ int mdb_play_pos(int id, int list_type, const char *name){
 /* ---- Album identity + play plans ------------------------------------------------------------------------------ */
 #define MDB_TYPE7_MAX 1000 /* bytes per type-7 key: the player sscanf()s each into a 1024-byte stack buffer (V2.40
                            * 0x42399c/0x423bbc, V2.57 0x429008/0x429228 - static RE); keys are < MDB_STR anyway */
-#define MDB_KEY_WHERE "((COALESCE(ALBUM_ARTIST,ARTIST)=?1) OR (?1 IS NULL AND COALESCE(ALBUM_ARTIST,ARTIST) IS NULL)) AND ALBUM=?2"
+#define MDB_KEY_WHERE "((COALESCE(ALBUM_ARTIST,ARTIST)=?1) OR (?1 IS NULL AND COALESCE(ALBUM_ARTIST,ARTIST) IS NULL)) AND ALBUM=?2 AND release_folder(PATH,ALBUM)=?3"
 /* Every keyed album (non-empty ALBUM), ordered by name then owner; counts + representative (its first song in the
  * player's album order) optional. Returns how many were written (cap-limited), -1 on a DB error. */
 typedef struct { mdb_album_key_t key; int count, rep, code, rank; const char *sort; } mdb_key_row;
@@ -819,17 +821,17 @@ int mdb_album_keys(mdb_album_key_t *keys, int *counts, int *rep_ids, int cap){
     /* ordered by the stored ALBUM_CODE first (the player's Albums order), then name/owner; a database without the
      * code column falls back to name order */
     static const char *SQL_CODE =
-        "SELECT O, ALBUM, N, ID, C FROM (SELECT COALESCE(ALBUM_ARTIST,ARTIST) O, ALBUM, ID, COUNT(*) OVER w N, ALBUM_CODE C,"
+        "SELECT O, ALBUM, N, ID, C, F FROM (SELECT release_folder(PATH,ALBUM) F, COALESCE(ALBUM_ARTIST,ARTIST) O, ALBUM, ID, COUNT(*) OVER w N, ALBUM_CODE C,"
         " ROW_NUMBER() OVER (w ORDER BY " MDB_ALBUM_ORDER ") RN FROM SONG"
         " WHERE ALBUM IS NOT NULL AND ALBUM<>'' AND lower(PATH) NOT LIKE '%.m4b'"
-        " WINDOW w AS (PARTITION BY COALESCE(ALBUM_ARTIST,ARTIST), ALBUM)) WHERE RN=1"
+        " WINDOW w AS (PARTITION BY COALESCE(ALBUM_ARTIST,ARTIST), ALBUM, release_folder(PATH,ALBUM))) WHERE RN=1"
         " ORDER BY IFNULL(C,0), ALBUM COLLATE NOCASE, ALBUM, O COLLATE NOCASE, O;";
     static const char *SQL_NAME =
-        "SELECT O, ALBUM, N, ID, 0 FROM (SELECT COALESCE(ALBUM_ARTIST,ARTIST) O, ALBUM, ID, COUNT(*) OVER w N,"
+        "SELECT O, ALBUM, N, ID, 0, F FROM (SELECT release_folder(PATH,ALBUM) F, COALESCE(ALBUM_ARTIST,ARTIST) O, ALBUM, ID, COUNT(*) OVER w N,"
         /* no code columns here: disc, track, then ID */
         " ROW_NUMBER() OVER (w ORDER BY CASE WHEN DISC=0 THEN 1 ELSE 0 END,DISC,CASE WHEN TRACK=0 THEN 1 ELSE 0 END,TRACK,ID) RN FROM SONG"
         " WHERE ALBUM IS NOT NULL AND ALBUM<>'' AND lower(PATH) NOT LIKE '%.m4b'"
-        " WINDOW w AS (PARTITION BY COALESCE(ALBUM_ARTIST,ARTIST), ALBUM)) WHERE RN=1"
+        " WINDOW w AS (PARTITION BY COALESCE(ALBUM_ARTIST,ARTIST), ALBUM, release_folder(PATH,ALBUM))) WHERE RN=1"
         " ORDER BY ALBUM COLLATE NOCASE, ALBUM, O COLLATE NOCASE, O;";
     if(sqlite3_prepare_v2(d, SQL_CODE, -1, &st, NULL) != SQLITE_OK && sqlite3_prepare_v2(d, SQL_NAME, -1, &st, NULL) != SQLITE_OK) return -1;
     int n=0, rc, allocated=0; mdb_key_row *rows=NULL;
@@ -837,6 +839,8 @@ int mdb_album_keys(mdb_album_key_t *keys, int *counts, int *rep_ids, int cap){
         const char *owner=colt(st,0), *album=colt(st,1);
         if((n<cap || g_sort_n) && (strlen(owner)>=MDB_STR || strlen(album)>=MDB_STR)) continue;
         mdb_album_key_t k; memset(&k,0,sizeof k);
+        if(strlen(colt(st,5))>=sizeof k.folder)continue;
+        snprintf(k.folder,sizeof k.folder,"%s",colt(st,5));
         k.owner_null=sqlite3_column_type(st,0)==SQLITE_NULL;
         snprintf(k.owner,MDB_STR,"%s",owner); snprintf(k.album,MDB_STR,"%s",album);
         if(g_sort_n){
@@ -873,7 +877,7 @@ int mdb_album_keys(mdb_album_key_t *keys, int *counts, int *rep_ids, int cap){
  * when NULL). no_books drops .m4b rows - ONLY for the album's own (visible) list: a stock queue is compared exactly as
  * the player builds it, books included, so a book still in SONG makes it differ and forces the exact custom queue.
  * Returns the full match count (ids written up to cap), -1 on a DB error. */
-static int ids_ordered(const char *where, const char *p1, int p1null, const char *p2, int no_books, int *ids, int cap){
+static int ids_ordered(const char *where, const char *p1, int p1null, const char *p2, const char *folder, int no_books, int *ids, int cap){
     sqlite3 *d = db(); if(!d) return -1;
     char sql[700];
     snprintf(sql, sizeof sql, "SELECT ID FROM SONG WHERE %s%s ORDER BY " MDB_ALBUM_ORDER ";", where,
@@ -881,6 +885,7 @@ static int ids_ordered(const char *where, const char *p1, int p1null, const char
     sqlite3_stmt *st;
     if(sqlite3_prepare_v2(d, sql, -1, &st, NULL) != SQLITE_OK) return -1;
     if(p1null) sqlite3_bind_null(st, 1); else sqlite3_bind_text(st, 1, p1 ? p1 : "", -1, SQLITE_STATIC);
+    if(folder) sqlite3_bind_text(st,3,folder,-1,SQLITE_STATIC);
     if(p2) sqlite3_bind_text(st, 2, p2, -1, SQLITE_STATIC);
     int n = 0, rc;
     while((rc = sqlite3_step(st)) == SQLITE_ROW){ if(n < cap && ids) ids[n] = sqlite3_column_int(st, 0); n++; }
@@ -889,7 +894,7 @@ static int ids_ordered(const char *where, const char *p1, int p1null, const char
 }
 int mdb_album_key_song_ids(const mdb_album_key_t *k, int *ids, int cap){
     if(!k || !k->album[0]) return -1;
-    return ids_ordered(MDB_KEY_WHERE, k->owner, k->owner_null, k->album, 1, ids, cap);
+    return ids_ordered(MDB_KEY_WHERE, k->owner, k->owner_null, k->album, k->folder, 1, ids, cap);
 }
 /* Cover Flow needs only a short prefix in the same order as the keyed queue. */
 int mdb_album_key_cover_paths(const mdb_album_key_t *key,char paths[][TRACK_PATH_MAX],int cap){
@@ -897,12 +902,13 @@ int mdb_album_key_cover_paths(const mdb_album_key_t *key,char paths[][TRACK_PATH
     sqlite3 *d=db();if(!d)return -1;
     sqlite3_stmt *st=NULL;
     if(sqlite3_prepare_v2(d,"SELECT PATH FROM SONG WHERE " MDB_KEY_WHERE
-                          " AND lower(PATH) NOT LIKE '%.m4b' ORDER BY " MDB_ALBUM_ORDER " LIMIT ?3;",
+                          " AND lower(PATH) NOT LIKE '%.m4b' ORDER BY " MDB_ALBUM_ORDER " LIMIT ?4;",
                           -1,&st,NULL)!=SQLITE_OK)return -1;
     if(key->owner_null)sqlite3_bind_null(st,1);
     else sqlite3_bind_text(st,1,key->owner,-1,SQLITE_STATIC);
     sqlite3_bind_text(st,2,key->album,-1,SQLITE_STATIC);
-    sqlite3_bind_int(st,3,cap);
+    sqlite3_bind_text(st,3,key->folder,-1,SQLITE_STATIC);
+    sqlite3_bind_int(st,4,cap);
     int n=0,rc;
     while((rc=sqlite3_step(st))==SQLITE_ROW){
         path_fits(paths[n],TRACK_PATH_MAX,colt(st,0));
@@ -923,7 +929,7 @@ int mdb_list_song_ids(int list_type, const char *name, int *ids, int cap){
     if(list_type == 8){
         char style[MDB_STR], album[MDB_STR];
         if(sscanf(name, "{\"style\":\"%159[^\"]\", \"album\":\"%159[^\"]\"}", style, album) != 2 || !album[0]) return -1;
-        return ids_ordered("GENRE=?1 AND ALBUM=?2", style, 0, album, 1, ids, cap);
+        return ids_ordered("GENRE=?1 AND ALBUM=?2", style, 0, album, NULL, 1, ids, cap);
     }
     if(list_type != 1 && list_type != 2 && list_type != 3 && list_type != 10) return -1;
     sqlite3 *d = db(); if(!d) return -1;
@@ -954,7 +960,7 @@ int mdb_album_plan(const mdb_album_key_t *k, mdb_plan_t *plan){
     int *a = malloc((size_t)n * sizeof *a), *b = malloc((size_t)(n + 1) * sizeof *b);
     if(!a || !b){ free(a); free(b); return 0; }
     if(mdb_album_key_song_ids(k, a, n) != n){ free(a); free(b); return 0; }
-    int m = ids_ordered("ALBUM=?1", k->album, 0, NULL, 0, b, n + 1);             /* the player's type-3 queue, as built */
+    int m = ids_ordered("ALBUM=?1", k->album, 0, NULL, NULL, 0, b, n + 1);             /* the player's type-3 queue, as built */
     if(same_seq(a, n, b, m)){
         plan->list_type = 3; snprintf(plan->name, sizeof plan->name, "%s", k->album);
     } else {
@@ -966,7 +972,7 @@ int mdb_album_plan(const mdb_album_key_t *k, mdb_plan_t *plan){
         m = -1;
         if(cls >= 0 && quotable)
             m = ids_ordered(cls == 1 ? "COALESCE(ALBUM_ARTIST,ARTIST)=?1 AND ALBUM=?2" : "ARTIST=?1 AND ALBUM=?2",
-                            k->owner, 0, k->album, 0, b, n + 1);
+                            k->owner, 0, k->album, NULL, 0, b, n + 1);
         if(m >= 0 && same_seq(a, n, b, m)){
             plan->list_type = 7;
             int w = snprintf(plan->name, sizeof plan->name, "{\"artist\":\"%s\", \"album\":\"%s\"}", k->owner, k->album);
@@ -1568,10 +1574,10 @@ int mdb_artist_release_keys(const char *artist,mdb_album_key_t **out){
      * SQLite instead of exporting every artist/credit combination. */
     int exact=g_artist_mode && artist[0];
     const char *sql=exact?
-      "SELECT DISTINCT COALESCE(ALBUM_ARTIST,ARTIST),ALBUM,NULL FROM SONG "
+      "SELECT DISTINCT COALESCE(ALBUM_ARTIST,ARTIST),ALBUM,NULL,release_folder(PATH,ALBUM) FROM SONG "
       "WHERE ALBUM IS NOT NULL AND ALBUM<>'' AND lower(PATH) NOT LIKE '%.m4b' "
       "AND COALESCE(ALBUM_ARTIST,ARTIST)=? COLLATE BINARY":
-      "SELECT DISTINCT COALESCE(ALBUM_ARTIST,ARTIST),ALBUM,ARTIST FROM SONG "
+      "SELECT DISTINCT COALESCE(ALBUM_ARTIST,ARTIST),ALBUM,ARTIST,release_folder(PATH,ALBUM) FROM SONG "
       "WHERE ALBUM IS NOT NULL AND ALBUM<>'' AND lower(PATH) NOT LIKE '%.m4b'";
     if(!d || sqlite3_prepare_v2(d,sql,-1,&s,NULL)!=SQLITE_OK)return -1;
     if(exact && sqlite3_bind_text(s,1,artist,-1,SQLITE_TRANSIENT)!=SQLITE_OK){sqlite3_finalize(s);return -1;}
@@ -1581,10 +1587,11 @@ int mdb_artist_release_keys(const char *artist,mdb_album_key_t **out){
         if(strlen(owner)>=MDB_STR || strlen(album)>=MDB_STR)continue;
         int matches=g_artist_mode?(!artist[0]?mdb_artist_missing(owner):!strcmp(owner,artist)):
             (!artist[0]?!mdb_split_artists(credit,NULL,0):artist_credited(credit,artist));
-        if(!matches)continue;
+        if(!matches || strlen(colt(s,3))>=TRACK_PATH_MAX)continue;
         if(n==cap){if(cap>INT_MAX/2){rc=SQLITE_NOMEM;break;}int nc=cap?cap*2:16;
             mdb_album_key_t *p=realloc(keys,(size_t)nc*sizeof *p);if(!p){rc=SQLITE_NOMEM;break;}keys=p;cap=nc;}
         mdb_album_key_t *k=&keys[n++];memset(k,0,sizeof *k);k->owner_null=sqlite3_column_type(s,0)==SQLITE_NULL;
+        snprintf(k->folder,sizeof k->folder,"%s",colt(s,3));
         snprintf(k->owner,sizeof k->owner,"%s",owner);snprintf(k->album,sizeof k->album,"%s",album);
     }
     sqlite3_finalize(s);if(rc!=SQLITE_DONE){free(keys);return -1;}
@@ -1823,7 +1830,7 @@ int mdb_scope_album_plan(int kind, const char *key, const char *album, mdb_plan_
         }
     }
     if(exact && quotable && where){
-        int m = ids_ordered(where, key, 0, album, 0, b, n + 1);
+        int m = ids_ordered(where, key, 0, album, NULL, 0, b, n + 1);
         if(m >= 0 && same_seq(a, n, b, m)){
             int w = snprintf(plan->name, sizeof plan->name, fmt, key, album);
             if(w > 0 && w < (int)sizeof plan->name) plan->list_type = lt;   /* never send a truncated key */
