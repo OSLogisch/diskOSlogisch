@@ -29,6 +29,20 @@ int main(void){
     uint8_t tens[52]={10,6,12,9,0,5};
     bj_deal(&g,tens);assert(bj_split(&g) && g.active==1 && g.done[0]);
     bj_stand(&g);assert(g.hand_result[0]==BJ_WIN && g.hand_result[1]==BJ_LOSS && g.result==BJ_MIXED);
+    /* Double consumes exactly one card, ends the hand and doubles the stake. */
+    bj_points p;bj_points_reset(&p);assert(bj_points_deal(&p)&&p.points==1200);
+    uint8_t doubles[52]={4,9,5,6,9};bj_deal(&g,doubles);
+    assert(bj_can_double(&g)&&bj_points_double(&p,&g));
+    assert(g.next==5&&g.result==BJ_WIN&&p.stake[0]==100&&p.points==1150);
+    bj_points_settle(&p,&g);assert(p.points==1350&&p.wins==1);
+    bj_points_settle(&p,&g);assert(p.points==1350&&p.wins==1);
+    assert(!bj_points_double(&p,&g));
+    bj_points_reset(&p);assert(bj_points_deal(&p));
+    bj_deal(&g,pairs);assert(bj_points_split(&p,&g)&&p.points==1150&&p.stake[1]==50);
+    assert(bj_points_double(&p,&g)&&g.active==1&&p.stake[0]==100);
+    bj_stand(&g);bj_points_settle(&p,&g);
+    assert(p.points==1200&&p.losses==1&&p.wins==1);
+    p.points=0;assert(!bj_points_deal(&p));
     uint32_t seed=123;
     for(int j=0;j<10000;j++){
         bj_shuffle(deck,&seed);uint64_t seen=0;

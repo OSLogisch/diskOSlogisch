@@ -69,6 +69,14 @@ static inline void bj_hit(bj_game *g){
     if(g->result!=BJ_PLAY || !bj_draw(g,bj_active(g)))return;
     if(bj_value(bj_active(g))>=21)bj_stand(g);
 }
+static inline int bj_can_double(const bj_game *g){
+    const bj_hand *h=g->active?&g->second:&g->player;
+    return g->result==BJ_PLAY && !g->done[g->active] && h->n==2 && g->next<52;
+}
+static inline int bj_double(bj_game *g){
+    if(!bj_can_double(g)||!bj_draw(g,bj_active(g)))return 0;
+    bj_stand(g);return 1;
+}
 static inline int bj_split(bj_game *g){
     if(!bj_can_split(g))return 0;
     int aces=g->player.card[0]%13==0;
@@ -78,5 +86,32 @@ static inline int bj_split(bj_game *g){
     if(aces || bj_value(&g->second)==21)g->done[1]=1;
     if(aces || bj_value(&g->player)==21)bj_stand(g);
     return 1;
+}
+/* Session-local practice points. No money, persistence or external services. */
+enum { BJ_START_POINTS=1250, BJ_BET=50 };
+typedef struct { int points, stake[2], settled, wins, losses, pushes; } bj_points;
+static inline void bj_points_reset(bj_points *p){memset(p,0,sizeof *p);p->points=BJ_START_POINTS;}
+static inline int bj_points_deal(bj_points *p){
+    if(p->points<BJ_BET)return 0;
+    p->points-=BJ_BET;p->stake[0]=BJ_BET;p->stake[1]=0;p->settled=0;return 1;
+}
+static inline int bj_points_split(bj_points *p,bj_game *g){
+    if(p->points<BJ_BET||!bj_split(g))return 0;
+    p->points-=BJ_BET;p->stake[1]=BJ_BET;return 1;
+}
+static inline int bj_points_double(bj_points *p,bj_game *g){
+    unsigned i=g->active;
+    if(p->points<p->stake[i]||!bj_double(g))return 0;
+    p->points-=p->stake[i];p->stake[i]*=2;return 1;
+}
+static inline void bj_points_settle(bj_points *p,const bj_game *g){
+    if(p->settled||g->result==BJ_PLAY)return;
+    p->settled=1;
+    for(unsigned i=0;i<g->hands;i++){
+        int r=g->hand_result[i];
+        if(r==BJ_WIN){p->points+=p->stake[i]*2;p->wins++;}
+        else if(r==BJ_PUSH){p->points+=p->stake[i];p->pushes++;}
+        else p->losses++;
+    }
 }
 #endif

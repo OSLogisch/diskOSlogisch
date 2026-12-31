@@ -195,6 +195,8 @@ void apps_reload(void);
 void apps_shortcuts_refresh(void);
 void blackjack_create(lv_obj_t *root);
 void blackjack_open(void);
+void blackjack_media_art(void);
+void blackjack_media_update(const track_state_t *st,int playing,int progress);
 lv_obj_t *blackjack_scroller(void);
 void listening_stats_create(lv_obj_t *root);
 void listening_stats_open(void);

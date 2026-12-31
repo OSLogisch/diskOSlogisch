@@ -5766,6 +5766,7 @@ int main(int argc, char **argv){
             int art_changed = strcmp(idnow, np_last_path) != 0;
             int song_changed = strcmp(tnow, np_last_title) != 0 || strcmp(anow, np_last_artist) != 0;
             if(art_changed){
+                blackjack_media_art();
                 snprintf(np_last_path, sizeof np_last_path, "%s", idnow);
                 home_set_art_src(ui_current_thumb_src());
                 home_set_backdrop(ui_current_backdrop_src());
@@ -5797,6 +5798,7 @@ int main(int argc, char **argv){
          * Test bl_state FIRST so the one-shot flag is NOT consumed while the screen is
          * off (bl_state==2): it stays set and is applied on wake, else art goes stale. */
         if(bl_state != 2 && ui_take_art_applied()){
+            blackjack_media_art();
             home_set_art_src(ui_current_thumb_src());
             home_set_backdrop(ui_current_backdrop_src());
             lyrics_update_backdrop(&vs);
@@ -5804,6 +5806,10 @@ int main(int argc, char **argv){
                             vs.have_track?vs.artist:NULL,
                             ui_current_backdrop_src(), vs.have_track?vs.path:NULL);
             npmenu_set(vs.have_track ? &vs : NULL, vplaying, ui_current_thumb_src());
+        }
+        if(bl_state != 2 && screen_current()==SCR_BLACKJACK){
+            int ui_np_progress(void);
+            blackjack_media_update(&vs,vplaying,ui_np_progress());
         }
         /* spin the vinyl only while it's the visible, playing, lit Now Playing */
         ui_vinyl_spin(vplaying && screen_current()==SCR_NOWPLAYING && bl_state==0 && !ui_np_fsart_active());
