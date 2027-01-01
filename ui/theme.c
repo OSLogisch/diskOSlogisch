@@ -4,6 +4,7 @@
  * the UI used before roles existed (so it renders pixel-identically). The only lv_color_hex() calls in the app. */
 #include "indic.h"
 #include "theme.h"
+#include "blackjack_type.h"   /* static 600-weight subset, game UI only */
 #include "theme_kit.h"
 #include "screens.h"   /* ui_font_cjk: the CJK-capable user-text chains (built in ui.c) */
 #include "config.h"
@@ -787,4 +788,21 @@ lv_color_t theme_blackjack_color(theme_blackjack_role_t role){
         [BJ_COLOR_ROSE]=0xe6a9ad,
     };
     return lv_color_hex(rgb[(unsigned)role<BJ_COLOR_COUNT?role:BJ_COLOR_CANVAS]);
+}
+
+const lv_font_t *theme_blackjack_font(theme_font_role_t role){
+    lv_font_t *f;
+    int px;
+    switch(role){
+    case THEME_FONT_UI_10: f=&bj_weight_10;px=10;break;
+    case THEME_FONT_UI_12: f=&bj_weight_12;px=12;break;
+    case THEME_FONT_UI_14: f=&bj_weight_14;px=14;break;
+    case THEME_FONT_UI_16: f=&bj_weight_16;px=16;break;
+    case THEME_FONT_UI_18: f=&bj_weight_18;px=18;break;
+    case THEME_FONT_UI_24: f=&bj_weight_24;px=24;break;
+    case THEME_FONT_UI_32: f=&bj_weight_32;px=32;break;
+    default: return theme_font_fixed(role); /* international track and artist metadata */
+    }
+    if(!f->fallback)f->fallback=theme_font_base(px); /* LVGL symbols and other glyphs */
+    return f;
 }

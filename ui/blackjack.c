@@ -27,7 +27,7 @@ static uint32_t seed;
 enum { BJ_UI_BET, BJ_UI_PLAY, BJ_UI_RESULT };
 static int phase, selected_bet=BJ_BET, saved_best;
 static int started,media_play=-1,media_pos=-1,media_dirty=1;
-static const lv_font_t *font(theme_font_role_t id){return theme_font_fixed(id);}
+static const lv_font_t *font(theme_font_role_t id){return theme_blackjack_font(id);}
 static lv_obj_t *box(lv_obj_t *p,int x,int y,int w,int h,theme_blackjack_role_t color,int radius){
     lv_obj_t *o=lv_obj_create(p);lv_obj_remove_style_all(o);
     lv_obj_set_pos(o,x,y);lv_obj_set_size(o,w,h);
@@ -45,6 +45,22 @@ static lv_obj_t *label(lv_obj_t *p,int x,int y,int w,const char *s,const lv_font
 }
 static lv_obj_t *center(lv_obj_t *p,int x,int y,int w,const char *s,theme_font_role_t f,theme_blackjack_role_t c){
     return label(p,x,y,w,s,font(f),c,LV_TEXT_ALIGN_CENTER);
+}
+/* Use actual parent geometry and the font's content height, not y offsets.
+ * This also sticks to the centre when DEAL changes size on result screens. */
+static void caption_center(lv_obj_t *l,int width){
+    lv_obj_set_width(l,width);
+    lv_obj_center(l);
+}
+static lv_obj_t *caption(lv_obj_t *p,int width,const char *text,theme_font_role_t f,theme_blackjack_role_t color){
+    lv_obj_t *l=center(p,0,0,width,text,f,color);
+    caption_center(l,width);return l;
+}
+static void score_height(lv_obj_t *l,int height,const lv_font_t *f){
+    lv_obj_set_style_text_font(l,f,0);
+    lv_obj_set_height(l,height);
+    int pad=(height-f->line_height)/2;
+    lv_obj_set_style_pad_top(l,pad>0?pad:0,0);
 }
 static void set_text(lv_obj_t *l,const char *s){if(strcmp(lv_label_get_text(l),s))lv_label_set_text(l,s);}
 static void visible(lv_obj_t *o,int on){if(on)lv_obj_clear_flag(o,LV_OBJ_FLAG_HIDDEN);else lv_obj_add_flag(o,LV_OBJ_FLAG_HIDDEN);}
@@ -107,7 +123,8 @@ static void refresh(void){
         if(points.best>saved_best && cfg_set_int("blackjack_best",points.best)==0)saved_best=points.best;
     }
     int playing=phase==BJ_UI_PLAY;
-    format_chips(s,sizeof s,points.points,0);set_text(balance,s);
+    format_chips(s,sizeof s,points.points,0);
+    lv_obj_set_style_text_font(balance,font(strlen(s)>10?THEME_FONT_UI_16:strlen(s)>7?THEME_FONT_UI_18:THEME_FONT_UI_24),0);set_text(balance,s);
     format_chips(s,sizeof s,points.best,1);set_text(highscore,s);
     visible(dealer_label,!betting);visible(dealer_cards,!betting);visible(dealer_score,!betting);
     visible(player_cards,!betting);visible(player_score,!betting);
@@ -119,9 +136,10 @@ static void refresh(void){
     lv_obj_set_style_arc_color(stand_arc,theme_blackjack_color(betting?GREEN:RED),LV_PART_MAIN);
     if(betting){
         selected_bet=bj_bet_clamp(&points,selected_bet);
-        format_chips(s,sizeof s,selected_bet,0);set_text(bet_amount,s);
+        format_chips(s,sizeof s,selected_bet,0);
+        lv_obj_set_style_text_font(bet_amount,font(strlen(s)>9?THEME_FONT_UI_18:strlen(s)>6?THEME_FONT_UI_24:THEME_FONT_UI_32),0);set_text(bet_amount,s);
         lv_obj_set_pos(deal,108,188);lv_obj_set_size(deal,144,42);
-        lv_obj_set_pos(deal_text,0,12);lv_obj_set_width(deal_text,144);set_text(deal_text,"DEAL");
+        lv_obj_set_style_text_font(deal_text,font(THEME_FONT_UI_14),0);set_text(deal_text,"DEAL");caption_center(deal_text,136);
         lv_obj_set_style_bg_color(deal,theme_blackjack_color(GREEN),0);enabled(deal,selected_bet>0);
         visible(second_cards,0);visible(second_score,0);
         int minus=selected_bet>bj_bet_clamp(&points,BJ_BET),plus=selected_bet<points.points;
@@ -134,8 +152,8 @@ static void refresh(void){
     set_text(dealer_score,s);cards(dealer_cards,&game.dealer,playing,0);
     int two=game.hands==2;
     lv_obj_set_pos(player_cards,two?67:66,178);lv_obj_set_width(player_cards,two?110:228);
-    lv_obj_set_pos(player_score,two?67:158,two?233:242);lv_obj_set_width(player_score,two?110:44);
-    lv_obj_set_style_text_font(player_score,font(two?THEME_FONT_UI_12:THEME_FONT_UI_18),0);
+    lv_obj_set_pos(player_score,two?67:158,two?233:241);lv_obj_set_width(player_score,two?110:44);
+    score_height(player_score,two?16:25,font(two?THEME_FONT_UI_12:THEME_FONT_UI_18));
     cards(player_cards,&game.player,0,two);active_score(player_score,&game.player,0);
     visible(second_cards,two);visible(second_score,two);
     lv_obj_set_pos(dbl,71,two?251:241);lv_obj_set_pos(split,211,two?251:241);
@@ -145,7 +163,7 @@ static void refresh(void){
     else {
         snprintf(s,sizeof s,"%s · %s",outcome(game.result),points.points==0?"RESTART":"NEXT");
         set_text(deal_text,s);lv_obj_set_pos(deal,107,148);lv_obj_set_size(deal,146,24);
-        lv_obj_set_pos(deal_text,0,4);lv_obj_set_width(deal_text,146);
+        lv_obj_set_style_text_font(deal_text,font(THEME_FONT_UI_12),0);caption_center(deal_text,138);
         lv_obj_set_style_bg_color(deal,theme_blackjack_color(PANEL),0);enabled(deal,1);
     }
     visible(bet,playing);visible(deal,!playing);
@@ -183,7 +201,7 @@ static void action(lv_event_t *e){
 }
 static lv_obj_t *pill(int x,int y,int w,const char *s,int op){
     lv_obj_t *b=button(bj_body,x,y,w,25,BJ_COLOR_BUTTON,0);
-    center(b,0,4,w,s,THEME_FONT_UI_12,INK);
+    caption(b,w-8,s,THEME_FONT_UI_12,INK);
     ui_on(b,action,LV_EVENT_CLICKED,(void*)(intptr_t)op,"blackjack.action",UI_CORE);return b;
 }
 /* Static round-ended arcs. Hit-testing is confined to their own side of the
@@ -192,8 +210,8 @@ static lv_obj_t *pill(int x,int y,int w,const char *s,int op){
  * Angles are LVGL tenths of a degree. Both words have one reading direction:
  * HIT top-to-bottom, STAND bottom-to-top. Icons have their own clear space. */
 typedef struct { int16_t x,y,angle; } bj_arc_glyph;
-static const bj_arc_glyph hit_glyphs[]={{24,162,966},{23,176,915},{23,190,864}};
-static const bj_arc_glyph stand_glyphs[]={{334,215,-772},{336,200,-827},{337,185,-882},{337,170,-936},{335,155,-991}};
+static const bj_arc_glyph hit_glyphs[]={{23,178,907},{23,192,856},{25,206,805}};
+static const bj_arc_glyph stand_glyphs[]={{333,219,-757},{336,204,-812},{337,189,-867},{337,174,-922},{336,159,-977}};
 static lv_obj_t *side(int right,lv_obj_t **arc){
     *arc=lv_arc_create(bj_body);lv_obj_remove_style_all(*arc);lv_obj_set_pos(*arc,8,8);lv_obj_set_size(*arc,344,344);
     lv_arc_set_rotation(*arc,right?332:152);lv_arc_set_bg_angles(*arc,0,56);
@@ -207,7 +225,7 @@ static lv_obj_t *side(int right,lv_obj_t **arc){
     lv_obj_set_style_bg_opa(face,LV_OPA_TRANSP,0);
     const char *word=right?"STAND":"HIT";
     const bj_arc_glyph *path=right?stand_glyphs:hit_glyphs;
-    const lv_font_t *f=theme_font_base(14);
+    const lv_font_t *f=font(THEME_FONT_UI_14);
     const int h=f->line_height,w=18;
     for(int i=0;i<(right?5:3);i++){
         char s[2]={word[i],0};
@@ -217,15 +235,15 @@ static lv_obj_t *side(int right,lv_obj_t **arc){
         lv_obj_set_style_transform_rotation(l,path[i].angle,0);
     }
     if(right){
-        lv_obj_t *icon=box(face,330-bx-6,132-by-6,12,12,ROSE,3);
+        lv_obj_t *icon=box(face,331-bx-6,136-by-6,12,12,ROSE,3);
         lv_obj_set_style_transform_pivot_x(icon,6,0);lv_obj_set_style_transform_pivot_y(icon,6,0);
-        lv_obj_set_style_transform_rotation(icon,-120,0);
+        lv_obj_set_style_transform_rotation(icon,-160,0);
     }else{
-        lv_obj_t *icon=box(face,29-bx-8,135-by-8,16,16,0,0);
+        lv_obj_t *icon=box(face,25-bx-8,151-by-8,16,16,0,0);
         lv_obj_set_style_bg_opa(icon,LV_OPA_TRANSP,0);
         box(icon,0,6,16,4,MINT,2);box(icon,6,0,4,16,MINT,2);
         lv_obj_set_style_transform_pivot_x(icon,8,0);lv_obj_set_style_transform_pivot_y(icon,8,0);
-        lv_obj_set_style_transform_rotation(icon,150,0);
+        lv_obj_set_style_transform_rotation(icon,106,0);
     }
     lv_obj_t *bet_side=side_bet[right]=box(b,0,0,52,156,0,0);
     lv_obj_set_style_bg_opa(bet_side,LV_OPA_TRANSP,0);
@@ -247,7 +265,7 @@ static void transport(lv_event_t *e){
 }
 static lv_obj_t *transport_button(int x,const char *glyph,const char *cmd,const char *id){
     lv_obj_t *b=button(bj_body,x,289,30,34,0,1);
-    lv_obj_t *l=center(b,0,6,30,glyph,THEME_FONT_UI_18,INK);
+    lv_obj_t *l=caption(b,30,glyph,THEME_FONT_UI_18,INK);
     ui_on(b,transport,LV_EVENT_CLICKED,(void*)cmd,id,UI_CORE);return l;
 }
 /* Straight 2px progress bar; the circular player background stays intact.
@@ -278,28 +296,29 @@ void blackjack_create(lv_obj_t *root){
     center(bj_body,100,17,160,"B L A C K J A C K",THEME_FONT_UI_10,MUTED);
     balance=center(bj_body,105,31,150,"1,000",THEME_FONT_UI_24,GOLD);
     lv_obj_t *b=button(bj_body,48,48,41,38,0,1);
-    center(b,0,7,41,LV_SYMBOL_LEFT,THEME_FONT_UI_18,MUTED);
+    caption(b,41,LV_SYMBOL_LEFT,THEME_FONT_UI_18,MUTED);
     ui_on(b,back_cb,LV_EVENT_CLICKED,NULL,"blackjack.back",UI_CORE);
     b=button(bj_body,258,48,64,46,0,1);
     box(b,23,12,3,9,GOLD,2);box(b,30,6,3,15,GOLD,2);box(b,37,0,3,21,GOLD,2);
-    highscore=center(b,0,24,64,"1,000",THEME_FONT_UI_12,GOLD);
+    highscore=center(b,0,26,64,"1,000",THEME_FONT_UI_12,GOLD);
     ui_on(b,stats_cb,LV_EVENT_CLICKED,NULL,"blackjack.stats",UI_CORE);
     dealer_label=center(bj_body,120,61,120,"D E A L E R",THEME_FONT_UI_10,MUTED);
     dealer_cards=box(bj_body,66,75,228,60,0,0);lv_obj_set_style_bg_opa(dealer_cards,LV_OPA_TRANSP,0);
     dealer_score=center(bj_body,150,134,60,"",THEME_FONT_UI_14,MUTED);
     for(int x=82;x<=278;x+=8)box(bj_body,x,159,3,1,BJ_COLOR_DIVIDER,0);
     bet_fill=box(bj_body,113,150,134,19,PANEL,10);
-    bet=center(bj_body,113,152,134,"BET 50",THEME_FONT_UI_12,GOLD);
+    bet=caption(bet_fill,126,"BET 50",THEME_FONT_UI_12,GOLD);
     bet_prompt=center(bj_body,102,82,156,"SET BET",THEME_FONT_UI_12,MUTED);
     bet_amount=center(bj_body,84,104,192,"50",THEME_FONT_UI_32,GOLD);
     deal=button(bj_body,107,148,146,24,PANEL,0);
-    deal_text=center(deal,0,4,146,"DEAL",THEME_FONT_UI_12,GOLD);
+    deal_text=caption(deal,138,"DEAL",THEME_FONT_UI_12,GOLD);
     ui_on(deal,action,LV_EVENT_CLICKED,(void*)2,"blackjack.action",UI_CORE);
     player_cards=box(bj_body,66,178,228,60,0,0);lv_obj_set_style_bg_opa(player_cards,LV_OPA_TRANSP,0);
     second_cards=box(bj_body,183,178,110,60,0,0);lv_obj_set_style_bg_opa(second_cards,LV_OPA_TRANSP,0);
     player_score=center(bj_body,158,242,44,"",THEME_FONT_UI_18,MINT);
     lv_obj_set_style_bg_color(player_score,theme_blackjack_color(GREEN),0);lv_obj_set_style_bg_opa(player_score,LV_OPA_COVER,0);lv_obj_set_style_radius(player_score,10,0);
     second_score=center(bj_body,183,233,110,"",THEME_FONT_UI_12,MINT);
+    score_height(second_score,16,font(THEME_FONT_UI_12));
     dbl=pill(71,241,78,"DOUBLE",4);split=pill(211,241,78,"SPLIT",3);
     /* Split hands use the space above the two action pills; score labels move
      * up while split is active, keeping both action buttons reachable. */
@@ -312,7 +331,7 @@ void blackjack_create(lv_obj_t *root){
     box(bj_body,79,279,202,2,BJ_COLOR_PROGRESS_BG,1);
     media_progress=box(bj_body,79,279,1,2,BJ_COLOR_PROGRESS,1);visible(media_progress,0);
     lv_obj_t *art=box(bj_body,88,288,36,36,BJ_COLOR_ART,5);lv_obj_set_style_clip_corner(art,1,0);
-    media_fallback=center(art,0,7,36,LV_SYMBOL_AUDIO,THEME_FONT_UI_18,GOLD);
+    media_fallback=caption(art,36,LV_SYMBOL_AUDIO,THEME_FONT_UI_18,GOLD);
     media_cover=lv_image_create(art);lv_obj_center(media_cover);lv_image_set_scale(media_cover,219);
     visible(media_cover,0);
     media_title=label(bj_body,131,289,67,"No track",font(THEME_FONT_USER_14),INK,LV_TEXT_ALIGN_LEFT);

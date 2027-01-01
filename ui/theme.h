@@ -27,6 +27,7 @@ typedef enum {
     THEME_FONT_COUNT
 } theme_font_role_t;
 const lv_font_t *theme_font(theme_font_role_t role);
+const lv_font_t *theme_blackjack_font(theme_font_role_t role); /* fixed game-only 600 weight + symbol fallback */
 const lv_font_t *theme_font_fixed(theme_font_role_t role);   /* as theme_font, but never stepped by the Font Size setting */
 int theme_font_size(void);   /* 0 Small, 1 Medium (default), 2 Large: cfg "font_size", read once */
 #define TF(role) theme_font(THEME_FONT_##role)
