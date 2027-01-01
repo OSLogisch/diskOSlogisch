@@ -227,13 +227,141 @@ else:
     sys.exit(2)
 '''
 
+def test_station_disconnect():
+    """Run the real queue and control path against a local datagram peer."""
+    wifi = (SOURCE.parents[2] / "ui/wifi.c").read_text()
+    def section(start, end):
+        a = wifi.index(start)
+        return wifi[a:wifi.index(end, a)]
+    with tempfile.TemporaryDirectory() as tmp:
+        src = Path(tmp)/"disconnect.c"
+        src.write_text(r"""
+#include <assert.h>
+#include <errno.h>
+#include <poll.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#define WNET_MAX 1
+struct wnet {int dummy;};
+""" + section("enum { WIFI_POWER=", "static int wifi_scan_requested")
+    + r"""
+static struct wifi_snapshot g_view={.epoch=7,.player=4};
+static atomic_uint g_intent_epoch=7;
+static atomic_int wifi_reload_freeze;
+static int wifi_pipe[2]={-1,-1},wifi_has_request,wifi_capture_handle=1,wifi_desired=1;
+static int g_reco_hold,g_conn_active,g_conn_dirty,g_save_pending,g_rolling_back;
+static int peer[2],g_edit_fd=-1,ready=1,race;
+static unsigned player=4,wifi_worker_player=4,wifi_worker_epoch=7;
+static unsigned ipc_generation(void){return player;}
+static int wifi_want(void){return wifi_desired;}
+static void wifi_init_intent(void){}
+static void wifi_poke(void){}
+static void proc_cancel(int h){(void)h;assert(0);}
+static uint32_t wifi_now(void){return 0;}
+static uint32_t wifi_elapsed(uint32_t t){return t;}
+static int wifi_edit_open(void){assert(g_edit_fd==-1);return (g_edit_fd=dup(peer[0]))>=0;}
+static void wifi_edit_close(void){if(g_edit_fd>=0)close(g_edit_fd);g_edit_fd=-1;}
+#ifdef DISKOS_SERVER_PREVIEW
+static atomic_int wifi_hotspot_lease;
+static int marker;
+static int wifi_hotspot_marker(void){
+    /* Takeover after the last preflight, before send acquires wifi_mu. */
+    if(race==5)wifi_hotspot_lease=1;
+    return marker;
+}
+""" + section("static int wifi_hotspot_blocked(", "#endif")
+    + r"""
+#endif
+static int wifi_lease_ready(const char *s){
+    (void)s;
+    assert(g_intent_epoch==7);
+    if(race==1)player++;
+    if(race==2)g_intent_epoch++;
+#ifdef DISKOS_SERVER_PREVIEW
+    if(race==3)marker=1;
+    if(race==4)wifi_hotspot_lease=1;
+    if(race==6)race=5;
+#endif
+    return ready;
+}
+""" + section("static int wifi_current(void){", "static int wifi_socket_open(void){")
+    + section("static int wifi_request_on(int *fd,", "static int wifi_capture(")
+    + section("static int wifi_edit_request(const char *cmd,", "static int wifi_dhcp_absent(")
+    + section("static int wifi_ssid_decode(", "static int wifi_lease_ready(")
+    + section("static int wifi_reply_ok(const char *out){", "/* WPA passphrase")
+    + section("static int wifi_disconnect_allowed(", "/* One worker iteration")
+    + section("static void wifi_submit(int kind,", "static void wifi_submit_connect(")
+    + r"""
+#define STATE "wpa_state=COMPLETED\n"
+#define HOME "ssid=H\\x6fme\n"
+#define GOOD "mode=station\n" HOME STATE
+static void check(const char *status,int query,int disconnect,int ok){
+    assert(!socketpair(AF_UNIX,SOCK_DGRAM,0,peer));
+    assert(send(peer[1],status,strlen(status),0)>0);
+    const char *reply=ok?"OK\n":"FAIL\n";
+    assert(send(peer[1],reply,strlen(reply),0)>0);
+    assert(wifi_disconnect_station(&wifi_queued)==ok && g_edit_fd==-1);
+    char buf[64];
+    if(query)assert(recv(peer[1],buf,sizeof buf,MSG_DONTWAIT)==6 && !memcmp(buf,"STATUS",6));
+    if(disconnect)assert(recv(peer[1],buf,sizeof buf,MSG_DONTWAIT)==10 && !memcmp(buf,"DISCONNECT",10));
+    assert(recv(peer[1],buf,sizeof buf,MSG_DONTWAIT)<0 && errno==EAGAIN);
+    close(peer[0]);close(peer[1]);
+}
+static void submit(void){wifi_submit(WIFI_DISCONNECT,"Home",NULL,-1);}
+int main(void){
+    wifi_reload_freeze=1;submit();assert(!wifi_has_request && wifi_reload_freeze);wifi_reload_freeze=0;
+    g_view.epoch--;submit();assert(!wifi_has_request);g_view.epoch++;
+    wifi_has_request=1;wifi_queued.kind=WIFI_POWER;submit();assert(wifi_queued.kind==WIFI_POWER);wifi_has_request=0;
+#ifdef DISKOS_SERVER_PREVIEW
+    marker=1;submit();assert(!wifi_has_request);marker=0;
+    wifi_hotspot_lease=1;submit();assert(!wifi_has_request);wifi_hotspot_lease=0;
+#endif
+    submit();assert(wifi_has_request && wifi_queued.kind==WIFI_DISCONNECT && g_intent_epoch==7);
+    wifi_has_request=0;
+    check(GOOD,1,1,1);check(GOOD,1,1,0);
+    check("mode=AP\n" HOME STATE,1,0,0);
+    check(HOME STATE,1,0,0);
+    check("mode=station\nssid=Home2\n" STATE,1,0,0);
+    check(GOOD HOME,1,0,0);check(GOOD "mode=AP\n",1,0,0);
+    check("mode=station\n" HOME "wpa_state=SCANNING\n",1,0,0);
+    ready=0;check(GOOD,1,0,0);ready=1;
+    int *blocks[]={&g_reco_hold,&g_conn_active,&g_conn_dirty,&g_save_pending};
+    for(unsigned i=0;i<4;i++){*blocks[i]=1;check(GOOD,0,0,0);*blocks[i]=0;}
+    wifi_desired=0;check(GOOD,0,0,0);wifi_desired=1;
+    race=1;check(GOOD,1,0,0);player=4;
+    race=2;check(GOOD,1,0,0);g_intent_epoch=7;
+#ifdef DISKOS_SERVER_PREVIEW
+    for(int i=1;i<=3;i++){wifi_hotspot_lease=i;check(GOOD,0,0,0);}
+    wifi_hotspot_lease=0;
+    race=3;check(GOOD,1,0,0);marker=0;
+    race=4;check(GOOD,1,0,0);wifi_hotspot_lease=0;
+    race=6;check(GOOD,1,0,0);
+#endif
+    return 0;
+}
+""")
+        for flags in ([], ["-DDISKOS_SERVER_PREVIEW"]):
+            binary = Path(tmp)/"disconnect"
+            subprocess.run(["cc","-std=c11","-Wall","-Wextra","-Werror","-pthread",
+                            *flags,str(src),"-o",str(binary)], check=True)
+            subprocess.run([str(binary)],check=True,timeout=5)
+    print("station disconnect and hotspot exclusion passed")
+
+
 def test_station_boundary():
     import hashlib
     ui = SOURCE.parents[2] / "ui"
     wifi = (ui / "wifi.c").read_text()
     # Pin the station worker including immediate health on boot hold release.
     # Power application and UI mutation retain their 1.3.4 fingerprints.
-    for start, end, digest in [('static void wifi_power_apply(void){', 'static int wifi_launch_stop(int off){', '4a7e4d5eb8cdb1c554a48e2f12e667eb7a0463d7944dfb0effeb78ffec12971c'), ('static int wifi_worker_step(struct wifi_worker_state *state){', 'static void *wifi_worker(void *unused){', '4f40ee625e3a03d5cf3e3f382ae83eed251fa67c8e6b0ef2cb740ffc5f4ee4ce'), ('void wifi_power_set(int on){', 'int wifi_toggle(void){', '702aac8bf2e4ad14ad2d636f7ba3422f7d043650369636383f98ea1221de7df6')]:
+    for start, end, digest in [
+            ('static int wifi_disconnect_allowed(', 'static int wifi_worker_step(struct wifi_worker_state *state){', '049966227678c11cd1e21a65487b10c829ed13c991280b452d90ac6fb372886c'),
+            ('static void wifi_power_apply(void){', 'static int wifi_launch_stop(int off){', '4a7e4d5eb8cdb1c554a48e2f12e667eb7a0463d7944dfb0effeb78ffec12971c'), ('static int wifi_worker_step(struct wifi_worker_state *state){', 'static void *wifi_worker(void *unused){', 'fb31bdf463967c7d2500a6af75fa62011c8c03954e4a8df26300ee182d9e31fb'), ('void wifi_power_set(int on){', 'int wifi_toggle(void){', '702aac8bf2e4ad14ad2d636f7ba3422f7d043650369636383f98ea1221de7df6')]:
         a = wifi.index(start)
         assert hashlib.sha256(wifi[a:wifi.index(end,a)].encode()).hexdigest() == digest
     with tempfile.TemporaryDirectory() as tmp:
@@ -993,6 +1121,7 @@ kill(){
 
 if __name__ == "__main__":
     subprocess.run(["sh","-n",str(SOURCE)],check=True)
+    test_station_disconnect()
     test_station_boundary()
     test_saved_wifi_selection()
     test_hotspot_park_boundary()

@@ -66,7 +66,7 @@ struct wnet { char ssid[64]; int sig; int secured; int connected; };
  * objects and config; neither side reads the other's mutable state. */
 enum { WIFI_POWER=1,WIFI_CONNECT,WIFI_FORGET,WIFI_RELOAD,WIFI_DISCONNECT };
 enum { WIFI_SCAN=1,WIFI_DETAILS=2,WIFI_INPUT=4 };
-struct wifi_request { unsigned epoch; int kind,on; char ssid[64],key[64]; int has_key; };
+struct wifi_request { unsigned epoch,player; int kind,on; char ssid[64],key[64]; int has_key; };
 struct wifi_snapshot {
     unsigned epoch,player,toast_seq,password_seq,password_epoch,password_player;
     int ready,online,seed,reloaded,n,scanning;
@@ -1647,6 +1647,10 @@ static int wifi_request_on(int *fd,const char *cmd,char *out,int cap){
      * it across a reply, child wait, filesystem operation or LVGL call. */
     pthread_mutex_lock(&wifi_mu);
     int allowed=wifi_current() || (g_rolling_back && !strcmp(cmd,"RECONFIGURE"));
+#ifdef DISKOS_SERVER_PREVIEW
+    /* begin() takes wifi_mu. A pending takeover also vetoes the final send. */
+    if(!strcmp(cmd,"DISCONNECT") && atomic_load(&wifi_hotspot_lease))allowed=0;
+#endif
     ssize_t sent=allowed ? send(*fd,cmd,strlen(cmd),MSG_NOSIGNAL) : -1;
     pthread_mutex_unlock(&wifi_mu);
     if(sent!=(ssize_t)strlen(cmd)) goto failed;
@@ -1957,6 +1961,36 @@ struct wifi_worker_state {
     struct wifi_proc daemon;
     int control_failed,hold;
 };
+static int wifi_disconnect_allowed(const struct wifi_request *r){
+#ifdef DISKOS_SERVER_PREVIEW
+    if(wifi_hotspot_blocked())return 0;
+#endif
+    return wifi_current() && r->player==ipc_generation() && wifi_want() &&
+        !g_reco_hold && !atomic_load(&wifi_reload_freeze) && !g_conn_active &&
+        !g_conn_dirty && !g_save_pending && r->ssid[0];
+}
+/* Validate the live station on the very socket used for DISCONNECT. A
+ * replacement supplicant cannot inherit authorization from the old peer. */
+static int wifi_disconnect_station(const struct wifi_request *r){
+    if(!wifi_disconnect_allowed(r) || !wifi_edit_open())return 0;
+    char status[2048];
+    int n=wifi_edit_request("STATUS",status,sizeof status);
+    int station=0,ssid=0,completed=0,ok=0;
+    if(n<=0 || (size_t)n!=strlen(status) || !wifi_lease_ready(status))goto done;
+    for(char *line=status,*next;*line;line=next){
+        next=strchr(line,'\n');
+        if(!next)goto done;
+        *next++=0;
+        if(!strncmp(line,"mode=",5) && (station++ || strcmp(line,"mode=station")))goto done;
+        if(!strncmp(line,"ssid=",5) && (ssid++ || !wifi_ssid_field_eq(line+5,strlen(line+5),r->ssid)))goto done;
+        if(!strncmp(line,"wpa_state=",10) && (completed++ || strcmp(line,"wpa_state=COMPLETED")))goto done;
+    }
+    if(station && ssid && completed && wifi_disconnect_allowed(r))
+        ok=!wifi_step("DISCONNECT","disconnect");
+done:
+    wifi_edit_close();
+    return ok;
+}
 /* One worker iteration; only the caller blocks on its returned deadline.
  * A parked reload skips the wait and re-enters the freeze check. */
 static int wifi_worker_step(struct wifi_worker_state *state){
@@ -1979,13 +2013,7 @@ static int wifi_worker_step(struct wifi_worker_state *state){
         if(request.kind==WIFI_POWER){wifi_power_apply();
         }else if(request.kind==WIFI_CONNECT){wifi_connect(request.ssid,request.has_key ? request.key : NULL);state->conn=wifi_now();}
         else if(request.kind==WIFI_DISCONNECT){
-            char ssid[64],ip[32];
-            int ok=0;
-            if(wifi_status(ssid,sizeof ssid,ip,sizeof ip) && !strcmp(ssid,request.ssid) && wifi_edit_open()){
-                ok=!wifi_step("DISCONNECT","disconnect");
-                wifi_edit_close();
-            }
-            if(!ok)wifi_feedback("Couldn't disconnect");
+            if(!wifi_disconnect_station(&request))wifi_feedback("Couldn't disconnect");
             hints|=WIFI_SCAN;
         }
         else if(request.kind==WIFI_FORGET){wifi_feedback(wifi_remove_ssid(request.ssid) ? "Network forgotten" : "Couldn't forget network");hints|=WIFI_SCAN;}
@@ -2157,14 +2185,24 @@ static void wifi_submit(int kind,const char *ssid,const char *key,int on){
 #ifdef DISKOS_SERVER_PREVIEW
     if(wifi_hotspot_blocked()){pthread_mutex_unlock(&wifi_mu);return;}
 #endif
-    if(kind!=WIFI_RELOAD)atomic_store(&wifi_reload_freeze,0);
-    if(kind==WIFI_POWER)atomic_store(&wifi_desired,!!on);
-    unsigned epoch=atomic_fetch_add(&g_intent_epoch,1)+1;
-    wifi_queued=(struct wifi_request){.epoch=epoch,.kind=kind,.on=on,.has_key=key!=NULL};
+    unsigned epoch=atomic_load(&g_intent_epoch);
+    if(kind==WIFI_DISCONNECT){
+        /* Keep the current lease verifiable. Never supersede a power,
+         * profile or reload transaction with an old menu action. */
+        if(wifi_has_request || atomic_load(&wifi_reload_freeze) || !wifi_want() ||
+           g_view.epoch!=epoch || g_view.player!=ipc_generation()){
+            pthread_mutex_unlock(&wifi_mu);return;
+        }
+    }else{
+        if(kind!=WIFI_RELOAD)atomic_store(&wifi_reload_freeze,0);
+        if(kind==WIFI_POWER)atomic_store(&wifi_desired,!!on);
+        epoch=atomic_fetch_add(&g_intent_epoch,1)+1;
+    }
+    wifi_queued=(struct wifi_request){.epoch=epoch,.player=g_view.player,.kind=kind,.on=on,.has_key=key!=NULL};
     snprintf(wifi_queued.ssid,sizeof wifi_queued.ssid,"%s",ssid ? ssid : "");
     snprintf(wifi_queued.key,sizeof wifi_queued.key,"%s",key ? key : "");
     wifi_has_request=1;
-    if(wifi_capture_handle)proc_cancel(wifi_capture_handle);
+    if(kind!=WIFI_DISCONNECT && wifi_capture_handle)proc_cancel(wifi_capture_handle);
     wifi_poke();pthread_mutex_unlock(&wifi_mu);
 }
 static void wifi_submit_connect(const char *ssid,const char *key){
