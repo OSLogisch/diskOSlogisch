@@ -99,7 +99,16 @@ artist_page_logic_test: artist_page_logic_test.c ../artist_page_logic.h ../music
 bt_observe_test: bt_observe_test.c ../bt_codec_observe.c ../bt_codec_observe.h
 	$(CC) $(CFLAGS) -Werror -I.. $< ../bt_codec_observe.c -o $@
 
-run: bt_observe_test ui_wake_test artist_online_test artist_page_logic_test release_catalog_test scanner_rescan_kind_test release_type_test listening_stats_test blackjack_test local_queue_mode_test local_queue_epoch_test local_queue_lease_test local_queue_perf_test local_queue_watch_test local_queue_boundary_test reserved_slot_gate_test local_queue_follow_test local_queue_live_test menu_row_layout_test config_test playstate_test immersive_scrub_test immersive_vinyl_test albumwall_round_test playlist_cover_test local_queue_test local_queue_bridge_test local_queue_slot_test local_queue_controller_test local_queue_actions_test
+MBED := ../third_party/mbedtls-3.6.7
+artstore_blob_test: artstore_blob_test.c ../artstore.c ../artquota.h ../artmigrate.h
+	$(CC) $(CFLAGS) -ffunction-sections -fdata-sections -Wl,--gc-sections -I.. -I$(MBED)/include $< $(MBED)/library/sha256.c $(MBED)/library/platform_util.c -lsqlite3 -o $@
+
+queue_ipc_test: queue_ipc_test.c ../ipc.c ../ipc.h ../local_queue_epoch.h
+	$(CC) $(CFLAGS) -ffunction-sections -fdata-sections -Wl,--gc-sections -I.. $< -pthread -o $@
+
+run: queue_ipc_test artstore_blob_test bt_observe_test ui_wake_test artist_online_test artist_page_logic_test release_catalog_test scanner_rescan_kind_test release_type_test listening_stats_test blackjack_test local_queue_mode_test local_queue_epoch_test local_queue_lease_test local_queue_perf_test local_queue_watch_test local_queue_boundary_test reserved_slot_gate_test local_queue_follow_test local_queue_live_test menu_row_layout_test config_test playstate_test immersive_scrub_test immersive_vinyl_test albumwall_round_test playlist_cover_test local_queue_test local_queue_bridge_test local_queue_slot_test local_queue_controller_test local_queue_actions_test
+	./queue_ipc_test
+	./artstore_blob_test
 	./artist_online_test
 	./artist_page_logic_test
 	./release_catalog_test
@@ -136,7 +145,7 @@ run: bt_observe_test ui_wake_test artist_online_test artist_page_logic_test rele
 
 clean:
 	rm -rf .touch-build
-	rm -f bt_observe_test ui_wake_test artist_online_test artist_page_logic_test release_catalog_test scanner_rescan_kind_test release_type_test listening_stats_test blackjack_test local_queue_mode_test local_queue_epoch_test local_queue_lease_test local_queue_perf_test local_queue_watch_test local_queue_boundary_test reserved_slot_gate_test local_queue_follow_test local_queue_live_test menu_row_layout_test config_test playstate_test immersive_scrub_test immersive_vinyl_test albumwall_round_test playlist_cover_test local_queue_test local_queue_bridge_test local_queue_slot_test local_queue_controller_test local_queue_actions_test
+	rm -f queue_ipc_test artstore_blob_test bt_observe_test ui_wake_test artist_online_test artist_page_logic_test release_catalog_test scanner_rescan_kind_test release_type_test listening_stats_test blackjack_test local_queue_mode_test local_queue_epoch_test local_queue_lease_test local_queue_perf_test local_queue_watch_test local_queue_boundary_test reserved_slot_gate_test local_queue_follow_test local_queue_live_test menu_row_layout_test config_test playstate_test immersive_scrub_test immersive_vinyl_test albumwall_round_test playlist_cover_test local_queue_test local_queue_bridge_test local_queue_slot_test local_queue_controller_test local_queue_actions_test
 
 # Real native LVGL input harness; kept separate from lightweight logic tests.
 TOUCH_DIR := .touch-build

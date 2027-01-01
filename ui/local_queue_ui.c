@@ -766,7 +766,8 @@ static void live_complete(void){
     lqr_complete(&live_runner,phase,serial,lv_tick_get());
     if(phase==LQR_CONTINUE)live_key.direction=0;
     if(!live_runner.pending && live->ack.result==LQB_STARTED && live->last_token==live->ack.token &&
-       (!live_position.valid || live_position.token!=live->last_token)){
+       (!live_position.valid || live_position.token!=live->last_token ||
+        lql_position_fresh(live->ack.last_seq,live_position.seq))){
         live_position.token=live->last_token;live_position.ms=live->ack.position;
         live_position.seq=live->ack.last_seq;live_position.at=lv_tick_get();
         live_position.observed_ms=ui_wake_now();live_position.valid=1;

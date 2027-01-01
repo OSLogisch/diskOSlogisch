@@ -705,6 +705,9 @@ int lqc_continue_begin(lqc *c){
        (usable(&current) && (current.e.token!=c->last_token || current.e.row_id!=c->ack.row ||
                              strcmp(current.path,c->ack.target.song.path))))
         return stop(c,LQC_CANCELLED,LQ_STALE);
+    /* A playing or paused checkpoint cannot authorize EOF. Re-sample
+     * only a possible STOP before starting the continuation worker. */
+    if(current.e.playing || current.paused)return c->status;
     if(!observe(c,&c->before) || !window_proof(c,&c->before,0))return c->status;
     history_forward(c);
     c->continuation_next=0;c->status=LQC_CONTINUING;return c->status;
@@ -1150,7 +1153,11 @@ int lqc_poll_begin(lqc *c,unsigned now){
     if(c->follow && c->index>0 && a.mode!=0)return stop(c,LQC_CANCELLED,LQ_STALE);
     if(c->ack_suspended && (!ack_current(c,&a) || a.paused))return apply_ack(c,&a,now);
     if(!c->ack_suspended && a.mode==0 && lqp_ack_duplicate(&c->ack,&a.e,now))return c->status;
-    if(usable(&a) && a.mode==0 && (a.e.token!=c->ack.pre_token || restart_candidate(c,&a)) && (a.e.playing || a.paused) &&
+    /* post_start is transient (another A2 or a soft epoch clears it).
+     * Once the new source and reused identity were proved, re-verify
+     * that exact row on the worker for subsequent progress samples. */
+    int restart=c->ack.verified_restart && ack_current(c,&a);
+    if(usable(&a) && a.mode==0 && (a.e.token!=c->ack.pre_token || restart || restart_candidate(c,&a)) && (a.e.playing || a.paused) &&
        a.e.position_ms>=0 && lq_boundary_fresh(a.e.pos_seq,a.e.path_seq) && (c->ack_suspended || now-c->ack.at<LQB_ACK_MS)){
         c->before=a;c->before.e.path=c->before.path;
         c->verified_row=0;c->verified_wrong=0;c->verified_last_row=0;

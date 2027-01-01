@@ -12,13 +12,13 @@ typedef struct {sqlite3 *db;lqc_sample s;int held,sends,releases,ended;
     rsg_gate gate;lql_lease lease;
     int intent,retire_count,retire_status,wire,fail_wire,idle;
     int modern,handbacks,fail_handback,source_ids,handback_intent;
-    unsigned fence_calls,fence_deny;
+    unsigned fence_calls,fence_deny,observations;
     unsigned wire_gen,wire_before,wire_after;uint64_t wire_token;
 } fake;
 static void sql(sqlite3 *d,const char *s){assert(sqlite3_exec(d,s,0,0,0)==SQLITE_OK);}
 static int acquire(void *v){fake *f=v;if(f->held)return 0;return f->held=1;}
 static void release(void *v){fake *f=v;assert(f->held);f->held=0;f->releases++;}
-static int observe(void *v,lqc_sample *s){fake *f=v;assert(f->held);*s=f->s;return 1;}
+static int observe(void *v,lqc_sample *s){fake *f=v;assert(f->held);f->observations++;*s=f->s;return 1;}
 static int send(void *v,const lqc_sample *s,const char *frame,unsigned *epoch){
     fake *f=v;assert(f->held && s->e.token==f->s.e.token && !strcmp(frame,LQC_PLAY_FRAME));f->sends++;
     if(f->modern){
@@ -1405,7 +1405,8 @@ int main(void){
     /* Stock Single stops on /a, before /b (or shuffled /c) can start.
      * Exercise both wire layouts with actual type-5 projections. */
     for(int copy=0;copy<=1;copy++)for(int shuffle=0;shuffle<=1;shuffle++)
-    for(int scenario=0;scenario<3;scenario++){
+    for(int variant=0;variant<4;variant++){
+        int scenario=variant==3?0:variant;
         reset(&f,q);sends=f.sends;
         sql(f.db,"UPDATE LIST_SONG_0 SET POS_ID=ID,SONG_TYPE=5");
         if(scenario==2){
@@ -1420,17 +1421,26 @@ int main(void){
             assert(lq_add(q,edit.revision+1,&one,1,0)==LQ_OK);lq_view_free(&edit);
         }
         assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK && lqc_enable_segments(&c)==LQ_OK &&
-            lqc_set_window_end(&c,ended)==LQ_OK && lqc_enable_dynamic(&c)==LQ_OK &&
+            lqc_set_window_end(&c,ended)==LQ_OK && lqc_set_window_key_stop(&c,ended)==LQ_OK &&
+            lqc_enable_dynamic(&c)==LQ_OK &&
             lqc_set_window_next(&c,idle_next)==LQ_OK && lqc_enable_history(&c)==LQ_OK &&
             lqc_enable_tail_end(&c)==LQ_OK && lqc_enable_editable_tail(&c)==LQ_OK &&
             lqc_require_source_id(&c)==LQ_OK && (!copy || lqc_prefer_copy(&c)==LQ_OK));
-        c.native_tail=1;c.isolated_end=1;
+        c.native_tail=1;c.isolated_end=1;f.s.soft_valid=1;
         f.s.mode=shuffle;f.s.e.playing=0;f.ended=1;f.s.e.position_ms=f.s.duration_ms=5000;
         sched=(scheduled){0};lqr_init(&r,&c,schedule,&sched);
         assert(lqr_end(&r,&f.s));complete(&r,&sched,750);complete(&r,&sched,1000);
         assert(c.status==LQC_PENDING && f.sends==sends+1 && c.original.current==0);
         assert(lqc_poll(&c,1250)==LQC_PENDING); /* retained old STOP */
         confirmed(&c,&f,1500,1,"/x",copy && scenario!=1?(scenario?LQC_PLAYING:LQC_TAIL_WAIT):LQC_WINDOW_WAIT);
+        assert(c.ack.position==f.s.e.position_ms && c.ack.last_seq==f.s.e.pos_seq);
+        if(c.status==LQC_WINDOW_WAIT){
+            unsigned reads=f.observations;
+            assert(!lqr_continue(&r) && f.observations==reads+1);
+            f.s.e.playing=0;f.s.paused=1;
+            assert(!lqr_continue(&r) && f.observations==reads+2);
+            f.s.e.playing=1;f.s.paused=0;
+        }
         if(scenario==2){
             assert(lq_snapshot(q,&edit)==LQ_OK && edit.n==2);
             assert(lq_move(q,edit.revision,edit.items[1].occurrence,0)==LQ_OK);
@@ -1441,6 +1451,19 @@ int main(void){
             lq_view_free(&edit);
         }
         unsigned now=2500;int row=1;
+        if(variant==3){
+            /* At the first physical row, Previous and Next replay /a
+             * and /x exactly once before automatic stock continuation. */
+            for(int step=0;step<2;step++,now+=1500){
+                f.s.e.transport++;
+                assert(lqc_physical_navigation(&c,&f.s)==(!step && copy?1:2));
+                f.s.e.playing=0;f.ended=1;
+                assert(lqr_key_stop(&r,step?1:-1,500));
+                complete(&r,&sched,now);
+                confirmed(&c,&f,now+250,1,step?"/x":"/a",LQC_WINDOW_WAIT);
+                assert(!count(q) && c.history_cursor==(size_t)step && f.sends==sends+step+2);
+            }
+        }
         for(int i=0;i<(scenario?4:2);i++,now+=1500){
             int tail=i-(scenario?2:0);
             const char *path=tail<0?(i?"/y":scenario==2?"/a":"/x"):
@@ -1462,8 +1485,18 @@ int main(void){
                 assert(lqc_poll(&c,now+250)==LQC_PENDING && !c.ack.row);
                 f.s.post_start=1;progress(&f);
                 assert(lqc_poll(&c,now+500)==LQC_PENDING && c.ack.verified_restart);
-                progress(&f);assert(lqc_poll(&c,now+750)==LQC_WINDOW_WAIT && count(q)==1);
                 f.s.post_start=0;
+                if(shuffle){
+                    /* A physical pause/resume changes the IPC epoch after
+                     * source verification, before the second A103. */
+                    f.s.e.transport++;f.s.soft_epoch++;f.s.paused=1;f.s.e.playing=0;
+                    assert(lqc_poll(&c,now+750)==LQC_PENDING && c.ack_suspended && count(q)==2);
+                    f.s.e.transport++;f.s.soft_epoch++;f.s.paused=0;f.s.e.playing=1;
+                    progress(&f);assert(lqc_poll(&c,now+1000)==LQC_PENDING && count(q)==2);
+                    progress(&f);assert(lqc_poll(&c,now+1250)==LQC_WINDOW_WAIT && count(q)==1);
+                }else{
+                    progress(&f);assert(lqc_poll(&c,now+750)==LQC_WINDOW_WAIT && count(q)==1);
+                }
             }else confirmed(&c,&f,now+250,row,path,tail==1 || c.dynamic?LQC_WINDOW_WAIT:
                             tail>=-1?LQC_TAIL_WAIT:LQC_PLAYING);
         }

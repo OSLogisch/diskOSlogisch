@@ -306,8 +306,14 @@ static int blob_copy(sqlite3_int64 id,const char *column,int fd,int write_blob,u
     sqlite3_finalize(q);
     if(!row || sqlite3_blob_open(store_db,"main","derivatives","data",row,write_blob,&b)!=SQLITE_OK) return 0;
     int size=sqlite3_blob_bytes(b); unsigned char buf[16384];
-    mbedtls_sha256_context hash; mbedtls_sha256_init(&hash); mbedtls_sha256_starts(&hash,0);
+    /* Only migration compares the copied bytes with a source digest.
+     * Ordinary cache hits and fills still validate BMPs and media epochs. */
+    mbedtls_sha256_context hash;
     ok=1;
+    if(digest){
+        mbedtls_sha256_init(&hash);
+        ok=!mbedtls_sha256_starts(&hash,0);
+    }
     for(int off=0;off<size && ok;){
         int n=size-off; if(n>(int)sizeof buf) n=sizeof buf;
         if(write_blob){
@@ -317,24 +323,27 @@ static int blob_copy(sqlite3_int64 id,const char *column,int fd,int write_blob,u
             ok=sqlite3_blob_read(b,buf,n,off)==SQLITE_OK;
             if(ok && fd>=0) ok=write(fd,buf,n)==n;
         }
-        if(ok) ok=!mbedtls_sha256_update(&hash,buf,n) && quota_current();
+        if(ok && digest) ok=!mbedtls_sha256_update(&hash,buf,n);
+        if(ok) ok=quota_current();
         off+=n;
     }
-    if(ok) ok=!mbedtls_sha256_finish(&hash,digest);
-    mbedtls_sha256_free(&hash);
+    if(digest){
+        if(ok) ok=!mbedtls_sha256_finish(&hash,digest);
+        mbedtls_sha256_free(&hash);
+    }
     if(sqlite3_blob_close(b)!=SQLITE_OK) ok=0;
     return ok;
 }
-int artstore_read(const char *key,const char *cover,const char *thumb,const char *bg,int demand){
-    if(!store_open(0)) return -1;
+static int read_open(const char *key,const char *cover,const char *thumb,const char *bg,int demand){
+    int cover_ready=0;
     sqlite3_stmt *q=stmt("SELECT pic FROM sources WHERE key=?"); sqlite3_int64 id=0;
     if(q){ textarg(q,1,key); if(sqlite3_step(q)==SQLITE_ROW) id=sqlite3_column_int64(q,0); sqlite3_finalize(q); }
     const char *paths[]={cover,thumb,bg}, *cols[]={"c","t","b"}; int ok=id>0;
     for(int i=0;i<3 && ok;i++) if(paths[i]){
         char tmp[640]; int n=snprintf(tmp,sizeof tmp,"%s.store-XXXXXX",paths[i]);
         if(n<0 || n>=(int)sizeof tmp){ ok=0; break; }
-        int fd=mkstemp(tmp); unsigned char hash[32];
-        ok=fd>=0 && blob_copy(id,cols[i],fd,0,hash);
+        int fd=mkstemp(tmp);
+        ok=fd>=0 && blob_copy(id,cols[i],fd,0,NULL);
         if(fd>=0 && close(fd)) ok=0;
         if(ok){
             int valid=art_bmp_check(tmp,i==0?148:i==1?42:360);
@@ -352,9 +361,18 @@ int artstore_read(const char *key,const char *cover,const char *thumb,const char
             ok=valid==1 && quota_current() && !rename(tmp,paths[i]);
         }
         if(!ok) unlink(tmp);
+        else if(i==0) cover_ready=1;
     }
-    if(ok && demand) touched(key);
-    store_close(); return ok?0:-1;
+    /* Eviction deliberately drops large backdrops before small covers.
+     * Never expose a previous track's tmpfs file as a successful read. */
+    if(!ok && !(cover_ready && !thumb && bg && quota_current())) return -1;
+    if(demand) touched(key);
+    return ok?0:ARTCACHE_COVER_ONLY;
+}
+int artstore_read(const char *key,const char *cover,const char *thumb,const char *bg,int demand){
+    if(!store_open(0)) return -1;
+    int rc=read_open(key,cover,thumb,bg,demand);
+    store_close(); return rc;
 }
 static int evict_one(sqlite3_int64 keep){
     sqlite3_int64 victim=0; int back=0; uint64_t oldest=UINT64_MAX;
@@ -437,8 +455,7 @@ static int save_open(const char *track,const char *key,const art_resolution *r,i
             sqlite3_stmt *q=stmt("INSERT INTO derivatives(pic,kind,data) VALUES(?,?,zeroblob(?))");
             if(q){ sqlite3_bind_int64(q,1,id); sqlite3_bind_int(q,2,i); sqlite3_bind_int(q,3,sizes[i].st_size); ok=step_done(q); }else ok=0;
         }
-        unsigned char hash[32];
-        for(int i=0;i<3 && ok;i++) if(missing[i]) ok=blob_copy(id,cols[i],files[i],1,hash);
+        for(int i=0;i<3 && ok;i++) if(missing[i]) ok=blob_copy(id,cols[i],files[i],1,NULL);
         if(ok){
             sqlite3_stmt *q=stmt("INSERT OR REPLACE INTO sources(key,track,revision,record,pic,suppressed) VALUES(?,?,?,?,?,0)");
             if(q){

@@ -850,8 +850,10 @@ static void add_album_cover_header(const char *album, const char *artist){
     if(n>6)n=6;
     for(int i=0;i<n;i++){
         char track[TRACK_PATH_MAX]; track[0]=0;
-        if(mdb_song_path(ids[i], track, sizeof track)>0 && track[0] &&
-           artcache_get(track, src+2, NULL, blur ? blur+2 : NULL)==0){
+        if(mdb_song_path(ids[i], track, sizeof track)<=0 || !track[0]) continue;
+        int hit=artcache_get(track, src+2, NULL, blur ? blur+2 : NULL);
+        if(hit==0 || hit==ARTCACHE_COVER_ONLY){
+            if(hit==ARTCACHE_COVER_ONLY) blur=NULL;
             lv_image_cache_drop(src);
             if(blur) lv_image_cache_drop(blur);
             found = 1;

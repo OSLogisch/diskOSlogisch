@@ -59,6 +59,10 @@ static unsigned g_a2_serial, g_a2_playing_report;
 static unsigned g_prepare_playing_frames;
 #endif
 static int g_a2_stopped, g_a2_candidate_unloaded;
+/* [g_mu] Loaded playing report immediately preceding the latest A103.
+ * A repeated metadata frame must not move this evidence past the position. */
+static unsigned g_queue_pos_a2_seq;
+static int g_queue_pos_playing;
 static uint64_t g_queue_pos_received_ms; /* [g_mu] latest local A103 receipt */
 static uint64_t g_a2_report_ms;  /* [g_recov_mu] monotonic receipt time of g_a2_report */
 static int g_a2_report_unloaded; /* [g_recov_mu] g_a2_report had a present but empty song: nothing loaded */
@@ -1059,6 +1063,10 @@ static void parse_frame(const char*buf,int n){
         if(errno==ERANGE || ms<0) return;        /* overflow/negative -> reject, don't publish garbage */
         pthread_mutex_lock(&g_mu); g_state.position_ms=ms; g_state.seq++; g_state.pos_seq=g_state.seq;
         g_queue_pos_received_ms=receiver_now_ms();
+        g_queue_pos_a2_seq=g_a2_report.seq;
+        g_queue_pos_playing=a2_report_loaded() && g_a2_report.state==0 &&
+            g_a2_report.player_generation==g_state.player_generation &&
+            g_a2_report.playback_token==g_state.playback_token;
         queue_trace_record("a103",&g_state,0,0);
         pthread_mutex_unlock(&g_mu);
     } else if(buf[0]==97 && buf[1]==50){ /* "a2" state/metadata JSON */
@@ -1075,7 +1083,11 @@ static void parse_frame(const char*buf,int n){
             /* An edge belongs to one loaded identity, even between UI ticks. */
             if(g_a2_candidate.playback_token != g_a2_report.playback_token)
                 g_a2_playing_report=0;
+            if(g_a2_candidate.playback_token!=g_a2_report.playback_token ||
+               g_a2_candidate.player_generation!=g_a2_report.player_generation)
+                g_queue_pos_playing=0;
             g_a2_report=g_a2_candidate;
+            if(!a2_report_loaded() || g_a2_report.state!=0)g_queue_pos_playing=0;
             g_a2_serial++;
 #ifdef DISKOS_TEST_BT_PREPARE
             if(g_a2_report.state == 0) g_prepare_playing_frames++;
@@ -1838,9 +1850,10 @@ static int queue_snapshot(track_state_t *out,unsigned *transport,unsigned *soft,
                 ? g_a2_report.state : -1;
         }
         if(post_start)*post_start=out->state==0 && queue_start_generation==g_generation &&
-            queue_start_epoch==*transport && g_a2_report.seq!=queue_start_seq &&
-            (unsigned)(g_a2_report.seq-queue_start_seq)<0x80000000u &&
-            out->pos_seq!=g_a2_report.seq && (unsigned)(out->pos_seq-g_a2_report.seq)<0x80000000u;
+            queue_start_epoch==*transport && g_queue_pos_playing && g_queue_pos_a2_seq!=queue_start_seq &&
+            (unsigned)(g_queue_pos_a2_seq-queue_start_seq)<0x80000000u &&
+            out->pos_seq && out->pos_seq!=g_queue_pos_a2_seq &&
+            (unsigned)(out->pos_seq-g_queue_pos_a2_seq)<0x80000000u;
         pthread_mutex_unlock(&g_tx_mu);
     }
     pthread_mutex_unlock(&g_mu);pthread_mutex_unlock(&g_recov_mu);

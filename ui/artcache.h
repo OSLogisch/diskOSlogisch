@@ -41,7 +41,9 @@ int artcache_resolve_if(const char *revision, const char *track, const char *cov
  * matches the source's current revision. Not a display proof: the RAM resolution table is left untouched. */
 int artcache_prepared(const char *track, const char *key);
 /* Satisfy a request from cache: copies the cached cover/thumb/backdrop BMPs to the
- * given output paths. Returns 0 on a full hit (all three written), -1 on miss. */
+ * given output paths. Returns 0 on a full hit, -1 on miss. A cover + backdrop
+ * request without a thumb can retain the cover after backdrop eviction. */
+enum { ARTCACHE_COVER_ONLY = 1 };
 int  artcache_get(const char *track, const char *cover_out, const char *thumb_out, const char *bg_out);
 
 /* Store freshly-decoded BMPs into the cache for this track (atomic, best-effort).

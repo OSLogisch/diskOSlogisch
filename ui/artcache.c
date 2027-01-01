@@ -129,7 +129,8 @@ static int packed_complete(const char *key){
     art_resolution r; int full=0; artstore_record(key,NULL,&r,&full); return full;
 }
 static int artcache_copy_fp(const char *fp,const char *cover,const char *thumb,const char *bg,int demand){
-    if(artstore_read(fp,cover,thumb,bg,demand)==0) return 0;
+    int packed=artstore_read(fp,cover,thumb,bg,demand);
+    if(packed>=0) return packed;
     int dir=legacy_dir(fp); if(dir<0) return -1;
     const char *outputs[]={cover,thumb,bg},*names[]={"c.bmp","t.bmp","b.bmp"};
     int ok=1;

@@ -42,7 +42,7 @@ static inline int lqw_key_next_candidate(const lql_anchor *a,const lql_anchor *b
  * Never prove EOF from this. The controller needs its independent oracle
  * AND the exact captured last row. Explicit pause/seek changes the epoch. */
 static inline int lqw_end_candidate(const lqw *w,const lql_anchor *a,unsigned now){
-    return w && w->valid && a && !a->playing && lql_track_known(a) &&
+    return w && w->valid && a && !a->playing && !a->paused && lql_track_known(a) &&
         now-w->at<=LQ_BOUNDARY_AGE_MS && lqw_valid(&w->last) &&
         lql_same(&w->last,a) && a->path_seq==w->last.path_seq &&
         (lql_position_fresh(a->pos_seq,w->last.pos_seq) ||

@@ -76,6 +76,7 @@ int main(void){
     assert(!lqw_feed(&w,&a,100,&prev));
     lql_anchor ended=a;ended.playing=0;ended.pos_seq++;ended.position_ms=10000;
     assert(lqw_end_candidate(&w,&ended,200));
+    ended.paused=1;assert(!lqw_end_candidate(&w,&ended,200));ended.paused=0;
     lql_anchor malformed=ended;malformed.position_ms=malformed.duration_ms+1;
     assert(!lqw_end_candidate(&w,&malformed,200));
     malformed=ended;malformed.duration_ms++;
