@@ -18,7 +18,7 @@ ui_wake_test: ../ui_wake.c ../ui_wake.h ui_wake_test.c
 playstate_test: ../playstate.c playstate_test.c ../playstate.h
 	$(CC) $(CFLAGS) -I.. ../playstate.c playstate_test.c -o $@
 
-immersive_scrub_test: immersive_scrub_test.c ../immersive_scrub.h
+immersive_scrub_test: immersive_scrub_test.c ../player_gestures.h ../immersive_scrub.h
 	$(CC) $(CFLAGS) -Werror $< -lm -o $@
 
 immersive_vinyl_test: immersive_vinyl_test.c ../immersive_vinyl.h
@@ -96,7 +96,10 @@ artist_page_logic_test: artist_page_logic_test.c ../artist_page_logic.h ../music
 	$(CC) $(CFLAGS) -Werror $< -o $@
 
 .PHONY: run clean
-run: ui_wake_test artist_online_test artist_page_logic_test release_catalog_test scanner_rescan_kind_test release_type_test listening_stats_test blackjack_test local_queue_mode_test local_queue_epoch_test local_queue_lease_test local_queue_perf_test local_queue_watch_test local_queue_boundary_test reserved_slot_gate_test local_queue_follow_test local_queue_live_test menu_row_layout_test config_test playstate_test immersive_scrub_test immersive_vinyl_test albumwall_round_test playlist_cover_test local_queue_test local_queue_bridge_test local_queue_slot_test local_queue_controller_test local_queue_actions_test
+bt_observe_test: bt_observe_test.c ../bt_codec_observe.c ../bt_codec_observe.h
+	$(CC) $(CFLAGS) -Werror -I.. $< ../bt_codec_observe.c -o $@
+
+run: bt_observe_test ui_wake_test artist_online_test artist_page_logic_test release_catalog_test scanner_rescan_kind_test release_type_test listening_stats_test blackjack_test local_queue_mode_test local_queue_epoch_test local_queue_lease_test local_queue_perf_test local_queue_watch_test local_queue_boundary_test reserved_slot_gate_test local_queue_follow_test local_queue_live_test menu_row_layout_test config_test playstate_test immersive_scrub_test immersive_vinyl_test albumwall_round_test playlist_cover_test local_queue_test local_queue_bridge_test local_queue_slot_test local_queue_controller_test local_queue_actions_test
 	./artist_online_test
 	./artist_page_logic_test
 	./release_catalog_test
@@ -105,6 +108,7 @@ run: ui_wake_test artist_online_test artist_page_logic_test release_catalog_test
 	./listening_stats_test
 	./blackjack_test
 	./local_queue_mode_test
+	./bt_observe_test
 	./local_queue_epoch_test
 	./local_queue_lease_test
 	./local_queue_perf_test
@@ -132,7 +136,7 @@ run: ui_wake_test artist_online_test artist_page_logic_test release_catalog_test
 
 clean:
 	rm -rf .touch-build
-	rm -f ui_wake_test artist_online_test artist_page_logic_test release_catalog_test scanner_rescan_kind_test release_type_test listening_stats_test blackjack_test local_queue_mode_test local_queue_epoch_test local_queue_lease_test local_queue_perf_test local_queue_watch_test local_queue_boundary_test reserved_slot_gate_test local_queue_follow_test local_queue_live_test menu_row_layout_test config_test playstate_test immersive_scrub_test immersive_vinyl_test albumwall_round_test playlist_cover_test local_queue_test local_queue_bridge_test local_queue_slot_test local_queue_controller_test local_queue_actions_test
+	rm -f bt_observe_test ui_wake_test artist_online_test artist_page_logic_test release_catalog_test scanner_rescan_kind_test release_type_test listening_stats_test blackjack_test local_queue_mode_test local_queue_epoch_test local_queue_lease_test local_queue_perf_test local_queue_watch_test local_queue_boundary_test reserved_slot_gate_test local_queue_follow_test local_queue_live_test menu_row_layout_test config_test playstate_test immersive_scrub_test immersive_vinyl_test albumwall_round_test playlist_cover_test local_queue_test local_queue_bridge_test local_queue_slot_test local_queue_controller_test local_queue_actions_test
 
 # Real native LVGL input harness; kept separate from lightweight logic tests.
 TOUCH_DIR := .touch-build
@@ -152,10 +156,10 @@ touch: $(TOUCH_DIR)/touch_test $(TOUCH_DIR)/albumwall_pose_test
 	./$(TOUCH_DIR)/albumwall_pose_test
 
 FEATURE_FONTS := $(wildcard ../font_mono_*.c ../font_dot_*.c ../font_bauh_*.c ../font_blue_*.c ../font_hifi_*.c ../font_term_*.c ../font_stone_*.c ../font_zine_*.c)
-$(TOUCH_DIR)/fixture_default_palettes.h: ../theme.c ../ui.c ../lyrics.c fixture_default_palettes.py
+$(TOUCH_DIR)/fixture_default_palettes.h: ../settings.c ../home.c ../library.c ../screenmgr.c ../theme.c ../ui.c ../lyrics.c fixture_default_palettes.py
 	@mkdir -p $(dir $@)
 	python3 fixture_default_palettes.py
-$(TOUCH_DIR)/feature_screenshots: feature_screenshots.c ../feature_contrast.h ../lyrics_backdrop.h ../lyrics_view_state.h ../lrc.h ../lyrics.c ../immersive_scrub.h ../immersive_vinyl.h ../artist_page.c ../blackjack.c ../blackjack_suits.h ../blackjack_type.h ../listening_stats.c ../listening_stats_store.h ../apps.c ../bt_shortcuts.h ../bt_shortcut_icons.h ../font_icons_20.c ../theme_defs.c ../theme_presets.inc $(FEATURE_FONTS) $(TOUCH_DIR)/fixture_default_palettes.h $(TOUCH_OBJS)
+$(TOUCH_DIR)/feature_screenshots: feature_screenshots.c ../player_gestures.h ../feature_contrast.h ../lyrics_backdrop.h ../lyrics_view_state.h ../lrc.h ../lyrics.c ../immersive_scrub.h ../immersive_vinyl.h ../artist_page.c ../blackjack.c ../blackjack_suits.h ../blackjack_type.h ../listening_stats.c ../listening_stats_store.h ../apps.c ../bt_shortcuts.h ../bt_shortcut_icons.h ../font_icons_20.c ../theme_defs.c ../theme_presets.inc $(FEATURE_FONTS) $(TOUCH_DIR)/fixture_default_palettes.h $(TOUCH_OBJS)
 	$(CC) $(TOUCH_FLAGS) -I$(TOUCH_DIR) $< ../theme_defs.c ../font_icons_20.c $(FEATURE_FONTS) $(TOUCH_OBJS) -Wl,--gc-sections -lm -pthread -lsqlite3 -o $@
 .PHONY: feature-screenshots
 feature-screenshots: $(TOUCH_DIR)/feature_screenshots

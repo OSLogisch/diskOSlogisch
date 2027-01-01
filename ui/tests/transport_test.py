@@ -6,11 +6,14 @@ from pathlib import Path
 import os,subprocess,tempfile
 app=Path(__file__).resolve().parents[1]
 s=(app/'main.c').read_text();hint=s[s.index('static int      g_pp_hint'):s.index('/* set absolute volume')]
-scan=s[s.index('void ui_rescan_library(void)'):s.index('/* Poll for scan completion')]
+scan=s[s.index('void ui_rescan_library(void)'):s.index('void ui_rebuild_library(void)')]
 s=(app/'ui.c').read_text();start=s.index('int ui_transport_command(')
 local_start=s.index('static int transport_local(',start)
 action=s[start:s.index('\n}',local_start)+2]
+ipc=(app/'ipc.c').read_text()
+guard=ipc[ipc.index('static int seek_current('):ipc.index('#ifdef DISKOS_TEST_BT_PREPARE',ipc.index('static int seek_current('))]
 headers=r'''
+#include <pthread.h>
 #include <assert.h>
 #include <stdio.h>
 #include <stdint.h>
@@ -46,7 +49,21 @@ static void ui_disarm_book_eoc(void){disarmed++;}
 static void ui_pp_glyph(const char *obj,int playing){(void)obj;snprintf(glyph,sizeof glyph,"%s",playing?LV_SYMBOL_PAUSE:LV_SYMBOL_PLAY);}
 static int scanner_active(void){return scan_busy;}
 static int sd_io_allowed(void){return sd_allowed;}
-static int scanner_start(void){scans++;return scan_fail?-1:0;}
+static int lqui_transport_next(void){return 0;}
+static int lqui_transport_previous(void){return 0;}
+static pthread_mutex_t g_recov_mu=PTHREAD_MUTEX_INITIALIZER,g_mu=PTHREAD_MUTEX_INITIALIZER;
+static struct { int active; } g_battery_stop;
+static struct { int state; } g_local_publication;
+static struct { int have_track,player_confirmed,provisional,path_unavailable;
+    unsigned player_generation;uint64_t playback_token; } g_state={1,1,0,0,7,23};
+static unsigned g_generation=7,g_transport_seq;
+static int g_confirmed=1,g_rx_reopen,wire_count;
+enum { LOCAL_OPEN=0, IPC_SEND_DEFERRED=1, SEND_USER=2, SEND_AUTOMATIC=3 };
+static int ipc_send_internal(const char *frame,int policy,unsigned gen){
+    assert(!strcmp(frame,"01030010000003E8") && policy==SEND_USER && gen==7);
+    wire_count++;return 0;
+}
+static int scanner_start_manual(void){scans++;return scan_fail?-1:0;}
 int ui_pp_icon_playing(int real);
 #define PB_E_NOSINK (-2)   /* LOCAL source: the facade calls the local function unchanged */
 static int transport_local(const char *cmd);
@@ -54,6 +71,15 @@ static int playback_command(const char *c,int (*f)(const char *)){return f(c);}
 '''
 tests=r'''
 int main(void){
+    assert(ipc_user_seek_if_current(1000,7,22)<0);
+    assert(ipc_user_seek_if_current(1000,6,23)<0);
+    g_battery_stop.active=1;assert(ipc_user_seek_if_current(1000,7,23)<0);
+    g_battery_stop.active=0;g_state.provisional=1;
+    assert(ipc_user_seek_if_current(1000,7,23)<0);
+    assert(!wire_count && !g_transport_seq);
+    g_state.provisional=0;
+    assert(!ipc_user_seek_if_current(1000,7,23) && wire_count==1 && g_transport_seq==1);
+    puts("PASS guarded seek frame and refusal on stale track, restart, provisional state or shutdown");
     g_playing=1; now=1000;
     assert(ui_transport_command("0201000C0000")==0);
     assert(!strcmp(glyph,"play") && ui_pp_icon_playing(1)==0);
@@ -109,7 +135,7 @@ def run_harness(exe, timeout):
 
 
 with tempfile.TemporaryDirectory(prefix='diskos-transport-test-') as t:
-    p=Path(t);(p/'test.c').write_text(headers+hint+action+scan+tests)
+    p=Path(t);(p/'test.c').write_text(headers+guard+hint+action+scan+tests)
     subprocess.run([os.environ.get('CC','cc'),'-g','-Wall','-Wextra','-Werror','-fsanitize=address,undefined',str(p/'test.c'),'-o',str(p/'test')],check=True)
     run_harness(p/'test', 10)
 

@@ -200,6 +200,10 @@ void books_create(lv_obj_t *root){
     lv_obj_add_flag(g_list, LV_OBJ_FLAG_SCROLL_MOMENTUM);
 }
 
+const book_t *books_random(void){
+    int n=mdb_books(g_books,BOOKS_MAX);
+    return n>0?&g_books[lv_rand(0,n-1)]:NULL;
+}
 void books_open(void){
     books_rebuild();
     screen_show(SCR_BOOKS);

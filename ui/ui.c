@@ -3,6 +3,7 @@
 #include "ui_wake.h"
 #include "immersive_scrub.h"
 #include "immersive_vinyl.h"
+#include "player_gestures.h"
 /* Copyright (C) 2026 diskOS contributors */
 #include "indic.h"
 #include "ui.h"
@@ -72,7 +73,7 @@ static lv_obj_t *spindle;       /* vinyl-style centre label (hidden in Cover mod
 static lv_obj_t *fsart, *fsart_img, *fsart_title, *fsart_artist;
 static int fsart_on;
 /* Immersive is a separate mode of the existing full-screen art overlay. */
-static int fsart_immersive, fsart_rotatable, fsart_spinning;
+static int fsart_immersive, fsart_rotatable, fsart_spinning, fsart_period;
 static lv_obj_t *fsart_vinyl_layer, *fsart_scrim;
 static uint32_t *fsart_vinyl_pixels;
 static lv_image_dsc_t fsart_vinyl_dsc;
@@ -182,11 +183,9 @@ static int np_identity_current(const np_identity *id){
     np_identity fresh = np_identity_of(&st);
     return np_identity_equal(id, &fresh);
 }
-/* A seek and a back/hub swipe can both start anywhere on the ring, so we tell
- * them apart by DIRECTION: a seek follows the ring (curved / has a vertical
- * component) while back/hub is a long, straight, horizontal slide. Once a drag
- * looks horizontal we freeze the bar (no seek preview) and let the main loop
- * navigate; otherwise the ring scrubs as normal. */
+/* Ring drag classification uses the tangent at touch-down. */
+static double g_seek_angle;
+static int g_art_force; /* refresh on cancelled or refused scrub even while paused */
 static int g_seek_sx, g_seek_sy;   /* seek gesture press origin */
 static int g_seek_cand;            /* press landed on the ring band (seek candidate) */
 static int g_seek_on;              /* seek confirmed & actively scrubbing */
@@ -315,9 +314,8 @@ static int set_label_text_changed(lv_obj_t *obj, const char *txt)
 /* ---- Now Playing seek recognizer ---------------------------------------
  * The ring is DISPLAY-ONLY (not clickable); main.c feeds raw touch into these.
  * A seek is recognized only when the press lands on the ring band within the
- * progress sweep (and below the top drawer zone) AND the drag follows the ring
- * rather than being a straight horizontal nav slide -- so nav swipes and the
- * top-drawer pull never move the arc. "Classify first, move the arc second." */
+ * progress sweep and the initial drag is tangential. Radial motion stays
+ * available for navigation, including the top drawer. */
 #define RING_CX  180
 #define RING_CY  180
 static int g_ring_d = ARC_D;      /* the drawn ring diameter; the seek band follows it ("something": at the bezel) */
@@ -444,8 +442,7 @@ static int32_t seek_pt_to_value(int x, int y){
         int32_t v = (int32_t)((x - a.x1) * 1000L / w);
         return v < 0 ? 0 : v > 1000 ? 1000 : v;
     }
-    double rel = seek_rel_angle(x, y);
-    if(rel > ARC_SWEEP) rel = (rel - ARC_SWEEP < 360.0 - rel) ? ARC_SWEEP : 0.0;
+    double rel = g_seek_angle = ring_position(g_seek_angle,seek_rel_angle(x,y),ARC_SWEEP);
     int32_t v = (int32_t)(rel / ARC_SWEEP * 1000.0 + 0.5);
     if(v < 0) v = 0;
     if(v > 1000) v = 1000;
@@ -456,19 +453,20 @@ static int32_t seek_pt_to_value(int x, int y){
 int ui_np_seek_press(int x, int y){
     g_seek_cand = 0; g_seek_on = 0; g_scrubbing = 0;   /* also clears a stuck scrub from a missed release */
     lv_point_t p = { .x = x, .y = y };
-    if(btn_beam && !lv_obj_has_flag(btn_beam, LV_OBJ_FLAG_HIDDEN) &&
-       lv_obj_hit_test(btn_beam, &p)) return 0;
-    if(btn_mode && !lv_obj_has_flag(btn_mode, LV_OBJ_FLAG_HIDDEN) &&
-       lv_obj_hit_test(btn_mode, &p)) return 0;
-    if(y < 40) return 0;                          /* top drawer zone */
+    lv_obj_t *controls[]={btn_beam,btn_mode,btn_pp,btn_prev,btn_next,btn_fav,btn_sleep};
+    for(unsigned i=0;i<sizeof controls/sizeof *controls;i++){
+        lv_obj_t *button=controls[i];
+        if(button && !lv_obj_has_flag(button,LV_OBJ_FLAG_HIDDEN) && lv_obj_hit_test(button,&p)) return 0;
+    }
+    if(g_seek_bar && y < 40) return 0;
     if(y >= HOME_SWIPE_Y) return 0;               /* bottom edge band: the Home swipe starts here, never a seek */
     if(ui_receiver_active()) return 0;                                    /* nothing to seek */
-    if(g_track_dur <= 0 && g_seek_available) return 0;
-    if(!seek_on_band(x, y, 34)) return 0;         /* not on the ring (grab band) */
+    if(g_track_dur <= 0 || !g_seek_available) return 0;
+    if(!seek_on_band(x, y, g_seek_bar ? 34 : 23)) return 0;         /* not on the ring (grab band) */
     if(g_seek_bar){ if(x < 64) return 0; }        /* line seek: a touch from the left edge stays a back swipe */
-    else if(seek_rel_angle(x, y) > ARC_SWEEP) return 0;/* in the bottom gap (transport buttons), not the arc */
+    else if((g_seek_angle=seek_rel_angle(x, y)) > ARC_SWEEP) return 0;/* in the bottom gap (transport buttons), not the arc */
     g_seek_sx = x; g_seek_sy = y; g_seek_cand = 1;
-    g_seek_blocked = !g_seek_available || !np_identity_current(&g_np_identity);
+    g_seek_blocked = !np_identity_current(&g_np_identity);
     g_scrub_identity = g_np_identity;
     g_scrub_lo = g_seek_lo; g_scrub_hi = g_seek_hi;
     if(g_scrub_hi <= g_scrub_lo){ g_scrub_lo = 0; g_scrub_hi = g_track_dur; }
@@ -477,19 +475,26 @@ int ui_np_seek_press(int x, int y){
 /* move: returns 1 while a seek owns the gesture (so main.c skips navigation) */
 int ui_np_seek_move(int x, int y){
     if(!g_seek_cand) return 0;
-    if(!np_identity_current(&g_scrub_identity)){
+    if(!g_seek_available || !np_identity_current(&g_scrub_identity)){
+        if(g_scrubbing) g_art_force=1;
         g_seek_blocked = 1; g_seek_on = g_scrubbing = 0;
     }
     if(g_seek_blocked) return 1;
     int dx = x - g_seek_sx, dy = y - g_seek_sy;
     int adx = dx<0?-dx:dx, ady = dy<0?-dy:dy;
-    if(!seek_on_band(x, y, 48)){                   /* wandered off the ring -> a nav swipe */
-        if(g_seek_on){ g_seek_on = 0; g_scrubbing = 0; seek_show(shown_progress); }
+    if(!seek_on_band(x, y, 48)){
+        if(g_seek_on){
+            g_scrubbing = g_seek_on = 0;
+            g_art_force = g_seek_blocked = 1; /* consume release without navigation */
+            return 1;
+        }
         g_seek_cand = 0; return 0;
     }
     if(!g_seek_on){
-        if(adx < 26 && ady < 26) return 0;            /* not enough travel to classify; hold the arc */
-        if(!g_seek_bar && adx > ady*2){ g_seek_cand = 0; return 0; } /* ring: straight horizontal -> nav swipe (top-of-arc is ambiguous; bias to no-glitch); a line seek IS horizontal */
+        int intent = g_seek_bar ? (adx<26 && ady<26 ? 0 : adx>ady ? 1 : -1)
+                                : ring_intent(g_seek_sx-RING_CX,g_seek_sy-RING_CY,dx,dy);
+        if(intent<0) g_seek_cand=0;
+        if(intent<=0) return 0;
         g_seek_on = 1; g_scrubbing = 1;               /* confirmed: a deliberate ring drag */
     }
     int32_t v = seek_pt_to_value(x, y);
@@ -517,13 +522,15 @@ void ui_np_hold_return(const char *path, long ms){
 }
 void ui_np_seek_refused(void){
     g_seek_target_ms = -1; g_seek_hold_until = 0;
+    g_art_force=1;
     ui_toast("Couldn't seek - try again");
 }
-/* a dialog took the touch: drop the armed or running seek without committing it. The ring and times keep showing the
- * dragged spot until the next progress tick repaints the played position (the same as the wander-off path in
- * ui_np_seek_move); there is no cheap exact source for the played value here, so the shown value is left alone. */
 void ui_np_seek_cancel(void){
+    if(g_scrubbing) g_art_force=1;
     g_seek_cand = 0; g_seek_on = 0; g_scrubbing = 0;
+}
+static int scrub_commit(long ms){
+    return ui_seek_track(ms,g_scrub_identity.generation,g_scrub_identity.token);
 }
 /* release: commit the seek if one was active. returns 1 if it consumed the gesture */
 int ui_np_seek_release(int x, int y){
@@ -542,7 +549,7 @@ int ui_np_seek_release(int x, int y){
         g_seek_hold_until = lv_tick_get() + 2500;   /* suppress stale echo ~2.5s */
         /* only hand control away from a pending book-resume if the seek actually goes out; a failed
          * send must leave the resume pending so the saved position isn't lost. */
-        if(playback_seek(ms, ui_seek_to) == 0){
+        if(playback_seek(ms, scrub_commit) == 0){
             if(playback_source() == PB_SRC_LOCAL) ui_book_user_seeked(ms);
         } else {
             ui_np_seek_refused();
@@ -662,13 +669,9 @@ static void transport_cb(lv_event_t *e)
     if(np_control_click(e)) ui_transport_command((const char *)lv_event_get_user_data(e));
 }
 
-/* The cover opens Song Info on a TAP, but it is also where a horizontal
- * slide-to-the-side (-> Now Playing hub) often starts.  A clickable-but-not-
- * scrollable object still fires CLICKED after a slide, which used to open Song
- * Info instead of letting the swipe reach the hub.  So only treat it as a tap
- * when the finger barely moved; a slide is ignored here and handled by the
- * main-loop swipe gesture (-> SCR_NPHUB). */
-static int g_cover_px, g_cover_py;
+/* Track the entire path, including a swipe that returns to the cover. */
+static int g_cover_pressed;
+static lv_point_t cover_press;
 /* ---- full-screen album art (image choice: fsart_reload_img, below the art state) ---- */
 static char fsart_path[TRACK_PATH_MAX];
 static pb_source fsart_source;
@@ -721,7 +724,7 @@ static void fsart_spin_cb(void *var, int32_t v){
 }
 
 void ui_np_immersive_spin(int want){
-    want = !!(want && fsart_on && fsart_immersive && fsart_rotatable && fsart_img && !fsart_dragging &&
+    want = !!(want && fsart_period && fsart_on && fsart_immersive && fsart_rotatable && fsart_img && !fsart_dragging &&
               immersive_cover_rotates(fsart_mode));
     if(want == fsart_spinning) return;
     fsart_spinning = want;
@@ -745,7 +748,7 @@ void ui_np_immersive_spin(int want){
     lv_anim_set_var(&a, fsart_img);
     lv_anim_set_exec_cb(&a, fsart_spin_cb);
     lv_anim_set_values(&a, angle, angle + 3600);
-    lv_anim_set_time(&a, 9000);
+    lv_anim_set_time(&a, fsart_period);
     lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
     lv_anim_start(&a);
 }
@@ -754,6 +757,7 @@ static void fsart_open(int immersive){
     if(!fsart || fsart_on || !g_np_have) return;       /* nothing to show if no track */
     if(screen_current() != SCR_NOWPLAYING || !ui_screen_backlight_on()) return;   /* a deferred open after leaving NP */
     if(immersive && !fsart_local()) return;
+    fsart_period=cover_period(cfg_get_int("cover_speed",2));
     fsart_immersive = immersive;
     if(immersive){
         lv_obj_add_flag(fsart,LV_OBJ_FLAG_PRESS_LOCK);
@@ -990,15 +994,18 @@ static void fsart_touch_cb(lv_event_t *e){
 static void cover_click_cb(lv_event_t *e)
 {
     if(ui_receiver_active()) return;
-    lv_event_code_t code = lv_event_get_code(e);
     lv_indev_t *id = lv_indev_active();
-    if(code == LV_EVENT_PRESSED) {
-        if(id){ lv_point_t p; lv_indev_get_point(id, &p); g_cover_px = p.x; g_cover_py = p.y; }
+    if(!id) return;
+    lv_point_t p; lv_indev_get_point(id,&p);
+    if(lv_event_get_code(e)==LV_EVENT_PRESSED){
+        cover_press=p; g_cover_pressed=ui_np_cover_hit(p.x,p.y);
+    }else if(abs(p.x-cover_press.x)>=14 || abs(p.y-cover_press.y)>=14){
+        g_cover_pressed=0;
+    }else if(lv_event_get_code(e)==LV_EVENT_SHORT_CLICKED && g_cover_pressed &&
+             ui_np_cover_hit(p.x,p.y) &&
+             !ui_np_overlay_active() && !screen_dialog_open()){
+        ui_np_fsart_open();
     }
-    /* Cover-tap no longer opens full-screen art (removed per product decision - the
-     * vinyl screensaver is the album-art showcase; full-screen art stays available via
-     * Options -> Full-screen Art). The PRESSED tracking above + main.c's cover-tap
-     * seek-skip remain so a tap on the cover can't accidentally seek. */
 }
 static void make_clickable(lv_obj_t *o, const char *cmd)
 {
@@ -2644,12 +2651,16 @@ static void make_art_key(const track_state_t *st, char *out, int cap)
 /* The SD card opened for diskOS (the launch gate passed): a cover requested before that - a UI started mid-song,
  * e.g. by a theme change - failed and is never retried for the same song. Forget the path so the next track-state
  * update requests it again. */
-static int g_art_force;   /* main thread only: run ui_update on the next loop (no player frame needed) */
+
 void ui_art_retry(void){ artcache_resolution_invalidate(); sharp_cover_invalidate(); last_path[0] = '\0'; last_art_key[0] = '\0'; g_art_force = 1; }
 /* redo the current song's cover from scratch (no same-album reuse): Online Album Art was switched */
 void ui_art_redo(void){ ui_art_retry(); }
 /* main.c: 1 once after a redo/landed picture, so the main loop runs its update even without a player frame */
-int ui_take_art_force(void){ int f = g_art_force; g_art_force = 0; return f; }
+int ui_take_art_force(void){
+    int f=g_art_force; g_art_force=0;
+    /* A paused player may send no further frames after a stale echo. */
+    return f || (!g_scrubbing && g_seek_hold_until && (int32_t)(lv_tick_get()-g_seek_hold_until)>=0);
+}
 
 /* Entry also handles unchanged state after a fresh theme process or SD denial. */
 void ui_np_enter(void)
@@ -3690,9 +3701,10 @@ void ui_create(lv_obj_t *root)
     lv_obj_set_style_bg_opa(cover, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_border_width(cover, 0, LV_PART_MAIN);
     lv_obj_clear_flag(cover, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_flag(cover, LV_OBJ_FLAG_CLICKABLE);   /* tap art -> Song Info */
+    lv_obj_add_flag(cover, LV_OBJ_FLAG_CLICKABLE);   /* short tap opens full-screen art */
     lv_obj_add_event_cb(cover, cover_click_cb, LV_EVENT_PRESSED, NULL);
-    ui_on(cover, cover_click_cb, LV_EVENT_CLICKED, NULL, "ui.cover", UI_DECORATIVE);   /* tap only guards against a seek */
+    lv_obj_add_event_cb(cover,cover_click_cb,LV_EVENT_PRESSING,NULL);
+    ui_on(cover, cover_click_cb, LV_EVENT_SHORT_CLICKED, NULL, "ui.cover", UI_CORE);
 
     cover_img = lv_image_create(cover);
     lv_obj_set_size(cover_img, COVER_D, COVER_D);
@@ -4157,9 +4169,9 @@ void ui_update(const track_state_t *st)
     /* seek echo-suppression: while the post-seek hold is active and the player
      * is still streaming a stale (far-from-target) position, keep the arc and
      * times pinned at the seeked target instead of snapping back. */
-    if(g_seek_hold_until) {
+    if(g_seek_hold_until && !g_scrubbing) {
         long d = pos - g_seek_target_ms; if(d < 0) d = -d;   /* ABSOLUTE ms gap - unaffected by a chapter-window flip at a seek-to-boundary */
-        if(lv_tick_get() < g_seek_hold_until && d > 3000) {
+        if((int32_t)(g_seek_hold_until-lv_tick_get()) > 0 && d > 750) {
             ui_pp_glyph(btn_pp, ui_pp_icon_playing(st->state == 2));
             if(theme_kit()->np_state) theme_kit()->np_state(ui_pp_icon_playing(st->state == 2), 1);   /* keep the words with the glyph */
             return;   /* ignore this stale echo */

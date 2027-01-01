@@ -43,8 +43,9 @@ static inline int lqe_key_navigation(unsigned type,unsigned code,int value,
     case 252: return single==0 ? 1 : 0;
     case 262: return long_press==0 ? 1 : 0;
     case 263: return long_press==0 ? -1 : 0;
-    case 266: return double_press==0 ? -1 : 0;
-    case 267: return double_press==0 ? 1 : 0;
+    /* Map only double-click navigation to the physical volume direction. */
+    case 266: return double_press==0 ? 1 : 0;
+    case 267: return double_press==0 ? -1 : 0;
     default: return 0;
     }
 }

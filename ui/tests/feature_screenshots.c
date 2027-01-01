@@ -270,6 +270,7 @@ static double contrast(uint32_t a,uint32_t b){
 #include "../immersive_scrub.h"
 #include "../immersive_vinyl.h"
 static lv_obj_t *fsart,*fsart_img,*fsart_title,*fsart_artist,*fsart_vinyl_layer,*fsart_scrim;
+static int fsart_period=9000;
 static int fsart_on,fsart_immersive,fsart_rotatable,fsart_spinning,fsart_art_d;
 static int fsart_mode,fsart_metadata_visible,fsart_dragging;
 static uint32_t *fsart_vinyl_pixels;
@@ -277,12 +278,34 @@ static lv_image_dsc_t fsart_vinyl_dsc;
 static void fsart_click_cb(lv_event_t *e){(void)e;}
 static void fsart_touch_cb(lv_event_t *e){(void)e;}
 void kit_isolate(lv_obj_t *o){(void)o;}
+#include "../player_gestures.h"
 #include "fixture_immersive.h"
 static uint32_t sample_cover[360*360];
 static const lv_image_dsc_t sample_cover_dsc={
     .header={.magic=LV_IMAGE_HEADER_MAGIC,.cf=LV_COLOR_FORMAT_ARGB8888,.w=360,.h=360,.stride=1440},
     .data_size=sizeof sample_cover,.data=(const uint8_t*)sample_cover
 };
+static int fixture_has_cover;
+const void *ui_current_cover_dsc(void){return fixture_has_cover?&sample_cover_dsc:NULL;}
+const char *ui_current_thumb_src(void){return NULL;}
+static lv_obj_t *g_status_arc,*g_status,*g_clock,*g_clock_sub,*g_home_bg,*g_home_scrim;
+static lv_obj_t *g_np_capsule,*g_np_thumb,*g_np_art_img,*g_np_thumb_glyph,*g_np_title,*g_np_artist,*g_np_state,*g_grid;
+static lv_color_t g_accent;
+static void nav_event_cb(lv_event_t *e){(void)e;}
+static void pp_event_cb(lv_event_t *e){(void)e;}
+static lv_obj_t *g_az_btn;
+static void grid_bg_cb(lv_event_t *e){(void)e;}
+static void letter_cb(lv_event_t *e){(void)e;}
+#define tr(s) (s)
+#define ui_header_cb(root,title,cb) ui_header(root,title)
+#define theme_list_row(row) ((void)(row))
+#define theme_trait(trait) 0
+static void cat_cb(lv_event_t *e){(void)e;}
+#include "fixture_browse.h"
+#undef ui_header_cb
+#undef theme_list_row
+#undef theme_trait
+#undef tr
 static void render_immersive(void){
     const uint32_t *old_palette=fixture_palette;
     if(!fixture_palette)fixture_palette=DEFAULT_DARK;
@@ -310,7 +333,8 @@ static void render_immersive(void){
     capture("immersive-vinyl");
     fsart_mode=immersive_cover_next(fsart_mode);fsart_style();
     assert(lv_obj_has_flag(fsart_vinyl_layer,LV_OBJ_FLAG_HIDDEN));
-    ui_np_immersive_spin(1);assert(fsart_spinning);
+    fsart_period=cover_period(0);ui_np_immersive_spin(1);assert(!fsart_spinning);
+    fsart_period=cover_period(2);ui_np_immersive_spin(1);assert(fsart_spinning);
     lv_image_set_rotation(fsart_img,350);
     capture("immersive-spinning");
     fsart_mode=immersive_cover_next(fsart_mode);fsart_style();
@@ -441,8 +465,38 @@ static void render_lyrics(void){
     puts("lyrics backdrop: real layout, timed lines, hide, rebind and touch flags passed");
 }
 static void render_features(void){
-    render_immersive();
     render_lyrics();
+    render_immersive();
+    if(!fixture_palette){
+        lv_obj_t *page=fresh();fixture_home(page);
+        lv_image_set_src(g_home_bg,&sample_cover_dsc);
+        lv_obj_clear_flag(g_home_bg,LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(g_home_scrim,LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_style_bg_color(g_home_scrim,lv_color_black(),0);
+        lv_label_set_text(g_clock,"12:45");
+        lv_label_set_text(g_np_title,"Orbit");lv_label_set_text(g_np_artist,"Luna");
+        lv_image_set_src(g_np_art_img,&sample_cover_dsc);
+        lv_image_set_scale(g_np_art_img,30);
+        lv_obj_set_size(g_np_art_img,360,360);
+        lv_obj_clear_flag(g_np_art_img,LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(g_np_thumb_glyph,LV_OBJ_FLAG_HIDDEN);
+        capture("home-waveform");
+        page=fresh();settings_create(page);
+        lv_obj_add_event_cb(page,menu_art_draw,LV_EVENT_DRAW_MAIN_END,NULL);
+        capture("settings-backdrop");
+        lv_obj_remove_event_cb(page,menu_art_draw);
+        page=fresh();
+        lv_obj_t *library=lv_obj_create(page);lv_obj_add_flag(library,LV_OBJ_FLAG_HIDDEN);
+        g_az_btn=alphabet_button(library,302,158);fixture_grid(library);
+        ui_header(page,"All Releases");library_wall_alphabet(page);
+        active_screen=SCR_ALBUMWALL;
+        lv_obj_send_event(lv_obj_get_child(page,-1),LV_EVENT_CLICKED,NULL);
+        assert(library_alphabet_open() && lv_obj_get_parent(g_grid)==page);
+        capture("release-alphabet");
+        library_alphabet_close();
+        assert(!library_alphabet_open() && lv_obj_get_parent(g_grid)==library);
+        active_screen=SCR_HOME;
+    }
     lv_obj_t *root=fresh();apps_create(root);
     /* The actual production app tile is the third built-in entry. */
     lv_obj_t *tile=lv_obj_get_child(apps_scroller(),2);
@@ -481,6 +535,9 @@ static void render_features(void){
     lv_obj_send_event(lv_obj_get_parent(g_shortcut_icons[1]),LV_EVENT_CLICKED,NULL);assert(shortcut_pressed==1);
     capture("apps-bluetooth-shortcuts");
     capture("apps-blackjack-entry");
+    lv_obj_add_event_cb(root,menu_art_draw,LV_EVENT_DRAW_MAIN_END,NULL);
+    capture("apps-backdrop");
+    lv_obj_remove_event_cb(root,menu_art_draw);
     /* Initialize the game off the launcher, then invoke its production callback. */
     lv_obj_t *game_root=lv_obj_create(root);lv_obj_remove_style_all(game_root);
     lv_obj_set_size(game_root,360,360);blackjack_create(game_root);
@@ -500,6 +557,12 @@ static void render_features(void){
         assert(lv_font_get_glyph_dsc(&bj_suit_large_font,&glyph,suit_codes[i],0) && glyph.box_w==24 && !glyph.is_placeholder);
     }
     capture("blackjack");
+    track_state_t song={.have_track=1,.title="Orbit",.artist="Luna"};
+    fixture_has_cover=1;blackjack_media_art();blackjack_media_update(&song,1,410);
+    assert(!lv_obj_has_flag(media_cover,LV_OBJ_FLAG_HIDDEN));
+    capture("blackjack-cover");
+    fixture_has_cover=0;blackjack_media_art();blackjack_media_update(&song,1,420);
+    assert(lv_obj_has_flag(media_cover,LV_OBJ_FLAG_HIDDEN));
     assert(bj_points_split(&points,&game));refresh();
     assert(lv_obj_get_child_count(player_cards)==2 && lv_obj_get_child_count(second_cards)==2);
     capture("blackjack-split");
@@ -577,6 +640,7 @@ static void test_stats_checkpoints(void){
 static void render_coverflow_captions(void){
     for(fixture_size=0;fixture_size<3;fixture_size++){
         lv_obj_t *root=fresh();ui_header(root,"All Releases");
+        library_wall_alphabet(root);
         lv_obj_t *cover=panel(root,148,148);lv_obj_align(cover,LV_ALIGN_TOP_MID,0,AW_COVER_Y);
         lv_obj_set_style_bg_color(cover,TC(ART_WALL_FRONT),0);lv_obj_set_style_bg_opa(cover,LV_OPA_COVER,0);
         lv_obj_t *title=text(root,"",AW_NAME_W,16,0),*owner=text(root,"",AW_ARTIST_W,14,1);

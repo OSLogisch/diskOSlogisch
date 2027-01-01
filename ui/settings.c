@@ -747,6 +747,7 @@ static const char *const OPT_DFILTER[]= { "Fast LL","Slow LL","Slow PC","Fast PC
 static const char *const OPT_MEMORY[] = { "Off", "Position", "Song" };
 static const char *const OPT_ARTISTCLASS[] = { "By Artist", "By Album Artist" };
 static const char *const OPT_ROTATION[] = { "Normal", "Turn 90", "Turn 180", "Turn 270" };   /* stock values 0..3 */
+static const char *const OPT_COVER_SPEED[] = { "Off", "0.5x", "1x", "2x" };
 static const char *const OPT_VOLKEY[] = { "Switch Track", "Adjust Volume" };
 
 static const setting_t TABLE[] = {
@@ -795,6 +796,7 @@ static const setting_t TABLE[] = {
 #endif
     /* ---- Display ---- */
     { "Display", "Screen", "Brightness",  ST_SLIDER, "brightness", 4,40,2, NULL,0, NULL, apply_brightness_row, 16 },
+    { "Display", "Screen", "Cover Rotation Speed", ST_CYCLER, "cover_speed", 0,0,0, OPT_COVER_SPEED, 4, NULL, NULL, 2 },
     { "Display", "Screen", "Font Size",   ST_CYCLER, "font_size", 0,0,0, OPT_FONTSIZE, 3, NULL, apply_font_size, 1 },
     { "Display", "Screen", "Screen Rotation", ST_CYCLER, CTL_CFG_ROT, 0,0,0, OPT_ROTATION, CTL_ROT_N, NULL, apply_screen_rot, 0 },
     { "Display", "Screen", "Outdoor Mode", ST_TOGGLE, "outdoor",  0,1,1, NULL, 0, NULL, apply_outdoor, 0 },

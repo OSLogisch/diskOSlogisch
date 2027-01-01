@@ -480,7 +480,7 @@ static int local_playstate(const track_state_t *st){
                                   lv_tick_get(), 1600, 0);
 }
 
-int ui_seek_to(long ms){
+static int seek_local(long ms,int guarded,unsigned generation,uint64_t token){
     g_user_seek_target = -1;
     route_loss_invalidate_seek();
     /* A seek drives the player's current (card-backed) track, so it is card access like any other: never
@@ -490,14 +490,18 @@ int ui_seek_to(long ms){
     track_state_t sought;
     ipc_get_state(&sought);
     char f[32]; snprintf(f, sizeof f, "01030010%08lX", (unsigned long)ms);
-    int rc = ipc_send_cmd(f);   /* 0 = queued OK, -1 = send failed */
+    if(guarded && (sought.playback_token!=token || sought.player_generation!=generation)) return -1;
+    int rc = guarded ? ipc_user_seek_if_current(ms,generation,token) : ipc_send_cmd(f);
     if(rc == 0){
         g_user_seek_state = sought;
         g_user_seek_target = ms;
         local_seek_sent(&sought);
     }
-    fprintf(stderr,"seek %ldms -> %s (rc=%d)\n", ms, f, rc); fflush(stderr);
     return rc;
+}
+int ui_seek_to(long ms){return seek_local(ms,0,0,0);}
+int ui_seek_track(long ms,unsigned generation,uint64_t token){
+    return seek_local(ms,1,generation,token);
 }
 int ui_apply_eq(int preset){
     /* 0..10 = built-in presets (off..retro, sibilance 1/2); 11..20 = user/custom PEQ slots
@@ -5766,7 +5770,7 @@ int main(int argc, char **argv){
             int art_changed = strcmp(idnow, np_last_path) != 0;
             int song_changed = strcmp(tnow, np_last_title) != 0 || strcmp(anow, np_last_artist) != 0;
             if(art_changed){
-                blackjack_media_art();
+                blackjack_media_art(); screen_menu_art_changed();
                 snprintf(np_last_path, sizeof np_last_path, "%s", idnow);
                 home_set_art_src(ui_current_thumb_src());
                 home_set_backdrop(ui_current_backdrop_src());
@@ -5798,7 +5802,7 @@ int main(int argc, char **argv){
          * Test bl_state FIRST so the one-shot flag is NOT consumed while the screen is
          * off (bl_state==2): it stays set and is applied on wake, else art goes stale. */
         if(bl_state != 2 && ui_take_art_applied()){
-            blackjack_media_art();
+            blackjack_media_art(); screen_menu_art_changed();
             home_set_art_src(ui_current_thumb_src());
             home_set_backdrop(ui_current_backdrop_src());
             lyrics_update_backdrop(&vs);
@@ -5907,6 +5911,7 @@ int main(int argc, char **argv){
                     /* latch: a dialog (or a press on the volume overlay) owns this whole gesture. g_touch_modal_press keeps
                      * a dialog LVGL saw at the press even if a timer removed it before this check */
                     modal_touch = g_touch_modal_press ||
+                                  (s_press_scr==SCR_ALBUMWALL && library_alphabet_open()) ||
                                   screen_dialog_open() || ui_volume_hit(sx, sy);
                     if(fsart_touch || sleep_touch || modal_touch){
                         /* a modal overlay is up -> LVGL handles it; arm no ring seek / rim scroll / cover-flow drag here */

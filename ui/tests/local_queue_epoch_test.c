@@ -30,7 +30,7 @@ int main(void){
     assert(lqe_read(&e)==before+2 && lqe_read(&soft)==1);
     lqe_note_external(&e,&soft,0);
     assert(lqe_read(&e)==before+3 && lqe_read(&soft)==1);
-    const unsigned gestures[][2]={{252,251},{267,266},{262,263}};
+    const unsigned gestures[][2]={{252,251},{266,267},{262,263}};
     for(unsigned settings=0;settings<8;settings++){
         int single=settings&1,dbl=(settings>>1)&1,lng=(settings>>2)&1;
         for(unsigned gesture=0;gesture<3;gesture++){

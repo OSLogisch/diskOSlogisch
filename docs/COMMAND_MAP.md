@@ -88,7 +88,17 @@ finish. Play with `0100...` after routing. Return to local output with
 
 diskOS starts BlueALSA with `--sbc-quality=medium` to reduce SBC encoding load.
 Routing starts with SBC. On V2.57, diskOS can then request AAC or LDAC after the
-speaker's A2DP PCM advertises that codec; other firmware stays on SBC.
+speaker's A2DP PCM advertises that codec in the isolated BT preparation build.
+The ordinary build sends the manual Settings choice via `06b3`. A successful
+send does not confirm selection. For the connected headphones, match the
+`bluealsa-cli list-pcms` path to their MAC and inspect `bluealsa-cli info <pcm>`.
+Require A2DP-source, sink mode and **Selected codec**. Neither Available codecs
+nor Sampling proves LDAC selection or bitrate. Other firmware stays on SBC.
+
+[Nothing Ear (2024)](https://de.nothing.tech/products/ear) lists SBC, AAC,
+LDAC and LHDC 5.0. LDAC is the shared high-resolution option. No V2.57 LHDC
+source encoder or selector is established here. Actual selection depends on
+the connected endpoint and requires a live observation.
 
 ## Table A @0x7c9d30 - 131 entries (terminator 0x7ca148)
 | tag | thunk | meaning | conf |

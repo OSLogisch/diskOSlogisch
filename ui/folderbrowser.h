@@ -9,5 +9,6 @@
  * to play that track. See folderbrowser.c for the honest limitation on
  * whole-folder queue playback. */
 void folderbrowser_create(lv_obj_t *root);   /* build the screen once (from screens_init) */
+void folderbrowser_random(void);
 void folderbrowser_open(void);               /* reset to the SD root + show SCR_FOLDER */
 #endif

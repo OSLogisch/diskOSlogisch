@@ -284,10 +284,7 @@ static void pl_new_cb(lv_event_t *e){
     if(lv_event_get_code(e)!=LV_EVENT_CLICKED) return;
     kbinput_open_validated("Playlist name", "", pl_new_done, pl_new_save);   /* create an empty playlist */
 }
-static void group_cb(lv_event_t *e){
-    if(lv_event_get_code(e)!=LV_EVENT_SHORT_CLICKED) return;
-    int gi = row_slot_index(lv_event_get_user_data(e));
-    if(gi < 0) return;
+static void group_open(int gi){
     g_keyed=0;
     g_drill_kind = (g_view==VIEW_ALBUMS)?1:(g_view==VIEW_GENRES)?3:2;
     snprintf(g_drill, MDB_STR, "%s", g_gnames[gi]);
@@ -296,6 +293,11 @@ static void group_cb(lv_event_t *e){
     int keep=g_view; g_view=VIEW_GROUP; (void)keep;
     g_deeplink=0;   /* normal in-library drill: back returns to the category list */
     library_reload();
+}
+static void group_cb(lv_event_t *e){
+    if(lv_event_get_code(e)!=LV_EVENT_SHORT_CLICKED) return;
+    int gi=row_slot_index(lv_event_get_user_data(e));
+    if(gi>=0) group_open(gi);
 }
 /* Long-press an album/artist/genre row -> play the whole group right away
  * (saves drilling in + tapping Play All). Short tap still drills in. */
@@ -314,13 +316,83 @@ static void group_play_cb(lv_event_t *e){
     } else if(!ui_play_list(lt, g_gnames[gi], 1)) return;
     screen_show(SCR_NOWPLAYING);
 }
+int library_open_release(const mdb_album_key_t *key);
+static void preview_close(lv_event_t *e){
+    lv_obj_delete(lv_obj_get_user_data(lv_event_get_target(e)));
+}
+static void preview_entry(const char *title,const char *artist,const char *album){
+    ui_dialog_t d=ui_dialog_menu_create(lv_layer_top());
+    ui_dialog_label(&d,*title?title:"Untitled");
+    if(*artist) ui_dialog_label(&d,artist);
+    if(*album) ui_dialog_label(&d,album);
+    lv_obj_t *ok=ui_dialog_menu_button(&d,"Close",THEME_CLR_TEXT_PRIMARY,preview_close,"library.preview.close");
+    lv_obj_set_user_data(ok,d.scrim);
+    ui_dialog_finalize(&d);
+}
+static void random_entry(int v){
+    if(v==CAT_FOLDERS){folderbrowser_random();return;}
+    if(v==CAT_BOOKS){
+        const book_t *b=books_random();
+        if(b) preview_entry(b->title,b->author,"");
+        else ui_toast("No audiobooks available");
+        return;
+    }
+    if(v==VIEW_HISTORY) v=VIEW_RECENT;
+    /* Build through normal filters and database admission. The first
+     * playlist row is the create action, never a candidate. */
+    g_view=v; g_drill_kind=0; library_reload();
+    if(g_view!=v) return;
+    int n=g_count-(v==VIEW_PLAYLISTS);
+    if(n<=0){ui_toast("No entries");return;}
+    int i=rand()%n;
+    if(v==VIEW_PLAYLISTS) plview_open(g_plids[i],g_plnames[i]);
+    else if(v==VIEW_ARTISTS || v==VIEW_GENRES || v==VIEW_ALBUMS) group_open(i);
+    else {
+        const mdb_song_t *s=v==VIEW_SONGS?g_buf[i]:&g_favs[i];
+        preview_entry(s->title,s->artist,s->album);
+    }
+}
+/* The catalog worker already wakes the UI. Remember one request only
+ * until the user changes view, media, or category. Never start playback. */
+static int pending_kind=-1;
+static uint64_t pending_media,pending_library;
+void library_random_poll(int lit){
+    if(pending_kind<0) return;
+    if(!lit || screen_current()!=SCR_LIBRARY || g_view!=VIEW_MENU ||
+       pending_media!=sd_io_media_generation() || pending_library!=ipc_library_epoch()){
+        pending_kind=-1;
+        return;
+    }
+    const rc_release *rows=NULL;
+    int n=release_catalog_get(&rows);
+    if(n==-2) return;
+    int type=pending_kind,count=0;
+    pending_kind=-1;
+    for(int i=0;i<n;i++) if(rc_matches(rows+i,type)) count++;
+    if(!count){ui_toast(n<0?"Library busy - reopen":"No releases of this type");return;}
+    int pick=rand()%count;
+    for(int i=0;i<n;i++) if(rc_matches(rows+i,type) && pick--==0){
+        mdb_album_key_t key=rows[i].key;
+        if(library_open_release(&key)) g_deeplink=0;
+        return;
+    }
+}
 static void menu_cb(lv_event_t *e){
-    if(lv_event_get_code(e)!=LV_EVENT_CLICKED) return;
+    pending_kind=-1;
+    int random=lv_event_get_code(e)==LV_EVENT_LONG_PRESSED;
+    if(random && ui_press_travel()>=14) return;
     int v=(int)(uintptr_t)lv_event_get_user_data(e);
     if(v>=CAT_RELEASE_ALBUM && v<=CAT_RELEASE_UNKNOWN){
         int type=v==CAT_RELEASE_ALBUM?RELEASE_ALBUM:v==CAT_RELEASE_EP?RELEASE_EP:v==CAT_RELEASE_SINGLE?RELEASE_SINGLE:RELEASE_UNKNOWN;
-        albumwall_show_release(type);return;
+        if(!random){albumwall_show_release(type);return;}
+        pending_kind=type;
+        pending_media=sd_io_media_generation();
+        pending_library=ipc_library_epoch();
+        library_random_poll(1);
+        if(pending_kind>=0) ui_toast("Reading release tags...");
+        return;
     }
+    if(random){random_entry(v);return;}
     if(v==CAT_FOLDERS){ folderbrowser_open(); return; }   /* opens a screen, not a library view */
     if(v==CAT_BOOKS){ books_open(); return; }             /* audiobooks: a screen, not a library view */
     if(v==VIEW_ALBUMS && cfg_get_int("album_view", 0)==1){ albumwall_show(0); return; }
@@ -556,14 +628,44 @@ static void jump_to_letter(char L){
 }
 static void letter_cb(lv_event_t *e){
     if(lv_event_get_code(e)!=LV_EVENT_CLICKED) return;
-    jump_to_letter((char)(intptr_t)lv_event_get_user_data(e));
-    lv_obj_add_flag(g_grid, LV_OBJ_FLAG_HIDDEN);
+    char letter=(char)(intptr_t)lv_event_get_user_data(e);
+    if(screen_current()==SCR_ALBUMWALL) albumwall_jump(letter);
+    else jump_to_letter(letter);
+    library_alphabet_close();
 }
 static void grid_bg_cb(lv_event_t *e){    /* tap outside closes */
-    if(lv_event_get_code(e)==LV_EVENT_CLICKED) lv_obj_add_flag(g_grid, LV_OBJ_FLAG_HIDDEN);
+    if(lv_event_get_code(e)==LV_EVENT_CLICKED) library_alphabet_close();
 }
 static void az_btn_cb(lv_event_t *e){
-    if(lv_event_get_code(e)==LV_EVENT_CLICKED) lv_obj_clear_flag(g_grid, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_t *root=lv_obj_get_parent(lv_event_get_target(e));
+    if(lv_obj_get_parent(g_grid)!=root) lv_obj_set_parent(g_grid,root);
+    lv_obj_set_style_bg_opa(g_grid,screen_current()==SCR_ALBUMWALL?LV_OPA_COVER:LV_OPA_80,0);
+    lv_obj_move_foreground(g_grid);
+    lv_obj_clear_flag(g_grid, LV_OBJ_FLAG_HIDDEN);
+}
+static lv_obj_t *alphabet_button(lv_obj_t *root,int x,int y){
+    lv_obj_t *btn = lv_button_create(root);
+    lv_obj_remove_style_all(btn);
+    lv_obj_set_pos(btn, x, y); lv_obj_set_size(btn, 44, 44);
+    lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(btn, TC(SURFACE_RAISED), 0);
+    lv_obj_set_style_bg_opa(btn, LV_OPA_90, 0);
+    ui_on(btn, az_btn_cb, LV_EVENT_CLICKED, NULL, "library.az_btn", UI_CORE);
+    lv_obj_t *azl=indic_label_create(btn); lv_label_set_text(azl,"A-Z");
+    lv_obj_set_style_text_font(azl,TF(UI_14),0);
+    lv_obj_set_style_text_color(azl,TC(TEXT_PRIMARY),0); lv_obj_center(azl);
+    return btn;
+}
+void library_wall_alphabet(lv_obj_t *root){ alphabet_button(root,259,56); }
+int library_alphabet_open(void){
+    return g_grid && !lv_obj_has_flag(g_grid,LV_OBJ_FLAG_HIDDEN);
+}
+/* Lend the existing grid to Cover Flow. Return it before the wall is rebuilt. */
+void library_alphabet_close(void){
+    if(!g_grid) return;
+    lv_obj_add_flag(g_grid,LV_OBJ_FLAG_HIDDEN);
+    lv_obj_t *root=lv_obj_get_parent(g_az_btn);
+    if(lv_obj_get_parent(g_grid)!=root) lv_obj_set_parent(g_grid,root);
 }
 static void az_show(int on){
     if(on) lv_obj_clear_flag(g_az_btn, LV_OBJ_FLAG_HIDDEN);
@@ -901,7 +1003,8 @@ static void library_reload_read(void){
         for(int i=0;i<(int)(sizeof CATS/sizeof CATS[0]);i++){
             if(!DISKOS_AUDIOBOOKS && CATV[i]==CAT_BOOKS) continue;   /* compile-time gate (DISKOS_AUDIOBOOKS, currently 1): hides the Books row when the audiobook feature is built out */
             lv_obj_t *r = base_row();
-            ui_on(r, menu_cb, LV_EVENT_CLICKED, (void*)(uintptr_t)CATV[i], "library.menu", UI_CORE);
+            ui_on(r, menu_cb, LV_EVENT_SHORT_CLICKED, (void*)(uintptr_t)CATV[i], "library.menu", UI_CORE);
+            ui_on(r, menu_cb, LV_EVENT_LONG_PRESSED, (void*)(uintptr_t)CATV[i], "library.random", UI_CORE);
             row_two(r, tr(CATS[i]), NULL, NULL, KIT_VALUE_COUNT);
             lv_obj_t *ch = indic_label_create(r);
             lv_label_set_text(ch, LV_SYMBOL_RIGHT);
@@ -916,7 +1019,8 @@ static void library_reload_read(void){
         static const int   HCATV[] = { VIEW_MOSTPLAYED, VIEW_RECENT };
         for(int i=0;i<2;i++){
             lv_obj_t *r = base_row();
-            ui_on(r, menu_cb, LV_EVENT_CLICKED, (void*)(uintptr_t)HCATV[i], "library.menu", UI_CORE);
+            ui_on(r, menu_cb, LV_EVENT_SHORT_CLICKED, (void*)(uintptr_t)HCATV[i], "library.menu", UI_CORE);
+            ui_on(r, menu_cb, LV_EVENT_LONG_PRESSED, (void*)(uintptr_t)HCATV[i], "library.random", UI_CORE);
             row_two(r, tr(HCATS[i]), NULL, NULL, KIT_VALUE_COUNT);
             lv_obj_t *ch = indic_label_create(r);
             lv_label_set_text(ch, LV_SYMBOL_RIGHT);
@@ -1375,16 +1479,7 @@ void library_create(lv_obj_t *root){
     lv_obj_add_event_cb(g_list, list_scroll_cb, LV_EVENT_SCROLL_BEGIN, NULL);
 
     /* "A-Z" button (bottom-right) opens the alphabet grid */
-    g_az_btn = lv_button_create(root);
-    lv_obj_remove_style_all(g_az_btn);
-    lv_obj_set_pos(g_az_btn, 302, 158); lv_obj_set_size(g_az_btn, 44, 44);
-    lv_obj_set_style_radius(g_az_btn, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(g_az_btn, TC(SURFACE_RAISED), 0);
-    lv_obj_set_style_bg_opa(g_az_btn, LV_OPA_90, 0);
-    ui_on(g_az_btn, az_btn_cb, LV_EVENT_CLICKED, NULL, "library.az_btn", UI_CORE);
-    lv_obj_t *azl=indic_label_create(g_az_btn); lv_label_set_text(azl,"A-Z");
-    lv_obj_set_style_text_font(azl,TF(UI_14),0);
-    lv_obj_set_style_text_color(azl,TC(TEXT_PRIMARY),0); lv_obj_center(azl);
+    g_az_btn = alphabet_button(root,302,158);
     lv_obj_add_flag(g_az_btn, LV_OBJ_FLAG_HIDDEN);
 
     /* alphabet grid overlay */

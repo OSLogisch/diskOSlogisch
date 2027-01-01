@@ -173,6 +173,11 @@ void bt_notify_player_restart(void);   /* player restarted: forget stale auto-ro
 int  ui_player_settling(void);         /* 1 while the player is still in its post-restart late-init settle window */
 void library_open_album(const char *name);
 void library_open_artist(const char *name);
+void library_random_poll(int lit);
+void library_wall_alphabet(lv_obj_t *root);
+int library_alphabet_open(void);
+void library_alphabet_close(void);
+void albumwall_jump(char letter);
 void albumwall_show_release(int kind); /* filtered keyed releases */
 void albumwall_show(int playlists);       /* reuse Cover Flow for albums or playlists */
 void albumwall_create(lv_obj_t *root);     /* SCR_ALBUMWALL: cover-flow album browser */
@@ -293,6 +298,7 @@ void search_create(lv_obj_t *root);
 void search_refresh(void);
 void ui_clock_refresh(void);
 /* IPC decode seams (frames wired in once decoded) */
+int ui_seek_track(long ms,unsigned generation,uint64_t token);
 int ui_seek_to(long ms);   /* returns 0 if the seek frame was queued, -1 if the send failed */
 int  ui_play_book(const char *path, long resume_ms);  /* 1 = sent */   /* play an audiobook file + resume at resume_ms (0 = start) */
 void ui_cancel_book_resume(void);                      /* end the book session (call on any explicit track change) */
@@ -431,6 +437,7 @@ void home_set_now_playing(const char *title, const char *artist, lv_color_t acce
 void home_set_receiver(const char *title, const char *artist, lv_color_t accent, bool playing);   /* the receiver owns the capsule */
 void home_release_receiver(void);   /* ... until this hands it back to main.c's local pushes */
 void home_set_art_src(const void *src);
+void screen_menu_art_changed(void);
 void home_set_backdrop(const char *src);   /* full-screen blurred album backdrop on Home */
 typedef void (*home_settings_click_cb_t)(void);
 void home_set_settings_click_cb(home_settings_click_cb_t cb);

@@ -4,8 +4,10 @@
 #define BOOKS_H
 #include "lvgl/lvgl.h"
 #include "ipc.h"
+#include "musicdb.h"
 /* Books (SCR_BOOKS): browse audiobooks (.m4b) with saved progress; tap to play + resume. */
 void books_create(lv_obj_t *root);   /* build the screen once (from screens_init) */
+const book_t *books_random(void);
 void books_open(void);               /* (re)build the list from the DB + show SCR_BOOKS */
 void chapters_create(lv_obj_t *root);/* build the chapter-navigation screen once */
 void chapters_open(void);            /* request the current book's chapters + show SCR_CHAPTERS */

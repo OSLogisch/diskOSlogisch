@@ -40,6 +40,23 @@ static void scrim_clip(lv_event_t *e)
         layer->_clip_area.x2 = a.x1 - 1;
 }
 static int s_current = SCR_HOME;
+
+/* Draw the existing Home BMP under the content, preserving the theme
+ * canvas (including grids) when artwork is missing. No extra image buffer. */
+static void menu_art_draw(lv_event_t *e){
+    const void *src=ui_current_backdrop_src();
+    if(!src) return;
+    lv_area_t area;lv_obj_get_coords(lv_event_get_target(e),&area);
+    lv_draw_image_dsc_t image;lv_draw_image_dsc_init(&image);
+    image.src=src;
+    image.opa=LV_OPA_20;
+    lv_draw_image(lv_event_get_layer(e),&image,&area);
+}
+static const int menu_screens[]={SCR_SETTINGS,SCR_SETLIST,SCR_SETTING_DETAIL,SCR_APPS};
+void screen_menu_art_changed(void){
+    for(unsigned i=0;i<sizeof menu_screens/sizeof *menu_screens;i++)
+        if(s_current==menu_screens[i] && s_roots[s_current]) lv_obj_invalidate(s_roots[s_current]);
+}
 /* Permanent drawing figures. Keep existing assignments when adding screens. */
 static const unsigned char s_figure[SCR_COUNT] = {
     [SCR_HOME] = 1, [SCR_LIBRARY] = 2, [SCR_NOWPLAYING] = 3,
@@ -186,6 +203,7 @@ static void transition(int from, int to, int dir)
     lv_obj_t *nw = (to >= 0 && to < SCR_COUNT) ? s_roots[to] : NULL;
     lv_obj_t *od = (from >= 0 && from < SCR_COUNT) ? s_roots[from] : NULL;
 
+    if(from==SCR_ALBUMWALL) library_alphabet_close();
     screen_leave(from, to);
 
     /* Re-sync screens built once, on EVERY entry incl. back-navigation (screen_back also
@@ -538,6 +556,8 @@ void screens_init(void)
     custom_preview_create(s_roots[SCR_CUSTOM_PREVIEW]);
     dnui_create(s_roots[SCR_DEVICE_NAMES]);
     apps_create(s_roots[SCR_APPS]);
+    for(unsigned i=0;i<sizeof menu_screens/sizeof *menu_screens;i++)
+        lv_obj_add_event_cb(s_roots[menu_screens[i]],menu_art_draw,LV_EVENT_DRAW_MAIN_END,NULL);
     blackjack_create(s_roots[SCR_BLACKJACK]);
     listening_stats_create(s_roots[SCR_LISTENING_STATS]);
     nphub_create(s_roots[SCR_NPHUB]);

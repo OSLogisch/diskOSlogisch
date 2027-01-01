@@ -233,6 +233,8 @@ static void *fb_worker(void *arg){
 static const char *fb_basename(const char *p);
 static void fb_rebuild(void);
 static void fb_scan(void);
+static void fb_descend(const char *name);
+static int random_folder;
 static void fb_poll_cb(lv_timer_t *t){
     /* Admission alone misses a pulled card, so a visible poll also asks for a lease: a result
      * is only taken while the medium stayed local, and a card that returns needs a fresh scan. */
@@ -271,6 +273,13 @@ static void fb_poll_cb(lv_timer_t *t){
     }
     fb_fill_stop();
     free(g_ent); g_ent = res.ent; g_nent = res.nent; g_opened = res.opened;
+    if(random_folder && !strcmp(g_dir,FB_ROOT)){
+        random_folder=0;
+        int dirs=0;
+        while(dirs<g_nent && g_ent[dirs].is_dir) dirs++;
+        if(dirs){fb_descend(g_ent[lv_rand(0,dirs-1)].name);return;}
+        ui_toast("No folders available");
+    }
     fb_rebuild();
     lv_timer_del(t); g_fb_poll = NULL;
 }
@@ -479,7 +488,12 @@ void folderbrowser_create(lv_obj_t *root){
     snprintf(g_dir, sizeof g_dir, "%s", FB_ROOT);   /* first content built on open() */
 }
 
+void folderbrowser_random(void){
+    folderbrowser_open();
+    random_folder=1;
+}
 void folderbrowser_open(void){
+    random_folder=0;
     snprintf(g_dir, sizeof g_dir, "%s", FB_ROOT);   /* always (re)enter at the SD root */
     fb_scan();
     screen_show(SCR_FOLDER);

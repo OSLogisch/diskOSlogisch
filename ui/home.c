@@ -224,9 +224,32 @@ static lv_obj_t *make_label(lv_obj_t *parent, const char *text,
     return label;
 }
 
+/* Keep the theme kit's icon label slot (three UTF-8 bytes). Draw the
+ * waveform in its final theme colour without a font or bitmap asset. */
+static void waveform_draw(lv_event_t *e){
+    static const int8_t points[][2]={{-12,0},{-9,0},{-6,-5},{-3,6},{1,-9},{5,4},{8,-3},{10,0},{12,0}};
+    lv_obj_t *icon=lv_event_get_target(e);
+    lv_area_t a;lv_obj_get_coords(icon,&a);
+    int x=(a.x1+a.x2)/2,y=(a.y1+a.y2)/2;
+    lv_draw_line_dsc_t line;lv_draw_line_dsc_init(&line);
+    line.width=2;line.round_start=line.round_end=1;
+    line.color=lv_obj_get_style_text_color(icon,0);
+    for(unsigned i=1;i<sizeof points/sizeof *points;i++){
+        line.p1=(lv_point_precise_t){x+points[i-1][0],y+points[i-1][1]};
+        line.p2=(lv_point_precise_t){x+points[i][0],y+points[i][1]};
+        lv_draw_line(lv_event_get_layer(e),&line);
+    }
+}
+static void waveform_icon(lv_obj_t *icon){
+    lv_label_set_text(icon,"   ");
+    lv_obj_set_size(icon,28,24);
+    lv_obj_clear_flag(icon,LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(icon,waveform_draw,LV_EVENT_DRAW_MAIN_END,NULL);
+}
+
 /* A wide rounded "pill" button: icon + label, left-aligned, vertically centered. */
 static lv_obj_t *make_pill(lv_obj_t *parent, int x, int y, int w, int h,
-                           const char *symbol, const char *text,
+                           const char *text,
                            lv_event_cb_t cb, void *user_data)
 {
     lv_obj_t *btn = lv_button_create(parent);
@@ -235,7 +258,7 @@ static lv_obj_t *make_pill(lv_obj_t *parent, int x, int y, int w, int h,
     lv_obj_set_size(btn, w, h);
     lv_obj_set_style_radius(btn, h / 2, 0);
     lv_obj_set_style_bg_color(btn, TC(SURFACE), 0);
-    lv_obj_set_style_bg_opa(btn, LV_OPA_70, 0);
+    lv_obj_set_style_bg_opa(btn, LV_OPA_60, 0);
     lv_obj_set_style_bg_color(btn, TC(SURFACE_PRESSED), LV_STATE_PRESSED);
     lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, LV_STATE_PRESSED);
     lv_obj_set_style_border_color(btn, TC(OUTLINE_BRIGHT), 0);
@@ -245,7 +268,7 @@ static lv_obj_t *make_pill(lv_obj_t *parent, int x, int y, int w, int h,
     ui_on(btn, cb, LV_EVENT_CLICKED, user_data, "home.library", UI_CORE);   /* the only pill: Library */
 
     lv_obj_t *ic = lv_label_create(btn);
-    lv_label_set_text(ic, symbol);
+    waveform_icon(ic);
     lv_obj_set_style_text_font(ic, TF(UI_24), 0);
     lv_obj_set_style_text_color(ic, TC(TEXT_PRIMARY), 0);
     lv_obj_align(ic, LV_ALIGN_LEFT_MID, 30, 0);
@@ -540,7 +563,7 @@ void home_create(lv_obj_t *root)
 
     /* Library is the primary action: a full-width pill. Apps + Settings live on
      * the swipe-left panel (SCR_APPS). */
-    lv_obj_t *lib_pill = make_pill(root, 80, 162, 200, 52, LV_SYMBOL_DIRECTORY, tr("Library"),
+    lv_obj_t *lib_pill = make_pill(root, 80, 162, 200, 52, tr("Library"),
               nav_event_cb, (void *)(uintptr_t)SCR_LIBRARY);
 
     /* subtle hint that swiping left reveals more */
@@ -617,6 +640,11 @@ void home_create(lv_obj_t *root)
                             g_np_thumb, g_np_art_img, g_np_thumb_glyph, g_np_title, g_np_artist, pp_btn, g_np_state };
         theme_kit()->home(&hp);
     }
+    /* Apply only to filled surfaces. Outline-only kits remain transparent. */
+    if(lv_obj_get_style_bg_opa(lib_pill,0)>LV_OPA_70)
+        lv_obj_set_style_bg_opa(lib_pill,LV_OPA_70,0);
+    if(lv_obj_get_style_bg_opa(g_np_capsule,0)>LV_OPA_70)
+        lv_obj_set_style_bg_opa(g_np_capsule,LV_OPA_70,0);
     lv_async_call(np_fit_async, NULL);   /* after the theme pass has set the final faces */
 }
 
@@ -661,9 +689,9 @@ static void something_home(lv_obj_t *root, lv_obj_t *lib_pill, lv_obj_t *search_
     lv_obj_t *pp = lv_obj_get_parent(g_np_state);          /* play / pause stays on the pill (rule 1: CORE) */
     lv_obj_set_pos(pp, 216, 10); lv_obj_set_size(pp, 44, 44);
     lv_obj_set_style_text_color(g_np_state, TC(ACCENT_PRIMARY), 0);
-    /* two round buttons: Library (folder) and Search (magnifier) */
+    /* two round buttons: Library (waveform) and Search (magnifier) */
     static const struct { int dx; int scr; const char *glyph; int icon; const char *act; } RB[2] = {
-        { -40, SCR_LIBRARY, LV_SYMBOL_DIRECTORY, 0, "home.library" },
+        { -40, SCR_LIBRARY, "", 0, "home.library" },
         {  40, SCR_SEARCH,  "\xEF\x80\x82",       1, "home.search" } };
     for(int i = 0; i < 2; i++){
         lv_obj_t *b = lv_button_create(root);
@@ -678,6 +706,10 @@ static void something_home(lv_obj_t *root, lv_obj_t *lib_pill, lv_obj_t *search_
         lv_obj_set_style_border_width(b, 1, 0);
         ui_on(b, nav_event_cb, LV_EVENT_CLICKED, (void *)(uintptr_t)RB[i].scr, RB[i].act, UI_CORE);
         lv_obj_t *ic = make_label(b, RB[i].glyph, RB[i].icon ? TF(ICON_20) : TF(UI_20), TC(TEXT_PRIMARY));
+        if(RB[i].scr==SCR_LIBRARY){
+            waveform_icon(ic);
+            lv_obj_set_style_bg_opa(b,LV_OPA_70,0);
+        }
         lv_obj_center(ic);
     }
 }

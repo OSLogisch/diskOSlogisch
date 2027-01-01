@@ -2042,7 +2042,7 @@ int ipc_send_automatic(const char *frame, unsigned generation){
 }
 /* Seek that is still owned by the track it was planned for: dispatch re-checks the current track token under
  * the same lock order as ipc_prepare_send (g_recov_mu -> g_mu), so a newer or unavailable track never receives it. */
-int ipc_seek_if_current(long ms, unsigned generation, uint64_t token){
+static int seek_current(long ms,unsigned generation,uint64_t token,int user){
     char frame[32];
     if(ms < 0) ms = 0;
     snprintf(frame, sizeof frame, "01030010%08lX", (unsigned long)ms);
@@ -2054,11 +2054,19 @@ int ipc_seek_if_current(long ms, unsigned generation, uint64_t token){
        g_state.have_track && g_state.player_confirmed &&
        !g_state.provisional && !g_state.path_unavailable &&
        g_state.player_generation == generation &&
-       g_state.playback_token == token)
-        rc = ipc_send_internal(frame, SEND_AUTOMATIC, generation);
+       g_state.playback_token == token && (!user || !g_battery_stop.active)){
+        if(user) g_transport_seq++; /* same recovery cancellation as ipc_send_cmd */
+        rc = ipc_send_internal(frame,user?SEND_USER:SEND_AUTOMATIC,generation);
+    }
     pthread_mutex_unlock(&g_mu);
     pthread_mutex_unlock(&g_recov_mu);
     return rc;
+}
+int ipc_seek_if_current(long ms,unsigned generation,uint64_t token){
+    return seek_current(ms,generation,token,0);
+}
+int ipc_user_seek_if_current(long ms,unsigned generation,uint64_t token){
+    return seek_current(ms,generation,token,1)==0?0:-1;
 }
 #ifdef DISKOS_TEST_BT_PREPARE
 int ipc_prepare_snapshot(track_state_t *out, unsigned *serial, unsigned *playing_frames){

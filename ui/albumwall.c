@@ -425,6 +425,23 @@ void albumwall_drag_end(void){                           /* release: throw a few
     uint32_t dur = (uint32_t)(dist*120.0f) + 130; if(dur > 700) dur = 700;
     aw_anim_to(target, dur);
 }
+void albumwall_jump(char letter){
+    if(g_playlist_mode || !aw_catalogue_ready()) return;
+    for(int i=0;i<g_nalb;i++){
+        /* Filtered releases are ordered by their literal album, while
+         * All Releases uses the database's cached sort-tag buckets. */
+        const char *p=aw_name(i);
+        while(*p==' ') p++;
+        char c=*p>='a' && *p<='z'?*p-'a'+'A':*p;
+        char bucket=g_release_mode<0?mdb_album_bucket(i):c>='A' && c<='Z'?c:'#';
+        if(bucket!=letter) continue;
+        albumwall_drag_cancel();
+        lv_anim_delete(&g_anim_tag,NULL); g_animating=0;
+        aw_apply_pos((float)i);
+        return;
+    }
+    ui_toast("No matching releases");
+}
 void albumwall_play(void){
     if(g_nalb<=0) return;
     if(g_playlist_mode){
@@ -694,6 +711,7 @@ void albumwall_poll_sync(int lit){
     aw_seed_sync();
     if(!g_prefetch) return;
     int indexed=release_catalog_poll();
+    library_random_poll(lit);
     if(indexed && lit && screen_current()==SCR_ALBUMWALL && g_release_wait){albumwall_refresh();}
     else if(lit && screen_current()==SCR_ALBUMWALL && g_release_wait){
         const rc_release *rows;if(release_catalog_get(&rows)!=-2)albumwall_refresh();
@@ -795,6 +813,7 @@ void albumwall_refresh(void){
     for(int i=0;i<AW_LRU;i++) aw_drop(&g_lru[i]);   /* album list may have changed */
     g_off = 0; g_animating = 0; g_drag_on = 0;
 
+    library_alphabet_close();
     lv_obj_clean(g_root);
     for(int c=0;c<AW_CARDS;c++){ g_front[c]=NULL; g_side[c]=NULL; }
     lv_obj_set_style_bg_color(g_root, TC(CANVAS), 0);
@@ -862,4 +881,5 @@ void albumwall_refresh(void){
 
     kit_keep(g_name);kit_keep(g_artist);kit_keep(g_counter);
     aw_render_all(); aw_labels();
+    if(!g_playlist_mode) library_wall_alphabet(g_root);
 }

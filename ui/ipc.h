@@ -154,6 +154,7 @@ int  ipc_send_probe(const char *frame);/* background send (state-sync/health): s
 int  ipc_confirmed_snapshot(unsigned *generation); /* atomic current-generation evidence */
 int  ipc_send_automatic(const char *frame, unsigned generation); /* 0=queued, -1=failed, 1=deferred */
 /* Seek frame sent only while the current track is still the confirmed one with this token; 0=queued, 1=deferred/refused */
+int ipc_user_seek_if_current(long ms,unsigned generation,uint64_t token);
 int  ipc_seek_if_current(long ms, unsigned generation, uint64_t token);
 #ifdef DISKOS_TEST_BT_PREPARE
 int ipc_prepare_snapshot(track_state_t *, unsigned *serial, unsigned *playing_frames);

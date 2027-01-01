@@ -285,8 +285,17 @@ void blackjack_media_update(const track_state_t *st,int playing,int progress){
     pos=pos*202/1000;
     if(media_pos!=pos){media_pos=pos;progress_set(pos);}
     if(media_dirty){
-        media_dirty=0;const char *src=st->have_track?ui_current_thumb_src():NULL;
-        if(src)lv_image_set_src(media_cover,src);
+        media_dirty=0;
+        /* LVGL's streaming BMP decoder cannot transform the file thumb.
+         * Reuse the current RAM cover, or centre-crop the native 42px BMP. */
+        const lv_image_dsc_t *ram=st->have_track?ui_current_cover_dsc():NULL;
+        const void *src=ram?(const void *)ram:st->have_track?ui_current_thumb_src():NULL;
+        if(src){
+            lv_image_set_src(media_cover,src);
+            lv_image_set_scale(media_cover,ram?(36*256+ram->header.w-1)/ram->header.w:256);
+            lv_obj_center(media_cover);
+            lv_obj_invalidate(media_cover);
+        }
         bj_set_visible(media_cover,src!=NULL);bj_set_visible(media_fallback,src==NULL);
     }
 }
@@ -332,7 +341,7 @@ void blackjack_create(lv_obj_t *root){
     media_progress=box(bj_body,79,279,1,2,BJ_COLOR_PROGRESS,1);bj_set_visible(media_progress,0);
     lv_obj_t *art=box(bj_body,88,288,36,36,BJ_COLOR_ART,5);lv_obj_set_style_clip_corner(art,1,0);
     media_fallback=caption(art,36,LV_SYMBOL_AUDIO,THEME_FONT_UI_18,GOLD);
-    media_cover=lv_image_create(art);lv_obj_center(media_cover);lv_image_set_scale(media_cover,219);
+    media_cover=lv_image_create(art);lv_obj_center(media_cover);
     bj_set_visible(media_cover,0);
     media_title=label(bj_body,131,289,67,"No track",font(THEME_FONT_USER_14),INK,LV_TEXT_ALIGN_LEFT);
     media_artist=label(bj_body,131,307,67,"",font(THEME_FONT_USER_14),MUTED,LV_TEXT_ALIGN_LEFT);

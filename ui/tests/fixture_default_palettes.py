@@ -33,3 +33,26 @@ pathlib.Path(".touch-build/fixture_immersive.h").write_text(code)
 ui=pathlib.Path("../lyrics.c").read_text()
 names=("show_timed","lyrics_follow","lyrics_apply_ink","lyrics_create")
 pathlib.Path(".touch-build/fixture_lyrics.h").write_text("\n".join(function(name) for name in names)+"\n")
+
+# Native Home widgets with fixture status text and a synthetic cover.
+ui=pathlib.Path("../home.c").read_text()
+def segment(a,b):
+    start=ui.index(a)
+    return ui[start:ui.index(b,start)]
+code=segment("static lv_obj_t *make_label(", "void home_set_settings_click_cb")
+code+="\nstatic void fixture_home(lv_obj_t *root){\n"
+code+=segment("    /* full-screen blurred album backdrop (same image", "    /* Weather line (populated")
+code+=segment("    /* search button (top-right)", "    if (theme_trait(THEME_TRAIT_MATRIX_CLOCK)) something_home")
+code+=segment("    /* Apply only to filled surfaces", "    lv_async_call(np_fit_async")
+code+="}\n"
+ui=pathlib.Path("../library.c").read_text()
+code+=segment("static void az_btn_cb(", "static void az_show(")
+code+="static void fixture_grid(lv_obj_t *root){\n"
+code+=segment("    /* alphabet grid overlay */","    /* alphabet hint overlay")+"}\n"
+ui=pathlib.Path("../screenmgr.c").read_text()
+code+=function("menu_art_draw").replace("ui_current_backdrop_src()","&sample_cover_dsc")
+ui=pathlib.Path("../settings.c").read_text()
+code+="\n"+segment("static lv_obj_t *make_list(lv_obj_t *root){","/* ---- Custom page")
+code+="\n".join(line for line in ui.splitlines() if line.startswith(("static const char *const GROUPS[]","#define N_GROUPS ")))
+code+="\n"+function("settings_create")+"\n"
+pathlib.Path(".touch-build/fixture_browse.h").write_text(code)
