@@ -177,7 +177,7 @@ if _os == "windows":
         BSD-3-Clause-SpeexDSP-resampler.txt MIT-libplist-jsmn.txt Zlib-LodePNG.txt
         MIT-or-Unlicense-stb_image_write.txt
         HarfBuzz-COPYING SheenBidi-Apache-2.0.txt Unicode-License-v3.txt
-        OFL-Devanagari.txt OFL-Gurmukhi.txt OFL-Lato.txt
+        OFL-Devanagari.txt OFL-Gurmukhi.txt OFL-Lato.txt OFL-Montserrat-Blackjack.txt
         OFL-NotoNaskhArabic.txt OFL-NotoSansHebrew.txt
         BSL-1.0-dlg.txt CC-BY-4.0.txt CPython-3.12.10-Windows-LICENSE.txt
         CPython-3.12.10-Incorporated-Software.txt

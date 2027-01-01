@@ -63,7 +63,7 @@ static void score_height(lv_obj_t *l,int height,const lv_font_t *f){
     lv_obj_set_style_pad_top(l,pad>0?pad:0,0);
 }
 static void set_text(lv_obj_t *l,const char *s){if(strcmp(lv_label_get_text(l),s))lv_label_set_text(l,s);}
-static void visible(lv_obj_t *o,int on){if(on)lv_obj_clear_flag(o,LV_OBJ_FLAG_HIDDEN);else lv_obj_add_flag(o,LV_OBJ_FLAG_HIDDEN);}
+static void bj_set_visible(lv_obj_t *o,int on){if(on)lv_obj_clear_flag(o,LV_OBJ_FLAG_HIDDEN);else lv_obj_add_flag(o,LV_OBJ_FLAG_HIDDEN);}
 static void enabled(lv_obj_t *o,int on){if(on)lv_obj_clear_state(o,LV_STATE_DISABLED);else lv_obj_add_state(o,LV_STATE_DISABLED);}
 static lv_obj_t *button(lv_obj_t *p,int x,int y,int w,int h,theme_blackjack_role_t color,int transparent){
     lv_obj_t *b=lv_button_create(p);lv_obj_remove_style_all(b);lv_obj_set_pos(b,x,y);lv_obj_set_size(b,w,h);
@@ -126,12 +126,12 @@ static void refresh(void){
     format_chips(s,sizeof s,points.points,0);
     lv_obj_set_style_text_font(balance,font(strlen(s)>10?THEME_FONT_UI_16:strlen(s)>7?THEME_FONT_UI_18:THEME_FONT_UI_24),0);set_text(balance,s);
     format_chips(s,sizeof s,points.best,1);set_text(highscore,s);
-    visible(dealer_label,!betting);visible(dealer_cards,!betting);visible(dealer_score,!betting);
-    visible(player_cards,!betting);visible(player_score,!betting);
-    visible(bet_prompt,betting);visible(bet_amount,betting);visible(bet_fill,playing);
-    visible(bet,playing);visible(deal,!playing);
-    visible(dbl,!betting);visible(split,!betting);
-    for(int i=0;i<2;i++){visible(side_play[i],!betting);visible(side_bet[i],betting);}
+    bj_set_visible(dealer_label,!betting);bj_set_visible(dealer_cards,!betting);bj_set_visible(dealer_score,!betting);
+    bj_set_visible(player_cards,!betting);bj_set_visible(player_score,!betting);
+    bj_set_visible(bet_prompt,betting);bj_set_visible(bet_amount,betting);bj_set_visible(bet_fill,playing);
+    bj_set_visible(bet,playing);bj_set_visible(deal,!playing);
+    bj_set_visible(dbl,!betting);bj_set_visible(split,!betting);
+    for(int i=0;i<2;i++){bj_set_visible(side_play[i],!betting);bj_set_visible(side_bet[i],betting);}
     lv_obj_set_style_arc_color(hit_arc,theme_blackjack_color(betting?RED:GREEN),LV_PART_MAIN);
     lv_obj_set_style_arc_color(stand_arc,theme_blackjack_color(betting?GREEN:RED),LV_PART_MAIN);
     if(betting){
@@ -141,7 +141,7 @@ static void refresh(void){
         lv_obj_set_pos(deal,108,188);lv_obj_set_size(deal,144,42);
         lv_obj_set_style_text_font(deal_text,font(THEME_FONT_UI_14),0);set_text(deal_text,"DEAL");caption_center(deal_text,136);
         lv_obj_set_style_bg_color(deal,theme_blackjack_color(GREEN),0);enabled(deal,selected_bet>0);
-        visible(second_cards,0);visible(second_score,0);
+        bj_set_visible(second_cards,0);bj_set_visible(second_score,0);
         int minus=selected_bet>bj_bet_clamp(&points,BJ_BET),plus=selected_bet<points.points;
         enabled(hit,minus);enabled(stand,plus);
         lv_obj_set_style_opa(hit_arc,minus?LV_OPA_COVER:LV_OPA_40,0);
@@ -155,7 +155,7 @@ static void refresh(void){
     lv_obj_set_pos(player_score,two?67:158,two?233:241);lv_obj_set_width(player_score,two?110:44);
     score_height(player_score,two?16:25,font(two?THEME_FONT_UI_12:THEME_FONT_UI_18));
     cards(player_cards,&game.player,0,two);active_score(player_score,&game.player,0);
-    visible(second_cards,two);visible(second_score,two);
+    bj_set_visible(second_cards,two);bj_set_visible(second_score,two);
     lv_obj_set_pos(dbl,71,two?251:241);lv_obj_set_pos(split,211,two?251:241);
     if(two){cards(second_cards,&game.second,0,1);active_score(second_score,&game.second,1);}
     else lv_obj_clean(second_cards);
@@ -166,7 +166,7 @@ static void refresh(void){
         lv_obj_set_style_text_font(deal_text,font(THEME_FONT_UI_12),0);caption_center(deal_text,138);
         lv_obj_set_style_bg_color(deal,theme_blackjack_color(PANEL),0);enabled(deal,1);
     }
-    visible(bet,playing);visible(deal,!playing);
+    bj_set_visible(bet,playing);bj_set_visible(deal,!playing);
     enabled(hit,playing);enabled(stand,playing);
     enabled(split,bj_can_split(&game)&&points.points>=points.stake[0]);
     enabled(dbl,bj_can_double(&game)&&points.points>=points.stake[game.active]);
@@ -271,7 +271,7 @@ static lv_obj_t *transport_button(int x,const char *glyph,const char *cmd,const 
 /* Straight 2px progress bar; the circular player background stays intact.
  * Only the filled width changes when playback progresses. */
 static void progress_set(int pos){
-    visible(media_progress,pos>0);
+    bj_set_visible(media_progress,pos>0);
     if(pos>0)lv_obj_set_width(media_progress,pos);
 }
 void blackjack_media_art(void){media_dirty=1;}
@@ -287,7 +287,7 @@ void blackjack_media_update(const track_state_t *st,int playing,int progress){
     if(media_dirty){
         media_dirty=0;const char *src=st->have_track?ui_current_thumb_src():NULL;
         if(src)lv_image_set_src(media_cover,src);
-        visible(media_cover,src!=NULL);visible(media_fallback,src==NULL);
+        bj_set_visible(media_cover,src!=NULL);bj_set_visible(media_fallback,src==NULL);
     }
 }
 void blackjack_create(lv_obj_t *root){
@@ -329,11 +329,11 @@ void blackjack_create(lv_obj_t *root){
     lv_obj_clear_flag(panel_clip,LV_OBJ_FLAG_OVERFLOW_VISIBLE);
     box(panel_clip,0,-276,360,360,PANEL,LV_RADIUS_CIRCLE);
     box(bj_body,79,279,202,2,BJ_COLOR_PROGRESS_BG,1);
-    media_progress=box(bj_body,79,279,1,2,BJ_COLOR_PROGRESS,1);visible(media_progress,0);
+    media_progress=box(bj_body,79,279,1,2,BJ_COLOR_PROGRESS,1);bj_set_visible(media_progress,0);
     lv_obj_t *art=box(bj_body,88,288,36,36,BJ_COLOR_ART,5);lv_obj_set_style_clip_corner(art,1,0);
     media_fallback=caption(art,36,LV_SYMBOL_AUDIO,THEME_FONT_UI_18,GOLD);
     media_cover=lv_image_create(art);lv_obj_center(media_cover);lv_image_set_scale(media_cover,219);
-    visible(media_cover,0);
+    bj_set_visible(media_cover,0);
     media_title=label(bj_body,131,289,67,"No track",font(THEME_FONT_USER_14),INK,LV_TEXT_ALIGN_LEFT);
     media_artist=label(bj_body,131,307,67,"",font(THEME_FONT_USER_14),MUTED,LV_TEXT_ALIGN_LEFT);
     transport_button(200,LV_SYMBOL_PREV,"0201000C0002","blackjack.prev");

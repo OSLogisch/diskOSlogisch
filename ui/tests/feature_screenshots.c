@@ -147,6 +147,13 @@ const char *ui_route_mac(void){return "AA:BB:CC:DD:EE:FF";}
 void app_launch(const char *exec){(void)exec;}
 void lastfm_open(void){}
 void screen_show(int s){active_screen=s;}int screen_current(void){return active_screen;}
+int cfg_get_int(const char *key,int def){(void)key;return def;}
+int cfg_set_int(const char *key,int v){(void)key;(void)v;return 0;}
+void screen_back(void){}
+int ui_transport_command(const char *cmd){(void)cmd;return -1;}
+int ui_transport_playing(void){return 0;}
+int ui_pp_icon_playing(int playing){return playing;}
+void ui_pp_glyph(lv_obj_t *l,int playing){lv_label_set_text(l,playing?LV_SYMBOL_PAUSE:LV_SYMBOL_PLAY);}
 void ui_toast(const char *s){(void)s;}void ui_set_workmode(int m){(void)m;}
 int mdb_artist_view_plan(const char *s,mdb_plan_t *p){(void)s;(void)p;return 0;}
 int ui_play_plan(mdb_plan_t *p,int id){(void)p;(void)id;return 0;}
@@ -478,35 +485,34 @@ static void render_features(void){
     lv_obj_t *game_root=lv_obj_create(root);lv_obj_remove_style_all(game_root);
     lv_obj_set_size(game_root,360,360);blackjack_create(game_root);
     lv_obj_send_event(tile,LV_EVENT_CLICKED,NULL);assert(active_screen==SCR_BLACKJACK);
-    root=fresh();blackjack_create(root);blackjack_open();
-    assert(lv_spangroup_get_span_count(player_cards)>0);
-    uint8_t deck[52]={7,12,20,6,35,49,11,4}; /* 8 spades, 8 hearts; 10 diamonds, J clubs */
-    bj_deal(&game,deck);refresh();
-    assert(lv_spangroup_get_span_count(dealer_cards)==3);
-    assert(lv_spangroup_get_span_count(player_cards)==4);
-    assert(lv_spangroup_get_span_count(second_cards)==0);
+    root=fresh();started=0;blackjack_create(root);blackjack_open();
+    assert(phase==BJ_UI_BET && lv_obj_has_flag(player_cards,LV_OBJ_FLAG_HIDDEN));
+    uint8_t deck[52]={7,12,20,6,35,49,11,4};
+    assert(bj_points_deal(&points,selected_bet));
+    bj_deal(&game,deck);phase=BJ_UI_PLAY;refresh();
+    assert(lv_obj_get_child_count(dealer_cards)==2);
+    assert(lv_obj_get_child_count(player_cards)==2);
+    assert(lv_obj_get_child_count(second_cards)==0);
     lv_font_glyph_dsc_t glyph;
     const uint32_t suit_codes[]={0x2660,0x2663,0x2665,0x2666};
-    for(unsigned i=0;i<4;i++)assert(lv_font_get_glyph_dsc(&bj_suit_font,&glyph,suit_codes[i],0) && glyph.box_w==12 && !glyph.is_placeholder);
+    for(unsigned i=0;i<4;i++){
+        assert(lv_font_get_glyph_dsc(&bj_suit_compact_font,&glyph,suit_codes[i],0) && glyph.box_w==12 && !glyph.is_placeholder);
+        assert(lv_font_get_glyph_dsc(&bj_suit_large_font,&glyph,suit_codes[i],0) && glyph.box_w==24 && !glyph.is_placeholder);
+    }
     capture("blackjack");
-    assert(bj_split(&game));refresh();
-    assert(lv_spangroup_get_span_count(player_cards)==4 && lv_spangroup_get_span_count(second_cards)==4);
+    assert(bj_points_split(&points,&game));refresh();
+    assert(lv_obj_get_child_count(player_cards)==2 && lv_obj_get_child_count(second_cards)==2);
     capture("blackjack-split");
     assert(lv_font_get_line_height(lv_obj_get_style_text_font(player_score,0))<=20);
     assert(!strncmp(lv_label_get_text(player_score),"> ",2));
-    assert(lv_obj_get_style_text_decor(player_score,0)==LV_TEXT_DECOR_UNDERLINE);
-    assert(lv_obj_get_style_text_decor(second_score,0)==LV_TEXT_DECOR_NONE);
+    assert(strncmp(lv_label_get_text(second_score),"> ",2));
     if(!fixture_palette){fixture_accent=0xff6961;refresh();capture("blackjack-identical-red-accent");}
     bj_stand(&game);refresh();assert(!strncmp(lv_label_get_text(second_score),"> ",2));
     capture("blackjack-hand-two");
     if(!fixture_palette){fixture_light=1;fixture_accent=0xa50e18;root=fresh();blackjack_create(root);
         refresh();capture("blackjack-light-red-accent");fixture_light=0;fixture_accent=0xff375f;}
-    /* Simulate a header consuming another 48px. Actions remain scrollable. */
-    lv_obj_set_height(blackjack_scroller(),216);lv_obj_update_layout(root);
-    assert(lv_obj_get_scroll_bottom(blackjack_scroller())>0);
-    lv_obj_scroll_to_y(blackjack_scroller(),1000,LV_ANIM_OFF);lv_obj_update_layout(root);
-    lv_area_t v,btn;lv_obj_get_coords(blackjack_scroller(),&v);lv_obj_get_coords(deal,&btn);
-    assert(btn.y1>=v.y1 && btn.y2<=v.y2);
+    lv_obj_update_layout(root);
+    assert(!blackjack_scroller() && lv_obj_get_height(bj_body)==360);
     root=fresh();listening_stats_create(root);
     sqlite3 *d=open_db(1);assert(d);sqlite3_exec(d,"DELETE FROM LISTEN_LOG",NULL,NULL,NULL);
     assert(sqlite3_exec(d,"INSERT INTO LISTEN_LOG(AT,PATH,TITLE,ARTIST,ALBUM,MS,PLAYS) VALUES"

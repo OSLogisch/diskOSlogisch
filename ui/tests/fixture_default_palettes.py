@@ -6,6 +6,12 @@ for name in ("DEFAULT_DARK","DEFAULT_LIGHT"):
     match=re.search(r"static const uint32_t "+name+r"\[THEME_CLR_COUNT\] = \{[\s\S]*?\n\};",src)
     if not match: raise SystemExit("Missing palette "+name)
     out.append(match.group())
+# Use the game's production palette and weighted faces in the screenshot test.
+out.append('#include "blackjack_type.h"')
+for name in ("theme_blackjack_color","theme_blackjack_font"):
+    match=re.search(r"^[^\n]*\b"+name+r"\([^\n]*\)\s*\{[\s\S]*?^\}",src,re.M)
+    if not match: raise SystemExit("Missing theme function "+name)
+    out.append(match.group())
 pathlib.Path(".touch-build/fixture_default_palettes.h").write_text("\n".join(out)+"\n")
 
 # Extract the actual overlay builder and drawing/animation functions rather
