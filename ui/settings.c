@@ -1432,7 +1432,7 @@ static lv_obj_t *setting_card(lv_obj_t *list){
     lv_obj_set_size(row, 268, 50);   /* every list's rows are 268 wide (Library's): one margin everywhere */
     lv_obj_set_style_radius(row, 12, 0);
     lv_obj_set_style_bg_color(row, TC(SURFACE), 0);
-    lv_obj_set_style_bg_opa(row, LV_OPA_70, 0);
+    lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_color(row, TC(SURFACE_PRESSED), LV_STATE_PRESSED);
     lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
     return row;
@@ -1654,7 +1654,7 @@ static void cf_paint(void){   /* in place: a row cannot delete itself inside its
     for(int k = 0; k < CUSTOM_OV_FONT_COUNT; k++){
         if(!g_cf_row[k]) continue;
         lv_obj_set_style_bg_color(g_cf_row[k], k == f ? TC(SURFACE_SELECTED) : TC(SURFACE), 0);
-        lv_obj_set_style_bg_opa(g_cf_row[k], k == f || !theme_trait(THEME_TRAIT_FLAT_LISTS) ? LV_OPA_COVER : LV_OPA_TRANSP, 0);   /* selected rows and all non-flat rows use COVER; unselected flat-list rows stay transparent */
+        lv_obj_set_style_bg_opa(g_cf_row[k], LV_OPA_COVER, 0);
         if(k == f) lv_obj_remove_flag(g_cf_ck[k], LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(g_cf_ck[k], LV_OBJ_FLAG_HIDDEN);
     }
 }

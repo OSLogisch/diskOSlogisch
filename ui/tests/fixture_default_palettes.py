@@ -46,6 +46,8 @@ code+=segment("    /* search button (top-right)", "    if (theme_trait(THEME_TRA
 code+=segment("    /* Apply only to filled surfaces", "    lv_async_call(np_fit_async")
 code+="}\n"
 ui=pathlib.Path("../library.c").read_text()
+code+=function("hdr_btn")+"\n"
+code+=segment("static lv_obj_t *g_album_bg;", "static void add_album_cover_header")
 code+=segment("static void az_btn_cb(", "static void az_show(")
 code+="static void fixture_grid(lv_obj_t *root){\n"
 code+=segment("    /* alphabet grid overlay */","    /* alphabet hint overlay")+"}\n"
@@ -55,4 +57,6 @@ ui=pathlib.Path("../settings.c").read_text()
 code+="\n"+segment("static lv_obj_t *make_list(lv_obj_t *root){","/* ---- Custom page")
 code+="\n".join(line for line in ui.splitlines() if line.startswith(("static const char *const GROUPS[]","#define N_GROUPS ")))
 code+="\n"+function("settings_create")+"\n"
+ui=pathlib.Path("../tools/diskos_artdec.c").read_text()
+code+=segment("static const int BLUR_BOXES_S19", "static unsigned char px8").replace("bmalloc(", "malloc(").replace("bfree(", "free(")
 pathlib.Path(".touch-build/fixture_browse.h").write_text(code)

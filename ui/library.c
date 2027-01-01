@@ -643,20 +643,24 @@ static void az_btn_cb(lv_event_t *e){
     lv_obj_move_foreground(g_grid);
     lv_obj_clear_flag(g_grid, LV_OBJ_FLAG_HIDDEN);
 }
-static lv_obj_t *alphabet_button(lv_obj_t *root,int x,int y){
+static lv_obj_t *alphabet_button(lv_obj_t *root,int wall){
     lv_obj_t *btn = lv_button_create(root);
     lv_obj_remove_style_all(btn);
-    lv_obj_set_pos(btn, x, y); lv_obj_set_size(btn, 44, 44);
-    lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(btn, TC(SURFACE_RAISED), 0);
-    lv_obj_set_style_bg_opa(btn, LV_OPA_90, 0);
+    lv_obj_set_size(btn, 44, 44);
+    if(wall) lv_obj_align(btn, LV_ALIGN_TOP_MID, 0, 14);
+    else {
+        lv_obj_set_pos(btn, 302, 158);
+        lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_color(btn, TC(SURFACE_RAISED), 0);
+        lv_obj_set_style_bg_opa(btn, LV_OPA_90, 0);
+    }
     ui_on(btn, az_btn_cb, LV_EVENT_CLICKED, NULL, "library.az_btn", UI_CORE);
-    lv_obj_t *azl=indic_label_create(btn); lv_label_set_text(azl,"A-Z");
+    lv_obj_t *azl=indic_label_create(btn); lv_label_set_text(azl,wall?"A–Z":"A-Z");
     lv_obj_set_style_text_font(azl,TF(UI_14),0);
     lv_obj_set_style_text_color(azl,TC(TEXT_PRIMARY),0); lv_obj_center(azl);
     return btn;
 }
-void library_wall_alphabet(lv_obj_t *root){ alphabet_button(root,259,56); }
+void library_wall_alphabet(lv_obj_t *root){ alphabet_button(root,1); }
 int library_alphabet_open(void){
     return g_grid && !lv_obj_has_flag(g_grid,LV_OBJ_FLAG_HIDDEN);
 }
@@ -800,7 +804,31 @@ static void hdr_btn(lv_obj_t *row, int x, const char *txt, lv_event_cb_t cb){
 }
 /* Album detail header: the album cover on top (from the art cache) with the artist beneath it, shown
  * above the Play All / Shuffle row for an album drill - from EITHER the list view or the cover flow. */
-static int g_hdr_cover_ctr;
+static lv_obj_t *g_album_bg;
+static void album_art_clear(void){
+    if(g_album_bg){
+        lv_obj_delete(g_album_bg);
+        g_album_bg = NULL;
+    }
+}
+static void album_art_show(lv_obj_t *root, lv_obj_t *row, int offset,
+                           const void *cover, const void *blur){
+    g_album_bg = lv_image_create(root);
+    lv_obj_null_on_delete(&g_album_bg);
+    lv_image_set_src(g_album_bg, blur);
+    /* Blend into the theme canvas so light themes retain dark text contrast. */
+    lv_obj_set_style_image_opa(g_album_bg, LV_OPA_20, 0);
+    lv_obj_move_background(g_album_bg);
+
+    lv_obj_t *tile = lv_obj_create(row);
+    lv_obj_remove_style_all(tile);
+    lv_obj_remove_flag(tile, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_size(tile, 148, 148);
+    lv_obj_align(tile, LV_ALIGN_TOP_MID, offset, 10);
+    lv_obj_set_style_radius(tile, 10, 0);
+    lv_obj_set_style_clip_corner(tile, true, 0);
+    lv_image_set_src(lv_image_create(tile), cover);
+}
 static void add_album_cover_header(const char *album, const char *artist){
     lv_obj_t *r = lv_obj_create(g_list);
     lv_obj_remove_style_all(r);
@@ -812,23 +840,23 @@ static void add_album_cover_header(const char *album, const char *artist){
     lv_obj_clear_flag(r, LV_OBJ_FLAG_SCROLLABLE);
     const int CX = 7;   /* the list sits at x30/w286 (centre 173); +7 puts TOP_MID content at screen-centre 180 */
 
-    /* Resolve the album's cached 148px cover (first track that has one) into a ROTATING /tmp file so
-     * LVGL's image cache can't serve a previous album's bitmap for a reused filename. */
-    char src[64]; src[0] = 0;
+    /* Both BMPs come from one cache entry. Reuse a single pair in tmpfs. */
+    const char *src = "A:/tmp/album_hdr.bmp", *blur = "A:/tmp/album_bg.bmp";
+    int found = 0;
     int ids[6]; int n = g_keyed?mdb_album_key_song_ids(&g_release_key,ids,6):mdb_album_track_ids(album, ids, 6);
     if(n>6)n=6;
     for(int i=0;i<n;i++){
         char track[TRACK_PATH_MAX]; track[0]=0;
-        char tmp[48]; snprintf(tmp, sizeof tmp, "/tmp/album_hdr%d.bmp", g_hdr_cover_ctr & 3);
-        if(mdb_song_path(ids[i], track, sizeof track)>0 && track[0] && artcache_get_cover(track, tmp)==0){
-            snprintf(src, sizeof src, "A:%s", tmp); g_hdr_cover_ctr++;
+        if(mdb_song_path(ids[i], track, sizeof track)>0 && track[0] &&
+           artcache_get(track, src+2, NULL, blur+2)==0){
+            lv_image_cache_drop(src);
+            lv_image_cache_drop(blur);
+            found = 1;
             break;
         }
     }
-    if(src[0]){
-        lv_obj_t *img = lv_image_create(r);
-        lv_image_set_src(img, src);                         /* native 148x148 BMP (no scale/rotate: SW renderer) */
-        lv_obj_align(img, LV_ALIGN_TOP_MID, CX, 10);
+    if(found){
+        album_art_show(lv_obj_get_parent(g_list), r, CX, src, blur);
     } else {                                                /* art-less album -> dark tile with its initial */
         lv_obj_t *ph = lv_obj_create(r);
         lv_obj_remove_style_all(ph);
@@ -974,6 +1002,7 @@ static void library_reload_read(void){
     if(g_lhint){ lv_obj_add_flag(g_lhint, LV_OBJ_FLAG_HIDDEN); g_lhint_ch = 0; if(g_lhint_timer) lv_timer_pause(g_lhint_timer); }  /* don't leave a stale A-Z hint across views */
     artist_page_clear();
     fill_stop();              /* cancel any in-flight stream before wiping rows */
+    album_art_clear();
     lv_obj_clean(g_list);
     g_count = 0;
     g_has_header = 0;
@@ -1479,7 +1508,7 @@ void library_create(lv_obj_t *root){
     lv_obj_add_event_cb(g_list, list_scroll_cb, LV_EVENT_SCROLL_BEGIN, NULL);
 
     /* "A-Z" button (bottom-right) opens the alphabet grid */
-    g_az_btn = alphabet_button(root,302,158);
+    g_az_btn = alphabet_button(root,0);
     lv_obj_add_flag(g_az_btn, LV_OBJ_FLAG_HIDDEN);
 
     /* alphabet grid overlay */

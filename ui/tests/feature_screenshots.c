@@ -92,7 +92,14 @@ const lv_font_t *theme_font_fixed(theme_font_role_t r){
     default:return &lv_font_montserrat_16;
     }
 }
+LV_FONT_DECLARE(font_intl_14)
 const lv_font_t *theme_font(theme_font_role_t r){
+    if(r==THEME_FONT_UI_14){
+        static lv_font_t face;
+        face=*theme_font_fixed(r);
+        face.fallback=&font_intl_14;
+        return &face;
+    }
     if(r==THEME_FONT_USER_18)r=fixture_size==0?THEME_FONT_USER_16:fixture_size==2?THEME_FONT_USER_20:r;
     else if(r==THEME_FONT_USER_16&&fixture_size==0)r=THEME_FONT_USER_14;
     return theme_font_fixed(r);
@@ -487,15 +494,52 @@ static void render_features(void){
         lv_obj_remove_event_cb(page,menu_art_draw);
         page=fresh();
         lv_obj_t *library=lv_obj_create(page);lv_obj_add_flag(library,LV_OBJ_FLAG_HIDDEN);
-        g_az_btn=alphabet_button(library,302,158);fixture_grid(library);
-        ui_header(page,"All Releases");library_wall_alphabet(page);
+        g_az_btn=alphabet_button(library,0);fixture_grid(library);
+        lv_obj_set_pos(ui_header(page,"All Releases"),65,AW_TITLE_Y);library_wall_alphabet(page);
         active_screen=SCR_ALBUMWALL;
+        lv_obj_t *az=lv_obj_get_child(page,-1);
+        lv_obj_update_layout(page);
+        assert(lv_obj_get_x(az)==158 && lv_obj_get_height(az)==44);
+        assert(lv_obj_get_style_bg_opa(az,0)==LV_OPA_TRANSP);
+        lv_font_glyph_dsc_t dash;
+        assert(lv_font_get_glyph_dsc(TF(UI_14),&dash,0x2013,0) && !dash.is_placeholder);
         lv_obj_send_event(lv_obj_get_child(page,-1),LV_EVENT_CLICKED,NULL);
         assert(library_alphabet_open() && lv_obj_get_parent(g_grid)==page);
         capture("release-alphabet");
         library_alphabet_close();
         assert(!library_alphabet_open() && lv_obj_get_parent(g_grid)==library);
         active_screen=SCR_HOME;
+        page=fresh();
+        ui_header(page,"Orbit");
+        lv_obj_t *row=panel(page,286,196);
+        lv_obj_set_pos(row,30,70);
+        static uint32_t pixels[148*148];
+        static const lv_image_dsc_t cover={
+            .header={.magic=LV_IMAGE_HEADER_MAGIC,.cf=LV_COLOR_FORMAT_ARGB8888,.w=148,.h=148,.stride=592},
+            .data_size=sizeof pixels,.data=(const uint8_t*)pixels
+        };
+        for(int y=0;y<148;y++)for(int x=0;x<148;x++)
+            pixels[y*148+x]=sample_cover[(y*360/148)*360+x*360/148];
+        /* Stand in for the cached backdrop using the device decoder's blur. */
+        static uint16_t rgb[360*360*3];
+        for(int i=0;i<360*360;i++)for(int c=0;c<3;c++)
+            rgb[i*3+c]=((sample_cover[i]>>(8*c))&255)<<8;
+        assert(!blur(rgb,360));
+        for(int i=0;i<360*360;i++){
+            sample_cover[i]=0xff000000;
+            for(int c=0;c<3;c++)sample_cover[i]|=(uint32_t)(rgb[i*3+c]>>8)<<(8*c);
+        }
+        lv_image_cache_drop(&sample_cover_dsc);
+        album_art_show(page,row,7,&cover,&sample_cover_dsc);
+        lv_obj_t *artist=text(row,"Luna",240,16,1);
+        lv_obj_align(artist,LV_ALIGN_TOP_MID,7,166);
+        lv_obj_t *buttons=panel(page,286,52);
+        lv_obj_set_pos(buttons,30,270);
+        hdr_btn(buttons,16,LV_SYMBOL_PLAY " Play All",cat_cb);
+        hdr_btn(buttons,156,LV_SYMBOL_SHUFFLE " Shuffle",cat_cb);
+        capture("release-detail");
+        album_art_clear();
+        assert(!g_album_bg);
     }
     lv_obj_t *root=fresh();apps_create(root);
     /* The actual production app tile is the third built-in entry. */
@@ -639,7 +683,7 @@ static void test_stats_checkpoints(void){
 }
 static void render_coverflow_captions(void){
     for(fixture_size=0;fixture_size<3;fixture_size++){
-        lv_obj_t *root=fresh();ui_header(root,"All Releases");
+        lv_obj_t *root=fresh();lv_obj_set_pos(ui_header(root,"All Releases"),65,AW_TITLE_Y);
         library_wall_alphabet(root);
         lv_obj_t *cover=panel(root,148,148);lv_obj_align(cover,LV_ALIGN_TOP_MID,0,AW_COVER_Y);
         lv_obj_set_style_bg_color(cover,TC(ART_WALL_FRONT),0);lv_obj_set_style_bg_opa(cover,LV_OPA_COVER,0);
