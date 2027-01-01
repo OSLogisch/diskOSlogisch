@@ -317,3 +317,11 @@ Ordinary production qualification is unchanged.
 
 Pinned candidate `312850a0c733918f03f412f755e14ad2aa4dc5f3` includes saved WLAN management and persistent release identities, including same-title album/single separation in native and web libraries, through `02e4242daacd4238a8b5a5deafa4c5234ad71be5`.
 Its direct release-only child must pass every existing software qualification, key, signature, artifact and publication check, and the independent owner review of the protected signing environment on the exact run. Physical Disc acceptance remains outstanding. All ordinary production requirements are unchanged.
+
+### One-time 1.3.22 WLAN test (pending owner approval)
+
+Run 53083119412 failed server proof before publication of 1.3.21. Leave that tag intact.
+Candidate `d4c588c49fa9a3b30a04da074b311d4173979a7e` preserves the station lease during disconnect and checks the live SSID, station mode and hotspot ownership.
+After fast-forward integration, manually dispatch `logisch-test-release-1322.yml` on main only with owner authorization.
+The direct release-only child must pass all qualification, provenance, signature and publication checks, including owner review of the exact signing run.
+Physical Disc acceptance is outstanding. Verify disconnect and reconnect, saved profiles, and warm and cold hotspot return on hardware.
