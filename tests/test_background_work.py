@@ -17,12 +17,30 @@ def section(file, start, end):
 def check(code):
     with tempfile.TemporaryDirectory() as tmp:
         exe = Path(tmp) / "probe"
-        subprocess.run(["cc", "-std=c11", "-Wall", "-Werror", "-xc", "-", "-o", exe],
+        subprocess.run(["cc", "-std=c11", "-D_POSIX_C_SOURCE=200809L", "-Wall", "-Werror", "-xc", "-", "-o", exe],
                        input="#include <assert.h>\n" + code, text=True, check=True)
         subprocess.run([exe], check=True)
 
 
 class BackgroundWork(unittest.TestCase):
+    def test_saved_network_menu_matches_complete_ssids(self):
+        check(r"""
+        #include <stdio.h>
+        #include <string.h>
+        struct { int n; struct {char ssid[64];} nets[3]; unsigned char saved[3]; } g_work;
+        """ + section("wifi.c", "static int wifi_ssid_decode(", "static int wifi_lease_ready(")
+            + section("wifi.c", "static void wifi_mark_saved(", "static void wifi_scan_snapshot(void){") + r"""
+        int main(void){
+            g_work.n=3;
+            strcpy(g_work.nets[0].ssid,"Cafe");
+            strcpy(g_work.nets[1].ssid,"Cafe A");
+            strcpy(g_work.nets[2].ssid,"Home");
+            char rows[]="network id\tssid\tbssid\n1\tCafe\\x20A\tany\t\n2\tHome";
+            wifi_mark_saved(rows);
+            assert(!g_work.saved[0]&&g_work.saved[1]&&!g_work.saved[2]);
+        }
+        """)
+
     def test_station_release(self):
         check("""
         #include <stdint.h>

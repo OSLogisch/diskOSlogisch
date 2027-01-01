@@ -64,13 +64,14 @@ struct wnet { char ssid[64]; int sig; int secured; int connected; };
 
 /* The worker owns all supplicant, DHCP and transaction state below. The UI owns
  * objects and config; neither side reads the other's mutable state. */
-enum { WIFI_POWER=1,WIFI_CONNECT,WIFI_FORGET,WIFI_RELOAD };
+enum { WIFI_POWER=1,WIFI_CONNECT,WIFI_FORGET,WIFI_RELOAD,WIFI_DISCONNECT };
 enum { WIFI_SCAN=1,WIFI_DETAILS=2,WIFI_INPUT=4 };
 struct wifi_request { unsigned epoch; int kind,on; char ssid[64],key[64]; int has_key; };
 struct wifi_snapshot {
     unsigned epoch,player,toast_seq,password_seq,password_epoch,password_player;
     int ready,online,seed,reloaded,n,scanning;
     char ssid[64],ip[32],info[7][64],toast[128],password_ssid[64];
+    unsigned char saved[WNET_MAX];
     struct wnet nets[WNET_MAX];
 };
 static pthread_mutex_t wifi_mu=PTHREAD_MUTEX_INITIALIZER;
@@ -1182,21 +1183,21 @@ void wifi_info_create(lv_obj_t *root){
     lv_obj_add_flag(g_info_list, LV_OBJ_FLAG_SCROLL_MOMENTUM);
 }
 
-/* A tappable destructive-action row appended to the details list (Forget). */
-static void info_action_row(const char *label, lv_event_cb_t cb){
+
+static void info_action_row(const char *label, lv_event_cb_t cb,int danger){
     lv_obj_t *r = lv_button_create(g_info_list);
     lv_obj_remove_style_all(r);
     lv_obj_set_size(r, 250, 44);
     lv_obj_set_style_radius(r, 8, 0);
-    lv_obj_set_style_bg_color(r, TC(DANGER_SURFACE), 0);
+    lv_obj_set_style_bg_color(r, danger?TC(DANGER_SURFACE):TC(SURFACE), 0);
     lv_obj_set_style_bg_opa(r, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(r, TC(DANGER_SURFACE_PRESSED), LV_STATE_PRESSED);
+    lv_obj_set_style_bg_color(r, danger?TC(DANGER_SURFACE_PRESSED):TC(SURFACE_PRESSED), LV_STATE_PRESSED);
     lv_obj_clear_flag(r, LV_OBJ_FLAG_SCROLLABLE);
     ui_on(r, cb, LV_EVENT_CLICKED, NULL, "wifi.cb", UI_CORE);
     lv_obj_t *t = lv_label_create(r);
     lv_label_set_text(t, label); lv_obj_center(t);
     lv_obj_set_style_text_font(t, TF(UI_14), 0);
-    lv_obj_set_style_text_color(t, TC(STATUS_DANGER), 0);
+    lv_obj_set_style_text_color(t, danger?TC(STATUS_DANGER):TC(TEXT_PRIMARY), 0);
 }
 static char g_info_ssid[64];   /* the exact SSID shown on the details screen (retained for Forget) */
 /* Remove EVERY saved network whose SSID EXACTLY equals `ssid`, then persist. 1 if any removed.
@@ -1258,27 +1259,71 @@ static void info_value(unsigned row, const char *value){
     if(strcmp(lv_label_get_text(g_info_values[row]), text)) lv_label_set_text(g_info_values[row], text);
 }
 static void wifi_info_refresh(void){
-    if(!g_info_list || !g_info_count) return;
+    if(!g_info_list || g_info_count!=7) return;
     info_value(0,g_info_ssid);
     for(unsigned i=1;i<7;i++) info_value(i,
         wifi_control_on() && !strcmp(g_view.ssid,g_info_ssid) ? g_view.info[i] : "");
 }
-void wifi_info_open(void){
-
-    snprintf(g_info_ssid,sizeof g_info_ssid,"%s",g_view.ssid);
+static int menu_secure;
+static void wifi_menu(lv_event_t *e);
+static void menu_clear(void){
+    lv_obj_clean(g_info_list);
+    g_info_count=0;
+    lv_obj_scroll_to_y(g_info_list,0,LV_ANIM_OFF);
+}
+static void confirm_forget(lv_event_t *e){
+    (void)e;
+    menu_clear();
+    info_row("Forget network?",g_info_ssid);
+    info_action_row(tr("Cancel"),wifi_menu,0);
+    info_action_row(tr("Forget This Network"),wifi_forget_cb,1);
+}
+static void menu_details(lv_event_t *e){
+    (void)e;
     wifi_hint(WIFI_DETAILS);
-    lv_obj_clean(g_info_list); g_info_count = 0;
+    menu_clear();
     info_row("Network", g_info_ssid); info_row("IP Address", "");
     info_row("Router", ""); info_row("Signal", ""); info_row("Security", "");
     info_row("Frequency", ""); info_row("BSSID", "");
-    info_action_row(tr("Forget This Network"), wifi_forget_cb);
-    wifi_info_refresh(); screen_show(SCR_WIFI_INFO);
+    info_action_row(tr("Forget This Network"), confirm_forget,1);
+    wifi_info_refresh();
+}
+void wifi_info_open(void){
+    snprintf(g_info_ssid,sizeof g_info_ssid,"%s",g_view.ssid);
+    menu_secure=0;
+    for(int i=0;i<g_view.n;i++)if(g_view.nets[i].connected)menu_secure=g_view.nets[i].secured;
+    menu_details(NULL);
+    screen_show(SCR_WIFI_INFO);
+}
+static void menu_connect(lv_event_t *e){
+    (void)e;
+    if(wifi_control_on())wifi_submit_connect(g_info_ssid,menu_secure?"":NULL);
+    screen_return_to(SCR_WIFI);wifi_open();
+}
+static void menu_disconnect(lv_event_t *e){
+    (void)e;
+    if(wifi_control_on())wifi_submit(WIFI_DISCONNECT,g_info_ssid,NULL,-1);
+    screen_return_to(SCR_WIFI);wifi_open();
+}
+static void menu_password(lv_event_t *e){
+    (void)e;
+    snprintf(g_pending_ssid,sizeof g_pending_ssid,"%s",g_info_ssid);
+    kbinput_open_password(tr("Change Password"),"",psk_done);
+}
+static void wifi_menu(lv_event_t *e){
+    (void)e;
+    menu_clear();
+    info_row("Network",g_info_ssid);
+    if(!strcmp(g_info_ssid,g_view.ssid))info_action_row(tr("Disconnect"),menu_disconnect,0);
+    else info_action_row(tr("Connect"),menu_connect,0);
+    info_action_row(tr("Details"),menu_details,0);
+    if(menu_secure)info_action_row(tr("Change Password"),menu_password,0);
+    info_action_row(tr("Forget This Network"),confirm_forget,1);
 }
 
 /* ---- scan list ---------------------------------------------------------- */
 static void row_free_cb(lv_event_t *e){ free(lv_obj_get_user_data(lv_event_get_target(e))); }
 static void net_cb(lv_event_t *e){
-    if(lv_event_get_code(e)!=LV_EVENT_CLICKED) return;
     lv_obj_t *row = lv_event_get_target(e);
     const char *ssid = (const char*)lv_obj_get_user_data(row);
     intptr_t flags = (intptr_t)lv_event_get_user_data(e);
@@ -1286,6 +1331,12 @@ static void net_cb(lv_event_t *e){
     int connected = flags & 2;
     if(!ssid || !ssid[0]) return;
     if(!wifi_control_on()) return;
+    if(lv_event_get_code(e)==LV_EVENT_LONG_PRESSED){
+        snprintf(g_info_ssid,sizeof g_info_ssid,"%s",ssid);
+        menu_secure=secured;
+        wifi_menu(NULL);screen_show(SCR_WIFI_INFO);
+        return;
+    }
     if(connected){
         wifi_info_open();                 /* tap the joined network -> details */
     } else if(secured){
@@ -1322,7 +1373,10 @@ static void add_net_row(const char *ssid, int signal, int secured, int connected
     char *dup = strdup(ssid);
     lv_obj_set_user_data(r, dup);
     intptr_t flags = (secured?1:0) | (connected?2:0);
-    ui_on(r, net_cb, LV_EVENT_CLICKED, (void*)flags, "wifi.net", UI_CORE);
+    int known=connected;
+    for(int i=0;i<g_view.n;i++)if(g_view.saved[i]&&!strcmp(g_view.nets[i].ssid,ssid))known=1;
+    if(known)ui_on(r,net_cb,LV_EVENT_LONG_PRESSED,(void*)flags,"wifi.menu",UI_CORE);
+    ui_on(r, net_cb, known?LV_EVENT_SHORT_CLICKED:LV_EVENT_CLICKED, (void*)flags, "wifi.net", UI_CORE);
     lv_obj_add_event_cb(r, row_free_cb, LV_EVENT_DELETE, NULL);
 
     int tx = 12;
@@ -1683,6 +1737,15 @@ static void wifi_snapshot_read(void){
     }
     g_work.scanning=g_scanning;
 }
+static void wifi_mark_saved(char *buf){
+    char *save=NULL;
+    for(char *line=strtok_r(buf,"\n",&save);line;line=strtok_r(NULL,"\n",&save)){
+        if(*line<'0'||*line>'9')continue;
+        char *a=strchr(line,'\t'),*b=a?strchr(a+1,'\t'):NULL;
+        if(b)for(int i=0;i<g_work.n;i++)
+            if(wifi_ssid_field_eq(a+1,b-a-1,g_work.nets[i].ssid))g_work.saved[i]=1;
+    }
+}
 static void wifi_scan_snapshot(void){
     if(!wifi_list_ready()){g_scanning=0;wifi_scan_requested=1;wifi_scan_retry_due=wifi_now()+2500;return;}
     char *buf=malloc(1<<20);if(!buf){wifi_feedback("Couldn't scan Wi-Fi");return;}
@@ -1691,6 +1754,10 @@ static void wifi_scan_snapshot(void){
     if(!wifi_status(ssid,sizeof ssid,ip,sizeof ip)) ssid[0]=0;
     run_cap(WCLI "status 2>/dev/null",status,sizeof status);
     g_work.n=wifi_scan_order(buf,ssid,wifi_cur_rssi(),wifi_status_secured(status),g_work.nets);
+    memset(g_work.saved,0,sizeof g_work.saved);
+    if(run_cap(WCLI "list_networks 2>/dev/null",buf,1<<20)>0){
+        wifi_mark_saved(buf);
+    }
     free(buf);g_scanning=0;
 }
 /* Loss/truncation/overflow make old association evidence unusable. The DHCP
@@ -1911,6 +1978,16 @@ static int wifi_worker_step(struct wifi_worker_state *state){
         g_work.reloaded=0;
         if(request.kind==WIFI_POWER){wifi_power_apply();
         }else if(request.kind==WIFI_CONNECT){wifi_connect(request.ssid,request.has_key ? request.key : NULL);state->conn=wifi_now();}
+        else if(request.kind==WIFI_DISCONNECT){
+            char ssid[64],ip[32];
+            int ok=0;
+            if(wifi_status(ssid,sizeof ssid,ip,sizeof ip) && !strcmp(ssid,request.ssid) && wifi_edit_open()){
+                ok=!wifi_step("DISCONNECT","disconnect");
+                wifi_edit_close();
+            }
+            if(!ok)wifi_feedback("Couldn't disconnect");
+            hints|=WIFI_SCAN;
+        }
         else if(request.kind==WIFI_FORGET){wifi_feedback(wifi_remove_ssid(request.ssid) ? "Network forgotten" : "Couldn't forget network");hints|=WIFI_SCAN;}
         else if(request.kind==WIFI_RELOAD){
             g_work.reloaded=wifi_reload_transaction();
