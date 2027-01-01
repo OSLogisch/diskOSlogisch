@@ -325,3 +325,9 @@ Candidate `d4c588c49fa9a3b30a04da074b311d4173979a7e` preserves the station lease
 After fast-forward integration, manually dispatch `logisch-test-release-1322.yml` on main only with owner authorization.
 The direct release-only child must pass all qualification, provenance, signature and publication checks, including owner review of the exact signing run.
 Physical Disc acceptance is outstanding. Verify disconnect and reconnect, saved profiles, and warm and cold hotspot return on hardware.
+
+
+### One-time 1.3.23 WLAN test (pending owner approval)
+
+Pinned candidate `c082fb158092f6b95c1737848d9e5d8d8e7e0055` includes the player gesture improvements, volume key mapping, artwork, release browsing and Home/menu visual changes from `f6abe9ae0aabe41b9d929c36d7d02fa4b0258743`, plus the release version bump.
+The direct release-only child must pass every existing software qualification, provenance, key, signature, artifact and publication check, and the owner must approve the exact protected signing run. Manually dispatch `logisch-test-release-1323.yml` on main with owner authorization. Physical Disc acceptance remains outstanding, especially real touch gestures, album art, Bluetooth codec selection, WLAN and hotspot. Ordinary production requirements remain unchanged.
