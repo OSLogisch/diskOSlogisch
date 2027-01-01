@@ -250,31 +250,11 @@ static lv_obj_t *transport_button(int x,const char *glyph,const char *cmd,const 
     lv_obj_t *l=center(b,0,6,30,glyph,THEME_FONT_UI_18,INK);
     ui_on(b,transport,LV_EVENT_CLICKED,(void*)cmd,id,UI_CORE);return l;
 }
-/* A shallow bow follows the rounded player panel. Static geometry and a
- * small mutable polyline keep progress updates free of new objects or timers. */
-static const lv_point_precise_t progress_path[]={{0,5},{25,3},{50,1},{75,0},{101,0},{127,0},{152,1},{177,3},{202,5}};
-static lv_point_precise_t progress_active[sizeof progress_path/sizeof progress_path[0]];
-static lv_obj_t *progress_line(theme_blackjack_role_t color){
-    lv_obj_t *l=lv_line_create(bj_body);lv_obj_remove_style_all(l);
-    lv_obj_set_pos(l,79,278);lv_obj_set_size(l,203,8);lv_obj_set_style_line_width(l,2,0);
-    lv_obj_set_style_line_color(l,theme_blackjack_color(color),0);lv_obj_set_style_line_rounded(l,true,0);
-    lv_obj_clear_flag(l,LV_OBJ_FLAG_CLICKABLE|LV_OBJ_FLAG_SCROLLABLE);
-    return l;
-}
+/* Straight 2px progress bar; the circular player background stays intact.
+ * Only the filled width changes when playback progresses. */
 static void progress_set(int pos){
     visible(media_progress,pos>0);
-    if(pos<=0)return;
-    unsigned i=1,n=sizeof progress_path/sizeof progress_path[0];
-    progress_active[0]=progress_path[0];
-    while(i<n&&pos>=progress_path[i].x){progress_active[i]=progress_path[i];i++;}
-    if(i<n){
-        int x0=progress_path[i-1].x,x1=progress_path[i].x;
-        int y0=progress_path[i-1].y,y1=progress_path[i].y;
-        progress_active[i]=(lv_point_precise_t){pos,y0+(y1-y0)*(pos-x0)/(x1-x0)};
-        i++;
-    }
-    lv_line_set_points(media_progress,progress_active,i);
-    lv_obj_invalidate(media_progress);
+    if(pos>0)lv_obj_set_width(media_progress,pos);
 }
 void blackjack_media_art(void){media_dirty=1;}
 void blackjack_media_update(const track_state_t *st,int playing,int progress){
@@ -329,9 +309,8 @@ void blackjack_create(lv_obj_t *root){
     lv_obj_set_style_bg_opa(panel_clip,LV_OPA_TRANSP,0);
     lv_obj_clear_flag(panel_clip,LV_OBJ_FLAG_OVERFLOW_VISIBLE);
     box(panel_clip,0,-276,360,360,PANEL,LV_RADIUS_CIRCLE);
-    lv_obj_t *progress_bg=progress_line(BJ_COLOR_PROGRESS_BG);
-    lv_line_set_points(progress_bg,progress_path,sizeof progress_path/sizeof progress_path[0]);
-    media_progress=progress_line(BJ_COLOR_PROGRESS);visible(media_progress,0);
+    box(bj_body,79,279,202,2,BJ_COLOR_PROGRESS_BG,1);
+    media_progress=box(bj_body,79,279,1,2,BJ_COLOR_PROGRESS,1);visible(media_progress,0);
     lv_obj_t *art=box(bj_body,88,288,36,36,BJ_COLOR_ART,5);lv_obj_set_style_clip_corner(art,1,0);
     media_fallback=center(art,0,7,36,LV_SYMBOL_AUDIO,THEME_FONT_UI_18,GOLD);
     media_cover=lv_image_create(art);lv_obj_center(media_cover);lv_image_set_scale(media_cover,219);
