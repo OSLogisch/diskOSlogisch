@@ -188,6 +188,12 @@ static lv_obj_t *pill(int x,int y,int w,const char *s,int op){
 }
 /* Static round-ended arcs. Hit-testing is confined to their own side of the
  * glass; decorative arcs never receive focus or react to dragging. */
+/* Glyph centres and tangent angles on the 157.5 px arc centreline.
+ * Angles are LVGL tenths of a degree. Both words have one reading direction:
+ * HIT top-to-bottom, STAND bottom-to-top. Icons have their own clear space. */
+typedef struct { int16_t x,y,angle; } bj_arc_glyph;
+static const bj_arc_glyph hit_glyphs[]={{24,162,966},{23,176,915},{23,190,864}};
+static const bj_arc_glyph stand_glyphs[]={{334,215,-772},{336,200,-827},{337,185,-882},{337,170,-936},{335,155,-991}};
 static lv_obj_t *side(int right,lv_obj_t **arc){
     *arc=lv_arc_create(bj_body);lv_obj_remove_style_all(*arc);lv_obj_set_pos(*arc,8,8);lv_obj_set_size(*arc,344,344);
     lv_arc_set_rotation(*arc,right?332:152);lv_arc_set_bg_angles(*arc,0,56);
@@ -195,26 +201,37 @@ static lv_obj_t *side(int right,lv_obj_t **arc){
     lv_obj_set_style_arc_rounded(*arc,1,LV_PART_MAIN);lv_obj_set_style_arc_opa(*arc,LV_OPA_COVER,LV_PART_MAIN);
     lv_obj_set_style_arc_opa(*arc,LV_OPA_TRANSP,LV_PART_INDICATOR);
     lv_obj_clear_flag(*arc,LV_OBJ_FLAG_CLICKABLE|LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_t *b=button(bj_body,right?304:4,102,52,156,0,1);
+    int bx=right?304:4,by=102;
+    lv_obj_t *b=button(bj_body,bx,by,52,156,0,1);
     lv_obj_t *face=side_play[right]=box(b,0,0,52,156,0,0);
     lv_obj_set_style_bg_opa(face,LV_OPA_TRANSP,0);
     const char *word=right?"STAND":"HIT";
-    int n=right?5:3;
-    for(int i=0;i<n;i++){
-        char s[2]={word[i],0};int dy=right?48-i*12:0+i*14;
-        if(right)dy+=31;else dy+=55;
-        int dx=right?30:18;
-        lv_obj_t *l=center(face,dx-9,dy,18,s,THEME_FONT_UI_12,right?ROSE:MINT);
-        lv_obj_set_style_transform_pivot_x(l,9,0);lv_obj_set_style_transform_pivot_y(l,7,0);
-        lv_obj_set_style_transform_rotation(l,(right?-900:900)+(right?(i-2)*30:(i-1)*40),0);
+    const bj_arc_glyph *path=right?stand_glyphs:hit_glyphs;
+    const lv_font_t *f=theme_font_base(14);
+    const int h=f->line_height,w=18;
+    for(int i=0;i<(right?5:3);i++){
+        char s[2]={word[i],0};
+        lv_obj_t *l=label(face,path[i].x-bx-w/2,path[i].y-by-h/2,w,s,f,right?ROSE:MINT,LV_TEXT_ALIGN_CENTER);
+        lv_obj_set_height(l,h);
+        lv_obj_set_style_transform_pivot_x(l,w/2,0);lv_obj_set_style_transform_pivot_y(l,h/2,0);
+        lv_obj_set_style_transform_rotation(l,path[i].angle,0);
     }
-    if(right)box(face,24,29,10,10,ROSE,3);
-    else {box(face,16,33,13,3,MINT,1);box(face,21,28,3,13,MINT,1);}
+    if(right){
+        lv_obj_t *icon=box(face,330-bx-6,132-by-6,12,12,ROSE,3);
+        lv_obj_set_style_transform_pivot_x(icon,6,0);lv_obj_set_style_transform_pivot_y(icon,6,0);
+        lv_obj_set_style_transform_rotation(icon,-120,0);
+    }else{
+        lv_obj_t *icon=box(face,29-bx-8,135-by-8,16,16,0,0);
+        lv_obj_set_style_bg_opa(icon,LV_OPA_TRANSP,0);
+        box(icon,0,6,16,4,MINT,2);box(icon,6,0,4,16,MINT,2);
+        lv_obj_set_style_transform_pivot_x(icon,8,0);lv_obj_set_style_transform_pivot_y(icon,8,0);
+        lv_obj_set_style_transform_rotation(icon,150,0);
+    }
     lv_obj_t *bet_side=side_bet[right]=box(b,0,0,52,156,0,0);
     lv_obj_set_style_bg_opa(bet_side,LV_OPA_TRANSP,0);
-    int x=right?30:18;
-    box(bet_side,x-9,74,18,4,right?MINT:ROSE,2);
-    if(right)box(bet_side,x-2,67,4,18,MINT,2);
+    int x=right?34:18;
+    box(bet_side,x-9,76,18,4,right?MINT:ROSE,2);
+    if(right)box(bet_side,x-2,69,4,18,MINT,2);
     ui_on(b,action,LV_EVENT_CLICKED,(void*)(intptr_t)right,"blackjack.action",UI_CORE);
     return b;
 }
@@ -229,9 +246,35 @@ static void transport(lv_event_t *e){
     }
 }
 static lv_obj_t *transport_button(int x,const char *glyph,const char *cmd,const char *id){
-    lv_obj_t *b=button(bj_body,x,289,31,34,0,1);
-    lv_obj_t *l=center(b,0,6,31,glyph,THEME_FONT_UI_18,INK);
+    lv_obj_t *b=button(bj_body,x,289,30,34,0,1);
+    lv_obj_t *l=center(b,0,6,30,glyph,THEME_FONT_UI_18,INK);
     ui_on(b,transport,LV_EVENT_CLICKED,(void*)cmd,id,UI_CORE);return l;
+}
+/* A shallow bow follows the rounded player panel. Static geometry and a
+ * small mutable polyline keep progress updates free of new objects or timers. */
+static const lv_point_precise_t progress_path[]={{0,5},{25,3},{50,1},{75,0},{101,0},{127,0},{152,1},{177,3},{202,5}};
+static lv_point_precise_t progress_active[sizeof progress_path/sizeof progress_path[0]];
+static lv_obj_t *progress_line(theme_blackjack_role_t color){
+    lv_obj_t *l=lv_line_create(bj_body);lv_obj_remove_style_all(l);
+    lv_obj_set_pos(l,79,278);lv_obj_set_size(l,203,8);lv_obj_set_style_line_width(l,2,0);
+    lv_obj_set_style_line_color(l,theme_blackjack_color(color),0);lv_obj_set_style_line_rounded(l,true,0);
+    lv_obj_clear_flag(l,LV_OBJ_FLAG_CLICKABLE|LV_OBJ_FLAG_SCROLLABLE);
+    return l;
+}
+static void progress_set(int pos){
+    visible(media_progress,pos>0);
+    if(pos<=0)return;
+    unsigned i=1,n=sizeof progress_path/sizeof progress_path[0];
+    progress_active[0]=progress_path[0];
+    while(i<n&&pos>=progress_path[i].x){progress_active[i]=progress_path[i];i++;}
+    if(i<n){
+        int x0=progress_path[i-1].x,x1=progress_path[i].x;
+        int y0=progress_path[i-1].y,y1=progress_path[i].y;
+        progress_active[i]=(lv_point_precise_t){pos,y0+(y1-y0)*(pos-x0)/(x1-x0)};
+        i++;
+    }
+    lv_line_set_points(media_progress,progress_active,i);
+    lv_obj_invalidate(media_progress);
 }
 void blackjack_media_art(void){media_dirty=1;}
 void blackjack_media_update(const track_state_t *st,int playing,int progress){
@@ -242,7 +285,7 @@ void blackjack_media_update(const track_state_t *st,int playing,int progress){
     if(media_play!=playing){media_play=playing;ui_pp_glyph(media_pp,playing);}
     int pos=st->have_track?progress:0;if(pos<0)pos=0;if(pos>1000)pos=1000;
     pos=pos*202/1000;
-    if(media_pos!=pos){media_pos=pos;visible(media_progress,pos>0);lv_obj_set_width(media_progress,pos>0?pos:1);}
+    if(media_pos!=pos){media_pos=pos;progress_set(pos);}
     if(media_dirty){
         media_dirty=0;const char *src=st->have_track?ui_current_thumb_src():NULL;
         if(src)lv_image_set_src(media_cover,src);
@@ -280,17 +323,24 @@ void blackjack_create(lv_obj_t *root){
     dbl=pill(71,241,78,"DOUBLE",4);split=pill(211,241,78,"SPLIT",3);
     /* Split hands use the space above the two action pills; score labels move
      * up while split is active, keeping both action buttons reachable. */
-    box(bj_body,55,276,250,58,PANEL,12);
-    box(bj_body,79,278,202,2,BJ_COLOR_PROGRESS_BG,1);media_progress=box(bj_body,79,278,1,2,BJ_COLOR_PROGRESS,1);
+    /* A clipped circle, not a floating rectangular card: the lower edge
+     * exactly matches the 360px glass and spans to the bottom of the screen. */
+    lv_obj_t *panel_clip=box(bj_body,0,276,360,84,0,0);
+    lv_obj_set_style_bg_opa(panel_clip,LV_OPA_TRANSP,0);
+    lv_obj_clear_flag(panel_clip,LV_OBJ_FLAG_OVERFLOW_VISIBLE);
+    box(panel_clip,0,-276,360,360,PANEL,LV_RADIUS_CIRCLE);
+    lv_obj_t *progress_bg=progress_line(BJ_COLOR_PROGRESS_BG);
+    lv_line_set_points(progress_bg,progress_path,sizeof progress_path/sizeof progress_path[0]);
+    media_progress=progress_line(BJ_COLOR_PROGRESS);visible(media_progress,0);
     lv_obj_t *art=box(bj_body,88,288,36,36,BJ_COLOR_ART,5);lv_obj_set_style_clip_corner(art,1,0);
     media_fallback=center(art,0,7,36,LV_SYMBOL_AUDIO,THEME_FONT_UI_18,GOLD);
     media_cover=lv_image_create(art);lv_obj_center(media_cover);lv_image_set_scale(media_cover,219);
     visible(media_cover,0);
-    media_title=label(bj_body,131,289,72,"No track",font(THEME_FONT_USER_14),INK,LV_TEXT_ALIGN_LEFT);
-    media_artist=label(bj_body,131,307,72,"",font(THEME_FONT_USER_14),MUTED,LV_TEXT_ALIGN_LEFT);
-    transport_button(204,LV_SYMBOL_PREV,"0201000C0002","blackjack.prev");
-    media_pp=transport_button(234,LV_SYMBOL_PLAY,"0201000C0000","blackjack.playpause");
-    transport_button(264,LV_SYMBOL_NEXT,"0201000C0001","blackjack.next");
+    media_title=label(bj_body,131,289,67,"No track",font(THEME_FONT_USER_14),INK,LV_TEXT_ALIGN_LEFT);
+    media_artist=label(bj_body,131,307,67,"",font(THEME_FONT_USER_14),MUTED,LV_TEXT_ALIGN_LEFT);
+    transport_button(200,LV_SYMBOL_PREV,"0201000C0002","blackjack.prev");
+    media_pp=transport_button(230,LV_SYMBOL_PLAY,"0201000C0000","blackjack.playpause");
+    transport_button(260,LV_SYMBOL_NEXT,"0201000C0001","blackjack.next");
 }
 lv_obj_t *blackjack_scroller(void){return NULL;}
 void blackjack_open(void){
