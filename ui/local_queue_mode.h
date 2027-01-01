@@ -1,6 +1,15 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #ifndef DISKOS_LOCAL_QUEUE_MODE_H
 #define DISKOS_LOCAL_QUEUE_MODE_H
+#include "local_queue_timing.h"
+static inline int lqm_near_end(long position,long duration){
+    return position>0 && duration>=position && duration-position<=LQ_BOUNDARY_END_MS;
+}
+/* Mode frame for a type-5 start. 0 leaves the wire mode alone,
+ * 1 forces sequential and 4 isolates one occurrence (stock Single). */
+static inline int lqm_start_command(int wire,int single){
+    return single ? (wire==4?0:4) : (wire==0?0:1);
+}
 /* Called under the same IPC TX lock for both sends. Wire acceptance is not
  * a player ACK. No retries/fallback here: a partial send is reported even
  * when the play frame fails. Keep the saved user preference untouched. */
@@ -69,6 +78,13 @@ static inline int lqm_defer_preference(lqm_debt *d,int mode,
     int rc=persist_pair(ctx,mode,mode+2);
     if(rc==0 || rc==-2){d->pending=1;d->original=mode;}
     return rc;
+}
+static inline int lqm_before_single(lqm_debt *d,int original,int (*persist)(void *,int),void *ctx){
+    if(!d || !persist || (original!=0 && original!=1))return 0;
+    if(d->pending)return 1;
+    int rc=persist(ctx,original+2);
+    if(rc==0 || rc==-2){d->pending=1;d->original=original;}
+    return rc==0;
 }
 static inline int lqm_before_override(lqm_debt *d,int original,int (*persist)(void *,int),void *ctx){
     if(original==0)return 1;

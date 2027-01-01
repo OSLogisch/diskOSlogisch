@@ -93,7 +93,7 @@ int ipc_queue_identity(track_state_t *out,unsigned *transport);
 /* Follow-only: confirmed local generation and transport, even in a
  * transient metadata gap. Never use this as dispatch admission. */
 int ipc_queue_anchor_snapshot(track_state_t *out,unsigned *transport,unsigned *soft);
-int ipc_queue_follow_snapshot(track_state_t *out,unsigned *transport,unsigned *soft);
+int ipc_queue_follow_snapshot(track_state_t *out,unsigned *transport,unsigned *soft,int *post_start);
 /* Fixed type-5 seq-0 dispatch, for a qualified, exclusively owned staged
  * slot ONLY, just after a natural boundary (first 2.5s of the new track).
  * Compare the entire local identity under the RX/recovery locks.
@@ -111,6 +111,7 @@ int ipc_queue_copy_restart_guarded(const track_state_t *before,unsigned transpor
  * retained identity is an additional guard, not independent EOF proof. */
 int ipc_queue_start_end_guarded(const track_state_t *before,unsigned transport,unsigned *after);
 /* Mode-only handback after separately qualified natural EOF. No play frame. */
+int ipc_queue_boundary_mode(const track_state_t *before,unsigned transport,int mode,unsigned *after);
 int ipc_queue_restore_mode_guarded(const track_state_t *before,unsigned transport,int mode);
 /* Explicit replacement only: restore mode and send the new list as a
  * serialized pair. Caller retains debt unless both frames are accepted. */

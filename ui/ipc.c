@@ -1814,7 +1814,10 @@ static int battery_pause_admit_locked(const char *frame){
     return battery_quiet_since_locked(g_a2_report_ms);
 }
 unsigned ipc_transport_seq(void){ return g_transport_seq; }
-static int queue_snapshot(track_state_t *out,unsigned *transport,unsigned *soft,int strict){
+/* The player may reuse both row and song ID for consecutive one-row
+ * lists. Fence a new loaded report against the actual play send. */
+static unsigned queue_start_seq,queue_start_epoch,queue_start_generation;
+static int queue_snapshot(track_state_t *out,unsigned *transport,unsigned *soft,int strict,int *post_start){
     if(!out || !transport)return 0;
     pthread_mutex_lock(&g_recov_mu);pthread_mutex_lock(&g_mu);
     int ok=g_confirmed && !g_rx_reopen && !g_battery_stop.active &&
@@ -1834,14 +1837,18 @@ static int queue_snapshot(track_state_t *out,unsigned *transport,unsigned *soft,
                 g_a2_report.pos_id==out->pos_id && !strcmp(g_a2_report.path,out->path)
                 ? g_a2_report.state : -1;
         }
+        if(post_start)*post_start=out->state==0 && queue_start_generation==g_generation &&
+            queue_start_epoch==*transport && g_a2_report.seq!=queue_start_seq &&
+            (unsigned)(g_a2_report.seq-queue_start_seq)<0x80000000u &&
+            out->pos_seq!=g_a2_report.seq && (unsigned)(out->pos_seq-g_a2_report.seq)<0x80000000u;
         pthread_mutex_unlock(&g_tx_mu);
     }
     pthread_mutex_unlock(&g_mu);pthread_mutex_unlock(&g_recov_mu);
     return ok;
 }
-int ipc_queue_identity(track_state_t *out,unsigned *transport){return queue_snapshot(out,transport,NULL,1);}
-int ipc_queue_anchor_snapshot(track_state_t *out,unsigned *transport,unsigned *soft){return queue_snapshot(out,transport,soft,1);}
-int ipc_queue_follow_snapshot(track_state_t *out,unsigned *transport,unsigned *soft){return queue_snapshot(out,transport,soft,0);}
+int ipc_queue_identity(track_state_t *out,unsigned *transport){return queue_snapshot(out,transport,NULL,1,NULL);}
+int ipc_queue_anchor_snapshot(track_state_t *out,unsigned *transport,unsigned *soft){return queue_snapshot(out,transport,soft,1,NULL);}
+int ipc_queue_follow_snapshot(track_state_t *out,unsigned *transport,unsigned *soft,int *post_start){return queue_snapshot(out,transport,soft,0,post_start);}
 static int queue_pair_send(void *ctx,const char *frame){
     return ipc_send_locked(frame,SEND_USER,*(unsigned *)ctx);
 }
@@ -1851,7 +1858,7 @@ static int queue_end_report_locked(const track_state_t *before,const track_state
         g_a2_report.playback_token==s->playback_token && g_a2_report.pos_id_valid &&
         g_a2_report.pos_id==s->pos_id && !strcmp(g_a2_report.path,s->path);
 }
-int ipc_queue_restore_mode_guarded(const track_state_t *before,unsigned transport,int mode){
+static int queue_mode_guarded(const track_state_t *before,unsigned transport,int mode,unsigned *after){
     if(!before || mode<0 || mode>4)return IPC_SEND_DEFERRED;
     pthread_mutex_lock(&g_recov_mu);pthread_mutex_lock(&g_mu);pthread_mutex_lock(&g_tx_mu);
     const track_state_t *s=&g_state;int rc=IPC_SEND_DEFERRED;
@@ -1868,17 +1875,30 @@ int ipc_queue_restore_mode_guarded(const track_state_t *before,unsigned transpor
        s->path_seq==before->path_seq && s->pos_seq && s->pos_seq!=s->path_seq &&
        (unsigned)(s->pos_seq-s->path_seq)<0x80000000u &&
        (s->pos_seq==before->pos_seq || (unsigned)(s->pos_seq-before->pos_seq)<0x80000000u) &&
-       queue_end_report_locked(before,s)){
+       (after ? (before->state==s->state && (s->state==0 || (mode!=4 && s->state==1)) &&
+                 a2_report_loaded() && g_a2_report.state==s->state &&
+                 g_a2_report.player_generation==g_generation && g_a2_report.playback_token==s->playback_token &&
+                 g_a2_report.pos_id_valid && g_a2_report.pos_id==s->pos_id && !strcmp(g_a2_report.path,s->path) &&
+                 (mode!=4 || lqm_near_end(s->position_ms,s->duration_ms))) :
+                queue_end_report_locked(before,s))){
         char frame[16];snprintf(frame,sizeof frame,"0102000C%04X",mode);
         unsigned generation=g_generation;
         rc=queue_pair_send(&generation,frame);
+        if(!rc && after)*after=lqe_read(&g_queue_epoch);
     }
     pthread_mutex_unlock(&g_tx_mu);pthread_mutex_unlock(&g_mu);pthread_mutex_unlock(&g_recov_mu);
     return rc;
 }
+int ipc_queue_restore_mode_guarded(const track_state_t *before,unsigned transport,int mode){
+    return queue_mode_guarded(before,transport,mode,NULL);
+}
+int ipc_queue_boundary_mode(const track_state_t *before,unsigned transport,int mode,unsigned *after){
+    if(!after || (mode!=0 && mode!=1 && mode!=4))return IPC_SEND_DEFERRED;
+    return queue_mode_guarded(before,transport,mode,after);
+}
 static int queue_start_guarded(const track_state_t *before,unsigned transport,unsigned *after,int intent,int original_mode,int *mode_result){
     if(mode_result)*mode_result=LQM_UNTOUCHED;
-    if(!before || !after || !mode_result || (original_mode!=0 && original_mode!=1))return IPC_SEND_DEFERRED;
+    if(!before || !after || !mode_result || (original_mode!=0 && original_mode!=1 && original_mode!=4))return IPC_SEND_DEFERRED;
     pthread_mutex_lock(&g_recov_mu);pthread_mutex_lock(&g_mu);pthread_mutex_lock(&g_tx_mu);
     int rc=IPC_SEND_DEFERRED;
     const track_state_t *s=&g_state;
@@ -1906,8 +1926,14 @@ static int queue_start_guarded(const track_state_t *before,unsigned transport,un
         rc=intent==3?queue_pair_send(&generation,"0201000C0001"):
             intent==4?queue_pair_send(&generation,"0201000C0000"):
             intent==5?queue_pair_send(&generation,"0103001000000000"):
+            original_mode==4?lqm_send_replacement(4,"0100001000000005",queue_pair_send,&generation,mode_result):
             lqm_send_start(original_mode,queue_pair_send,&generation,mode_result);
-        if(rc==0)*after=lqe_read(&g_queue_epoch);
+        if(rc==0){
+            *after=lqe_read(&g_queue_epoch);
+            if(intent<=2){
+                queue_start_seq=s->seq;queue_start_epoch=*after;queue_start_generation=g_generation;
+            }
+        }
     }
     pthread_mutex_unlock(&g_tx_mu);pthread_mutex_unlock(&g_mu);pthread_mutex_unlock(&g_recov_mu);
     return rc;

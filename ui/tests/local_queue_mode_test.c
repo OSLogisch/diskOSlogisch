@@ -21,6 +21,19 @@ static int persist_pair(void *ctx,int mode,int marker){
     j->mode=mode;j->marker=marker;return j->rc;
 }
 int main(void){
+    assert(lqm_near_end(96000,100000) && !lqm_near_end(95999,100000));
+    assert(!lqm_near_end(0,0) && !lqm_near_end(11000,10000));
+    assert(lqm_start_command(0,1)==4 && lqm_start_command(1,1)==4);
+    assert(lqm_start_command(4,1)==0 && lqm_start_command(4,0)==1);
+    for(int order=0;order<=1;order++){
+        journal log={.fail=1};lqm_debt debt={0};
+        assert(!lqm_before_single(&debt,order,persist,&log) && !debt.pending);
+        log.fail=0;
+        assert(lqm_before_single(&debt,order,persist,&log));
+        assert(lqm_before_single(&debt,0,persist,&log) && log.writes==2);
+        lqm_recover(&debt,log.value);
+        assert(lqm_restore_target(&debt,-1)==order);
+    }
     wire w={0};int result=9;
     assert(lqm_send_start(0,send,&w,&result)==0 && w.n==1 && result==LQM_UNTOUCHED);
     assert(!strcmp(w.frames[0],"0100001000000005"));

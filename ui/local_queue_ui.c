@@ -3,6 +3,7 @@
 #include "local_queue_actions.h"
 #include "local_queue_live.h"
 #include "local_queue_watch.h"
+#include "local_queue_mode.h"
 #include "local_queue_perf.h"
 #include "local_queue_drag.h"
 #include "local_queue_runner.h"
@@ -182,6 +183,10 @@ int lqui_select_experiment(int mode){
     if(mode==ui_queue_experiment_mode())return ui_queue_set_experiment_mode(mode);
     if(busy || live || shadow || live_ticket){
         ui_toast("Finish playback or start another list first");return 0;
+    }
+    if(ui_queue_single_active()){
+        lql_anchor a;unsigned after;
+        if(!ui_queue_live_anchor(&a) || !ui_queue_boundary_mode(&a,0,&after))return 0;
     }
     if(!ui_queue_set_experiment_mode(mode))return 0;
     lqw_reset(&boundary_watch);watch_report.valid=0;
@@ -677,7 +682,7 @@ static int live_send_intent(void *ctx,const lqc_sample *s,int intent,unsigned *a
         if(live_initial_key_stop)intent=LQC_INTENT_KEY_STOP;
         if(!(intent==LQC_INTENT_KEY_STOP?live_window_key_stop(NULL,s):live_window_end(NULL,s)))return 0;
         uint64_t prior=live_attempt++;
-        int ok=ui_queue_live_send_end(s,live_ticket,prior,after,intent);
+        int ok=ui_queue_live_send_end(s,live_ticket,prior,after,intent,live->window_count==1 || live->replay_active);
         live_initial_key_stop=0;
         if(ok)live_mode_lock=1;
         return ok;
@@ -689,7 +694,7 @@ static int live_send_intent(void *ctx,const lqc_sample *s,int intent,unsigned *a
         .position_ms=s->e.position_ms,.duration_ms=s->duration_ms};
     memcpy(a.path,s->path,sizeof a.path);
     ++live_attempt;
-    int ok=ui_queue_live_send_mode(&a,live_ticket,after,intent==LQC_INTENT_NEXT);
+    int ok=ui_queue_live_send_mode(&a,live_ticket,after,intent==LQC_INTENT_NEXT,live->window_count==1 || live->replay_active);
     if(ok)live_mode_lock=1;
     return ok;
 }
@@ -824,6 +829,8 @@ static int begin_live(const lql_anchor *previous,const lql_anchor *current,int e
     atomic_store_explicit(&live_stage_revoked,0,memory_order_release);
     if(!live_runner.submit)lqr_init(&live_runner,live,live_schedule,NULL);
     else if(!lqr_rebind(&live_runner,live)){finish_live();return 0;}
+    live->native_tail=1;
+    live->isolated_end=end && ui_queue_single_active();
     if(end && physical_next){
         live_initial_key_stop=1;
         live_key.epoch=request.e.transport;live_key.serial=initial_key.serial;
@@ -894,6 +901,7 @@ static void external_navigation_count(unsigned after,int track_direction,uint64_
     live_key.direction=0;
     lqc_sample s;
     if(!ui_queue_follow_sample(&s) || s.e.transport!=after)return;
+    live->isolated_end=ui_queue_single_active();
     int route=lqc_physical_navigation_count(live,&s,known_keys);
     if(!route&&lqc_pending_copy_keys(live,&s,known_keys,now))return;
     if(route)live->poll_at=now-250u;
@@ -1053,6 +1061,20 @@ void lqui_watch_tick(unsigned now,const track_state_t *report,int playing){
             unsigned epoch=ipc_queue_epoch();
             int fresh=report && lqp_report_changed(&watch_report,
                 report->player_generation,report->seq,epoch,playing);
+            /* Stop a dirty native copy before its obsolete next row.
+             * Only rebase the epoch returned by our own guarded mode
+             * frame, never a concurrent key, seek or list replacement. */
+            if(!live_key.direction && !live->dynamic && live->window_count>1 &&
+               lqc_window_editable(live) && !live->copy_back &&
+               live->copy_dirty!=ui_queue_single_active() && report &&
+               (!live->copy_dirty || lqm_near_end(report->position_ms,report->duration_ms))){
+                lql_anchor a;lqc_sample s;unsigned after;
+                if(ui_queue_live_anchor(&a) && lql_sample(&a,&s) && lqc_soft_checkpoint(live,&s) &&
+                   ui_queue_boundary_mode(&a,live->copy_dirty,&after)){
+                    live->ack.transport=epoch=after;
+                }
+            }
+            live->isolated_end=ui_queue_single_active();
             if(live_key.direction && !live_initial_key_stop){
                 lqc_sample sample;
                 int have=ui_queue_follow_sample(&sample);
@@ -1118,6 +1140,10 @@ void lqui_watch_tick(unsigned now,const track_state_t *report,int playing){
     /* An in-flight first Add/Play Next may publish a nonempty cache only
      * after the natural boundary. Keep watching during that edit. */
     int adding=busy && (job.op==J_NEXT || job.op==J_ADD);
+    if(!cache.n && !adding && ui_queue_single_active()){
+        lql_anchor a;unsigned after;
+        if(ui_queue_live_anchor(&a))ui_queue_boundary_mode(&a,0,&after);
+    }
     if(!cache.n && !adding){lqw_reset(&boundary_watch);watch_report.valid=0;initial_key.valid=0;key_anchor_valid=0;return;}
     if(!report)return;
     unsigned epoch=ipc_queue_epoch();
@@ -1140,6 +1166,16 @@ void lqui_watch_tick(unsigned now,const track_state_t *report,int playing){
     lqw_fence(&boundary_watch,report->player_generation,epoch);
     lql_anchor current,previous;
     if(!ui_queue_watch_anchor(&current)){lqw_feed(&boundary_watch,NULL,now,NULL);return;}
+    /* Arm before stock chooses a successor. The unchanged occurrence
+     * remains the anchor, so the worker copies everything AFTER it. */
+    if(!initial_key.valid && cache.n && !live_ticket && !shadow && lqw_valid(&current) &&
+       !ui_queue_single_active() && lqm_near_end(current.position_ms,current.duration_ms)){
+        unsigned after;
+        if(ui_queue_boundary_mode(&current,1,&after)){
+            current.transport=after;
+            lqw_reset(&boundary_watch);
+        }
+    }
     if(changed && lqw_key_anchor_valid(&current)){
         key_anchor=current;key_anchor_at=now;key_anchor_observed_ms=ui_wake_now();key_anchor_valid=1;
     }

@@ -70,6 +70,7 @@ typedef struct {
     unsigned generation, transport, pre_seq, last_seq, at, sample_at;
     uint64_t pre_token, token, library, media;
     int row, sampled, result;
+    int verified_restart; /* same token, newly identified type-5 copy */
     long position;
 } lqb_ack;
 /* Transport epoch must be the epoch AFTER the accepted send, while token and

@@ -10,6 +10,7 @@ typedef struct {
     long duration_ms; /* confirmed track duration; required for natural handoff */
     unsigned soft_epoch; /* atomically observed with e.transport */
     int soft_valid;
+    int post_start; /* loaded playing A2 after guarded type-5 send, then fresh A103 */
     int paused; /* independently reported raw A2 pause, not position inference */
 } lqc_sample;
 /* Owner callbacks run on one owner thread. The adapter must acquire exclusive reserved-slot
@@ -36,6 +37,7 @@ typedef struct {
     int soft_valid,ack_suspended;
     uint64_t last_token;
     int follow,explicit_next,initial_end,initial_key_next;
+    int isolated_end; /* owner armed stock Single, still requires retained STOP */
     int preview,owns_queue;
     const char *queue_path; int64_t expected_revision;
     lqc_sample before,previous; /* copied owner evidence for split handoff */
@@ -45,6 +47,7 @@ typedef struct {
     int (*window_end)(void *,const lqc_sample *); /* independently qualified end AND idle-slot proof */
     int segmented; /* explicit opt-in, qualified test adapter only for now */
     int dynamic,replanned; /* one manual track per qualified window */
+    int native_tail; /* try the intact original suffix once after editable playback */
     int prefer_copy; /* native batch first, strict windows on unsupported order */
     int copy_dirty,copy_replan,copy_advanced,copy_eof,copy_origin_status;
     size_t copy_back; /* acknowledged native history distance from the logical frontier */
@@ -128,7 +131,7 @@ int lqc_set_copy_pause(lqc *c,int (*pause)(void *,const lqc_sample *));
 int lqc_copy_edited(lqc *c,const lq_view *saved);
 int lqc_copy_replan_begin(lqc *c,int explicit_next);
 /* Optional independently qualified adapter. A true window_end must prove
- * natural end-of-list (not pause/stop/repeat), retained confirmed last-row
+ * natural end-of-window (including an isolated row), retained confirmed row
  * identity, and safe consumption of the reserved slot. No time heuristic.
  * The adapter must fence transport, slot writers and edits across all worker
  * phases and revalidate the proof inside send. No production oracle yet.

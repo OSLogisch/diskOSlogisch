@@ -97,8 +97,21 @@ V2.57's dispatch tables at `0x6db9b0` and `0x6dba00` and setters at
 for each gesture. The UI observes the input and checks the resulting report.
 The stock player handles the physical gesture. A retained STOP can
 continue the queue at the end of the original list or a single-row window.
-Disco's first automatic transition waits until stock has advanced, so a
-brief fragment of the original successor can be audible before takeover.
+
+Both modes request stock Single on a confirmed near-end position before
+the first automatic takeover and before a dirty copy plays an obsolete
+successor. Only a retained raw STOP on the confirmed occurrence authorizes
+the isolated transition. The saved order remains the input to the suffix
+capture. If stock advances first, the adjacency check still preserves
+that successor in the suffix. Verify the Single command takes effect before
+stock preloads audio on V2.57, especially with late edits and physical keys.
+
+Editable requests Single for one-row loads. When the manual queue drains,
+it tries the remaining original rows as one ordered copy. Unsupported
+ordering keeps one-row playback. For repeated identical IDs check that a
+new loaded A2 follows the play frame, then fresh A103 progress and a changed
+type-5 source projection. Test both modes with a playlist containing the
+same song twice, including a queued copy of the current song.
 
 ### Tests requiring a Disc
 

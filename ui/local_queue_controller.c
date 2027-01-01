@@ -124,7 +124,7 @@ static int prepare_plan(lqc *c,const lqc_sample *before,int include_current,cons
     const lqb_row *anchor=&c->original.base[c->original.order[c->original.current]];
     if(!lq_boundary_track_matches(before,anchor))return LQ_STALE;
     if(previous && !lq_boundary_forward_intent(previous,before,&c->original,c->initial_key_next))return LQ_STALE;
-    if(c->initial_end && c->original.current+1!=c->original.n)return LQ_STALE;
+    if(c->initial_end && !c->isolated_end && c->original.current+1!=c->original.n)return LQ_STALE;
     rc=lqb_make_plan(&c->view,&c->original,include_current,&c->plan);
     if(rc==LQ_OK)history_seed(c,include_current);
     return rc;
@@ -594,8 +594,10 @@ int lqc_copy_replan_begin(lqc *c,int explicit_next){
         if(c->index>=c->window_first+c->window_count && !c->copy_nav)
             return stop(c,LQC_CANCELLED,LQ_STALE);
     }else if(!window_identity(c,&current))return c->status;
+    /* A dirty native copy may be stopped deliberately before its stale
+     * suffix. The owner still has to prove STOP on the acknowledged row. */
     int eof=!advanced && !explicit_next && !current.e.playing &&
-        c->index==c->window_first+c->window_count;
+        (c->isolated_end || c->index==c->window_first+c->window_count);
     if(eof){
         if(!window_proof(c,&current,0))return c->status;
     }else{
@@ -721,6 +723,23 @@ static int replan_window(lqc *c,const lqb_stock *guard){
         rc=check_queue(c);
         if(rc!=LQ_OK && rc!=LQ_STALE)return rc;
     }
+    /* Return a representable suffix to stock in one operation. Retain
+     * history and the edit path, but avoid a DB rewrite at every EOF. */
+    if(rc==LQ_OK && c->native_tail && c->index>=c->view.n && c->index+1<c->plan.n){
+        int source=0;
+        size_t count=c->plan.n-c->index;
+        rc=lqs_stage_identified(c->db,&c->view,&c->original,&c->plan,guard,0,c->index,count,1,
+                                &source,stage_permitted,c);
+        c->native_tail=0;
+        if(rc==LQ_OK){
+            c->source_id=source;c->require_source_id=1;c->prefer_copy=1;
+            c->dynamic=0;c->editable_tail=0;c->window_first=c->index;
+            c->window_count=count;c->replanned=1;
+            return check_queue(c);
+        }
+        if(rc!=LQS_UNSUPPORTED)return rc;
+        rc=LQ_OK;
+    }
     if(rc==LQ_OK){
         lq_view expected;
         if(expected_view(c,&expected)!=LQ_OK ||
@@ -750,11 +769,13 @@ static int replan_window(lqc *c,const lqb_stock *guard){
         return LQ_OK;
     }
     if(rc==LQ_OK && plan.n){
-        if(c->copy_replan || (c->continuation_key_stop && c->prefer_copy)){
+        if(c->copy_replan || (c->continuation_key_stop && c->prefer_copy) ||
+           (c->native_tail && !view.n && plan.n>1)){
             /* Like the initial copy, let stock advance natively after
              * the edit whenever the complete new suffix is representable. */
+            if(!view.n)c->native_tail=0;
             rc=stage_copy(c,&view,&plan,guard,0);
-            if(rc==LQ_OK){c->dynamic=0;c->editable_tail=0;staged=plan.n;}
+            if(rc==LQ_OK){c->prefer_copy=1;c->dynamic=0;c->editable_tail=0;staged=plan.n;}
             else if(rc==LQS_UNSUPPORTED)rc=stage_one(c,&view,&c->original,&plan,guard,0,0,&staged);
         }else if(view.n || c->editable_tail){
             rc=stage_one(c,&view,&c->original,&plan,guard,0,0,&staged);
@@ -1012,6 +1033,9 @@ int lqc_copy_at_edge(const lqc *c,int direction){
     size_t at=c->index-1-c->copy_back;
     size_t end=c->window_first+c->window_count;
     if(at<c->window_first || at>=end)return 0;
+    /* A guarded Single frame makes the current row the playback edge
+     * even when the obsolete native list still contains more rows. */
+    if(c->isolated_end && c->copy_dirty && !c->copy_back)return 1;
     return direction<0 ? at==c->window_first : at+1==end;
 }
 int lqc_copy_next(lqc *c,unsigned now,int (*send_next)(void *,const lqc_sample *,unsigned *)){
@@ -1079,6 +1103,12 @@ static int apply_ack(lqc *c,const lqc_sample *s,unsigned now){
     if(rc==LQB_ABORT)return stop(c,LQC_CANCELLED,LQ_STALE);
     return c->status;
 }
+static int restart_candidate(const lqc *c,const lqc_sample *s){
+    return c->wire_state==LQC_WIRE_ACCEPTED && c->require_source_id && c->source_id>0 &&
+        s->post_start && s->e.playing && s->e.transport==c->wire_after &&
+        s->e.token==c->ack.pre_token && newer(s->e.pos_seq,c->ack.pre_seq) &&
+        !strcmp(s->path,c->ack.target.song.path);
+}
 int lqc_poll_begin(lqc *c,unsigned now){
     if(!c)return LQC_REFUSED;
     int tail_wait=c->track_tail && c->status==LQC_TAIL_WAIT;
@@ -1120,7 +1150,7 @@ int lqc_poll_begin(lqc *c,unsigned now){
     if(c->follow && c->index>0 && a.mode!=0)return stop(c,LQC_CANCELLED,LQ_STALE);
     if(c->ack_suspended && (!ack_current(c,&a) || a.paused))return apply_ack(c,&a,now);
     if(!c->ack_suspended && a.mode==0 && lqp_ack_duplicate(&c->ack,&a.e,now))return c->status;
-    if(usable(&a) && a.mode==0 && a.e.token!=c->ack.pre_token && (a.e.playing || a.paused) &&
+    if(usable(&a) && a.mode==0 && (a.e.token!=c->ack.pre_token || restart_candidate(c,&a)) && (a.e.playing || a.paused) &&
        a.e.position_ms>=0 && lq_boundary_fresh(a.e.pos_seq,a.e.path_seq) && (c->ack_suspended || now-c->ack.at<LQB_ACK_MS)){
         c->before=a;c->before.e.path=c->before.path;
         c->verified_row=0;c->verified_wrong=0;c->verified_last_row=0;
@@ -1191,6 +1221,10 @@ int lqc_poll_finish(lqc *c,unsigned now){
             return stop(c,LQC_CANCELLED,LQ_STALE);
         if(c->verified_wrong)return stop(c,LQC_CANCELLED,LQ_STALE);
         if(c->verified_row==fresh.e.row_id){
+            /* The matching new source projection is essential. A recent
+             * playing report by itself could still be the old occurrence. */
+            if(restart_candidate(c,&c->before) && restart_candidate(c,&fresh))
+                c->ack.verified_restart=1;
             fresh.e.verified_row=c->verified_row;
             if(c->track_tail)c->tail_row=c->verified_last_row;
             /* Full plan and exact row/path were verified on the worker.

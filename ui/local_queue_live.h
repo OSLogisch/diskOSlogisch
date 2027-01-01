@@ -53,12 +53,14 @@ int ui_queue_slot_released(unsigned ticket,uint64_t attempt);
  * at EOF or playing report for explicit navigation, not just a timer. */
 int ui_queue_dynamic_qualified(void);
 int ui_queue_window_qualified(unsigned ticket,uint64_t attempt,const lqc_sample *sample,int intent);
-int ui_queue_live_send_end(const lqc_sample *sample,unsigned ticket,uint64_t attempt,unsigned *after,int intent);
+int ui_queue_boundary_mode(const lql_anchor *guard,int single,unsigned *after);
+int ui_queue_single_active(void);
+int ui_queue_live_send_end(const lqc_sample *sample,unsigned ticket,uint64_t attempt,unsigned *after,int intent,int single);
 int ui_queue_restore_mode_end(const lqc_sample *sample,unsigned ticket,uint64_t attempt,int intent);
 int ui_queue_live_send(const lql_anchor *guard,unsigned slot_ticket,unsigned *after);
 int ui_queue_live_send_next(const lql_anchor *guard,unsigned slot_ticket,unsigned *after);
 /* Explicitly separate mode-changing entry, still behind the closed gate. */
-int ui_queue_live_send_mode(const lql_anchor *guard,unsigned slot_ticket,unsigned *after,int explicit_next);
+int ui_queue_live_send_mode(const lql_anchor *guard,unsigned slot_ticket,unsigned *after,int explicit_next,int single);
 static inline int lql_position_fresh(unsigned pos,unsigned path){
     return pos!=0 && pos!=path && (unsigned)(pos-path)<0x80000000u;
 }

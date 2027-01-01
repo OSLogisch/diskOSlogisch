@@ -215,7 +215,7 @@ int lqb_ack_poll(lqb_ack *a,const lqb_observation *o,unsigned now){
     if(!o->local || o->generation!=a->generation || o->transport!=a->transport || o->library!=a->library || o->media!=a->media)
         return a->result=LQB_ABORT;
     if(now-a->at>=LQB_ACK_MS)return a->result=LQB_TIMEOUT;
-    if(!o->confirmed || o->provisional || o->token==a->pre_token)return LQB_WAIT;
+    if(!o->confirmed || o->provisional || (o->token==a->pre_token && !a->verified_restart))return LQB_WAIT;
     if(a->row && o->token!=a->token)return a->result=LQB_ABORT;
     if(o->row_id<=0 || o->verified_row!=o->row_id || !o->path || strcmp(o->path,a->target.song.path) ||
        o->track!=a->target.song.track || o->flags!=a->target.song.flags){

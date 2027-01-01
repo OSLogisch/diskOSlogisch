@@ -1402,6 +1402,76 @@ int main(void){
     assert(lqc_poll(&c,136750)==LQC_PLAYING);
     assert(c.copy_back==5 && c.history_cursor==122 && !count(q) && f.sends==sends+1);
     lqc_destroy(&c);
+    /* Stock Single stops on /a, before /b (or shuffled /c) can start.
+     * Exercise both wire layouts with actual type-5 projections. */
+    for(int copy=0;copy<=1;copy++)for(int shuffle=0;shuffle<=1;shuffle++)
+    for(int scenario=0;scenario<3;scenario++){
+        reset(&f,q);sends=f.sends;
+        sql(f.db,"UPDATE LIST_SONG_0 SET POS_ID=ID,SONG_TYPE=5");
+        if(scenario==2){
+            sql(f.db,"INSERT OR IGNORE INTO SONG(ID,PATH,TRACK,IS_CUE,IS_ISO,DURATION) VALUES(9999,'/edit',0,0,0,5000)");
+            assert(lq_snapshot(q,&edit)==LQ_OK && lq_remove(q,edit.revision,edit.items[1].occurrence)==LQ_OK);
+            lq_song extra={.path="/edit"};
+            assert(lq_add(q,edit.revision+1,&extra,1,0)==LQ_OK);lq_view_free(&edit);
+        }
+        if(scenario==0){
+            assert(lq_snapshot(q,&edit)==LQ_OK && lq_clear(q,edit.revision)==LQ_OK);
+            lq_song one={.path="/x"};
+            assert(lq_add(q,edit.revision+1,&one,1,0)==LQ_OK);lq_view_free(&edit);
+        }
+        assert(lqc_init(&c,q,db,&ops,&f)==LQ_OK && lqc_enable_segments(&c)==LQ_OK &&
+            lqc_set_window_end(&c,ended)==LQ_OK && lqc_enable_dynamic(&c)==LQ_OK &&
+            lqc_set_window_next(&c,idle_next)==LQ_OK && lqc_enable_history(&c)==LQ_OK &&
+            lqc_enable_tail_end(&c)==LQ_OK && lqc_enable_editable_tail(&c)==LQ_OK &&
+            lqc_require_source_id(&c)==LQ_OK && (!copy || lqc_prefer_copy(&c)==LQ_OK));
+        c.native_tail=1;c.isolated_end=1;
+        f.s.mode=shuffle;f.s.e.playing=0;f.ended=1;f.s.e.position_ms=f.s.duration_ms=5000;
+        sched=(scheduled){0};lqr_init(&r,&c,schedule,&sched);
+        assert(lqr_end(&r,&f.s));complete(&r,&sched,750);complete(&r,&sched,1000);
+        assert(c.status==LQC_PENDING && f.sends==sends+1 && c.original.current==0);
+        assert(lqc_poll(&c,1250)==LQC_PENDING); /* retained old STOP */
+        confirmed(&c,&f,1500,1,"/x",copy && scenario!=1?(scenario?LQC_PLAYING:LQC_TAIL_WAIT):LQC_WINDOW_WAIT);
+        if(scenario==2){
+            assert(lq_snapshot(q,&edit)==LQ_OK && edit.n==2);
+            assert(lq_move(q,edit.revision,edit.items[1].occurrence,0)==LQ_OK);
+            assert(lq_remove(q,edit.revision+1,edit.items[1].occurrence)==LQ_OK);
+            lq_song next={.path="/a"};
+            assert(lq_add(q,edit.revision+2,&next,1,1)==LQ_OK);lq_view_free(&edit);
+            assert(lq_snapshot(q,&edit)==LQ_OK && (!copy || lqc_copy_edited(&c,&edit)));
+            lq_view_free(&edit);
+        }
+        unsigned now=2500;int row=1;
+        for(int i=0;i<(scenario?4:2);i++,now+=1500){
+            int tail=i-(scenario?2:0);
+            const char *path=tail<0?(i?"/y":scenario==2?"/a":"/x"):
+                (tail==shuffle?"/b":"/c");
+            if(c.copy_dirty){
+                assert(lqc_copy_at_edge(&c,1));
+                c.isolated_end=0;
+                assert(!lqc_copy_at_edge(&c,1));
+                c.isolated_end=1;
+                f.s.e.playing=0;f.ended=1;
+                assert(lqr_poll(&r,now) && r.pending==LQR_CONTINUE);
+                complete(&r,&sched,now);row=1;
+            }else if(c.dynamic){next_window(&r,&sched,&f,now);row=1;}
+            else row++;
+            if(scenario==1 && !i){
+                /* Both A2 IDs and the path can be identical. Position
+                 * alone must not credit the second /x. */
+                f.s.e.playing=1;f.s.e.position_ms=0;progress(&f);
+                assert(lqc_poll(&c,now+250)==LQC_PENDING && !c.ack.row);
+                f.s.post_start=1;progress(&f);
+                assert(lqc_poll(&c,now+500)==LQC_PENDING && c.ack.verified_restart);
+                progress(&f);assert(lqc_poll(&c,now+750)==LQC_WINDOW_WAIT && count(q)==1);
+                f.s.post_start=0;
+            }else confirmed(&c,&f,now+250,row,path,tail==1 || c.dynamic?LQC_WINDOW_WAIT:
+                            tail>=-1?LQC_TAIL_WAIT:LQC_PLAYING);
+        }
+        assert(!count(q) && !c.dynamic && c.history_count==(scenario?6u:4u));
+        f.s.e.playing=0;f.ended=1;assert(lqr_continue(&r));complete(&r,&sched,now);
+        assert(c.status==LQC_TAIL_ENDED && !f.held);
+        lqc_destroy(&c);
+    }
     /* Modern stock CASE sorting groups ordinary tracks before image rows.
      * Copy-first must fall back without losing the exact positive subtrack. */
     reset(&f,q);sql(f.db,"UPDATE LIST_SONG_0 SET POS_ID=ID,SONG_TYPE=1");

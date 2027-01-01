@@ -1473,6 +1473,10 @@ static int book_session_active(void);   /* fwd: an audiobook is the active playb
  * applied one, which Up Next needs to pick the right order. User 0102 sends go through send_play_mode;
  * reconnect replay records its automatic enqueue below. */
 static int g_mode_applied = -2;
+/* Stock Single is a wire-level boundary. Keep the captured list's
+ * logical order separate, especially while reading LIST_SONG_3. */
+static int queue_single_order=-1;
+int ui_queue_single_active(void){return g_mode_applied==4 && queue_single_order>=0;}
 static lqm_debt g_queue_mode_debt; /* only a qualified mode override can create debt */
 static int queue_mode_persist(void *ctx,int marker){
     (void)ctx;return cfg_set_int("queue_mode_debt",marker);
@@ -1486,6 +1490,7 @@ static int queue_mode_persist_preference(void *ctx,int mode,int marker){
     return bad?-1:rc;
 }
 static void queue_mode_restore_accepted(void){
+    queue_single_order=-1;
     if(!lqm_restore_accepted(&g_queue_mode_debt,queue_mode_persist,NULL))
         fprintf(stderr,"queue mode: recovery marker remains pending\n");
 }
@@ -1517,6 +1522,7 @@ static int send_play_mode(int mode){
     if(local_start_blocked()) return -1;   /* backstop: no 0102 frame while casting (state g_mode_applied is left as it was) */
     char m[16]; snprintf(m, sizeof m, "0102000C%04X", mode & 0xFFFF);
     int rc = ipc_send_cmd(m);
+    queue_single_order=-1;
     g_mode_applied = (rc == 0 && mode >= 0 && mode <= 4) ? mode : -1;
     /* A temporary book Single or incidental mode command is not a
      * handback. Only an explicit preference/new music list clears debt. */
@@ -1527,6 +1533,7 @@ static int send_play_mode(int mode){
  * stored in cfg BEFORE sending. If diskOS has never stored a mode it never sends one, so the player is on its own
  * saved PLAY_MODE. */
 int ui_play_mode_now(void){
+    if(ui_queue_single_active())return queue_single_order;
     if(g_mode_applied >= 0) return g_mode_applied;
     if(book_session_active() || g_queue_mode_debt.pending) return -1;
     int wm = cfg_get_int("work_mode", -1);
@@ -2373,6 +2380,7 @@ int ui_server_sd_end(int request_scan){
  * shadow observer. Explicit qualification and guarded dispatch read anew. */
 static int queue_mode_now(int passive,unsigned generation,unsigned tx){
     static lqp_mode fallback;
+    if(ui_queue_single_active())return queue_single_order;
     if(g_mode_applied>=0){fallback.valid=0;return g_mode_applied;}
     if(g_queue_mode_debt.pending){fallback.valid=0;return -1;}
     int wm=cfg_get_int("work_mode",-1);
@@ -2418,7 +2426,8 @@ int ui_queue_follow_sample(lqc_sample *out){
     lql_anchor a={0};
     a.library=ipc_library_epoch();a.media=sd_io_media_generation();
     track_state_t st;unsigned tx,soft;
-    if(!ipc_queue_follow_snapshot(&st,&tx,&soft))return 0;
+    int post_start;
+    if(!ipc_queue_follow_snapshot(&st,&tx,&soft,&post_start))return 0;
     a.generation=st.player_generation;a.transport=tx;a.token=st.playback_token;
     a.soft_epoch=soft;a.soft_valid=1;
     a.mode=queue_mode_now(1,a.generation,tx);
@@ -2435,7 +2444,8 @@ int ui_queue_follow_sample(lqc_sample *out){
     a.position_ms=st.position_ms;a.duration_ms=st.duration_ms;a.playing=st.state==0 || (st.state<0 && ui_is_playing());a.paused=st.state==1;
     memcpy(a.path,st.path,strlen(st.path)+1);
     if(!lql_track_known(&a)){lql_gap(&a,out);return 1;}
-    return lql_sample(&a,out);
+    if(!lql_sample(&a,out))return 0;
+    out->post_start=post_start;return 1;
 }
 
 /* A saved setting takes precedence over a developer startup probe.
@@ -2522,7 +2532,35 @@ int ui_queue_restore_mode_end(const lqc_sample *guard,unsigned ticket,uint64_t a
     queue_mode_restore_accepted();
     return !g_queue_mode_debt.pending;
 }
-int ui_queue_live_send_end(const lqc_sample *guard,unsigned ticket,uint64_t attempt,unsigned *after,int intent){
+int ui_queue_boundary_mode(const lql_anchor *guard,int single,unsigned *after){
+    lql_anchor a;track_state_t st;unsigned tx;
+    if(!guard || !after || !ui_queue_slot_qualified() || single==ui_queue_single_active() ||
+       !ui_queue_live_anchor(&a) || !lql_same(guard,&a) || a.path_seq!=guard->path_seq ||
+       !lql_track_known(&a) || (single && (!a.playing || !lqm_near_end(a.position_ms,a.duration_ms))))return 0;
+    if(single && !lqm_before_single(&g_queue_mode_debt,a.mode,queue_mode_persist,NULL))return 0;
+    if(!ipc_queue_identity(&st,&tx) || tx!=a.transport || st.player_generation!=a.generation ||
+       st.playback_token!=a.token || st.pos_id!=a.row_id || st.path_seq!=a.path_seq ||
+       strcmp(st.path,a.path) || a.library!=ipc_library_epoch() || a.media!=sd_io_media_generation())return 0;
+    int mode=single?4:a.mode;
+    if(ipc_queue_boundary_mode(&st,tx,mode,after)!=0)return 0;
+    g_mode_applied=mode;queue_single_order=single?a.mode:-1;
+    return 1;
+}
+static int queue_start_window(const track_state_t *st,unsigned tx,unsigned *after,int order,int single,int intent){
+    int wire=ui_queue_single_active()?4:order;
+    if(single){
+        if(!lqm_before_single(&g_queue_mode_debt,order,queue_mode_persist,NULL))return 0;
+    }else if(wire!=4 && !lqm_before_override(&g_queue_mode_debt,order,queue_mode_persist,NULL))return 0;
+    int result=LQM_UNTOUCHED,command=lqm_start_command(wire,single);
+    int rc=intent==LQC_INTENT_END?ipc_queue_start_end_mode_guarded(st,tx,after,command,&result):
+        ipc_queue_start_mode_guarded(st,tx,after,intent,command,&result);
+    if(result!=LQM_UNTOUCHED)g_mode_applied=result;
+    if(rc!=0)return 0;
+    g_mode_applied=single?4:0;
+    queue_single_order=single?0:-1;
+    ui_note_transport_sent();play_note_sent();return 1;
+}
+int ui_queue_live_send_end(const lqc_sample *guard,unsigned ticket,uint64_t attempt,unsigned *after,int intent,int single){
     lqc_sample fresh;lql_anchor anchor;
     if(!guard || !after || (intent!=LQC_INTENT_END && intent!=LQC_INTENT_KEY_STOP) || !ui_queue_slot_qualified() ||
        !mdb_reserved_slot_held(ticket) || !ui_queue_live_anchor(&anchor) || !lql_sample(&anchor,&fresh) ||
@@ -2537,18 +2575,9 @@ int ui_queue_live_send_end(const lqc_sample *guard,unsigned ticket,uint64_t atte
        st.player_generation!=fresh.e.generation || st.playback_token!=fresh.e.token ||
        st.pos_id!=fresh.e.row_id || st.path_seq!=fresh.e.path_seq || strcmp(st.path,fresh.path) ||
        fresh.e.library!=ipc_library_epoch() || fresh.e.media!=sd_io_media_generation())return 0;
-    if(!lqm_before_override(&g_queue_mode_debt,fresh.mode,queue_mode_persist,NULL))return 0;
-    int mode_result=LQM_UNTOUCHED;
-    int rc=ipc_queue_start_end_mode_guarded(&st,tx,after,fresh.mode,&mode_result);
-    lqm_note(&g_queue_mode_debt,fresh.mode,mode_result);
-    if(mode_result!=LQM_UNTOUCHED)g_mode_applied=mode_result;
-    if(rc!=0)return 0;
-    /* The admitted copy uses sequential playback even if it did not
-     * need a mode frame. Do not read a new preference as applied mode. */
-    g_mode_applied=0;
-    ui_note_transport_sent();play_note_sent();return 1;
+    return queue_start_window(&st,tx,after,fresh.mode,single,LQC_INTENT_END);
 }
-static int queue_live_send(const lql_anchor *guard,unsigned slot_ticket,unsigned *after,int explicit_next,int allow_mode_override){
+static int queue_live_send(const lql_anchor *guard,unsigned slot_ticket,unsigned *after,int explicit_next,int allow_mode_override,int single){
     lql_anchor fresh;
     if(!ui_queue_slot_qualified() || !guard || !after || !mdb_reserved_slot_held(slot_ticket) || !ui_queue_live_anchor(&fresh) ||
        (!allow_mode_override && fresh.mode!=0) ||
@@ -2562,26 +2591,17 @@ static int queue_live_send(const lql_anchor *guard,unsigned slot_ticket,unsigned
     /* Persist BEFORE the first sequential-mode frame. If storage is
      * unavailable, refuse; never leave a forgotten temporary override.
      * IPC revalidates the anchor again after the potentially slow write. */
-    if(!lqm_before_override(&g_queue_mode_debt,fresh.mode,queue_mode_persist,NULL))return 0;
-    int mode_result=LQM_UNTOUCHED;
-    int rc=ipc_queue_start_mode_guarded(&st,tx,after,explicit_next,fresh.mode,&mode_result);
-    lqm_note(&g_queue_mode_debt,fresh.mode,mode_result);
-    if(mode_result!=LQM_UNTOUCHED)g_mode_applied=mode_result;
-    if(rc!=0)return 0;
-    /* The admitted copy uses sequential playback even if it did not
-     * need a mode frame. Do not read a new preference as applied mode. */
-    g_mode_applied=0;
-    ui_note_transport_sent();play_note_sent();return 1;
+    return queue_start_window(&st,tx,after,fresh.mode,single,explicit_next);
 }
 int ui_queue_live_send(const lql_anchor *guard,unsigned slot_ticket,unsigned *after){
-    return queue_live_send(guard,slot_ticket,after,0,0);
+    return queue_live_send(guard,slot_ticket,after,0,0,0);
 }
 int ui_queue_live_send_next(const lql_anchor *guard,unsigned slot_ticket,unsigned *after){
-    return queue_live_send(guard,slot_ticket,after,1,0);
+    return queue_live_send(guard,slot_ticket,after,1,0,0);
 }
-int ui_queue_live_send_mode(const lql_anchor *guard,unsigned slot_ticket,unsigned *after,int explicit_next){
+int ui_queue_live_send_mode(const lql_anchor *guard,unsigned slot_ticket,unsigned *after,int explicit_next,int single){
     if(explicit_next!=0 && explicit_next!=1)return 0;
-    return queue_live_send(guard,slot_ticket,after,explicit_next,1);
+    return queue_live_send(guard,slot_ticket,after,explicit_next,1,single);
 }
 
 /* Optimistic play/pause icon hint. Play state is INFERRED from position advance with a grace period,
