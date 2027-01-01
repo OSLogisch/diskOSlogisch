@@ -813,12 +813,14 @@ static void album_art_clear(void){
 }
 static void album_art_show(lv_obj_t *root, lv_obj_t *row, int offset,
                            const void *cover, const void *blur){
-    g_album_bg = lv_image_create(root);
-    lv_obj_null_on_delete(&g_album_bg);
-    lv_image_set_src(g_album_bg, blur);
-    /* Blend into the theme canvas so light themes retain dark text contrast. */
-    lv_obj_set_style_image_opa(g_album_bg, LV_OPA_20, 0);
-    lv_obj_move_background(g_album_bg);
+    if(blur && theme_menu_release_backdrops()){
+        g_album_bg = lv_image_create(root);
+        lv_obj_null_on_delete(&g_album_bg);
+        lv_image_set_src(g_album_bg, blur);
+        /* Blend into the Halo canvas so light themes retain dark text contrast. */
+        lv_obj_set_style_image_opa(g_album_bg, LV_OPA_20, 0);
+        lv_obj_move_background(g_album_bg);
+    }
 
     lv_obj_t *tile = lv_obj_create(row);
     lv_obj_remove_style_all(tile);
@@ -841,16 +843,17 @@ static void add_album_cover_header(const char *album, const char *artist){
     const int CX = 7;   /* the list sits at x30/w286 (centre 173); +7 puts TOP_MID content at screen-centre 180 */
 
     /* Both BMPs come from one cache entry. Reuse a single pair in tmpfs. */
-    const char *src = "A:/tmp/album_hdr.bmp", *blur = "A:/tmp/album_bg.bmp";
+    const char *src = "A:/tmp/album_hdr.bmp";
+    const char *blur = theme_menu_release_backdrops() ? "A:/tmp/album_bg.bmp" : NULL;
     int found = 0;
     int ids[6]; int n = g_keyed?mdb_album_key_song_ids(&g_release_key,ids,6):mdb_album_track_ids(album, ids, 6);
     if(n>6)n=6;
     for(int i=0;i<n;i++){
         char track[TRACK_PATH_MAX]; track[0]=0;
         if(mdb_song_path(ids[i], track, sizeof track)>0 && track[0] &&
-           artcache_get(track, src+2, NULL, blur+2)==0){
+           artcache_get(track, src+2, NULL, blur ? blur+2 : NULL)==0){
             lv_image_cache_drop(src);
-            lv_image_cache_drop(blur);
+            if(blur) lv_image_cache_drop(blur);
             found = 1;
             break;
         }

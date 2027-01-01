@@ -1428,6 +1428,7 @@ static lv_obj_t *make_list(lv_obj_t *root){
 /* one row card: a plain dark rounded pill (no accent bar - kept clean). */
 static lv_obj_t *setting_card(lv_obj_t *list){
     lv_obj_t *row = lv_button_create(list);
+    kit_settings_row(row);
     lv_obj_remove_style_all(row);
     lv_obj_set_size(row, 268, 50);   /* every list's rows are 268 wide (Library's): one margin everywhere */
     lv_obj_set_style_radius(row, 12, 0);

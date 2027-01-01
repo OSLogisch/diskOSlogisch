@@ -42,6 +42,8 @@ static lv_display_t *display;
 static int active_screen;
 static uint32_t fixture_accent=0xff375f;
 static int fixture_light;
+static int fixture_preset;
+int theme_preset(void){return fixture_preset;}
 static int fixture_size=1;
 static const uint32_t *fixture_palette;
 static const theme_def_t *fixture_def;
@@ -109,6 +111,7 @@ const lv_font_t *theme_font_base(int px){return px==14?&lv_font_montserrat_14:px
 int theme_coverflow_radius(void){return fixture_def?fixture_def->coverflow_radius:12;}
 void kit_button(lv_obj_t *o){(void)o;}void kit_keep(lv_obj_t *o){(void)o;}
 void kit_section(lv_obj_t *o){(void)o;}void kit_pass(lv_obj_t *o){(void)o;}
+void kit_settings_row(lv_obj_t *o){(void)o;}
 void ui_on(lv_obj_t *o,lv_event_cb_t cb,lv_event_code_t code,void *ud,const char *a,ui_tier_t t){
     (void)a;(void)t;lv_obj_add_event_cb(o,cb,code,ud);
 }
@@ -491,6 +494,28 @@ static void render_features(void){
         page=fresh();settings_create(page);
         lv_obj_add_event_cb(page,menu_art_draw,LV_EVENT_DRAW_MAIN_END,NULL);
         capture("settings-backdrop");
+        /* Verify a flat theme remains canvas-coloured, not a Halo card,
+         * with an opaque fill after the theme pass. Keep its borders. */
+        lv_obj_t *flat=lv_button_create(page);
+        lv_obj_remove_style_all(flat);
+        lv_obj_set_style_bg_opa(flat,LV_OPA_TRANSP,0);
+        lv_obj_set_style_border_width(flat,1,0);
+        settings_row_finish(flat,0);
+        assert(lv_obj_get_style_bg_opa(flat,0)==LV_OPA_COVER);
+        assert(lv_color_eq(lv_obj_get_style_bg_color(flat,0),TC(CANVAS)));
+        assert(lv_obj_get_style_border_width(flat,0)==1);
+        lv_obj_add_state(flat,LV_STATE_PRESSED);
+        assert(lv_obj_get_style_bg_opa(flat,0)==LV_OPA_COVER);
+        lv_obj_remove_state(flat,LV_STATE_PRESSED);
+        lv_obj_set_style_bg_opa(flat,LV_OPA_TRANSP,0);
+        settings_row_finish(flat,1); /* Stone owns its own solid drawn surface. */
+        assert(lv_obj_get_style_bg_opa(flat,0)==LV_OPA_TRANSP);
+        lv_obj_delete(flat);
+        fixture_preset=1;
+        assert(!theme_menu_release_backdrops());
+        capture("settings-no-cover-backdrop");
+        fixture_preset=0;
+        assert(theme_menu_release_backdrops());
         lv_obj_remove_event_cb(page,menu_art_draw);
         page=fresh();
         lv_obj_t *library=lv_obj_create(page);lv_obj_add_flag(library,LV_OBJ_FLAG_HIDDEN);
@@ -540,6 +565,10 @@ static void render_features(void){
         capture("release-detail");
         album_art_clear();
         assert(!g_album_bg);
+        fixture_preset=1;page=fresh();row=panel(page,286,196);
+        album_art_show(page,row,7,&cover,&sample_cover_dsc);
+        assert(!g_album_bg && lv_obj_get_child_count(row)==1);
+        fixture_preset=0;
     }
     lv_obj_t *root=fresh();apps_create(root);
     /* The actual production app tile is the third built-in entry. */
@@ -711,6 +740,7 @@ int main(void){
     for(unsigned i=0;i<sizeof fixture_themes/sizeof fixture_themes[0];i++)for(int light=0;light<2;light++){
         char prefix[64];snprintf(prefix,sizeof prefix,"%s-%s-",fixture_themes[i].name,light?"light":"dark");
         fixture_prefix=prefix;fixture_light=light;
+        fixture_preset=i;
         fixture_palette=light?fixture_themes[i].light:fixture_themes[i].dark;
         fixture_def=theme_def_find(fixture_themes[i].name);
         uint32_t bg=fixture_palette[THEME_CLR_CANVAS];

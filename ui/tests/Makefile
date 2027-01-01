@@ -156,7 +156,7 @@ touch: $(TOUCH_DIR)/touch_test $(TOUCH_DIR)/albumwall_pose_test
 	./$(TOUCH_DIR)/albumwall_pose_test
 
 FEATURE_FONTS := ../font_intl_14.c $(wildcard ../font_mono_*.c ../font_dot_*.c ../font_bauh_*.c ../font_blue_*.c ../font_hifi_*.c ../font_term_*.c ../font_stone_*.c ../font_zine_*.c)
-$(TOUCH_DIR)/fixture_default_palettes.h: ../tools/diskos_artdec.c ../settings.c ../home.c ../home_waveform_icon.h ../library.c ../screenmgr.c ../theme.c ../ui.c ../lyrics.c fixture_default_palettes.py
+$(TOUCH_DIR)/fixture_default_palettes.h: ../tools/diskos_artdec.c ../settings.c ../home.c ../home_waveform_icon.h ../library.c ../screenmgr.c ../theme.c ../theme_kit.c ../theme.h ../ui.c ../lyrics.c fixture_default_palettes.py
 	@mkdir -p $(dir $@)
 	python3 fixture_default_palettes.py
 $(TOUCH_DIR)/feature_screenshots: feature_screenshots.c ../home_waveform_icon.h ../player_gestures.h ../feature_contrast.h ../lyrics_backdrop.h ../lyrics_view_state.h ../lrc.h ../lyrics.c ../immersive_scrub.h ../immersive_vinyl.h ../artist_page.c ../blackjack.c ../blackjack_suits.h ../blackjack_type.h ../listening_stats.c ../listening_stats_store.h ../apps.c ../bt_shortcuts.h ../bt_shortcut_icons.h ../font_icons_20.c ../theme_defs.c ../theme_presets.inc $(FEATURE_FONTS) $(TOUCH_DIR)/fixture_default_palettes.h $(TOUCH_OBJS)

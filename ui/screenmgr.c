@@ -44,6 +44,7 @@ static int s_current = SCR_HOME;
 /* Draw the existing Home BMP under the content, preserving the theme
  * canvas (including grids) when artwork is missing. No extra image buffer. */
 static void menu_art_draw(lv_event_t *e){
+    if(!theme_menu_release_backdrops()) return;
     const void *src=ui_current_backdrop_src();
     if(!src) return;
     lv_area_t area;lv_obj_get_coords(lv_event_get_target(e),&area);
@@ -54,6 +55,7 @@ static void menu_art_draw(lv_event_t *e){
 }
 static const int menu_screens[]={SCR_SETTINGS,SCR_SETLIST,SCR_SETTING_DETAIL,SCR_APPS};
 void screen_menu_art_changed(void){
+    if(!theme_menu_release_backdrops()) return;
     for(unsigned i=0;i<sizeof menu_screens/sizeof *menu_screens;i++)
         if(s_current==menu_screens[i] && s_roots[s_current]) lv_obj_invalidate(s_roots[s_current]);
 }

@@ -113,6 +113,7 @@ const char *ui_transport_action(const char *cmd, const char *prefix, char *buf, 
 static char g_kit_isolated_tag;
 static char g_kit_section_tag;
 static char g_kit_button_tag;
+static char g_kit_settings_row_tag;
 static char g_kit_menu_row_tag[8],g_kit_overlay_page_tag;
 static int is_glyph(const char *t){    /* one symbol / icon glyph (private use area or LVGL symbol), no words */
     if(!t || !*t) return 0;
@@ -174,6 +175,17 @@ static kit_role_t classify(lv_obj_t *o, kit_role_t parent_role, int is_root, int
     if(lv_obj_get_style_bg_opa(o, 0) > LV_OPA_10 && lv_obj_get_child_count(o) > 0) return on_top ? KIT_POPUP : KIT_CARD;
     return KIT_OTHER;
 }
+/* Flat kits use the same canvas ink when originally transparent, keeping
+ * their outline/typography/numbering rather than importing Halo cards.
+ * Stone draws its solid surface itself via a custom draw callback; its
+ * transparent base is required for that shape and must stay untouched. */
+static void settings_row_finish(lv_obj_t *row, int custom_painted){
+    if(custom_painted) return;
+    if(lv_obj_get_style_bg_opa(row,0)==LV_OPA_TRANSP)
+        lv_obj_set_style_bg_color(row,TC(CANVAS),0);
+    lv_obj_set_style_bg_opa(row,LV_OPA_COVER,0);
+    lv_obj_set_style_bg_opa(row,LV_OPA_COVER,LV_STATE_PRESSED);
+}
 static void pass(lv_obj_t *o, kit_role_t parent_role, int is_root, int on_top, int force){
     if(lv_obj_get_user_data(o) == &g_kit_isolated_tag) return;
     void (*style)(lv_obj_t *, kit_role_t) = theme_kit()->style;
@@ -192,6 +204,8 @@ static void pass(lv_obj_t *o, kit_role_t parent_role, int is_root, int on_top, i
             lv_obj_set_style_bg_color(o, TC(TEXT_SECONDARY), LV_PART_SCROLLBAR);
         style(o, r);
         if(r == KIT_ROW && theme_kit()->row_decor) theme_kit()->row_decor(o, first_label(o));
+        if(lv_obj_get_user_data(o)==&g_kit_settings_row_tag)
+            settings_row_finish(o, !strcmp(theme_kit()->id,"stone"));
         /* a one-line label with a fixed height shorter than the theme's face: grow it to the face (accents and
          * descenders are not cut off) */
         if(lv_obj_check_type(o, &lv_label_class) && lv_label_get_long_mode(o) != LV_LABEL_LONG_WRAP){
@@ -268,6 +282,7 @@ void kit_row_rebind(lv_obj_t *row){
     if(theme_kit()->pass_end) theme_kit()->pass_end();
 }
 void kit_keep(lv_obj_t *obj){ if(obj) lv_obj_add_flag(obj, KIT_DONE); }
+void kit_settings_row(lv_obj_t *obj){ if(obj) lv_obj_set_user_data(obj,&g_kit_settings_row_tag); }
 void kit_button(lv_obj_t *obj){ if(obj) lv_obj_set_user_data(obj, &g_kit_button_tag); }
 void kit_overlay_page(lv_obj_t *obj){ if(obj) lv_obj_set_user_data(obj,&g_kit_overlay_page_tag); }
 void kit_menu_row(lv_obj_t *obj,int flags){ if(obj && flags>=0 && flags<8) lv_obj_set_user_data(obj,&g_kit_menu_row_tag[flags]); }

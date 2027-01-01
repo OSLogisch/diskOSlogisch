@@ -40,6 +40,8 @@ int         theme_outdoor(void);                    /* 1 = Outdoor mode (light v
 #define THEME_PRESET_COUNT 8
 extern const char *const theme_preset_names[THEME_PRESET_COUNT];
 int         theme_preset(void);                     /* the active preset index (THEME_PRESET_CUSTOM = the saved one) */
+/* Newly added menu/release cover backdrops are Halo-only; other themes own their canvas. */
+static inline int theme_menu_release_backdrops(void){ return theme_preset() == 0; }
 #define THEME_PRESET_CUSTOM 100                     /* cfg theme_preset value: use /usr/data/diskos-custom-theme.json */
 int         theme_custom_active(void);              /* 1 = this run uses the saved custom theme */
 lv_color_t  theme_preset_color(int preset, theme_color_role_t role);   /* preview: a preset's colour, active variant */
