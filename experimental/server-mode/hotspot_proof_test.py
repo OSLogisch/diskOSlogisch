@@ -231,9 +231,9 @@ def test_station_boundary():
     import hashlib
     ui = SOURCE.parents[2] / "ui"
     wifi = (ui / "wifi.c").read_text()
-    # The normal station worker, power application and UI power mutation
-    # remain byte-identical to the restored 1.3.4 baseline.
-    for start, end, digest in [('static void wifi_power_apply(void){', 'static int wifi_launch_stop(int off){', '4a7e4d5eb8cdb1c554a48e2f12e667eb7a0463d7944dfb0effeb78ffec12971c'), ('static int wifi_worker_step(struct wifi_worker_state *state){', 'static void *wifi_worker(void *unused){', '7bcb4ee02e6854eed35c0a6cd7936c0ef1665d4168e4c7eeca09709a88007569'), ('void wifi_power_set(int on){', 'int wifi_toggle(void){', '702aac8bf2e4ad14ad2d636f7ba3422f7d043650369636383f98ea1221de7df6')]:
+    # Pin the station worker including immediate health on boot hold release.
+    # Power application and UI mutation retain their 1.3.4 fingerprints.
+    for start, end, digest in [('static void wifi_power_apply(void){', 'static int wifi_launch_stop(int off){', '4a7e4d5eb8cdb1c554a48e2f12e667eb7a0463d7944dfb0effeb78ffec12971c'), ('static int wifi_worker_step(struct wifi_worker_state *state){', 'static void *wifi_worker(void *unused){', '4f40ee625e3a03d5cf3e3f382ae83eed251fa67c8e6b0ef2cb740ffc5f4ee4ce'), ('void wifi_power_set(int on){', 'int wifi_toggle(void){', '702aac8bf2e4ad14ad2d636f7ba3422f7d043650369636383f98ea1221de7df6')]:
         a = wifi.index(start)
         assert hashlib.sha256(wifi[a:wifi.index(end,a)].encode()).hexdigest() == digest
     with tempfile.TemporaryDirectory() as tmp:

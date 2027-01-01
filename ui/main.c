@@ -6103,7 +6103,8 @@ int main(int argc, char **argv){
         }
 
         /* PW-10: power-button presses, seen only as the player's brightness writes - see powerkey_step(). */
-        if(fw_power_key_driveable()){
+        int frame_driven=fw_power_key_driveable();
+        if(frame_driven){
             int on; unsigned sq, pq, gen; ipc_screen_snapshot(&on, &sq, &pq, &gen);
             if(gen != screen_gen_seen){
                 screen_gen_seen = gen; scr_seq_seen = aa03_seq_seen = 0;
@@ -6136,7 +6137,7 @@ int main(int argc, char **argv){
                 if(gen2 == inject_gen && sq2 == inject_for && on2 == 0 && pq2 == aa03_seq_seen && !poweroff_inhibit) (void)power_key_inject();
             }
             /* the player writes its own level ~50 ms after its wake frame: keep the user's (lit or dimmed) */
-            if(lv_tick_elaps(last_blpoll) >= 250){
+            if(ui_brightness_poll_needed(frame_driven,bl_state==2) && lv_tick_elaps(last_blpoll) >= 250){
                 last_blpoll = lv_tick_get();
                 int cbr = read_int_file("/sys/class/backlight/backlight/brightness");
                 (void)ui_backlight_take_foreign(NULL, NULL);   /* the frames carry the presses here */
@@ -6290,7 +6291,8 @@ int main(int argc, char **argv){
         wait=ui_deadline_min(UINT32_MAX,now,power_next_deadline());
         /* Legacy brightness is an independent physical input with no verified
          * universal event path. Preserve its 250-ms observation deadline. */
-        wait=ui_deadline_min(wait,now,last_blpoll+250);
+        if(ui_brightness_poll_needed(frame_driven,bl_state==2))
+            wait=ui_deadline_min(wait,now,last_blpoll+250);
         if(g_draw_dark && bl_state!=2)wait=0; /* wake repaint precedes brightness without another sleep */
         if(prev_ts==LV_INDEV_STATE_PRESSED)wait=ui_deadline_min(wait,now,now+33);
         if(inject_pending)wait=ui_deadline_min(wait,now,inject_due);

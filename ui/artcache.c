@@ -310,16 +310,23 @@ int artcache_prepared(const char *track, const char *key){
         (artstore_suppressed(key,revision) || ((packed_complete(key) || entry_ok(key)) && resolution_read(key,revision,&disk)));
     sd_io_end(); return ok;
 }
-int artcache_background_skip(const char *track,const char *key){
-    if(!sd_io_begin()) return 1;
-    char rev[24]; int ok=!source_revision(track,key,rev,sizeof rev) && artstore_suppressed(key,rev);
-    sd_io_end(); return ok;
-}
-int artcache_accent_candidate(const char *track,const char *key,char *out,int cap){
+int artcache_background_probe(const char *track,int dynamic,int *have_art,int *have_identity,char *out,int cap){
     if(!sd_io_begin()) return 0;
-    art_resolution r; char rev[24];
-    int ok=!source_revision(track,key,rev,sizeof rev) && resolution_read(key,rev,&r);
-    if(ok) artcache_accent_key(&r.picture,out,cap);
+    char key[24],rev[24];
+    int ok=0;
+    *have_identity=*have_art=0;
+    if(!fingerprint(track,key,sizeof key)){
+        int known=!source_revision(track,key,rev,sizeof rev);
+        if(!known || !artstore_suppressed(key,rev)){
+            *have_art=packed_complete(key) || entry_ok(key);
+            if(dynamic && known){
+                art_resolution r;
+                *have_identity=resolution_read(key,rev,&r);
+                if(*have_identity) artcache_accent_key(&r.picture,out,cap);
+            }
+            ok=1;
+        }
+    }
     sd_io_end(); return ok;
 }
 int artcache_resolve_if(const char *revision, const char *track, const char *cover, const char *thumb, const char *bg,

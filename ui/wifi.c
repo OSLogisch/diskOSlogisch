@@ -306,12 +306,11 @@ static int wifi_ssid_field_eq(const char *fld, int flen, const char *ssid){
 }
 
 static int wifi_lease_ready(const char *status);
-static int wifi_status(char *ssid, int scap, char *ip, int icap){
-    (void)scap; (void)icap;
+/* Display snapshots need fields only. Keep live lease verification for
+ * callers that actually act on connection readiness. */
+static int wifi_status_fields(char *ssid,char *ip,char *buf,int cap){
     ssid[0] = 0; ip[0] = 0;
-    char buf[2048];
-    if(!run_cap(WCLI "status 2>/dev/null", buf, sizeof buf)) return 0;
-    int connected = (strstr(buf, "wpa_state=COMPLETED") != NULL);
+    if(!run_cap(WCLI "status 2>/dev/null",buf,cap)){buf[0]=0;return 0;}
     char *l = buf;
     while(l && *l){
         if(!strncmp(l, "ssid=", 5)){
@@ -321,7 +320,12 @@ static int wifi_status(char *ssid, int scap, char *ip, int icap){
         else if(!strncmp(l, "ip_address=", 11)){ sscanf(l+11, "%31[^\n]", ip); }
         l = strchr(l, '\n'); if(l) l++;
     }
-    return connected && wifi_lease_ready(buf);
+    return strstr(buf,"wpa_state=COMPLETED") != NULL;
+}
+static int wifi_status(char *ssid, int scap, char *ip, int icap){
+    (void)scap; (void)icap;
+    char buf[2048];
+    return wifi_status_fields(ssid,ip,buf,sizeof buf) && wifi_lease_ready(buf);
 }
 
 static int wifi_proc_find(const char *,struct wifi_proc *);
@@ -1664,7 +1668,7 @@ static void wifi_snapshot_read(void){
         g_lease.net.allowed && g_lease.phase==LEASE_READY &&
         g_lease.intent==g_intent_epoch && g_lease.player==ipc_generation();
     g_work.ssid[0]=g_work.ip[0]=0;
-    if(g_work.ready) wifi_status(g_work.ssid,sizeof g_work.ssid,g_work.ip,sizeof g_work.ip);
+    if(g_work.ready) wifi_status_fields(g_work.ssid,g_work.ip,status,sizeof status);
     memset(g_work.info,0,sizeof g_work.info);
     snprintf(g_work.info[1],64,"%s",g_work.online==1 ? g_work.ip : "");
     if(g_work.online==1 && get_gateway(gw,sizeof gw)) snprintf(g_work.info[2],64,"%s",gw);
@@ -1672,7 +1676,6 @@ static void wifi_snapshot_read(void){
         run_cap(WCLI "signal_poll 2>/dev/null",signal,sizeof signal);
         int r=wifi_parse_rssi(signal);
         if(r!=WNET_NO_RSSI) snprintf(g_work.info[3],64,"%d dBm",r);
-        run_cap(WCLI "status 2>/dev/null",status,sizeof status);
         if((p=strstr(status,"key_mgmt="))) sscanf(p+9,"%63[^\n]",g_work.info[4]);
         if(strstr(g_work.info[4],"NONE")) strcpy(g_work.info[4],"Open");
         int freq;if((p=strstr(status,"\nfreq=")) && sscanf(p+6,"%d",&freq)==1) snprintf(g_work.info[5],64,"%d MHz",freq);
@@ -1924,6 +1927,9 @@ static int wifi_worker_step(struct wifi_worker_state *state){
     uint32_t now=wifi_now();int refresh=wifi_monitor_drain();
     if(wifi_monitor_expired()){refresh=1;state->health=now;}
     if((int32_t)(now-state->reco)>=0){wifi_reconcile_poll();state->reco=wifi_now()+1000;}
+    /* Reuse the normal health path immediately after boot arbitration.
+     * Otherwise release can miss the five-second tick by milliseconds. */
+    if(state->hold && !g_reco_hold && wifi_want())state->health=now;
     if(!!g_reco_hold!=state->hold){state->hold=!!g_reco_hold;refresh=1;}   /* the UI snapshot follows the radio decision at once */
     if((int32_t)(now-state->health)>=0){
         state->health=now+5000;refresh=1;

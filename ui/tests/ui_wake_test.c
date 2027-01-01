@@ -11,6 +11,10 @@ static void *producer(void *arg){
     return NULL;
 }
 int main(void){
+    assert(ui_brightness_poll_needed(0,0));
+    assert(ui_brightness_poll_needed(0,1));
+    assert(ui_brightness_poll_needed(1,0));
+    assert(!ui_brightness_poll_needed(1,1));
     ui_wake_signal(UI_WAKE_SCAN);
     assert(ui_wake_init()==0);
     assert(ui_wake_take()==UI_WAKE_SCAN);

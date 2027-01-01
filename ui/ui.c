@@ -3076,13 +3076,12 @@ static void *art_prewarm_worker(void *arg)
         }
         if(!path[0]) continue;
 
-        char prepared_key[24];
-        if(artcache_key(path,prepared_key,sizeof prepared_key)){ usleep(15000); continue; }
-        if(artcache_background_skip(path,prepared_key)){ usleep(15000); continue; }
-        int have_art = artcache_has(path);
         char acc_fp[128]="";
-        int have_identity=artcache_accent_candidate(path,prepared_key,acc_fp,sizeof acc_fp);
-        int need_acc=!ui_accent_is_static() && (!have_identity || !mdb_song_accent_fresh(path,acc_fp));
+        int dynamic=!ui_accent_is_static(),have_art,have_identity;
+        if(!artcache_background_probe(path,dynamic,&have_art,&have_identity,acc_fp,sizeof acc_fp)){
+            usleep(15000); continue;
+        }
+        int need_acc=dynamic && (!have_identity || !mdb_song_accent_fresh(path,acc_fp));
         if(have_art && !need_acc){ usleep(15*1000); continue; }   /* already done -> light skip */
 
         if(!have_art || !have_identity){

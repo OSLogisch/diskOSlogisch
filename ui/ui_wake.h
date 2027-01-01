@@ -25,5 +25,10 @@ unsigned ui_wake_take(void);
 void ui_wake_wait(uint64_t deadline, const int *inputs, unsigned count);
 uint64_t ui_wake_now(void);
 /* Wrap-safe LVGL deadline arithmetic; UINT32_MAX means no deadline. */
+/* Only legacy devices infer presses from brightness while dark.
+ * Frame-driven firmware wakes the loop from the IPC receiver. */
+static inline int ui_brightness_poll_needed(int frame_driven,int dark){
+    return !frame_driven || !dark;
+}
 uint32_t ui_deadline_min(uint32_t wait, uint32_t now, uint32_t at);
 #endif

@@ -8,8 +8,8 @@ void artcache_accent_key(const art_picture_id *picture, char *out, int cap);
 void artcache_protect(int group, const char *const *tracks, int n);
 uint64_t artcache_pin_key(const char *track);
 void artcache_protect_keys(int group, const uint64_t *keys, int n);
-int artcache_accent_candidate(const char *track, const char *key, char *out, int cap);
-int artcache_background_skip(const char *track, const char *key);
+/* One background snapshot. Zero skips this track. Decode still rechecks the source. */
+int artcache_background_probe(const char *track,int dynamic,int *have_art,int *have_identity,char *out,int cap);
 /* Worker-only bounded migration/reclamation, called with a stable library snapshot. */
 int artcache_maintenance(void);
 void artcache_maintenance_wake(void);
