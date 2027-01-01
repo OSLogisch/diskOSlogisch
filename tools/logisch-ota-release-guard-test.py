@@ -69,7 +69,7 @@ validate({**pending, "OWNER_TEST_APPROVED": "true"}, sha + "\n")
 for changes in ({}, {"OWNER_TEST_APPROVED": "false"},
                 {"OWNER_TEST_APPROVED": "true", "GITHUB_EVENT_NAME": "push"},
                 {"OWNER_TEST_APPROVED": "true", "SOFTWARE_TEST_RELEASE": "false"},
-                {"OWNER_TEST_APPROVED": "true", "GITHUB_REF_NAME": "v1.3.24", "GITHUB_REF": "refs/tags/v1.3.24"}):
+                {"OWNER_TEST_APPROVED": "true", "GITHUB_REF_NAME": "v1.3.25", "GITHUB_REF": "refs/tags/v1.3.25"}):
     try:
         validate({**pending, **changes}, sha + "\n")
     except ValueError:
@@ -81,7 +81,7 @@ validate({**pending, "OWNER_TEST_APPROVED": "true"}, sha + "\n")
 for changes in ({}, {"OWNER_TEST_APPROVED": "false"},
                 {"OWNER_TEST_APPROVED": "true", "GITHUB_EVENT_NAME": "push"},
                 {"OWNER_TEST_APPROVED": "true", "SOFTWARE_TEST_RELEASE": "false"},
-                {"OWNER_TEST_APPROVED": "true", "GITHUB_REF_NAME": "v1.3.24", "GITHUB_REF": "refs/tags/v1.3.24"}):
+                {"OWNER_TEST_APPROVED": "true", "GITHUB_REF_NAME": "v1.3.25", "GITHUB_REF": "refs/tags/v1.3.25"}):
     try:
         validate({**pending, **changes}, sha + "\n")
     except ValueError:
@@ -93,7 +93,7 @@ validate({**pending, "OWNER_TEST_APPROVED": "true"}, sha + "\n")
 for changes in ({}, {"OWNER_TEST_APPROVED": "false"},
                 {"OWNER_TEST_APPROVED": "true", "GITHUB_EVENT_NAME": "push"},
                 {"OWNER_TEST_APPROVED": "true", "SOFTWARE_TEST_RELEASE": "false"},
-                {"OWNER_TEST_APPROVED": "true", "GITHUB_REF_NAME": "v1.3.24", "GITHUB_REF": "refs/tags/v1.3.24"}):
+                {"OWNER_TEST_APPROVED": "true", "GITHUB_REF_NAME": "v1.3.25", "GITHUB_REF": "refs/tags/v1.3.25"}):
     try:
         validate({**pending, **changes}, sha + "\n")
     except ValueError:
@@ -105,7 +105,7 @@ validate({**pending, "OWNER_TEST_APPROVED": "true"}, sha + "\n")
 for changes in ({}, {"OWNER_TEST_APPROVED": "false"},
                 {"OWNER_TEST_APPROVED": "true", "GITHUB_EVENT_NAME": "push"},
                 {"OWNER_TEST_APPROVED": "true", "SOFTWARE_TEST_RELEASE": "false"},
-                {"OWNER_TEST_APPROVED": "true", "GITHUB_REF_NAME": "v1.3.24", "GITHUB_REF": "refs/tags/v1.3.24"}):
+                {"OWNER_TEST_APPROVED": "true", "GITHUB_REF_NAME": "v1.3.25", "GITHUB_REF": "refs/tags/v1.3.25"}):
     try:
         validate({**pending, **changes}, sha + "\n")
     except ValueError:
@@ -117,7 +117,7 @@ validate({**pending, "OWNER_TEST_APPROVED": "true"}, sha + "\n")
 for changes in ({}, {"OWNER_TEST_APPROVED": "false"},
                 {"OWNER_TEST_APPROVED": "true", "GITHUB_EVENT_NAME": "push"},
                 {"OWNER_TEST_APPROVED": "true", "SOFTWARE_TEST_RELEASE": "false"},
-                {"OWNER_TEST_APPROVED": "true", "GITHUB_REF_NAME": "v1.3.24", "GITHUB_REF": "refs/tags/v1.3.24"}):
+                {"OWNER_TEST_APPROVED": "true", "GITHUB_REF_NAME": "v1.3.25", "GITHUB_REF": "refs/tags/v1.3.25"}):
     try:
         validate({**pending, **changes}, sha + "\n")
     except ValueError:
@@ -129,7 +129,7 @@ validate({**pending, "OWNER_TEST_APPROVED": "true"}, sha + "\n")
 for changes in ({}, {"OWNER_TEST_APPROVED": "false"},
                 {"OWNER_TEST_APPROVED": "true", "GITHUB_EVENT_NAME": "push"},
                 {"OWNER_TEST_APPROVED": "true", "SOFTWARE_TEST_RELEASE": "false"},
-                {"OWNER_TEST_APPROVED": "true", "GITHUB_REF_NAME": "v1.3.24", "GITHUB_REF": "refs/tags/v1.3.24"}):
+                {"OWNER_TEST_APPROVED": "true", "GITHUB_REF_NAME": "v1.3.25", "GITHUB_REF": "refs/tags/v1.3.25"}):
     try:
         validate({**pending, **changes}, sha + "\n")
     except ValueError:
@@ -141,7 +141,7 @@ validate({**pending, "OWNER_TEST_APPROVED": "true"}, sha + "\n")
 for changes in ({}, {"OWNER_TEST_APPROVED": "false"},
                 {"OWNER_TEST_APPROVED": "true", "GITHUB_EVENT_NAME": "push"},
                 {"OWNER_TEST_APPROVED": "true", "SOFTWARE_TEST_RELEASE": "false"},
-                {"OWNER_TEST_APPROVED": "true", "GITHUB_REF_NAME": "v1.3.24", "GITHUB_REF": "refs/tags/v1.3.24"}):
+                {"OWNER_TEST_APPROVED": "true", "GITHUB_REF_NAME": "v1.3.25", "GITHUB_REF": "refs/tags/v1.3.25"}):
     try:
         validate({**pending, **changes}, sha + "\n")
     except ValueError:
@@ -153,7 +153,7 @@ validate({**pending, "OWNER_TEST_APPROVED": "true"}, sha + "\n")
 for changes in ({}, {"OWNER_TEST_APPROVED": "false"},
                 {"OWNER_TEST_APPROVED": "true", "GITHUB_EVENT_NAME": "push"},
                 {"OWNER_TEST_APPROVED": "true", "SOFTWARE_TEST_RELEASE": "false"},
-                {"OWNER_TEST_APPROVED": "true", "GITHUB_REF_NAME": "v1.3.24", "GITHUB_REF": "refs/tags/v1.3.24"}):
+                {"OWNER_TEST_APPROVED": "true", "GITHUB_REF_NAME": "v1.3.25", "GITHUB_REF": "refs/tags/v1.3.25"}):
     try:
         validate({**pending, **changes}, sha + "\n")
     except ValueError:
@@ -165,7 +165,7 @@ validate({**pending, "OWNER_TEST_APPROVED": "true"}, sha + "\n")
 for changes in ({}, {"OWNER_TEST_APPROVED": "false"},
                 {"OWNER_TEST_APPROVED": "true", "GITHUB_EVENT_NAME": "push"},
                 {"OWNER_TEST_APPROVED": "true", "SOFTWARE_TEST_RELEASE": "false"},
-                {"OWNER_TEST_APPROVED": "true", "GITHUB_REF_NAME": "v1.3.24", "GITHUB_REF": "refs/tags/v1.3.24"}):
+                {"OWNER_TEST_APPROVED": "true", "GITHUB_REF_NAME": "v1.3.25", "GITHUB_REF": "refs/tags/v1.3.25"}):
     try:
         validate({**pending, **changes}, sha + "\n")
     except ValueError:
@@ -177,7 +177,7 @@ validate({**pending, "OWNER_TEST_APPROVED": "true"}, sha + "\n")
 for changes in ({}, {"OWNER_TEST_APPROVED": "false"},
                 {"OWNER_TEST_APPROVED": "true", "GITHUB_EVENT_NAME": "push"},
                 {"OWNER_TEST_APPROVED": "true", "SOFTWARE_TEST_RELEASE": "false"},
-                {"OWNER_TEST_APPROVED": "true", "GITHUB_REF_NAME": "v1.3.24", "GITHUB_REF": "refs/tags/v1.3.24"}):
+                {"OWNER_TEST_APPROVED": "true", "GITHUB_REF_NAME": "v1.3.25", "GITHUB_REF": "refs/tags/v1.3.25"}):
     try:
         validate({**pending, **changes}, sha + "\n")
     except ValueError:
@@ -189,7 +189,7 @@ validate({**pending, "OWNER_TEST_APPROVED": "true"}, sha + "\n")
 for changes in ({}, {"OWNER_TEST_APPROVED": "false"},
                 {"OWNER_TEST_APPROVED": "true", "GITHUB_EVENT_NAME": "push"},
                 {"OWNER_TEST_APPROVED": "true", "SOFTWARE_TEST_RELEASE": "false"},
-                {"OWNER_TEST_APPROVED": "true", "GITHUB_REF_NAME": "v1.3.24", "GITHUB_REF": "refs/tags/v1.3.24"}):
+                {"OWNER_TEST_APPROVED": "true", "GITHUB_REF_NAME": "v1.3.25", "GITHUB_REF": "refs/tags/v1.3.25"}):
     try:
         validate({**pending, **changes}, sha + "\n")
     except ValueError:
@@ -201,7 +201,7 @@ validate({**pending, "OWNER_TEST_APPROVED": "true"}, sha + "\n")
 for changes in ({}, {"OWNER_TEST_APPROVED": "false"},
                 {"OWNER_TEST_APPROVED": "true", "GITHUB_EVENT_NAME": "push"},
                 {"OWNER_TEST_APPROVED": "true", "SOFTWARE_TEST_RELEASE": "false"},
-                {"OWNER_TEST_APPROVED": "true", "GITHUB_REF_NAME": "v1.3.24", "GITHUB_REF": "refs/tags/v1.3.24"}):
+                {"OWNER_TEST_APPROVED": "true", "GITHUB_REF_NAME": "v1.3.25", "GITHUB_REF": "refs/tags/v1.3.25"}):
     try:
         validate({**pending, **changes}, sha + "\n")
     except ValueError:
@@ -213,14 +213,26 @@ validate({**pending, "OWNER_TEST_APPROVED": "true"}, sha + "\n")
 for changes in ({}, {"OWNER_TEST_APPROVED": "false"},
                 {"OWNER_TEST_APPROVED": "true", "GITHUB_EVENT_NAME": "push"},
                 {"OWNER_TEST_APPROVED": "true", "SOFTWARE_TEST_RELEASE": "false"},
-                {"OWNER_TEST_APPROVED": "true", "GITHUB_REF_NAME": "v1.3.24", "GITHUB_REF": "refs/tags/v1.3.24"}):
+                {"OWNER_TEST_APPROVED": "true", "GITHUB_REF_NAME": "v1.3.25", "GITHUB_REF": "refs/tags/v1.3.25"}):
     try:
         validate({**pending, **changes}, sha + "\n")
     except ValueError:
         pass
     else:
         raise AssertionError(changes)
-for tag in ("v1.3.2", "v1.3.11", "v1.3.12", "v1.3.13", "v1.3.14", "v1.3.15", "v1.3.16", "v1.3.17", "v1.3.18", "v1.3.19", "v1.3.20", "v1.3.21", "v1.3.22", "v1.3.23"):
+pending = {**test_env, "GITHUB_REF_NAME": "v1.3.24", "GITHUB_REF": "refs/tags/v1.3.24"}
+validate({**pending, "OWNER_TEST_APPROVED": "true"}, sha + "\n")
+for changes in ({}, {"OWNER_TEST_APPROVED": "false"},
+                {"OWNER_TEST_APPROVED": "true", "GITHUB_EVENT_NAME": "push"},
+                {"OWNER_TEST_APPROVED": "true", "SOFTWARE_TEST_RELEASE": "false"},
+                {"OWNER_TEST_APPROVED": "true", "GITHUB_REF_NAME": "v1.3.25", "GITHUB_REF": "refs/tags/v1.3.25"}):
+    try:
+        validate({**pending, **changes}, sha + "\n")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(changes)
+for tag in ("v1.3.2", "v1.3.11", "v1.3.12", "v1.3.13", "v1.3.14", "v1.3.15", "v1.3.16", "v1.3.17", "v1.3.18", "v1.3.19", "v1.3.20", "v1.3.21", "v1.3.22", "v1.3.23", "v1.3.24"):
     try:
         validate({**test_env, "GITHUB_REF_NAME": tag, "GITHUB_REF": "refs/tags/" + tag,
                   "OWNER_TEST_APPROVED": "true", "GITHUB_EVENT_NAME": "push"}, sha + "\n")

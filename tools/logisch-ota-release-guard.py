@@ -14,13 +14,13 @@ def validate(env, artifact):
     tag = env.get("GITHUB_REF_NAME", "")
     if env.get("GITHUB_REPOSITORY") != "OSLogisch/diskOSlogisch":
         raise ValueError("Wrong repository")
-    # 1.3.0/1.3.1 were authorized previously; 1.3.2, 1.3.11, 1.3.12, 1.3.13, 1.3.14, 1.3.15, 1.3.16 and 1.3.17, 1.3.18 and 1.3.19 and 1.3.20 and 1.3.21 and 1.3.22 and 1.3.23 require a positive
+    # 1.3.0/1.3.1 were authorized previously; 1.3.2, 1.3.11, 1.3.12, 1.3.13, 1.3.14, 1.3.15, 1.3.16 and 1.3.17, 1.3.18 and 1.3.19 and 1.3.20 and 1.3.21 and 1.3.22 and 1.3.23 and 1.3.24 require a positive
     # review by the owner on this run (checked by the release job).
     # Workflow gate verifies each pinned parent and release-only diff.
     # All other versions require exact physical qualification.
     event = env.get("GITHUB_EVENT_NAME")
     test_release = (event == "workflow_dispatch" and (tag in ("v1.3.0", "v1.3.1") or
-                         (tag in ("v1.3.2", "v1.3.11", "v1.3.12", "v1.3.13", "v1.3.14", "v1.3.15", "v1.3.16", "v1.3.17", "v1.3.18", "v1.3.19", "v1.3.20", "v1.3.21", "v1.3.22", "v1.3.23") and env.get("OWNER_TEST_APPROVED") == "true"))
+                         (tag in ("v1.3.2", "v1.3.11", "v1.3.12", "v1.3.13", "v1.3.14", "v1.3.15", "v1.3.16", "v1.3.17", "v1.3.18", "v1.3.19", "v1.3.20", "v1.3.21", "v1.3.22", "v1.3.23", "v1.3.24") and env.get("OWNER_TEST_APPROVED") == "true"))
                     and env.get("SOFTWARE_TEST_RELEASE") == "true")
     if ((event != "push" and not test_release) or
             env.get("GITHUB_REF_TYPE") != "tag" or

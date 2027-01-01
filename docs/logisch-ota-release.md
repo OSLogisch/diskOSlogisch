@@ -331,3 +331,10 @@ Physical Disc acceptance is outstanding. Verify disconnect and reconnect, saved 
 
 Pinned candidate `c082fb158092f6b95c1737848d9e5d8d8e7e0055` includes the player gesture improvements, volume key mapping, artwork, release browsing and Home/menu visual changes from `f6abe9ae0aabe41b9d929c36d7d02fa4b0258743`, plus the release version bump.
 The direct release-only child must pass every existing software qualification, provenance, key, signature, artifact and publication check, and the owner must approve the exact protected signing run. Manually dispatch `logisch-test-release-1323.yml` on main with owner authorization. Physical Disc acceptance remains outstanding, especially real touch gestures, album art, Bluetooth codec selection, WLAN and hotspot. Ordinary production requirements remain unchanged.
+
+
+### One-time 1.3.24 WLAN test (pending owner approval)
+
+Pinned candidate `f836a2ed7c9c51ae85babea5eb13e49ae880eca5` includes the five software commits through `938ff28ab7b13d23517d6625ab80ef6ca3fc81ec`: guarded Queue transitions and original suffix restoration, Leon's native waveform icon, centered A–Z and opaque settings rows, rounded release artwork with Halo-only cached backdrops, and queue restart evidence and cache/IPC optimizations. Candidate Native/MIPS and emulated stock OTA boot checks passed. Real Disc queue transitions, battery, memory and WLAN/hotspot acceptance remain outstanding.
+
+The direct release-only child must pass every existing software qualification, provenance, key, signature, artifact and publication check, and the owner must approve the exact protected signing run. Manually dispatch `logisch-test-release-1324.yml` on main with owner authorization. Ordinary production requirements remain unchanged.
