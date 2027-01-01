@@ -312,3 +312,8 @@ key, signature, artifact and publication checks and the owner review of the
 protected signing environment on the exact run. Physical Disc acceptance,
 including WLAN/hotspot behavior and battery/runtime gains, remains outstanding.
 Ordinary production qualification is unchanged.
+
+### One-time 1.3.21 WLAN test (pending owner approval)
+
+Pinned candidate `312850a0c733918f03f412f755e14ad2aa4dc5f3` includes saved WLAN management and persistent release identities, including same-title album/single separation in native and web libraries, through `02e4242daacd4238a8b5a5deafa4c5234ad71be5`.
+Its direct release-only child must pass every existing software qualification, key, signature, artifact and publication check, and the independent owner review of the protected signing environment on the exact run. Physical Disc acceptance remains outstanding. All ordinary production requirements are unchanged.
