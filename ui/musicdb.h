@@ -75,6 +75,7 @@ typedef struct {
     char owner[MDB_STR];   /* raw COALESCE(ALBUM_ARTIST,ARTIST) */
     int  owner_null;       /* 1 when both ALBUM_ARTIST and ARTIST are NULL */
     char album[MDB_STR];   /* raw ALBUM (never NULL/empty for a keyed album) */
+    unsigned long long release_id; /* zero for legacy owner/title queries */
 } mdb_album_key_t;
 typedef struct {
     int  list_type;        /* 3 = stock album queue, 7 = stock artist+album queue, 5 = exact reserved-slot queue */

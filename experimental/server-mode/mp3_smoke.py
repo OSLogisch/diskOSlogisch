@@ -51,8 +51,12 @@ with tempfile.TemporaryDirectory() as tmp:
             original=tag(art+text+bytes(128),ver)+audio
             (root/name).write_bytes(original)
             expected=(200,b"TITLE\tLarge%20cover\nRELEASETYPE\talbum\n")
-            assert req(name,endpoint="summary")==expected and req(name)==expected
-            assert req(name,endpoint="summaries")== (200,b"@200\n"+expected[1])
+            status,summary=req(name,endpoint="summary")
+            assert status==200 and req(name)==expected and summary.startswith(expected[1])
+            fingerprint=summary[len(expected[1]):]
+            assert fingerprint.startswith(b"COVERHASH\t") and len(fingerprint)==27 and fingerprint.endswith(b"\n")
+            assert int(fingerprint[10:26],16)>0
+            assert req(name,endpoint="summaries")== (200,b"@200\n"+summary)
             assert (root/name).read_bytes()==original
             for i,broken in enumerate((art+text+b"\0\x01",art+text+frame(b"PRIV",b"bad",ver)[:8]+b"\0\x01bad",art+text+b"TIT2"+b"\x7f\x7f\x7f\x7f\0\0x")):
                 bad=f"large-bad-{ver}-{i}.mp3";(root/bad).write_bytes(tag(broken,ver)+audio)

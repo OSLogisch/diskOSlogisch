@@ -213,7 +213,7 @@ $(SV_WIFI): $(APP)/wifi.c $(APP)/wifi.h $(APP)/modes.h $(APP)/server_preview_hot
 $(SV_MAIN): $(APP)/main.c $(APP)/server_sd_gate.h $(APP)/sdio.h
 	mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -DDISKOS_SERVER_PREVIEW -c $< -o $@
-$(SV_RELEASE): $(APP)/release_catalog.c $(APP)/release_type.h
+$(SV_RELEASE): $(APP)/release_catalog.c $(APP)/release_type.h $(APP)/release_identity.h
 	mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -DDISKOS_SERVER_PREVIEW -c $< -o $@
 $(SV_DB): $(APP)/musicdb.c $(APP)/musicdb.h $(APP)/server_playlist_import.h $(APP)/server_playlist_cover.h $(APP)/server_playlist_sync.h $(APP)/server_png.h $(APP)/server_preview_limits.h
@@ -224,7 +224,7 @@ $(SV_OUT)/mq_ui.server-preview: $(SENDER_LIBS) $(SV_SHARED) $(SV_MODE) $(SV_MAIN
 	$(CROSS)strip $@
 	python3 -I -B $(AUDIODEC_TOOL) verify $@ diskos-audiodec $(AUDIODEC_RAW)
 	python3 -I -B $(AUDIODEC_TOOL) verify --kind artdec $@ diskos-artdec $(ARTDEC_RAW)
-$(SV_OUT)/server-preview: $(APP)/../experimental/server-mode/server.c $(APP)/../experimental/server-mode/flac_tags.h $(APP)/../experimental/server-mode/flac_cover.h $(APP)/../experimental/server-mode/lrc_editor.h $(APP)/../experimental/server-mode/mp3_tags.h $(APP)/../experimental/server-mode/playlist_editor.h $(APP)/../experimental/server-mode/native_playlist_page.h $(APP)/server_png.h $(APP)/server_preview_limits.h $(APP)/release_tag_key.h
+$(SV_OUT)/server-preview: $(APP)/../experimental/server-mode/server.c $(APP)/../experimental/server-mode/flac_tags.h $(APP)/../experimental/server-mode/flac_cover.h $(APP)/../experimental/server-mode/lrc_editor.h $(APP)/../experimental/server-mode/mp3_tags.h $(APP)/../experimental/server-mode/playlist_editor.h $(APP)/../experimental/server-mode/native_playlist_page.h $(APP)/server_png.h $(APP)/server_preview_limits.h $(APP)/release_tag_key.h $(APP)/release_identity.h
 	mkdir -p $(dir $@)
 	$(CC) -std=c11 -Os -Wall -Wextra -Werror -static $< -o $@
 $(SV_OUT)/server-preview: $(addprefix $(APP)/../experimental/server-mode/,album_transaction.h playlist_drag.h resumable_upload.h trash.h copy_tree.h manage_nav_page.h artist_portrait.h artist_portrait_page.h download_resume_page.h) $(APP)/server_manage_nav.h

@@ -40,7 +40,7 @@ const {folderEntries,collectAlbum,parseTagValues,mergeAlbumValues,tagPatch,tagVa
     assert.match(tagValidation(invalid,false,false),/Unicode/);
     assert(html.includes('Edit this album')&&html.includes('Edit song')&&!html.includes('Edit selected FLAC tags'));
     const lib=script.split('/* LIBRARY_HELPERS_BEGIN */')[1].split('/* LIBRARY_HELPERS_END */')[0];
-    vm.runInContext(lib+';globalThis.lib={scanMusic,libraryResults,artistNames,releaseKind,albumRelease};',context);
+    vm.runInContext(lib+';globalThis.lib={assignReleases,scanMusic,libraryResults,artistNames,releaseKind,albumRelease};',context);
     async function collect(...args){let tracks=[],last;for await(const b of context.lib.scanMusic(...args)){tracks.push(...b.tracks);last=b;}return {...last,tracks};}
     const result=await collect(root,async p=>p.length===1?top:folderEntries('F\t02.FLAC\n'),async p=>parseTagValues('TITLE\tSong\nARTIST\tArtist\nALBUM\tAlbum\n'),()=>true);
     assert.equal(result.tracks.length,3);assert.equal(result.partial,false);
@@ -56,6 +56,23 @@ const {folderEntries,collectAlbum,parseTagValues,mergeAlbumValues,tagPatch,tagVa
     assert.equal(context.lib.libraryResults(collab,'','artists').length,2);
     assert.equal(context.lib.libraryResults(collab,'','albums',false,'album').length,1);
     assert.equal(context.lib.libraryResults(collab,'','albums',false,'single').length,0);
+
+    const iwe=Array.from({length:18},(_,i)=>({
+        ...collab[0],albumArtist:'Souly',albumArtists:['Souly'],album:"Ich wünschte, es würd' mich kümmern",
+        path:['IWEWMK',i<9?'CD1':'Disc%202',i+'.flac'],release:i===17?'single':i===3?'unclassified':'album',
+        coverHash:i===17?'2222222222222222':'1111111111111111'
+    }));
+    context.localStorage={getItem:k=>context[k],setItem:(k,v)=>context[k]=v};
+    context.lib.assignReleases(iwe,true);
+    const id=iwe[0].releaseId;
+    iwe[0].coverHash='0000000000000001';
+    iwe[2].albumArtists=[];iwe[2].albumArtist='Guest';iwe[2].album='Unknown album';
+    context.lib.assignReleases(iwe,true);
+    assert.equal(iwe[0].releaseId,id);
+    const split=context.lib.libraryResults(iwe,'','albums');
+    assert.equal(split.length,2);
+    assert.equal(split.find(x=>x.release==='album').tracks.length,17);
+    assert.equal(split.find(x=>x.release==='single').tracks.length,1);
 
     // A matching song selects its whole album, even when the other songs
     // do not match; artist search must not match only a song title.

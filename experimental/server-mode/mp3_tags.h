@@ -292,7 +292,9 @@ done:free(tmp);return rc;
 static void mp_get_to(int client,char *path,long long until,int summary,tag_sink *sink){
     int fd=open_path(path,0);struct stat st;mp_info m;
     if(fd<0||fstat(fd,&st)<0){if(fd>=0)close(fd);tag_error(sink,client,404,"Not Found","File unavailable\n",until);return;}
-    if((summary?mp_scan_summary(fd,st.st_size,&m):mp_scan(fd,st.st_size,&m))<0){close(fd);tag_error(sink,client,422,"Unprocessable Content","Unsupported ID3 layout\n",until);return;}close(fd);
+    if((summary?mp_scan_summary(fd,st.st_size,&m):mp_scan(fd,st.st_size,&m))<0){close(fd);tag_error(sink,client,422,"Unprocessable Content","Unsupported ID3 layout\n",until);return;}
+    uint64_t fingerprint=summary?ri_cover(fd):0;
+    close(fd);
     size_t cap=summary?65536:MP_MAX;char *out=malloc(cap+1);unsigned char *value=malloc(16384);size_t used=0;
     if(!out||!value){tag_error(sink,client,503,"Unavailable","Memory unavailable\n",until);goto done;}
     static const char hex[]="0123456789ABCDEF";
@@ -308,6 +310,8 @@ static void mp_get_to(int client,char *path,long long until,int summary,tag_sink
         for(size_t j=0;j<n;j++){unsigned char b=value[j];if(unreserved(b))out[used++]=(char)b;else{out[used++]='%';out[used++]=hex[b>>4];out[used++]=hex[b&15];}}
         out[used++]='\n';
     }
+    if(fingerprint&&cap-used>=32)
+        used+=(size_t)snprintf(out+used,cap-used,"COVERHASH\t%016llx\n",(unsigned long long)fingerprint);
     tag_reply(sink,client,200,"OK","text/plain; charset=utf-8",out,used,until);
 done:free(out);free(value);free(m.data);
 }

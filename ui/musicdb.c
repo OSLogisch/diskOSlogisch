@@ -887,29 +887,37 @@ static int ids_ordered(const char *where, const char *p1, int p1null, const char
     sqlite3_finalize(st);
     return rc == SQLITE_DONE ? n : -1;
 }
-int mdb_album_key_song_ids(const mdb_album_key_t *k, int *ids, int cap){
-    if(!k || !k->album[0]) return -1;
-    return ids_ordered(MDB_KEY_WHERE, k->owner, k->owner_null, k->album, 1, ids, cap);
-}
-/* Cover Flow needs only a short prefix in the same order as the keyed queue. */
-int mdb_album_key_cover_paths(const mdb_album_key_t *key,char paths[][TRACK_PATH_MAX],int cap){
-    if(!key||!key->album[0]||!paths||cap<1)return -1;
+/* Standalone database utilities have no release worker. Never broaden
+ * a keyed query when its snapshot is unavailable. */
+extern int release_contains(unsigned long long,const char *) __attribute__((weak));
+static int release_rows(const mdb_album_key_t *key,int *ids,char paths[][TRACK_PATH_MAX],int cap){
+    if(!key||!key->album[0]||(key->release_id&&!release_contains))return -1;
     sqlite3 *d=db();if(!d)return -1;
     sqlite3_stmt *st=NULL;
-    if(sqlite3_prepare_v2(d,"SELECT PATH FROM SONG WHERE " MDB_KEY_WHERE
-                          " AND lower(PATH) NOT LIKE '%.m4b' ORDER BY " MDB_ALBUM_ORDER " LIMIT ?3;",
+    if(sqlite3_prepare_v2(d,"SELECT PATH,ID FROM SONG WHERE (" MDB_KEY_WHERE
+                          " OR (?3 AND (ALBUM IS NULL OR ALBUM='' OR (ALBUM=?2 AND IFNULL(ALBUM_ARTIST,'')=''))))"
+                          " AND lower(PATH) NOT LIKE '%.m4b' ORDER BY " MDB_ALBUM_ORDER,
                           -1,&st,NULL)!=SQLITE_OK)return -1;
     if(key->owner_null)sqlite3_bind_null(st,1);
     else sqlite3_bind_text(st,1,key->owner,-1,SQLITE_STATIC);
     sqlite3_bind_text(st,2,key->album,-1,SQLITE_STATIC);
-    sqlite3_bind_int(st,3,cap);
+    sqlite3_bind_int(st,3,key->release_id!=0);
     int n=0,rc;
     while((rc=sqlite3_step(st))==SQLITE_ROW){
-        path_fits(paths[n],TRACK_PATH_MAX,colt(st,0));
-        n++;
+        const char *path=colt(st,0);
+        if(key->release_id&&!release_contains(key->release_id,path))continue;
+        if(paths)path_fits(paths[n],TRACK_PATH_MAX,path);
+        if(ids&&n<cap)ids[n]=sqlite3_column_int(st,1);
+        if(++n==cap&&paths)break;
     }
     sqlite3_finalize(st);
-    return rc==SQLITE_DONE?n:-1;
+    return rc==SQLITE_DONE||rc==SQLITE_ROW?n:-1;
+}
+int mdb_album_key_song_ids(const mdb_album_key_t *k,int *ids,int cap){
+    return release_rows(k,ids,NULL,cap);
+}
+int mdb_album_key_cover_paths(const mdb_album_key_t *key,char paths[][TRACK_PATH_MAX],int cap){
+    return paths&&cap>0?release_rows(key,NULL,paths,cap):-1;
 }
 
 /* The SONG.IDs of one stock list, in the order the player queues them (Cast selection source; read-only, no reserved slot).

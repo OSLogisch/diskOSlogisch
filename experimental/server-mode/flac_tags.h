@@ -121,6 +121,7 @@ static void ft_get_to(int client,char *path,long long until,int summary,tag_sink
     int fd=open_path(path,0);struct stat st;ft_info f;
     if(fd<0||fstat(fd,&st)<0){if(fd>=0)close(fd);tag_error(sink,client,404,"Not Found","File unavailable\n",until);return;}
     if(ft_scan(fd,st.st_size,&f)<0){close(fd);tag_error(sink,client,422,"Unprocessable Content","Invalid or unsupported FLAC metadata\n",until);return;}
+    uint64_t fingerprint=summary?ri_cover(fd):0;
     close(fd);
     if(!f.data){tag_reply(sink,client,200,"OK","text/plain; charset=utf-8","",0,until);return;}
     ft_view v;if(ft_view_parse(f.data,f.comment_len,&v)<0){free(f.data);tag_error(sink,client,422,"Unprocessable Content","Invalid tags\n",until);return;}
@@ -138,6 +139,8 @@ static void ft_get_to(int client,char *path,long long until,int summary,tag_sink
         for(size_t j=0;j<n;j++){unsigned char b=val[j];if(unreserved(b))out[used++]=(char)b;else{out[used++]='%';out[used++]=hex[b>>4];out[used++]=hex[b&15];}}
         out[used++]='\n';
     }
+    if(fingerprint&&cap-used>=32)
+        used+=(size_t)snprintf(out+used,cap-used,"COVERHASH\t%016llx\n",(unsigned long long)fingerprint);
     tag_reply(sink,client,200,"OK","text/plain; charset=utf-8",out,used,until);free(out);free(f.data);
 }
 static void ft_get(int client,char *path,long long until,int summary){ft_get_to(client,path,until,summary,NULL);}

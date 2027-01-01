@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include <sys/stat.h>
 
 static atomic_uint_fast64_t library=1,media=1,sd_generation=1;
 static atomic_int allowed=1,leases=0,parsed=0,hold_read=0,entered_read=0;
@@ -47,7 +48,10 @@ static int ready(const rc_release **r){
 static const rc_release *find(const rc_release *r,int n,const char *owner,const char *album){
     mdb_album_key_t k={0};k.owner_null=!owner;
     snprintf(k.owner,sizeof k.owner,"%s",owner?owner:"");snprintf(k.album,sizeof k.album,"%s",album);
-    for(int i=0;i<n;i++)if(rc_key_equal(&r[i].key,&k))return &r[i];
+    for(int i=0;i<n;i++){
+        k.release_id=r[i].key.release_id;
+        if(rc_key_equal(&r[i].key,&k))return &r[i];
+    }
     assert(!"release not found");return NULL;
 }
 int main(void){
@@ -77,19 +81,20 @@ int main(void){
     sqlite3_close(db);
     const rc_release *r=NULL;
     assert(release_catalog_get(&r)==-2);
-    int n=ready(&r);assert(n==7 && !atomic_load(&leases));
+    int n=ready(&r);assert(n==8 && !atomic_load(&leases));
     const rc_release *a=find(r,n,"Artist A","Shared"),*b=find(r,n,"Artist B","Shared");
     assert(a->kind==RELEASE_ALBUM && a->count==2 && b->kind==RELEASE_EP);
     assert(find(r,n,"Artist A","Single")->kind==RELEASE_SINGLE);
-    assert(find(r,n,"Artist A","Conflict")->kind==RELEASE_CONFLICT);
-    assert(rc_matches(find(r,n,"Artist A","Conflict"),RELEASE_UNKNOWN));
+    int split=0;
+    for(int i=0;i<n;i++)if(!strcmp(r[i].key.album,"Conflict"))split|=1<<r[i].kind;
+    assert(split==((1<<RELEASE_EP)|(1<<RELEASE_SINGLE)));
     assert(find(r,n,NULL,"Unknown")->kind==RELEASE_UNKNOWN);
     assert(find(r,n,NULL,"Unknown")->untagged==1 && !find(r,n,NULL,"Unknown")->unreadable);
     assert(find(r,n,"","Unknown")->kind==RELEASE_SINGLE);
     assert(find(r,n,"Artist A","MP3")->kind==RELEASE_ALBUM);
-    assert(release_catalog_get(&r)==7); /* same generation, no extra scan */
+    assert(release_catalog_get(&r)==8); /* same generation, no extra scan */
     assert(atomic_load(&parsed)==4+extra+2); /* two reads verify the mixed release */
-    atomic_fetch_add(&library,1);assert(release_catalog_get(&r)==-2);assert(ready(&r)==7);
+    atomic_fetch_add(&library,1);assert(release_catalog_get(&r)==-2);assert(ready(&r)==8);
     assert(atomic_load(&parsed)==5+extra+4); /* retry one negative and verify the conflict */
     /* Simulate a cache from the old parser, including a wrong but otherwise
      * valid cached classification. A new generation must rebuild it. */
@@ -97,11 +102,11 @@ int main(void){
     assert(sqlite3_exec(old,"PRAGMA user_version=3; UPDATE TAGS SET KIND=0;",NULL,NULL,NULL)==SQLITE_OK);
     sqlite3_close(old);
     atomic_fetch_add(&library,1);assert(release_catalog_get(&r)==-2);n=ready(&r);
-    assert(n==7 && find(r,n,"Artist B","Shared")->kind==RELEASE_EP);
+    assert(n==8 && find(r,n,"Artist B","Shared")->kind==RELEASE_EP);
     assert(atomic_load(&parsed)==9+2*extra+6);
     tags(p[1],"RELEASETYPE=album");atomic_fetch_add(&library,1);
     assert(release_catalog_get(&r)==-2);n=ready(&r);
-    assert(n==7 && find(r,n,"Artist B","Shared")->kind==RELEASE_ALBUM);
+    assert(n==8 && find(r,n,"Artist B","Shared")->kind==RELEASE_ALBUM);
     assert(atomic_load(&parsed)==11+2*extra+8); /* edited file plus negative re-read */
     tags(p[1],"RELEASETYPE=ep");atomic_fetch_add(&sd_generation,1);
     assert(release_catalog_get(&r)==-2);n=ready(&r);
@@ -113,14 +118,14 @@ int main(void){
     assert(find(r,n,"Artist A","Shared")->kind==RELEASE_UNKNOWN);
     assert(find(r,n,"Artist A","Shared")->unreadable==1 && !find(r,n,"Artist A","Shared")->untagged);
     tags(p[0],"RELEASETYPE=ep");
-    assert(release_catalog_get(&r)==7);
+    assert(release_catalog_get(&r)==8);
     release_catalog_retry();assert(release_catalog_get(&r)==-2);n=ready(&r);
     assert(find(r,n,"Artist A","Shared")->kind==RELEASE_EP);
-    release_catalog_retry();assert(release_catalog_get(&r)==7);
+    release_catalog_retry();assert(release_catalog_get(&r)==8);
     atomic_fetch_add(&media,1);atomic_store(&allowed,0);
     assert(release_catalog_get(&r)==-1 && !r);
     atomic_store(&allowed,1);assert(release_catalog_get(&r)==-2);
-    n=ready(&r);assert(n==7 && !atomic_load(&leases));
+    n=ready(&r);assert(n==8 && !atomic_load(&leases));
     for(int i=0;i<4;i++)unlink(p[i]);
     unlink(mp);
     unlink(RC_DB_PATH);
@@ -266,13 +271,15 @@ int main(void){
            find(r,n,"Reference artist","Missing release")->kind==RELEASE_ALBUM);
     puts("manual scan: all positive tags refreshed, automatic cache and overrides preserved");
     /* An album can have a stale positive cache hit even when every current
-     * file explicitly says Album. A genuine mixed release must stay mixed. */
+     * file explicitly says Album. Distinct primary types must remain separately addressable. */
     const char *title="Ich wünschte, es würd' mich kümmern";
-    char paths[17][160];
+    char paths[17][160],cd1[128],cd2[128];
+    snprintf(cd1,sizeof cd1,"%s/CD1",dir);snprintf(cd2,sizeof cd2,"%s/Disc 2",dir);
+    assert(!mkdir(cd1,0700)&&!mkdir(cd2,0700));
     assert(sqlite3_open(RC_DB_PATH,&db)==SQLITE_OK);
     assert(sqlite3_exec(db,"DELETE FROM SONG",NULL,NULL,NULL)==SQLITE_OK);
     for(int i=0;i<17;i++){
-        snprintf(paths[i],sizeof paths[i],"%s/%02d - ü's.flac",dir,i+1);
+        snprintf(paths[i],sizeof paths[i],"%s/%02d - ü's.flac",i<9?cd1:cd2,i+1);
         tags(paths[i],"RELEASETYPE=album");
         row(db,"Souly",title,paths[i],1);
     }
@@ -286,11 +293,29 @@ int main(void){
     assert(n==1 && r->detected_kind==RELEASE_ALBUM && !rc_matches(r,RELEASE_UNKNOWN));
     reads=atomic_load(&parsed);atomic_fetch_add(&library,1);n=ready(&r);
     assert(n==1 && r->kind==RELEASE_ALBUM && atomic_load(&parsed)==reads);
-    tags(paths[3],"RELEASETYPE=single");
+    unsigned long long album_id=r->key.release_id;
+    char single[160];snprintf(single,sizeof single,"%s/IWEWMK.flac",dir);
+    tags(single,"RELEASETYPE=single");
+    assert(sqlite3_open(RC_DB_PATH,&db)==SQLITE_OK);
+    row(db,"Souly",title,single,1);sqlite3_close(db);
+    tags(paths[3],"TITLE=missing type");
     atomic_fetch_add(&library,1);n=ready(&r);
-    assert(n==1 && r->detected_kind==RELEASE_CONFLICT && rc_matches(r,RELEASE_UNKNOWN));
+    assert(n==2);
+    const rc_release *album=r[0].kind==RELEASE_ALBUM?r:r+1;
+    const rc_release *one=album==r?r+1:r;
+    assert(album->count==17 && album->key.release_id==album_id && album->untagged==1);
+    assert(one->count==1 && one->kind==RELEASE_SINGLE && one->key.release_id!=album_id);
+    assert(release_contains(album_id,paths[3])&&!release_contains(album_id,single));
+    assert(release_contains(one->key.release_id,single));
+    assert(release_catalog_set_override(&one->key,RELEASE_EP));
+    n=ready(&r);assert(n==2);
+    assert(find(r,n,"Souly",title));
+    assert((r[0].kind==RELEASE_EP&&r[1].kind==RELEASE_ALBUM)||
+           (r[1].kind==RELEASE_EP&&r[0].kind==RELEASE_ALBUM));
+    unlink(single);
     for(int i=0;i<17;i++)unlink(paths[i]);
-    puts("17-track release: stale positive repaired, real conflict preserved");
+    rmdir(cd1);rmdir(cd2);
+    puts("17-track release: stale positive repaired, IWEWMK single isolated");
     unlink(p[2]);unlink(p[1]);
     unlink(RC_CACHE_PATH ".overrides");
     unlink(p[0]);unlink(RC_DB_PATH);rmdir(dir);

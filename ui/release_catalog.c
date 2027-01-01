@@ -4,6 +4,7 @@
 #endif
 #include "release_catalog.h"
 #include "ipc.h"
+#include "release_identity.h"
 #include "sdio.h"
 #include "ui_wake.h"
 #include "sqlite3.h"
@@ -26,7 +27,7 @@
 #endif
 #ifndef RC_CACHE_PATH
 #ifdef DISKOS_SERVER_PREVIEW
-#define RC_CACHE_PATH "/tmp/diskos_server_preview_release_tags.db"
+#define RC_CACHE_PATH "/usr/data/diskos_server_preview_release_tags.db"
 #else
 #define RC_CACHE_PATH "/usr/data/diskos_release_tags_v1.db"
 #endif
@@ -34,7 +35,7 @@
 #define RC_OVERRIDE_PATH RC_CACHE_PATH ".overrides"
 #define RC_PATH_BYTES (12u*1024u*1024u)
 #define RC_MAX_TRACKS 100000u
-typedef struct { char *path; size_t release; } rc_track;
+typedef struct { char *path; size_t release; unsigned count,failed; enum release_kind kind; uint64_t cover,folder; } rc_track;
 static rc_release *cache,*result;
 static int cache_n=-1,result_n=-1,known,running,cache_incomplete,result_incomplete;
 static uint64_t cache_library,cache_media,job_library,job_media;
@@ -53,12 +54,16 @@ static int cmp(const void *a,const void *b){
     if(!c)c=strcmp(x->key.album,y->key.album);
     if(!c)c=strcasecmp(x->key.owner,y->key.owner);
     if(!c)c=strcmp(x->key.owner,y->key.owner);
-    return c?c:x->key.owner_null-y->key.owner_null;
+    if(!c)c=x->key.owner_null-y->key.owner_null;
+    if(c)return c;
+    return (x->key.release_id>y->key.release_id)-(x->key.release_id<y->key.release_id);
 }
+/* Legacy overrides used OWNER_NULL=0/1. New keys reserve those values
+ * and carry the null flag in bit zero of the positive release id. */
 static int override_bind(sqlite3_stmt *stmt,const mdb_album_key_t *key){
     return sqlite3_bind_text(stmt,1,key->owner,-1,SQLITE_TRANSIENT)==SQLITE_OK &&
         sqlite3_bind_text(stmt,2,key->album,-1,SQLITE_TRANSIENT)==SQLITE_OK &&
-        sqlite3_bind_int(stmt,3,key->owner_null)==SQLITE_OK;
+        sqlite3_bind_int64(stmt,3,key->release_id?(sqlite3_int64)key->release_id:key->owner_null)==SQLITE_OK;
 }
 
 int release_catalog_override(const mdb_album_key_t *key){
@@ -106,13 +111,24 @@ static void apply_overrides(rc_release *rows,size_t count){
             rc_release key={0};
             const char *owner=(const char*)sqlite3_column_text(stmt,0);
             const char *album=(const char*)sqlite3_column_text(stmt,1);
-            key.key.owner_null=sqlite3_column_int(stmt,2);
+            uint64_t id=sqlite3_column_int64(stmt,2);
+            key.key.release_id=id>1?id:0;
+            key.key.owner_null=id&1;
             int kind=sqlite3_column_int(stmt,3);
             if(!owner||!album||strlen(owner)>=sizeof key.key.owner||strlen(album)>=sizeof key.key.album||
                kind<RELEASE_UNKNOWN||kind>RELEASE_SINGLE)continue;
             snprintf(key.key.owner,sizeof key.key.owner,"%s",owner);
             snprintf(key.key.album,sizeof key.key.album,"%s",album);
             rc_release *row=bsearch(&key,rows,count,sizeof *rows,cmp);
+            if(!row&&!key.key.release_id){
+                /* Preserve an old override only when it is unambiguous. */
+                for(size_t i=0;i<count;i++){
+                    key.key.release_id=rows[i].key.release_id;
+                    if(!rc_key_equal(&key.key,&rows[i].key))continue;
+                    if(row){row=NULL;break;}
+                    row=rows+i;
+                }
+            }
             if(row)row->kind=(enum release_kind)kind;
         }
     }
@@ -153,15 +169,15 @@ static void store_open(rc_store *s){
     if(sqlite3_prepare_v2(s->db,"PRAGMA user_version",-1,&version,NULL)==SQLITE_OK &&
        sqlite3_step(version)==SQLITE_ROW)v=sqlite3_column_int(version,0);
     sqlite3_finalize(version);
-    if(v<0 || v>7){store_close(s,0);return;}
-    if(v!=7 && sqlite3_exec(s->db,"BEGIN IMMEDIATE; DROP TABLE IF EXISTS TAGS; "
-        "PRAGMA user_version=7; COMMIT;",NULL,NULL,NULL)!=SQLITE_OK){
+    if(v<0 || v>8){store_close(s,0);return;}
+    if(v!=8 && sqlite3_exec(s->db,"BEGIN IMMEDIATE; DROP TABLE IF EXISTS TAGS; "
+        "PRAGMA user_version=8; COMMIT;",NULL,NULL,NULL)!=SQLITE_OK){
         sqlite3_exec(s->db,"ROLLBACK",NULL,NULL,NULL);store_close(s,0);return;
     }
     if(sqlite3_exec(s->db,"CREATE TABLE IF NOT EXISTS TAGS(PATH TEXT PRIMARY KEY,DEV INTEGER,INO INTEGER,SIZE INTEGER,"
-        "MT INTEGER,MN INTEGER,CT INTEGER,CN INTEGER,KIND INTEGER NOT NULL);",NULL,NULL,NULL)!=SQLITE_OK ||
-        sqlite3_prepare_v2(s->db,"SELECT KIND FROM TAGS WHERE PATH=? AND DEV=? AND INO=? AND SIZE=? AND MT=? AND MN=? AND CT=? AND CN=?",-1,&s->get,NULL)!=SQLITE_OK ||
-        sqlite3_prepare_v2(s->db,"INSERT OR REPLACE INTO TAGS VALUES(?,?,?,?,?,?,?,?,?)",-1,&s->put,NULL)!=SQLITE_OK)
+        "MT INTEGER,MN INTEGER,CT INTEGER,CN INTEGER,KIND INTEGER NOT NULL,COVER INTEGER);",NULL,NULL,NULL)!=SQLITE_OK ||
+        sqlite3_prepare_v2(s->db,"SELECT KIND,COVER FROM TAGS WHERE PATH=? AND DEV=? AND INO=? AND SIZE=? AND MT=? AND MN=? AND CT=? AND CN=?",-1,&s->get,NULL)!=SQLITE_OK ||
+        sqlite3_prepare_v2(s->db,"INSERT OR REPLACE INTO TAGS VALUES(?,?,?,?,?,?,?,?,?,?)",-1,&s->put,NULL)!=SQLITE_OK)
         store_close(s,0);
 }
 static int bind_file(sqlite3_stmt *s,const char *path,const struct stat *st){
@@ -179,10 +195,11 @@ static int same_file(const struct stat *a,const struct stat *b){
         a->st_mtim.tv_sec==b->st_mtim.tv_sec && a->st_mtim.tv_nsec==b->st_mtim.tv_nsec &&
         a->st_ctim.tv_sec==b->st_ctim.tv_sec && a->st_ctim.tv_nsec==b->st_ctim.tv_nsec;
 }
-static int store_get(rc_store *s,const char *path,const struct stat *st,enum release_kind *kind){
+static int store_get(rc_store *s,const char *path,const struct stat *st,enum release_kind *kind,uint64_t *cover){
     if(!s->get)return 0;
     int ok=bind_file(s->get,path,st) && sqlite3_step(s->get)==SQLITE_ROW;
     int k=ok?sqlite3_column_int(s->get,0):-1;
+    if(ok)*cover=sqlite3_column_int64(s->get,1);
     sqlite3_reset(s->get);sqlite3_clear_bindings(s->get);
     /* Negative and conflicting results must not mask a real release tag
      * forever: file identity alone is not proof that metadata is unchanged.
@@ -190,13 +207,13 @@ static int store_get(rc_store *s,const char *path,const struct stat *st,enum rel
     if(k<=RELEASE_UNKNOWN || k>=RELEASE_CONFLICT)return 0;
     *kind=(enum release_kind)k;return 1;
 }
-static void store_put(rc_store *s,const char *path,const struct stat *st,enum release_kind kind){
+static void store_put(rc_store *s,const char *path,const struct stat *st,enum release_kind kind,uint64_t cover){
     if(!s->put)return;
     if(!s->writing){
         if(sqlite3_exec(s->db,"BEGIN IMMEDIATE",NULL,NULL,NULL)!=SQLITE_OK){store_close(s,0);return;}
         s->writing=1;
     }
-    int ok=bind_file(s->put,path,st) && sqlite3_bind_int(s->put,9,kind)==SQLITE_OK &&
+    int ok=bind_file(s->put,path,st) && sqlite3_bind_int(s->put,9,kind)==SQLITE_OK && sqlite3_bind_int64(s->put,10,cover)==SQLITE_OK &&
         sqlite3_step(s->put)==SQLITE_DONE;
     sqlite3_reset(s->put);sqlite3_clear_bindings(s->put);
     if(!ok)store_close(s,0);
@@ -204,7 +221,7 @@ static void store_put(rc_store *s,const char *path,const struct stat *st,enum re
 #ifdef RC_TEST
 extern void rc_test_parsed(void);
 #endif
-static int read_type(rc_store *store,const char *path,enum release_kind *kind,int *incomplete,int *cached){
+static int read_type(rc_store *store,const char *path,enum release_kind *kind,int *incomplete,int *cached,uint64_t *cover){
     *kind=RELEASE_UNKNOWN;
     release_reader read_release=release_reader_for_path(path);
     if(!read_release)return 1;
@@ -212,7 +229,7 @@ static int read_type(rc_store *store,const char *path,enum release_kind *kind,in
     if(!current()){sd_io_end();return 0;}
     struct stat before,opened,after;int save=0,valid=0;
     if(stat(path,&before)==0 && S_ISREG(before.st_mode)){
-        if(cached && job_force_revision==completed_force_revision && store_get(store,path,&before,kind))
+        if(cached && job_force_revision==completed_force_revision && store_get(store,path,&before,kind,cover))
             *cached=valid=1;
         else{
             int fd=open(path,O_RDONLY|O_NONBLOCK|O_CLOEXEC);
@@ -224,6 +241,7 @@ static int read_type(rc_store *store,const char *path,enum release_kind *kind,in
 #ifdef RC_TEST
                     rc_test_parsed();
 #endif
+                    *cover=ri_cover(fd);
                     int parsed=read_release(f,kind);
                     int stable=parsed && fstat(fd,&after)==0 && same_file(&opened,&after);
                     fclose(f);
@@ -237,8 +255,150 @@ static int read_type(rc_store *store,const char *path,enum release_kind *kind,in
     sd_io_end();
     /* SQLite writes are internal flash work, not SD I/O. Release the lease
      * before updating the cache so USB/card ownership is not delayed. */
-    if(save && current())store_put(store,path,&after,*kind);
+    if(save && current())store_put(store,path,&after,*kind,*cover);
     return current();
+}
+static uint64_t folder_hash(const char *path){
+    const char *end=strrchr(path,'/');
+    if(!end)return 0;
+    const char *p=end;
+    while(p>path&&p[-1]!='/')p--;
+    if(p>path && (!strncasecmp(p,"cd",2)||!strncasecmp(p,"disc",4)||!strncasecmp(p,"disk",4))){
+        const char *n=p+(*p=='c'||*p=='C'?2:4);
+        while(n<end&&strchr(" _.-",*n))n++;
+        if(end-n>=1&&end-n<=3&&strspn(n,"0123456789")== (size_t)(end-n))end=p-1;
+    }
+    return ri_hash(1469598103934665603ULL,path,end-path);
+}
+typedef struct { uint64_t path,id; } member;
+static member *members,*pending;
+static size_t member_n,pending_n;
+static int member_cmp(const void *a,const void *b){
+    const member *x=a,*y=b;
+    if(x->id!=y->id)return x->id<y->id?-1:1;
+    return (x->path>y->path)-(x->path<y->path);
+}
+int release_contains(unsigned long long id,const char *path){
+    member key={ri_hash(id,path,strlen(path)),id};
+    return member_n && cache_library==ipc_library_epoch() && cache_media==sd_io_media_generation() &&
+        bsearch(&key,members,member_n,sizeof key,member_cmp)!=NULL;
+}
+static int track_cmp(const void *a,const void *b){
+    const rc_track *x=a,*y=b;
+    if(x->release!=y->release)return x->release<y->release?-1:1;
+    if(x->folder!=y->folder)return x->folder<y->folder?-1:1;
+    return strcmp(x->path,y->path);
+}
+/* A type owns its anchor even when a sibling later becomes more numerous.
+ * Retain the first known type for scans with no usable type evidence. */
+static uint64_t identity(sqlite3 *db,const mdb_album_key_t *k,uint64_t folder,int kind,uint64_t art){
+    uint64_t h=ri_hash(folder,k->owner,strlen(k->owner)+1);
+    h=ri_hash(h,k->album,strlen(k->album)+1);
+    h=ri_hash(h,&k->owner_null,sizeof k->owner_null);
+    sqlite3_stmt *q=NULL;
+    if(db&&sqlite3_prepare_v2(db,"SELECT kind FROM defaults_by_folder WHERE base=?",-1,&q,NULL)==SQLITE_OK){
+        sqlite3_bind_int64(q,1,h);
+        if(sqlite3_step(q)==SQLITE_ROW){
+            if(!kind)kind=sqlite3_column_int(q,0);
+        }else if(kind){
+            sqlite3_finalize(q);q=NULL;
+            if(sqlite3_prepare_v2(db,"INSERT INTO defaults_by_folder VALUES(?,?)",-1,&q,NULL)==SQLITE_OK){
+                sqlite3_bind_int64(q,1,h);sqlite3_bind_int(q,2,kind);sqlite3_step(q);
+            }
+        }
+    }
+    sqlite3_finalize(q);q=NULL;
+    uint64_t anchor=ri_hash(h,&kind,sizeof kind);
+    uint64_t id=ri_hash(ri_hash(anchor,&kind,sizeof kind),&art,sizeof art);
+    id=(id&INT64_MAX&~1ULL)|2|k->owner_null;
+    if(db&&sqlite3_prepare_v2(db,"SELECT id FROM identities WHERE anchor=?",-1,&q,NULL)==SQLITE_OK){
+        sqlite3_bind_int64(q,1,anchor);
+        if(sqlite3_step(q)==SQLITE_ROW)id=sqlite3_column_int64(q,0);
+        else{
+            sqlite3_finalize(q);q=NULL;
+            if(sqlite3_prepare_v2(db,"INSERT INTO identities VALUES(?,?)",-1,&q,NULL)==SQLITE_OK){
+                sqlite3_bind_int64(q,1,anchor);sqlite3_bind_int64(q,2,id);sqlite3_step(q);
+            }
+        }
+    }
+    sqlite3_finalize(q);
+    return id;
+}
+static int partition(rc_release **rows,size_t *nr,size_t *cap,rc_track *t,size_t nt){
+    pending=malloc(nt*sizeof *pending);
+    if(!pending)return 0;
+    qsort(t,nt,sizeof *t,track_cmp);
+    sqlite3 *db=NULL;
+    if(sqlite3_open(RC_OVERRIDE_PATH,&db)!=SQLITE_OK ||
+       sqlite3_exec(db,"CREATE TABLE IF NOT EXISTS identities(anchor INTEGER PRIMARY KEY,id INTEGER);CREATE TABLE IF NOT EXISTS defaults_by_folder(base INTEGER PRIMARY KEY,kind INTEGER);BEGIN",NULL,NULL,NULL)!=SQLITE_OK){
+        sqlite3_close(db);db=NULL;
+    }
+    int ok=1;
+    for(size_t first=0;ok&&first<nt;){
+        if(!current()){ok=0;break;}
+        size_t end=first+1,base=t[first].release;
+        while(end<nt&&t[end].release==base&&t[end].folder==t[first].folder)end++;
+        unsigned counts[5]={0};
+        uint64_t covers[5]={0};
+        int primary=0;
+        for(size_t i=first;i<end;i++){
+            int k=t[i].kind;
+            counts[k]+=t[i].count;
+            if(t[i].cover&&(!covers[k]||t[i].cover<covers[k]))covers[k]=t[i].cover;
+        }
+        for(int k=1;k<=RELEASE_SINGLE;k++)
+            if(counts[k]&&(!primary||counts[k]>counts[primary]))primary=k;
+        int first_folder=!first||t[first-1].release!=base;
+        for(int k=0;k<=RELEASE_SINGLE;k++){
+            if(k!=primary&&(!k||!counts[k]))continue;
+            size_t index=base;
+            if(!first_folder||k!=primary){
+                if(*nr==*cap){
+                    size_t nc=*cap*2;
+                    rc_release *p=realloc(*rows,nc*sizeof *p);
+                    if(!p){ok=0;break;}
+                    *rows=p;*cap=nc;
+                }
+                index=(*nr)++;
+            }
+            rc_release r={.key=(*rows)[base].key};
+            if(index==base){
+                r.unreadable=(*rows)[base].unreadable;
+                for(size_t i=first;i<nt&&t[i].release==base;i++)r.unreadable-=t[i].failed;
+                r.count=r.unreadable;
+            }
+            r.key.release_id=identity(db,&r.key,t[first].folder,k,covers[k]?covers[k]:covers[0]);
+            for(size_t i=first;i<end;i++){
+                int type=t[i].kind;
+                if(type==RELEASE_UNKNOWN||type==RELEASE_CONFLICT){
+                    type=primary;
+                    if(t[i].cover){
+                        int match=0;
+                        for(int j=1;j<=RELEASE_SINGLE;j++)if(covers[j]==t[i].cover)
+                            match=match?-1:j;
+                        if(match>0)type=match;
+                    }
+                }
+                if(type!=k)continue;
+                r.kind=release_merge(r.kind,t[i].kind);
+                r.count+=t[i].count;r.unreadable+=t[i].failed;
+                r.untagged+=!t[i].failed&&t[i].kind==RELEASE_UNKNOWN;
+                pending[pending_n++]=(member){ri_hash(r.key.release_id,t[i].path,strlen(t[i].path)),r.key.release_id};
+            }
+            (*rows)[index]=r;
+        }
+        first=end;
+    }
+
+    if(db){sqlite3_exec(db,ok&&current()?"COMMIT":"ROLLBACK",NULL,NULL,NULL);sqlite3_close(db);}
+    qsort(pending,pending_n,sizeof *pending,member_cmp);
+    return ok;
+}
+
+static void sql_folder(sqlite3_context *ctx,int argc,sqlite3_value **argv){
+    (void)argc;
+    const char *path=(const char*)sqlite3_value_text(argv[0]);
+    if(path&&*path)sqlite3_result_int64(ctx,folder_hash(path));
 }
 static void *build(void *unused){
     (void)unused;
@@ -249,8 +409,16 @@ static void *build(void *unused){
     int ok=current() && sqlite3_open_v2(RC_DB_PATH,&d,SQLITE_OPEN_READONLY|SQLITE_OPEN_NOMUTEX,NULL)==SQLITE_OK;
     if(ok){
         sqlite3_busy_timeout(d,150);
-        ok=sqlite3_prepare_v2(d,"SELECT COALESCE(ALBUM_ARTIST,ARTIST) O,ALBUM,PATH FROM SONG "
-          "WHERE ALBUM IS NOT NULL AND ALBUM<>'' AND (PATH IS NULL OR lower(PATH) NOT LIKE '%.m4b') "
+        /* Fill gaps only from unambiguous siblings. Never infer an
+         * album from a directory containing multiple titles. */
+        ok=sqlite3_create_function(d,"rc_folder",1,SQLITE_UTF8|SQLITE_DETERMINISTIC,NULL,sql_folder,NULL,NULL)==SQLITE_OK &&
+          sqlite3_prepare_v2(d,"WITH files AS (SELECT ALBUM_ARTIST,ARTIST,ALBUM,PATH,rc_folder(PATH) AS F FROM SONG "
+          "WHERE PATH IS NULL OR lower(PATH) NOT LIKE '%.m4b'),"
+          "titles AS (SELECT *,COALESCE(NULLIF(ALBUM,''),CASE WHEN F IS NOT NULL AND min(NULLIF(ALBUM,'')) OVER w=max(NULLIF(ALBUM,'')) OVER w "
+          "THEN min(NULLIF(ALBUM,'')) OVER w WHEN F IS NOT NULL AND max(NULLIF(ALBUM,'')) OVER w IS NULL THEN 'Unknown album' END) AS A FROM files WINDOW w AS (PARTITION BY F)),"
+          "credits AS (SELECT *,CASE WHEN F IS NOT NULL AND min(NULLIF(ALBUM_ARTIST,'')) OVER w=max(NULLIF(ALBUM_ARTIST,'')) OVER w "
+          "THEN min(NULLIF(ALBUM_ARTIST,'')) OVER w END AS AA FROM titles WINDOW w AS (PARTITION BY F,A)) "
+          "SELECT COALESCE(NULLIF(ALBUM_ARTIST,''),AA,ARTIST,ALBUM_ARTIST) O,A AS ALBUM,PATH FROM credits WHERE A IS NOT NULL "
           "ORDER BY O COLLATE BINARY,ALBUM COLLATE BINARY,PATH COLLATE BINARY",-1,&s,NULL)==SQLITE_OK;
     }
     int step=SQLITE_DONE;
@@ -274,13 +442,13 @@ static void *build(void *unused){
             rows[nr-1].unreadable++;incomplete=1;continue;
         }
         /* CUE rows or repeated physical paths need only one tag read. */
-        if(nt && tracks[nt-1].release==nr-1 && !strcmp(tracks[nt-1].path,path))continue;
+        if(nt && tracks[nt-1].release==nr-1 && !strcmp(tracks[nt-1].path,path)){tracks[nt-1].count++;continue;}
         size_t n=strlen(path)+1;
         if(nt>=RC_MAX_TRACKS || n>RC_PATH_BYTES-bytes){ok=0;break;}
         if(nt==tcap){size_t nc=tcap?tcap*2:128;if(nc>RC_MAX_TRACKS)nc=RC_MAX_TRACKS;
             rc_track *p=realloc(tracks,nc*sizeof *tracks);if(!p){ok=0;break;}tracks=p;tcap=nc;}
         char *p=malloc(n);if(!p){ok=0;break;}memcpy(p,path,n);bytes+=n;
-        tracks[nt++]=(rc_track){p,nr-1};
+        tracks[nt++]=(rc_track){.path=p,.release=nr-1,.count=1,.folder=folder_hash(p)};
     }
     if(step!=SQLITE_DONE)ok=0;
     sqlite3_finalize(s);if(d)sqlite3_close(d);
@@ -304,7 +472,8 @@ static void *build(void *unused){
         for(size_t i=first;ok && i<end;i++){
             enum release_kind kind;
             int failed=0;
-            ok=read_type(&store,tracks[i].path,&kind,&failed,&cached);
+            ok=read_type(&store,tracks[i].path,&kind,&failed,&cached,&tracks[i].cover);
+            tracks[i].kind=kind;tracks[i].failed=failed;
             if(!ok)break;
             r->kind=release_merge(r->kind,kind);
             if(failed){r->unreadable++;incomplete=1;}
@@ -316,7 +485,8 @@ static void *build(void *unused){
             int failed=0;
             for(size_t i=first;ok && !failed && i<end;i++){
                 enum release_kind kind;
-                ok=read_type(&store,tracks[i].path,&kind,&failed,NULL);
+                ok=read_type(&store,tracks[i].path,&kind,&failed,NULL,&tracks[i].cover);
+                if(!failed)tracks[i].kind=kind;
                 if(!ok)break;
                 verified=release_merge(verified,kind);
                 if(kind==RELEASE_UNKNOWN)untagged++;
@@ -326,6 +496,7 @@ static void *build(void *unused){
         }
         first=end;
     }
+    if(ok&&nt)ok=partition(&rows,&nr,&rcap,tracks,nt);
     result_force_cache_reset=store_close(&store,ok && current())&&force;
     for(size_t i=0;i<nt;i++)free(tracks[i].path);
     free(tracks);
@@ -343,12 +514,14 @@ int release_catalog_poll(void){
     pthread_join(worker,NULL);running=0;
     free(cache);cache=NULL;cache_n=-1;known=0;
     if(job_library==ipc_library_epoch() && job_media==sd_io_media_generation() && job_sd_generation==sd_io_generation() && job_override_revision==override_revision && job_force_revision==force_revision){
+        if(result_n>=0){free(members);members=pending;member_n=pending_n;pending=NULL;}
         cache=result;cache_n=result_n;cache_library=job_library;cache_media=job_media;cache_sd_generation=job_sd_generation;cache_incomplete=result_incomplete;known=1;
         if(result_n>=0&&result_force_cache_reset)completed_force_revision=job_force_revision;
         /* Only an accepted result from the requested generation completes
          * the outstanding refresh. An invalidated worker cannot consume it. */
         refresh_pending=0;
     }else free(result);
+    free(pending);pending=NULL;pending_n=0;
     result=NULL;return 1;
 }
 /* Explicit re-entry retries failed reads. Genuine untagged files remain

@@ -84,10 +84,10 @@ listening_stats_test: listening_stats_test.c ../listening_stats_logic.h ../liste
 release_type_test: release_type_test.c ../release_type.c ../release_type.h ../release_tag_key.h ../flac_marker.h ../audiodur.h
 	$(CC) $(CFLAGS) -Werror ../release_type.c $< -o $@
 
-release_catalog_test: release_catalog_test.c ../release_catalog.c ../release_catalog.h ../release_type.c ../release_type.h ../release_tag_key.h ../flac_marker.h ../audiodur.h
+release_catalog_test: release_catalog_test.c ../release_catalog.c ../release_catalog.h ../release_type.c ../release_type.h ../release_tag_key.h ../flac_marker.h ../audiodur.h ../release_identity.h
 	$(CC) $(CFLAGS) -Werror -D_GNU_SOURCE -DRC_TEST -DRC_CACHE_PATH='"/tmp/diskos-release-catalog-cache-test.db"' -DRC_DB_PATH='"/tmp/diskos-release-catalog-test.db"' ../release_catalog.c ../release_type.c $< -pthread -lsqlite3 -o $@
 
-scanner_rescan_kind_test: scanner_rescan_kind_test.c ../release_catalog.h ../release_type.h ../release_tag_key.h ../release_catalog.c ../release_type.c ../flac_marker.h ../scanner.c ../scanner.h ../library.h ../audiodur.h ../sdio.h ../ipc.h
+scanner_rescan_kind_test: scanner_rescan_kind_test.c ../release_catalog.h ../release_type.h ../release_tag_key.h ../release_catalog.c ../release_type.c ../flac_marker.h ../scanner.c ../scanner.h ../library.h ../audiodur.h ../sdio.h ../ipc.h ../release_identity.h
 	$(CC) $(CFLAGS) -Werror -D_GNU_SOURCE -DDB_PATH='"/tmp/diskos-manual-scan-test.db"' -DRC_DB_PATH=DB_PATH -DRC_CACHE_PATH='"/tmp/diskos-manual-scan-tags.db"' -DSCAN_ROOT='"/tmp/diskos-manual-scan-root"' ../scanner.c ../release_catalog.c ../release_type.c $< -pthread -Wl,--wrap=stat -lsqlite3 -o $@
 
 artist_online_test: artist_online_test.c ../artist_online.c ../artist_online.h ../procrun.c ../procrun.h ../jsmn.h
