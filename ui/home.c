@@ -5,6 +5,7 @@
 #include "i18n.h"
 #include "theme.h"
 #include "theme_kit.h"
+#include "home_waveform_icon.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -224,25 +225,25 @@ static lv_obj_t *make_label(lv_obj_t *parent, const char *text,
     return label;
 }
 
-/* Keep the theme kit's icon label slot (three UTF-8 bytes). Draw the
- * waveform in its final theme colour without a font or bitmap asset. */
+/* Keep the theme kit's placeholder label slot. Draw the dedicated glyph
+ * in its final theme colour. No extra image buffer or decoder. */
 static void waveform_draw(lv_event_t *e){
-    static const int8_t points[][2]={{-12,0},{-9,0},{-6,-5},{-3,6},{1,-9},{5,4},{8,-3},{10,0},{12,0}};
     lv_obj_t *icon=lv_event_get_target(e);
     lv_area_t a;lv_obj_get_coords(icon,&a);
-    int x=(a.x1+a.x2)/2,y=(a.y1+a.y2)/2;
-    lv_draw_line_dsc_t line;lv_draw_line_dsc_init(&line);
-    line.width=2;line.round_start=line.round_end=1;
-    line.color=lv_obj_get_style_text_color(icon,0);
-    for(unsigned i=1;i<sizeof points/sizeof *points;i++){
-        line.p1=(lv_point_precise_t){x+points[i-1][0],y+points[i-1][1]};
-        line.p2=(lv_point_precise_t){x+points[i][0],y+points[i][1]};
-        lv_draw_line(lv_event_get_layer(e),&line);
-    }
+    int x=a.x1+(lv_area_get_width(&a)-HOME_WAVEFORM_WIDTH)/2;
+    int y=a.y1+(lv_area_get_height(&a)-HOME_WAVEFORM_HEIGHT)/2;
+    lv_area_t glyph_area={.x1=x,.y1=y,.x2=x+HOME_WAVEFORM_WIDTH-1,
+                          .y2=y+HOME_WAVEFORM_HEIGHT-1};
+    lv_draw_label_dsc_t label;lv_draw_label_dsc_init(&label);
+    label.font=&home_waveform_font;
+    label.color=lv_obj_get_style_text_color(icon,0);
+    label.opa=lv_obj_get_style_text_opa(icon,0);
+    label.text=HOME_WAVEFORM_GLYPH;
+    lv_draw_label(lv_event_get_layer(e),&label,&glyph_area);
 }
 static void waveform_icon(lv_obj_t *icon){
     lv_label_set_text(icon,"   ");
-    lv_obj_set_size(icon,28,24);
+    lv_obj_set_size(icon,HOME_WAVEFORM_WIDTH,HOME_WAVEFORM_HEIGHT);
     lv_obj_clear_flag(icon,LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(icon,waveform_draw,LV_EVENT_DRAW_MAIN_END,NULL);
 }

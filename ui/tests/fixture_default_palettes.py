@@ -39,7 +39,7 @@ ui=pathlib.Path("../home.c").read_text()
 def segment(a,b):
     start=ui.index(a)
     return ui[start:ui.index(b,start)]
-code=segment("static lv_obj_t *make_label(", "void home_set_settings_click_cb")
+code='#include "home_waveform_icon.h"\n'+segment("static lv_obj_t *make_label(", "void home_set_settings_click_cb")
 code+="\nstatic void fixture_home(lv_obj_t *root){\n"
 code+=segment("    /* full-screen blurred album backdrop (same image", "    /* Weather line (populated")
 code+=segment("    /* search button (top-right)", "    if (theme_trait(THEME_TRAIT_MATRIX_CLOCK)) something_home")
