@@ -302,3 +302,13 @@ Pinned source `10a81e191ded967e94a50ced6462947610d1ac38` includes the native FLA
 fix from `7856a2261159c15fc9716b22a6cf4555fd7683ef`, plus the full-library rebuild regression test.
 All automated qualification and protected signing checks remain mandatory.
 Physical Disc acceptance remains outstanding.
+
+### One-time 1.3.20 WLAN test (pending owner approval)
+
+Pinned candidate `df0d2a26aa709501a15229a96431151d534bd417` includes the Blackjack redesign and performance
+changes through `f8be3cd07f0eb7273207cfaa4747094a39aa0d6e`.
+Its direct release-only child must pass all existing software qualification,
+key, signature, artifact and publication checks and the owner review of the
+protected signing environment on the exact run. Physical Disc acceptance,
+including WLAN/hotspot behavior and battery/runtime gains, remains outstanding.
+Ordinary production qualification is unchanged.
