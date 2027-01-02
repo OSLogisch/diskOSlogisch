@@ -11,6 +11,7 @@
 #include "books.h"
 #include "anim.h"
 #include "config.h"
+#include "menu_backdrop.h"
 #include <unistd.h>
 
 void mclock_sync(int backlight_on);
@@ -40,17 +41,18 @@ static void scrim_clip(lv_event_t *e)
         layer->_clip_area.x2 = a.x1 - 1;
 }
 static int s_current = SCR_HOME;
+static unsigned char s_menu_art_opa = 51;
 
 /* Draw the existing Home BMP under the content, preserving the theme
  * canvas (including grids) when artwork is missing. No extra image buffer. */
 static void menu_art_draw(lv_event_t *e){
-    if(!theme_menu_release_backdrops()) return;
+    if(!theme_menu_release_backdrops() || !s_menu_art_opa) return;
     const void *src=ui_current_backdrop_src();
     if(!src) return;
     lv_area_t area;lv_obj_get_coords(lv_event_get_target(e),&area);
     lv_draw_image_dsc_t image;lv_draw_image_dsc_init(&image);
     image.src=src;
-    image.opa=LV_OPA_20;
+    image.opa=s_menu_art_opa;
     lv_draw_image(lv_event_get_layer(e),&image,&area);
 }
 static void library_art_draw(lv_event_t *e){
@@ -61,6 +63,13 @@ void screen_menu_art_changed(void){
     if(!theme_menu_release_backdrops()) return;
     for(unsigned i=0;i<sizeof menu_screens/sizeof *menu_screens;i++)
         if(s_current==menu_screens[i] && s_roots[s_current]) lv_obj_invalidate(s_roots[s_current]);
+}
+/* Live preview only; the settings slider persists on release. */
+void screen_menu_dim_set(int percent){
+    unsigned char opacity=menu_dim_opacity(percent);
+    if(s_menu_art_opa==opacity)return;
+    s_menu_art_opa=opacity;
+    screen_menu_art_changed();
 }
 /* Permanent drawing figures. Keep existing assignments when adding screens. */
 static const unsigned char s_figure[SCR_COUNT] = {
@@ -456,6 +465,7 @@ void screens_init(void)
         return;
     }
 
+    s_menu_art_opa = menu_dim_opacity(cfg_get_int(MENU_DIM_KEY,MENU_DIM_DEFAULT));
     s_anim = cfg_get_int("anim", 1);
     if (access("/usr/data/anim_off", 0) == 0) s_anim = 0;   /* legacy override */
 

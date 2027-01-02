@@ -14,6 +14,7 @@
 #include "config.h"
 #include "bt_shortcuts.h"
 #include "music_order.h"
+#include "menu_backdrop.h"
 
 #define TDIR "/tmp/diskos_cfgtest"
 #define CFGP TDIR "/diskos.conf"
@@ -34,6 +35,19 @@ static int file_has(const char *needle){
 static int g_case_done;
 #define CASE_DONE() (g_case_done = 1)
 
+static void c_menu_dim(void){
+    CHECK(menu_dim_opacity(0)==128,"Home-relative opacity");
+    CHECK(menu_dim_opacity(MENU_DIM_DEFAULT)==51,"existing default opacity");
+    CHECK(menu_dim_opacity(100)==0,"art fully hidden");
+    CHECK(menu_dim_opacity(-20)==128 && menu_dim_opacity(180)==0,"clamped opacity");
+    for(int n=1;n<=100;n++)
+        CHECK(menu_dim_opacity(n)<=menu_dim_opacity(n-1),"monotonic dimming");
+    CHECK(cfg_get_int(MENU_DIM_KEY,MENU_DIM_DEFAULT)==60,"default setting");
+    CHECK(cfg_set_int(MENU_DIM_KEY,35)==0,"save dimming");
+    cfg_load();
+    CHECK(cfg_get_int(MENU_DIM_KEY,MENU_DIM_DEFAULT)==35,"reload setting");
+    CASE_DONE();
+}
 static void c_music_order(void){
     char order[MUSIC_COUNT+1],loaded[MUSIC_COUNT+1];
     CHECK(music_order(order,"pp?")==MUSIC_COUNT && order[0]=='p',"repair duplicates and missing categories");
@@ -187,6 +201,7 @@ int main(void){
     /* clean slate */
     if(system("rm -rf " TDIR " && mkdir -p " TDIR) != 0){ fprintf(stderr, "setup failed\n"); return 2; }
     struct { const char *name; void (*fn)(void); } cases[] = {
+        {"menu_dim", c_menu_dim},
         {"music_order", c_music_order},
         {"basic_roundtrip",       c_basic},
         {"bluetooth_shortcuts", c_bt_shortcuts},

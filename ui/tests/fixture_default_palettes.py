@@ -59,6 +59,7 @@ code+=segment("    /* alphabet grid overlay */","    /* alphabet hint overlay")+
 ui=pathlib.Path("../theme_kit.c").read_text()
 code+=function("settings_row_finish")+"\n"
 ui=pathlib.Path("../screenmgr.c").read_text()
+code+='\n#include "menu_backdrop.h"\n'+segment("static unsigned char s_menu_art_opa", "/* Draw the existing Home BMP")
 code+=function("menu_art_draw").replace("ui_current_backdrop_src()","&sample_cover_dsc")
 ui=pathlib.Path("../settings.c").read_text()
 code+="\n"+segment("static lv_obj_t *make_list(lv_obj_t *root){","/* ---- Custom page")

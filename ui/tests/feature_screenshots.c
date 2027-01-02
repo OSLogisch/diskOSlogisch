@@ -502,6 +502,38 @@ static void render_lyrics(void){
     fixture_palette=old_palette;
     puts("lyrics backdrop: real layout, timed lines, hide, rebind and touch flags passed");
 }
+/* The real menu draw callback must match Home at zero and preserve
+ * the unmodified theme canvas when fully dimmed or outside Halo. */
+static void test_menu_dimming(void){
+    for(int light=0;light<2;light++){
+        fixture_light=light;
+        fixture_palette=light?DEFAULT_LIGHT:DEFAULT_DARK;
+        fixture_preset=0;
+        for(size_t i=0;i<360u*360u;i++)sample_cover[i]=0xff808080u;
+        lv_image_cache_drop(&sample_cover_dsc);
+        lv_obj_t *page=fresh();
+        lv_obj_add_event_cb(page,menu_art_draw,LV_EVENT_DRAW_MAIN_END,NULL);
+        const int values[]={0,60,100};
+        const int expected[]={light?191:64,light?230:26,light?255:0};
+        for(int i=0;i<3;i++){
+            s_menu_art_opa=menu_dim_opacity(values[i]);
+            char name[48];snprintf(name,sizeof name,"menu-dim-%s-%d",light?"light":"dark",values[i]);
+            capture(name);
+            int rendered=(fb[180*360+180]>>16)&255;
+            assert(abs(rendered-expected[i])<=2);
+        }
+        s_menu_art_opa=menu_dim_opacity(0);
+        fixture_preset=1;
+        capture(light?"menu-dim-other-light":"menu-dim-other-dark");
+        assert(((fb[180*360+180]>>16)&255)==(light?255:0));
+        lv_obj_remove_event_cb(page,menu_art_draw);
+    }
+    fixture_light=0;fixture_palette=NULL;fixture_preset=0;
+    s_menu_art_opa=menu_dim_opacity(MENU_DIM_DEFAULT);
+    lv_image_cache_drop(&sample_cover_dsc);
+    puts("Menu backdrop: Home match, unchanged default, no-art endpoint and non-Halo bypass");
+}
+
 static void render_features(void){
     render_lyrics();
     render_immersive();
@@ -810,6 +842,7 @@ int main(void){
     test_lyrics_lifecycle();
     test_artist_sprite();
     test_stats_checkpoints();
+    test_menu_dimming();
     render_features();
     for(unsigned i=0;i<sizeof fixture_themes/sizeof fixture_themes[0];i++)for(int light=0;light<2;light++){
         char prefix[64];snprintf(prefix,sizeof prefix,"%s-%s-",fixture_themes[i].name,light?"light":"dark");

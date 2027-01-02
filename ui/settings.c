@@ -5,6 +5,7 @@
 #include "theme_kit.h"
 #include "config.h"
 #include "music_order.h"
+#include "menu_backdrop.h"
 #ifdef DISKOS_SERVER_PREVIEW
 #include "server_preview_connection.h"
 #endif
@@ -804,6 +805,7 @@ static const setting_t TABLE[] = {
     { "Display", "Appearance", "Theme",       ST_CHOICE, "theme_preset", 0,0,0, theme_preset_names, THEME_PRESET_COUNT, NULL, apply_theme_preset, 0 },
     { "Display", "Appearance", "Appearance",  ST_CYCLER, "theme_variant", 0,0,0, OPT_APPEARANCE, 2, NULL, apply_appearance, 0 },
     { "Display", "Appearance", "Accent Colour", ST_ACTION, NULL, 0,0,0, NULL,0, LV_SYMBOL_RIGHT, apply_open_colorpick, 0 },
+    { "Display", "Appearance", "Menu dimming", ST_SLIDER, MENU_DIM_KEY, 0,100,1, NULL,0, NULL, screen_menu_dim_set, MENU_DIM_DEFAULT },
     { "Display", "Appearance", "Animations",  ST_TOGGLE, "anim",      0,1,1, NULL, 0, NULL, apply_anim, 1 },
     { "Display", "Music and Home", "Now Playing", ST_CYCLER, "np_style",   0,0,0, OPT_NPSTYLE, 2, NULL, apply_np_style, 0 },
     { "Display", "Music and Home", "Weather on Home", ST_TOGGLE, "weather_on", 0,1,1, NULL, 0, NULL, apply_weather, 1 },
@@ -864,6 +866,7 @@ static int get_val(const setting_t *s){
 #ifdef DISKOS_SERVER_BUNDLED
     if(s->cfg_key && !strcmp(s->cfg_key,SP_STORAGE_KEY))return sp_storage_value(cfg_get_str(SP_STORAGE_KEY,NULL),fw_os_ver());
 #endif
+    if(s->cfg_key && !strcmp(s->cfg_key, MENU_DIM_KEY))return menu_dim_clamp(cfg_get_int(MENU_DIM_KEY,MENU_DIM_DEFAULT));
     if(s->cfg_key && !strcmp(s->cfg_key, "queue_live_session"))return lqui_experiment_mode();
     if(s->cfg_key && !strcmp(s->cfg_key, "bt_codec")) return mdb_sysconfig_bt_codec();
     if(s->cfg_key && !strcmp(s->cfg_key, "ota_auto"))
@@ -950,6 +953,7 @@ void settings_restart_prompt(const char *note){ g_restart_note = note; apply_res
 static void fmt_slider(const setting_t *s, int v, char *buf, int n){
     if(s->cfg_key && !strcmp(s->cfg_key, "swipe_thresh"))    snprintf(buf,n, "%d px", v);
     else if(s->cfg_key && !strcmp(s->cfg_key, "brightness")) snprintf(buf,n, "%d%%", v*100/40);  /* 4..40 -> 10..100% */
+    else if(s->cfg_key && !strcmp(s->cfg_key, MENU_DIM_KEY)) snprintf(buf,n, "%d%%", menu_dim_clamp(v));
     else                                                    snprintf(buf,n, "%d", v);
 }
 /* A setting the running firmware cannot apply (only Gain today: its player command is mapped per verified
@@ -1916,6 +1920,7 @@ void setlist_refresh(void){
     for(int i=0;i<N_SETTINGS;i++){
         const setting_t *s = &TABLE[i];
         if(strcmp(s->group, g_active_group)) continue;   /* only rows in this category */
+        if(s->cfg_key && !strcmp(s->cfg_key,MENU_DIM_KEY) && !theme_menu_release_backdrops())continue;
         if(s->section && (!section || strcmp(section, s->section))) setlist_heading(list, s->section, lv_obj_get_child_count(list) == 0);
         section = s->section;
         const radio_row_t *rr = radio_row((const void *)s->apply);

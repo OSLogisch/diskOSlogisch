@@ -9,7 +9,7 @@ TDIR := /tmp/diskos_cfgtest
 DEFS := -DCFG_PATH='"$(TDIR)/diskos.conf"' -DCFG_DIR='"$(TDIR)"' \
         -DLEGACY_CONF='"$(TDIR)/nolegacy1"' -DLEGACY_SWIPE='"$(TDIR)/nolegacy2"'
 
-config_test: ../config.c config_test.c ../config.h ../bt_shortcuts.h ../music_order.h
+config_test: ../config.c config_test.c ../config.h ../bt_shortcuts.h ../music_order.h ../menu_backdrop.h
 	$(CC) $(CFLAGS) $(DEFS) -I.. ../config.c config_test.c -o $@
 
 ui_wake_test: ../ui_wake.c ../ui_wake.h ui_wake_test.c
@@ -168,7 +168,7 @@ FEATURE_FONTS := ../font_intl_14.c $(wildcard ../font_mono_*.c ../font_dot_*.c .
 $(TOUCH_DIR)/fixture_default_palettes.h: ../tools/diskos_artdec.c ../settings.c ../home.c ../home_waveform_icon.h ../library.c ../screenmgr.c ../theme.c ../theme_kit.c ../theme.h ../ui.c ../lyrics.c fixture_default_palettes.py
 	@mkdir -p $(dir $@)
 	python3 fixture_default_palettes.py
-$(TOUCH_DIR)/feature_screenshots: feature_screenshots.c ../home_waveform_icon.h ../player_gestures.h ../feature_contrast.h ../lyrics_backdrop.h ../lyrics_view_state.h ../lrc.h ../lyrics.c ../immersive_scrub.h ../immersive_vinyl.h ../artist_page.c ../blackjack.c ../blackjack_suits.h ../blackjack_type.h ../listening_stats.c ../listening_stats_store.h ../apps.c ../bt_shortcuts.h ../bt_shortcut_icons.h ../font_icons_20.c ../theme_defs.c ../theme_presets.inc $(FEATURE_FONTS) $(TOUCH_DIR)/fixture_default_palettes.h $(TOUCH_OBJS)
+$(TOUCH_DIR)/feature_screenshots: feature_screenshots.c ../home_waveform_icon.h ../menu_backdrop.h ../player_gestures.h ../feature_contrast.h ../lyrics_backdrop.h ../lyrics_view_state.h ../lrc.h ../lyrics.c ../immersive_scrub.h ../immersive_vinyl.h ../artist_page.c ../blackjack.c ../blackjack_suits.h ../blackjack_type.h ../listening_stats.c ../listening_stats_store.h ../apps.c ../bt_shortcuts.h ../bt_shortcut_icons.h ../font_icons_20.c ../theme_defs.c ../theme_presets.inc $(FEATURE_FONTS) $(TOUCH_DIR)/fixture_default_palettes.h $(TOUCH_OBJS)
 	$(CC) $(TOUCH_FLAGS) -I$(TOUCH_DIR) $< ../theme_defs.c ../font_icons_20.c $(FEATURE_FONTS) $(TOUCH_OBJS) -Wl,--gc-sections -lm -pthread -lsqlite3 -o $@
 .PHONY: feature-screenshots
 feature-screenshots: $(TOUCH_DIR)/feature_screenshots

@@ -438,6 +438,7 @@ void home_set_receiver(const char *title, const char *artist, lv_color_t accent,
 void home_release_receiver(void);   /* ... until this hands it back to main.c's local pushes */
 void home_set_art_src(const void *src);
 void screen_menu_art_changed(void);
+void screen_menu_dim_set(int percent);
 void home_set_backdrop(const char *src);   /* full-screen blurred album backdrop on Home */
 typedef void (*home_settings_click_cb_t)(void);
 void home_set_settings_click_cb(home_settings_click_cb_t cb);
