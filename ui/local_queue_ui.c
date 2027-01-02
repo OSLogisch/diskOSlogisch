@@ -143,6 +143,9 @@ int lqui_live_tail(mdb_qrow_t *out,int cap,int *more){
     return (int)n;
 }
 static void finish_live(void);
+/* After an ambiguous transition stock may still own a copy of manual
+ * rows. Never automatically capture that copy as a new original list. */
+static char queue_fault[96];
 static void external_navigation_count(unsigned after,int track_direction,uint64_t pressed_ms,unsigned known_keys);
 static void live_complete(void);
 static int edits_blocked(void){
@@ -723,13 +726,23 @@ static void finish_live(void){
     int status=live->status,handback=live->handback_result,error=live->error;
     fprintf(stderr,"queue live batch: terminal=%d error=%d wire=%d consumed=%zu\n",
             status,live->error,live->wire_state,live->index);
+    if(status<0){
+        const char *reason=live->failure?live->failure:
+            status==LQC_SAVE_FAILED?"Save failed":
+            status==LQC_CANCELLED?"Session cancelled":"Start refused";
+        const char *detail=status==LQC_TIMEOUT?"timeout":
+            error==LQS_UNSUPPORTED?"unsupported order/slot":
+            error==LQ_STALE?"state changed":error==LQ_INVALID?"invalid plan":
+            error==LQ_FULL?"limit reached":"I/O or player";
+        snprintf(queue_fault,sizeof queue_fault,"%s (%s)",reason,detail);
+        fprintf(stderr,"queue: %s, source=%d rows=%zu\n",queue_fault,live->source_id,live->window_count);
+        lqw_reset(&boundary_watch);initial_key.valid=key_anchor_valid=watch_report.valid=0;
+    }
     lqc_destroy(live);free(live);live=NULL;live_runner.controller=NULL;
     free(live_tail);live_tail=NULL;live_tail_count=live_tail_total=live_tail_remaining=0;live_tail_known=0;
     live_forward_count=0;live_stock_tail=0;live_mode_lock=0;live_key.direction=0;save_key.direction=0;save_key.count=0;live_initial_key_stop=0;live_position.valid=0;
     if(screen_current()==SCR_UPNEXT && local())upnext_manual_changed();
-    if(status<0 && local())ui_toast(error==LQS_UNSUPPORTED?
-        "Queue track or order unsupported - saved songs retained":
-        "Queue stopped - saved songs retained");
+    if(status<0 && local())ui_toast(queue_fault);
     else if(handback<0 && local())ui_toast("Play mode restore pending");
 }
 static void live_complete(void){
@@ -804,14 +817,13 @@ static void live_complete(void){
     finish_live();
 }
 static int begin_live(const lql_anchor *previous,const lql_anchor *current,int end,int physical_next){
-    if(!ui_queue_slot_qualified() || live || shadow || busy || live_ticket ||
+    if(queue_fault[0] || !ui_queue_slot_qualified() || live || shadow || busy || live_ticket ||
        !cache_ok || !cache.n || !current || !lql_track_known(current))return 0;
     lqc_sample request;
     if(!lql_sample(previous?previous:current,&request))return 0;
     live=calloc(1,sizeof *live);if(!live)return 0;
     const lqc_ops ops={live_acquire,live_release,live_observe,live_legacy_send};
-    /* Full batch fallback until repeated-window proof is separately
-     * qualified. Dynamic windows allow Spotify-style live edits. */
+    /* One ordered plan. Single rows are a compatibility fallback. */
     if(lqc_init_deferred(live,LQ_DEFAULT_DB,SONG_DB,&ops,NULL,0,cache.revision)!=LQ_OK ||
        lqc_set_transport(live,live_send_intent,live_retire)!=LQ_OK ||
        lqc_set_stage_fence(live,live_stage_fence)!=LQ_OK){
@@ -824,7 +836,7 @@ static int begin_live(const lql_anchor *previous,const lql_anchor *current,int e
         lqc_enable_editable_tail(live)!=LQ_OK || lqc_require_source_id(live)!=LQ_OK ||
         lqc_set_handback(live,live_handback)!=LQ_OK ||
         lqc_set_copy_pause(live,live_copy_pause)!=LQ_OK ||
-        (!ui_queue_dynamic_qualified() && lqc_prefer_copy(live)!=LQ_OK)){
+        lqc_prefer_copy(live)!=LQ_OK){
         lqc_destroy(live);free(live);live=NULL;return 0;
     }
     atomic_store_explicit(&live_stage_revoked,0,memory_order_release);
@@ -975,7 +987,7 @@ int lqui_transport_next(void){
     if(busy && (job.op==J_NEXT || job.op==J_ADD || (cache_ok && cache.n))){
         ui_toast("Queue is updating - try again");return -1;
     }
-    if(!cache_ok || !cache.n)return 0;
+    if(!cache_ok || !cache.n || queue_fault[0])return 0;
     /* Repeat/Single are not supported by this adapter. Leave the saved
      * queue intact and let stock handle Next instead of blocking it. */
     int mode=ui_play_mode_now();
@@ -1141,11 +1153,12 @@ void lqui_watch_tick(unsigned now,const track_state_t *report,int playing){
     /* An in-flight first Add/Play Next may publish a nonempty cache only
      * after the natural boundary. Keep watching during that edit. */
     int adding=busy && (job.op==J_NEXT || job.op==J_ADD);
-    if(!cache.n && !adding && ui_queue_single_active()){
+    if(!cache.n && !adding && !busy)queue_fault[0]=0;
+    if((queue_fault[0] || (!cache.n && !adding)) && ui_queue_single_active()){
         lql_anchor a;unsigned after;
         if(ui_queue_live_anchor(&a))ui_queue_boundary_mode(&a,0,&after);
     }
-    if(!cache.n && !adding){lqw_reset(&boundary_watch);watch_report.valid=0;initial_key.valid=0;key_anchor_valid=0;return;}
+    if(queue_fault[0] || (!cache.n && !adding)){lqw_reset(&boundary_watch);watch_report.valid=0;initial_key.valid=0;key_anchor_valid=0;return;}
     if(!report)return;
     unsigned epoch=ipc_queue_epoch();
     int changed=lqp_report_changed(&watch_report,report->player_generation,report->seq,epoch,playing);
@@ -1371,13 +1384,22 @@ static void page_cb(lv_event_t *e){
 }
 static void play_queue_cb(lv_event_t *e){
     (void)e;
+    char previous[sizeof queue_fault];
+    memcpy(previous,queue_fault,sizeof previous);
+    queue_fault[0]=0;
     if(lqui_transport_next()>0)lqui_close();
+    else if(!queue_fault[0])memcpy(queue_fault,previous,sizeof previous);
 }
 static void editor_options(lv_event_t *e){
     (void)e;if(busy || !local() || !cache_ok || !cache.n)return;
     ui_dialog_t d=dialog("Queue Options");modal_kind=2;
-    subtitle(&d,"Drag ::: to reorder");
-    subtitle(&d,"Drop on < or > to move page");
+    if(queue_fault[0]){
+        subtitle(&d,queue_fault);
+        subtitle(&d,"Select original list before retry");
+    }else{
+        subtitle(&d,"Drag ::: to reorder");
+        subtitle(&d,"Drop on < or > to move page");
+    }
     if(ui_queue_slot_qualified()&&!live)button(d.content,"Play Queue",play_queue_cb,NULL);
     else if(!live)button(d.content,"Check Player",probe_cb,NULL);
     danger(d.content,"Clear Queue",clear_cb,NULL);
@@ -1427,7 +1449,7 @@ static void editor(void){
     int top=LV_MAX(70,lv_obj_get_y(heading)+lv_obj_get_height(heading)+8);
     int pitch=LV_MAX(16,lv_font_get_line_height(TF(UI_12))+2);
     int list_top=LV_MIN(192,top+2*pitch+4);
-    page_label(body,live?"Playing queue":!ui_queue_slot_qualified()?"Saved queue - playback off":
+    page_label(body,live?"Playing queue":queue_fault[0]?"Queue paused - see Options":!ui_queue_slot_qualified()?"Saved queue - playback off":
         lqp_queue_mode_supported(ui_play_mode_now())?"Up next":"Waiting for Order or Shuffle",top,224,12);
     page=lqp_page_clamp(page,cache_ok?cache.n:0);
     size_t end=(page+1)*PAGE;if(end>cache.n)end=cache.n;

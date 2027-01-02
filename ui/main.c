@@ -2468,12 +2468,11 @@ int ui_queue_experiment_mode(void){
         }
     }
     int mode=lql_start_mode(fw,saved,marker);
-    if(mode)fprintf(stderr,"queue beta: %s (unqualified stock copy assumption)\n",
-                    mode==LQL_EXPERIMENT_COPY?"copy":"editable");
+    if(mode)fprintf(stderr,"queue beta: native (unqualified stock copy assumption)\n");
     return queue_test_mode=mode;
 }
 int ui_queue_set_experiment_mode(int mode){
-    if(fw_os_ver()!=257 || mode<LQL_EXPERIMENT_OFF || mode>LQL_EXPERIMENT_EDITABLE)return 0;
+    if(fw_os_ver()!=257 || mode<LQL_EXPERIMENT_OFF || mode>LQL_EXPERIMENT_COPY)return 0;
     char value[2]={(char)('0'+mode),0};
     int saved=cfg_set_str("queue_live_session",value);
     if(saved!=0){ui_toast("Could not save queue mode");return 0;}
@@ -2484,7 +2483,6 @@ int ui_queue_slot_qualified(void){return ui_queue_experiment_mode()!=LQL_EXPERIM
 int ui_queue_slot_released(unsigned ticket,uint64_t attempt){
     return ui_queue_slot_qualified() && attempt && mdb_reserved_slot_held(ticket);
 }
-int ui_queue_dynamic_qualified(void){return ui_queue_experiment_mode()==LQL_EXPERIMENT_EDITABLE;}
 int ui_queue_window_qualified(unsigned ticket,uint64_t attempt,const lqc_sample *s,int intent){
     (void)attempt; /* initial last-track EOF is valid before first send */
     if(!ui_queue_slot_qualified() || !mdb_reserved_slot_held(ticket) || !s ||

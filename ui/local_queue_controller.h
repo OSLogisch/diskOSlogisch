@@ -33,6 +33,8 @@ typedef struct {
     lqc_ops ops; void *ctx; lq *queue; const char *db;
     lq_view view; lqb_stock original; lqb_plan plan; lqb_ack ack;
     int status,held,head_only,error,original_mode;
+    const char *failure, *ack_wait; /* controller lifetime, no track metadata */
+    char projection[96];
     unsigned poll_at,last_seq,soft_epoch;
     int soft_valid,ack_suspended;
     uint64_t last_token;
@@ -47,7 +49,7 @@ typedef struct {
     int (*window_end)(void *,const lqc_sample *); /* independently qualified end AND idle-slot proof */
     int segmented; /* explicit opt-in, qualified test adapter only for now */
     int dynamic,replanned; /* one manual track per qualified window */
-    int native_tail; /* try the intact original suffix once after editable playback */
+    int native_tail; /* return representable suffixes to stock after fallback */
     int prefer_copy; /* native batch first, strict windows on unsupported order */
     int copy_dirty,copy_replan,copy_advanced,copy_eof,copy_origin_status;
     size_t copy_back; /* acknowledged native history distance from the logical frontier */

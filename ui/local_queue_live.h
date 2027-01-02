@@ -21,8 +21,8 @@ int ui_queue_follow_sample(lqc_sample *out);
 /* Owner-thread boundary for the eventual qualified reserved-slot adapter.
  * Sequential mode only, no mode or preference change, no UI caller yet. */
 /* Explicit user opt-in, not a device qualification. Default off.
- * Copy follows Disco's device-tested copy assumption; editable is the
- * separate single-row experiment. Neither is a proven reader lease. */
+ * Legacy editable values select the same native plan. Stock copying
+ * the slot is still an assumption, not a proven reader lease. */
 enum { LQL_EXPERIMENT_OFF=0,LQL_EXPERIMENT_COPY=1,LQL_EXPERIMENT_EDITABLE=2 };
 static inline int lql_experiment_parse(const char *s,size_t n){
     if(s && n==5 && !memcmp(s,"copy\n",5))return LQL_EXPERIMENT_COPY;
@@ -38,8 +38,8 @@ static inline int lql_saved_mode(const char *saved){
 }
 static inline int lql_start_mode(int firmware,int saved,int marker){
     if(firmware!=257)return LQL_EXPERIMENT_OFF;
-    if(saved>=LQL_EXPERIMENT_OFF&&saved<=LQL_EXPERIMENT_EDITABLE)return saved;
-    if(saved==-1&&marker>=LQL_EXPERIMENT_OFF&&marker<=LQL_EXPERIMENT_EDITABLE)return marker;
+    int mode=saved==-1?marker:saved;
+    if(mode==LQL_EXPERIMENT_COPY || mode==LQL_EXPERIMENT_EDITABLE)return LQL_EXPERIMENT_COPY;
     return LQL_EXPERIMENT_OFF;
 }
 int ui_queue_experiment_mode(void);
@@ -51,7 +51,6 @@ int ui_queue_slot_qualified(void);
 int ui_queue_slot_released(unsigned ticket,uint64_t attempt);
 /* Editable experiment requires an exact retained raw stopped report
  * at EOF or playing report for explicit navigation, not just a timer. */
-int ui_queue_dynamic_qualified(void);
 int ui_queue_window_qualified(unsigned ticket,uint64_t attempt,const lqc_sample *sample,int intent);
 int ui_queue_boundary_mode(const lql_anchor *guard,int single,unsigned *after);
 int ui_queue_single_active(void);

@@ -73,7 +73,8 @@ int main(void){
     assert(lql_start_mode(257,lql_saved_mode("1bad"),LQL_EXPERIMENT_COPY)==LQL_EXPERIMENT_OFF);
     assert(lql_start_mode(257,-1,LQL_EXPERIMENT_COPY)==LQL_EXPERIMENT_COPY);
     assert(lql_start_mode(257,LQL_EXPERIMENT_OFF,LQL_EXPERIMENT_COPY)==LQL_EXPERIMENT_OFF);
-    assert(lql_start_mode(257,LQL_EXPERIMENT_EDITABLE,LQL_EXPERIMENT_COPY)==LQL_EXPERIMENT_EDITABLE);
+    assert(lql_start_mode(257,LQL_EXPERIMENT_EDITABLE,LQL_EXPERIMENT_COPY)==LQL_EXPERIMENT_COPY);
+    assert(lql_start_mode(257,-1,LQL_EXPERIMENT_EDITABLE)==LQL_EXPERIMENT_COPY);
     assert(lql_start_mode(257,99,LQL_EXPERIMENT_COPY)==LQL_EXPERIMENT_OFF);
     assert(lql_start_mode(240,LQL_EXPERIMENT_COPY,LQL_EXPERIMENT_COPY)==LQL_EXPERIMENT_OFF);
     puts("live queue identity and intent-specific dispatch tests passed");return 0;

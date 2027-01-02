@@ -5,6 +5,7 @@
 #include <string.h>
 #include <limits.h>
 #include <stdlib.h>
+#include <stdio.h>
 static void release(lqc *c){
     if(c->held){
         c->held=0;
@@ -14,6 +15,10 @@ static void release(lqc *c){
     }
 }
 static int stop(lqc *c,int state,int error){c->status=state;c->error=error;release(c);return state;}
+static int fail(lqc *c,int state,int error,const char *reason){
+    c->failure=reason;
+    return stop(c,state,error);
+}
 static int observe(lqc *c,lqc_sample *s){
     memset(s,0,sizeof *s);
     if(!c->ops.observe(c->ctx,s) || !memchr(s->path,0,sizeof s->path))return 0;
@@ -190,12 +195,12 @@ static int dispatch(lqc *c,const lqc_sample *fresh,unsigned now,int intent){
     c->wire_after=0;c->wire_token=fresh->e.token;
     int accepted=c->send_intent?c->send_intent(c->ctx,fresh,intent,&epoch):
                                 c->ops.send(c->ctx,fresh,LQC_PLAY_FRAME,&epoch);
-    if(!accepted)return stop(c,LQC_REFUSED,LQ_ERROR);
+    if(!accepted)return fail(c,LQC_REFUSED,LQ_ERROR,"IPC send unconfirmed");
     c->wire_state=LQC_WIRE_ACCEPTED;c->wire_after=epoch;
     int rc=lqb_ack_arm(&c->ack,&one,&fresh->e,epoch,now);
     if(rc!=LQ_OK)return stop(c,LQC_REFUSED,rc);
     c->soft_epoch=fresh->soft_epoch;c->soft_valid=fresh->soft_valid;c->ack_suspended=0;
-    c->poll_at=now-250u;c->status=LQC_PENDING;return c->status;
+    c->ack_wait="Start report";c->poll_at=now-250u;c->status=LQC_PENDING;return c->status;
 }
 int lqc_enable_segments(lqc *c){
     if(!c || c->status!=LQC_READY || c->held || c->preview)return LQ_INVALID;
@@ -309,7 +314,7 @@ static int stage_follow(lqc *c){
 static int start(lqc *c,int include_current,unsigned now,int follow,const lqc_sample *previous){
     if(!c || c->status!=LQC_READY || !c->queue || c->preview || (c->segmented && !follow))return LQC_REFUSED;
     c->follow=follow;
-    if(!c->ops.acquire(c->ctx))return stop(c,LQC_REFUSED,LQ_STALE);
+    if(!c->ops.acquire(c->ctx))return fail(c,LQC_REFUSED,LQ_STALE,"Slot unavailable");
     c->held=1;lqc_sample before,fresh;
     if(!observe(c,&before) || !usable(&before) || before.mode<0 || before.mode>1)return stop(c,LQC_REFUSED,LQ_STALE);
     c->original_mode=before.mode;
@@ -339,12 +344,14 @@ int lqc_start_after(lqc *c,const lqc_sample *previous,unsigned now){
 /* The split path keeps potentially blocking SQLite work on the worker.
  * Worker failure publishes state but NEVER releases an owner-thread lease. */
 static int worker_result(lqc *c,int rc,int next){
+    if(rc!=LQ_OK)c->failure=next==LQC_PREPARED?"Capture plan":
+        next==LQC_STAGED?"Stage list":"Continue list";
     c->error=rc;c->status=rc==LQ_OK?next:LQC_PREPARE_FAILED;return c->status;
 }
 int lqc_begin_after(lqc *c,const lqc_sample *previous){
     if(!c || !previous || c->status!=LQC_READY || (!c->queue && !c->queue_path))return LQC_REFUSED;
     c->follow=1;
-    if(!c->ops.acquire(c->ctx))return stop(c,LQC_REFUSED,LQ_STALE);
+    if(!c->ops.acquire(c->ctx))return fail(c,LQC_REFUSED,LQ_STALE,"Slot unavailable");
     c->held=1;
     if(!observe(c,&c->before) || !lq_boundary_early(&c->before) || c->before.mode<0 || c->before.mode>1)
         return stop(c,LQC_REFUSED,LQ_STALE);
@@ -367,7 +374,7 @@ int lqc_begin_next(lqc *c,const lqc_sample *requested){
        !requested || !memchr(requested->path,0,sizeof requested->path) ||
        !next_anchor(requested))return LQC_REFUSED;
     c->follow=1;c->explicit_next=1;
-    if(!c->ops.acquire(c->ctx))return stop(c,LQC_REFUSED,LQ_STALE);
+    if(!c->ops.acquire(c->ctx))return fail(c,LQC_REFUSED,LQ_STALE,"Slot unavailable");
     c->held=1;
     if(!observe(c,&c->before) || !next_anchor(&c->before) ||
        !same(requested,&c->before) || requested->e.path_seq!=c->before.e.path_seq ||
@@ -384,7 +391,7 @@ int lqc_begin_end(lqc *c,const lqc_sample *requested){
     if(!c || c->preview || !c->window_end || c->status!=LQC_READY ||
        (!c->queue && !c->queue_path) || !requested ||
        !memchr(requested->path,0,sizeof requested->path) || !end_anchor(requested))return LQC_REFUSED;
-    if(!c->ops.acquire(c->ctx))return stop(c,LQC_REFUSED,LQ_STALE);
+    if(!c->ops.acquire(c->ctx))return fail(c,LQC_REFUSED,LQ_STALE,"Slot unavailable");
     c->held=1;
     if(!observe(c,&c->before) || !end_anchor(&c->before) ||
        !same(requested,&c->before) || requested->e.path_seq!=c->before.e.path_seq ||
@@ -421,7 +428,8 @@ int lqc_authorize_stage(lqc *c){
     if(c->status==LQC_PREPARE_FAILED)return stop(c,LQC_REFUSED,c->error);
     if(c->status!=LQC_PREPARED || !c->held)return LQC_REFUSED;
     lqc_sample fresh;
-    if(!owner_boundary(c,&fresh))return stop(c,LQC_REFUSED,LQ_STALE);
+    if(!owner_boundary(c,&fresh))return fail(c,LQC_REFUSED,LQ_STALE,
+        c->status==LQC_PREPARED?"Boundary lost before stage":"Boundary lost before send");
     if(c->preview)return stop(c,LQC_PREVIEW_DONE,LQ_OK);
     c->status=LQC_STAGING;return c->status;
 }
@@ -437,7 +445,8 @@ int lqc_dispatch_prepared(lqc *c,unsigned now){
     if(c->status==LQC_PREPARE_FAILED)return stop(c,LQC_REFUSED,c->error);
     if(c->preview || c->status!=LQC_STAGED || !c->held)return LQC_REFUSED;
     lqc_sample fresh;
-    if(!owner_boundary(c,&fresh))return stop(c,LQC_REFUSED,LQ_STALE);
+    if(!owner_boundary(c,&fresh))return fail(c,LQC_REFUSED,LQ_STALE,
+        c->status==LQC_PREPARED?"Boundary lost before stage":"Boundary lost before send");
     return dispatch(c,&fresh,now,c->initial_end?LQC_INTENT_END:c->explicit_next?LQC_INTENT_NEXT:LQC_INTENT_BOUNDARY);
 }
 static int finish_persist(lqc *c,int rc){
@@ -728,12 +737,11 @@ static int replan_window(lqc *c,const lqb_stock *guard){
     }
     /* Return a representable suffix to stock in one operation. Retain
      * history and the edit path, but avoid a DB rewrite at every EOF. */
-    if(rc==LQ_OK && c->native_tail && c->index>=c->view.n && c->index+1<c->plan.n){
+    if(rc==LQ_OK && c->native_tail && (c->prefer_copy || c->index>=c->view.n) && c->index+1<c->plan.n){
         int source=0;
         size_t count=c->plan.n-c->index;
         rc=lqs_stage_identified(c->db,&c->view,&c->original,&c->plan,guard,0,c->index,count,1,
                                 &source,stage_permitted,c);
-        c->native_tail=0;
         if(rc==LQ_OK){
             c->source_id=source;c->require_source_id=1;c->prefer_copy=1;
             c->dynamic=0;c->editable_tail=0;c->window_first=c->index;
@@ -773,10 +781,9 @@ static int replan_window(lqc *c,const lqb_stock *guard){
     }
     if(rc==LQ_OK && plan.n){
         if(c->copy_replan || (c->continuation_key_stop && c->prefer_copy) ||
-           (c->native_tail && !view.n && plan.n>1)){
+           (c->native_tail && (c->prefer_copy || !view.n) && plan.n>1)){
             /* Like the initial copy, let stock advance natively after
              * the edit whenever the complete new suffix is representable. */
-            if(!view.n)c->native_tail=0;
             rc=stage_copy(c,&view,&plan,guard,0);
             if(rc==LQ_OK){c->prefer_copy=1;c->dynamic=0;c->editable_tail=0;staged=plan.n;}
             else if(rc==LQS_UNSUPPORTED)rc=stage_one(c,&view,&c->original,&plan,guard,0,0,&staged);
@@ -967,7 +974,7 @@ static int arm_next(lqc *c,unsigned now){
     a.generation=c->ack.generation;a.transport=c->ack.transport;
     a.library=c->ack.library;a.media=c->ack.media;
     a.pre_token=c->last_token;a.pre_seq=c->last_seq;a.at=now;a.result=LQB_WAIT;
-    c->ack=a;c->ack_suspended=0;c->status=LQC_PENDING;return 1;
+    c->ack_wait="Next report";c->ack=a;c->ack_suspended=0;c->status=LQC_PENDING;return 1;
 }
 int lqc_copy_external_navigation(lqc *c,unsigned after){
     if(!c || !c->held || c->preview || c->dynamic || !c->prefer_copy ||
@@ -1060,13 +1067,13 @@ int lqc_copy_next(lqc *c,unsigned now,int (*send_next)(void *,const lqc_sample *
     return 1;
 }
 static int apply_ack(lqc *c,const lqc_sample *s,unsigned now){
-    if(c->follow && c->index>0 && s->mode!=0)return stop(c,LQC_CANCELLED,LQ_STALE);
+    if(c->follow && c->index>0 && s->mode!=0)return fail(c,LQC_CANCELLED,LQ_STALE,"Mode changed");
     /* A verified row can remain paused for hours without a timeout or
      * any SQLite work. Resume starts a fresh progress window. An unknown
      * or STOP report cannot suspend an unconfirmed dispatch. */
     if(c->ack_suspended && !ack_current(c,s)){
         if(usable(s))return stop(c,LQC_CANCELLED,LQ_STALE);
-        if(now-c->ack.at>=LQB_ACK_MS)return stop(c,LQC_TIMEOUT,LQ_STALE);
+        if(now-c->ack.at>=LQB_ACK_MS)return fail(c,LQC_TIMEOUT,LQ_STALE,c->ack_wait);
         return c->status;
     }
     if(ack_current(c,s) && s->paused){
@@ -1102,8 +1109,8 @@ static int apply_ack(lqc *c,const lqc_sample *s,unsigned now){
         if(c->index>=c->view.n)return finish_persist(c,LQ_OK); /* original tail: no DB deletion */
         c->status=LQC_SAVING;return c->status;
     }
-    if(rc==LQB_TIMEOUT)return stop(c,LQC_TIMEOUT,LQ_STALE);
-    if(rc==LQB_ABORT)return stop(c,LQC_CANCELLED,LQ_STALE);
+    if(rc==LQB_TIMEOUT)return fail(c,LQC_TIMEOUT,LQ_STALE,c->ack_wait);
+    if(rc==LQB_ABORT)return fail(c,LQC_CANCELLED,LQ_STALE,"ACK identity changed");
     return c->status;
 }
 static int restart_candidate(const lqc *c,const lqc_sample *s){
@@ -1121,12 +1128,12 @@ int lqc_poll_begin(lqc *c,unsigned now){
     c->poll_at=now;
     if(c->copy_dirty && following && !c->copy_back)return lqc_copy_replan_begin(c,0);
     lqc_sample a;
-    if(!observe(c,&a))return stop(c,LQC_CANCELLED,LQ_ERROR);
+    if(!observe(c,&a))return fail(c,LQC_CANCELLED,LQ_ERROR,"IPC snapshot lost");
     if(following)rebase_soft(c,&a);
     else rebase_pending_soft(c,&a);
-    if(!epochs(c,&a))return stop(c,LQC_CANCELLED,LQ_STALE);
+    if(!epochs(c,&a))return fail(c,LQC_CANCELLED,LQ_STALE,"Playback epoch changed");
     if(following){
-        if(a.mode!=0)return stop(c,LQC_CANCELLED,LQ_STALE);
+        if(a.mode!=0)return fail(c,LQC_CANCELLED,LQ_STALE,"Mode changed");
         if(!usable(&a))return c->status;
         if(a.e.token==c->last_token){
             if(newer(a.e.pos_seq,c->last_seq) && newer(a.e.pos_seq,a.e.path_seq))c->last_seq=a.e.pos_seq;
@@ -1150,7 +1157,7 @@ int lqc_poll_begin(lqc *c,unsigned now){
         }
         if(!arm_next(c,now))return stop(c,LQC_CANCELLED,LQ_STALE);
     }
-    if(c->follow && c->index>0 && a.mode!=0)return stop(c,LQC_CANCELLED,LQ_STALE);
+    if(c->follow && c->index>0 && a.mode!=0)return fail(c,LQC_CANCELLED,LQ_STALE,"Mode changed");
     if(c->ack_suspended && (!ack_current(c,&a) || a.paused))return apply_ack(c,&a,now);
     if(!c->ack_suspended && a.mode==0 && lqp_ack_duplicate(&c->ack,&a.e,now))return c->status;
     /* post_start is transient (another A2 or a soft epoch clears it).
@@ -1169,10 +1176,28 @@ int lqc_poll_worker(lqc *c){
     if(!c || c->status!=LQC_VERIFYING || !c->held)return LQC_REFUSED;
     const lqc_sample *a=&c->before;
     lqb_stock actual={0};
+    c->ack_wait="Read stock list";
     if(lqb_capture_wait(c->db,0,a->e.row_id,a->path,&actual,
                         c->stage_fence?LQB_LIVE_WAIT_MS:0)==LQ_OK){
+        c->ack_wait="Stock order or track";
         size_t relative=c->index-c->window_first;
         if(c->require_source_id && !lqb_copy_matches(&actual,c->source_id,c->replay_active?1:c->window_count)){
+            size_t expected=c->replay_active?1:c->window_count;
+            if(actual.n!=expected)
+                snprintf(c->projection,sizeof c->projection,"Rows %zu expected %zu",actual.n,expected);
+            else if(!actual.sources)
+                snprintf(c->projection,sizeof c->projection,"Missing source IDs");
+            else{
+                for(size_t i=0;i<actual.n;i++){
+                    lqb_source src=actual.sources[actual.order[i]];
+                    long long id=(long long)c->source_id+i;
+                    if(src.id==id && src.type==5)continue;
+                    snprintf(c->projection,sizeof c->projection,"POS_ID/type %lld/%lld expected %lld/5",
+                             (long long)src.id,(long long)src.type,id);
+                    break;
+                }
+            }
+            c->ack_wait=c->projection;
             /* Identical path/row from an old copy is not this dispatch. */
             lqb_stock_free(&actual);return c->status=LQC_VERIFIED;
         }
@@ -1215,23 +1240,24 @@ int lqc_poll_worker(lqc *c){
 int lqc_poll_finish(lqc *c,unsigned now){
     if(!c || c->status!=LQC_VERIFIED || !c->held)return LQC_REFUSED;
     lqc_sample fresh;
-    if(!observe(c,&fresh))return stop(c,LQC_CANCELLED,LQ_ERROR);
+    if(!observe(c,&fresh))return fail(c,LQC_CANCELLED,LQ_ERROR,"IPC snapshot lost");
     unsigned keys=c->verification_keys;c->verification_keys=0;
     if(keys&&lqc_pending_copy_keys(c,&fresh,keys,now))return c->status;
     if(rebase_pending_soft(c,&fresh))c->before.e.transport=fresh.e.transport;
-    if(!epochs(c,&fresh))return stop(c,LQC_CANCELLED,LQ_STALE);
+    if(!epochs(c,&fresh))return fail(c,LQC_CANCELLED,LQ_STALE,"Epoch changed during ACK");
     if(same(&c->before,&fresh) && fresh.mode==0){
         /* A worker verified the earlier identity. Never apply that proof
          * to a reset path epoch, regressed report or contradictory replay. */
         if(!next_same(&c->before,&fresh) ||
            (fresh.e.pos_seq==c->before.e.pos_seq && fresh.e.position_ms!=c->before.e.position_ms))
-            return stop(c,LQC_CANCELLED,LQ_STALE);
-        if(c->verified_wrong)return stop(c,LQC_CANCELLED,LQ_STALE);
+            return fail(c,LQC_CANCELLED,LQ_STALE,"IPC position changed");
+        if(c->verified_wrong)return fail(c,LQC_CANCELLED,LQ_STALE,"Wrong list position");
         if(c->verified_row==fresh.e.row_id){
             /* The matching new source projection is essential. A recent
              * playing report by itself could still be the old occurrence. */
             if(restart_candidate(c,&c->before) && restart_candidate(c,&fresh))
                 c->ack.verified_restart=1;
+            c->ack_wait="Track progress";
             fresh.e.verified_row=c->verified_row;
             if(c->track_tail)c->tail_row=c->verified_last_row;
             /* Full plan and exact row/path were verified on the worker.

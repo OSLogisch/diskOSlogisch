@@ -73,14 +73,30 @@ The recorder does not enable live queue dispatch, alter stock DBs or prove that 
 
 ## Opt-in live playback on V2.57
 
-Select **Settings > Library > Browsing > Queue Playback (beta) > Copy first**.
+### Recovery and on-device evidence
+
+After a failed session, automatic queue starts pause in this UI process.
+Open Queue > Options with saved entries to read the last failure. Photograph
+the message and note the key or edit, play mode and song type. A timeout
+reports the last missing acknowledgement evidence. For example,
+`POS_ID/type 8/1 expected 41/5` identifies the first conflicting source.
+The schema in RE_CATALOGUE documents the columns. It does not guarantee
+that every V2.57 type-5 load projects slot IDs or when the reader releases
+the slot. Do not compensate by accepting path equality alone.
+
+Stock may still be playing a copied list. Select the original context and
+track again before using Play Queue. This starts a new capture. The old
+in-memory shuffle permutation cannot be reconstructed after teardown.
+Clearing the saved queue also resets the automatic start block.
+
+Select **Settings > Library > Browsing > Queue Playback (beta) > On**.
 For a developer hot-deploy, writing `copy` to `/tmp/diskos-queue-live.enable`
 before the UI starts selects the adapter only when no preference has been
-saved. Choose **Editable** to exercise single-row playback directly. The
+saved. Legacy Editable and Copy first settings now both mean On. The
 selection is saved when changed in Settings; an explicit Off takes precedence
 over any stale marker. Saved Queue is available by default without dispatch.
 
-Copy first follows the approach in
+Playback follows the approach in
 [Disco's `play_copy` and `queue_tick`](https://github.com/zmd22/diskos-disco/blob/464b343a16dab9cb44ee2bef92d2c0736d5af016/ui/queue.c).
 It hands the queue and captured stock suffix to the stock player together.
 DiskOSlogisch verifies the ordered source IDs, active ordinal and playback
@@ -88,7 +104,7 @@ progress before removing a saved occurrence. On an edit, it applies the
 latest order at the next checkpoint and uses another native copy when the
 entire suffix fits. A repeated occurrence that the playlist schema cannot
 represent uses identified single-row playback. Those windows require a new
-player load at each transition. CUE and ISO playback through either adapter
+player load at each transition. CUE and ISO playback
 requires a positive `song_track` in stock IPC that agrees with the exact
 SQLite row. Absent or inconsistent evidence cannot consume a queue entry.
 
@@ -106,11 +122,11 @@ capture. If stock advances first, the adjacency check still preserves
 that successor in the suffix. Verify the Single command takes effect before
 stock preloads audio on V2.57, especially with late edits and physical keys.
 
-Editable requests Single for one-row loads. When the manual queue drains,
-it tries the remaining original rows as one ordered copy. Unsupported
+Single applies to one-row loads. After a split, the next boundary retries
+the entire remaining manual and original order as one copy. Unsupported
 ordering keeps one-row playback. For repeated identical IDs check that a
 new loaded A2 follows the play frame, then fresh A103 progress and a changed
-type-5 source projection. Test both modes with a playlist containing the
+type-5 source projection. Test Order and Shuffle with a playlist containing the
 same song twice, including a queued copy of the current song.
 
 ### Tests requiring a Disc

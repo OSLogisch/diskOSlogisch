@@ -732,7 +732,7 @@ static const char *const OPT_SERVER_CONNECTION[] = { "Wi-Fi", "Hotspot" };
 #endif
 static const char *const OPT_HOTSPOT_DURATION[SP_HOTSPOT_DURATION_COUNT] = { "2 min", "5 min", "10 min", "Until Exit" };
 #endif
-static const char *const OPT_QUEUE_TEST[] = { "Off", "Copy first", "Editable" };
+static const char *const OPT_QUEUE_TEST[] = { "Off", "On" };
 static const char *const OPT_SAVERSTYLE[] = { "Cover", "Analog", "Minimal", "Digital", "Vinyl", "Custom" };
 static const char *const OPT_OLDTAGS[] = { "Auto", "Western", "Cyrillic" };
 static const char *const OPT_BOOTDEF[] = { "diskOS", "Stock" };
@@ -817,7 +817,7 @@ static const setting_t TABLE[] = {
     { "Library", "Browsing", "Playlist View", ST_CYCLER, "playlist_view", 0,0,0, OPT_ALBUMVIEW, 2, NULL, NULL, 1 },
     { "Library", "Browsing", "Saved Queue", ST_TOGGLE, "queue_preview", 0,1,1, NULL, 0, NULL, NULL, LQUI_SAVED_DEFAULT,
       "Show queue editing even when playback is off" },
-    { "Library", "Browsing", "Queue Playback (beta)", ST_CHOICE, "queue_live_session", 0,0,0, OPT_QUEUE_TEST, 3, NULL, NULL, 0,
+    { "Library", "Browsing", "Queue Playback (beta)", ST_CHOICE, "queue_live_session", 0,0,0, OPT_QUEUE_TEST, 2, NULL, NULL, 0,
       "Opt-in V2.57 playback; preference is saved" },
     { "Library", "Artwork and lyrics", "Online Album Art", ST_TOGGLE, "online_art", 0,1,1, NULL, 0, NULL, apply_online_art, 0 },
     { "Library", "Artwork and lyrics", "Album Art Cache", ST_CYCLER, "artcache", 0,0,0, OPT_ARTCACHE, 3, NULL, apply_artcache, 0,
