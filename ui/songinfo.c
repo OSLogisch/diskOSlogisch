@@ -7,6 +7,8 @@
 #include "scanner.h"   /* scan_read_narrator */
 #include "playback.h"   /* playback_source: Cast rows */
 #include "ui.h"
+#include "ui_wake.h"
+#include "sdio.h"
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
@@ -206,33 +208,38 @@ static void si_probe(const char *path, int track, si_tech_t *t){
 /* ---- per-track worker: the result is applied by songinfo_set on a later tick ---------------------------------- */
 static pthread_mutex_t g_si_mu = PTHREAD_MUTEX_INITIALIZER;
 static char      g_si_path[TRACK_PATH_MAX];        /* the track the page is showing (under g_si_mu) ... */
-static int       g_si_track;            /* ... and its CUE/ISO sub-track (0 = a plain file) */
+static int       g_si_pos;              /* stock row; resolved on the worker */
+static uint64_t g_si_library,g_si_media;
 static unsigned  g_si_gen;              /* bumps when the (path, track) identity changes */
 static int       g_si_running;
 static si_tech_t g_si_res; static unsigned g_si_res_gen; static int g_si_applied = 1;
 static void *si_worker(void *arg){
     (void)arg;
     for(;;){
-        char path[TRACK_PATH_MAX]; int track; unsigned gen; si_tech_t t;
-        pthread_mutex_lock(&g_si_mu); snprintf(path, sizeof path, "%s", g_si_path); track = g_si_track; gen = g_si_gen; pthread_mutex_unlock(&g_si_mu);
-        si_probe(path, track, &t);
+        char path[TRACK_PATH_MAX]; int pos,track=0; unsigned gen; si_tech_t t={0};
+        pthread_mutex_lock(&g_si_mu); snprintf(path, sizeof path, "%s", g_si_path); pos = g_si_pos; gen = g_si_gen; pthread_mutex_unlock(&g_si_mu);
+        if(sd_io_begin()){
+            if(mdb_songinfo_subtrack(path,pos,&track)>=0)si_probe(path,track,&t);
+            sd_io_end();
+        }
         pthread_mutex_lock(&g_si_mu);
         if(gen == g_si_gen && !t.ok){
             g_si_running=0; pthread_mutex_unlock(&g_si_mu); return NULL; /* retry without publishing absent data */
         }
-        if(gen == g_si_gen){ g_si_res = t; g_si_res_gen = gen; g_si_applied = 0; g_si_running = 0; pthread_mutex_unlock(&g_si_mu); return NULL; }
+        if(gen == g_si_gen){ g_si_res = t; g_si_res_gen = gen; g_si_applied = 0; g_si_running = 0; pthread_mutex_unlock(&g_si_mu); ui_notify(UI_WAKE_SONGINFO); return NULL; }
         pthread_mutex_unlock(&g_si_mu);                 /* the track changed while reading: go again for the new one */
     }
 }
 /* Called with the current track identity (path + sub-track) each tick. Returns 1 and fills *out once when a finished
  * result for it is waiting. A worker that could not be started is retried on the next poll. */
-static int si_poll(const char *path, int track, si_tech_t *out, int *changed){
+static int si_poll(const char *path, int pos, si_tech_t *out, int *changed){
+    uint64_t library=ipc_library_epoch(),media=sd_io_media_generation();
     int got = 0; *changed = 0;
     pthread_mutex_lock(&g_si_mu);
-    if(strcmp(g_si_path, path) != 0 || g_si_track != track){
-        snprintf(g_si_path, sizeof g_si_path, "%s", path); g_si_track = track; g_si_gen++; g_si_applied = 1; *changed = 1;
+    if(strcmp(g_si_path, path) != 0 || g_si_pos != pos || g_si_library!=library || g_si_media!=media){
+        snprintf(g_si_path, sizeof g_si_path, "%s", path); g_si_pos=pos;g_si_library=library;g_si_media=media;g_si_gen++; g_si_applied = 1; *changed = 1;
     }
-    if(!g_si_running && g_si_res_gen != g_si_gen){      /* nobody is working on this identity and it has no result yet */
+    if(path[0] && !g_si_running && g_si_res_gen != g_si_gen){      /* nobody is working on this identity and it has no result yet */
         pthread_t th;
         if(pthread_create(&th, NULL, si_worker, NULL) == 0){ pthread_detach(th); g_si_running = 1; }
     }
@@ -314,16 +321,8 @@ void songinfo_set(const track_state_t *st)
     /* tech rows: the rate is the player's own (a2 frame); the rest comes from the worker (bounded header read + stat +
      * DB genre), applied when it lands. A row with no known value stays hidden rather than showing a dash. */
     si_tech_t tech; int changed = 0;
-    /* which CUE/ISO track is playing: the queue row (a2 pos_id) names it; re-asked only when the row or file changes */
-    static char tk_path[TRACK_PATH_MAX]; static int tk_pos = -1, tk_track;
-    if(tk_pos != st->pos_id || strcmp(tk_path, st->path) != 0){
-        if(!mdb_ui_read_begin()) return;   /* keep tech rows, retry this identity next tick */
-        int trk = 0;
-        tk_track = mdb_song_subtrack(st->path, st->pos_id, &trk, NULL, NULL) ? trk : 0;
-        tk_pos = st->pos_id; snprintf(tk_path, sizeof tk_path, "%s", st->path);
-        mdb_ui_read_end();
-    }
-    int have = si_poll(st->path, tk_track, &tech, &changed);
+    /* Stock sub-track lookup and file reads stay off the UI thread. */
+    int have=si_poll(st->path,st->pos_id,&tech,&changed);
     static si_tech_t cur;                                  /* this track's worker result so far (zeros until it lands) */
     if(changed) memset(&cur, 0, sizeof cur);
     if(have) cur = tech;
@@ -393,4 +392,12 @@ void songinfo_set(const track_state_t *st)
         meta->result.narrator == BOOK_META_OK ? meta->narrator : "";
     ui_label_set_changed(g_val[F_NARRATOR], narr);
     si_show(g_cell[F_NARRATOR], narr[0] != 0);
+}
+
+/* Called before the entry animation; optional details arrive asynchronously. */
+void songinfo_enter(void){
+    track_state_t raw,view;
+    ipc_get_state(&raw);
+    playback_display_state(&view,&raw);
+    songinfo_set(&view);
 }

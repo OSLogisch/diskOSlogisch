@@ -5,6 +5,8 @@
 #include "theme_kit.h"
 #include "config.h"
 #include "wifi.h"
+#include "ui_wake.h"
+#include "idle_view_work.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
@@ -49,6 +51,7 @@ static uint32_t g_wback = 0; /* connected retry wait, 0 = no failure yet (main t
 static int g_wskip = 0;      /* offline fetch: weather_poll publishes its failure (main thread only) */
 static int g_whold = 0;      /* request-start holds (weather_hold); > 0 blocks every start (main thread only) */
 static uint64_t g_upd_at = 0;   /* monotonic ms of the last successful fetch, 0 = none (main thread only) */
+static int g_wknown = -1;     /* owner-observed connectivity */
 static int g_wasked = 0;     /* the app's Refresh asked; the app shows its progress (main thread only) */
 
 /* ---- accepted-reading snapshot (read-only API: weather_snapshot_get) ----
@@ -197,6 +200,7 @@ static void *weather_thread(void *arg)
     if (!fail) { memcpy(g_wbuf, result, sizeof g_wbuf); g_wres = res; }   /* g_wbuf written ONLY under the lock */
     g_wfail = fail; g_wready = 1; g_inflight = 0;
     pthread_mutex_unlock(&g_wx_mu);
+    ui_notify(UI_WAKE_WEATHER);
     return NULL;
 }
 
@@ -238,15 +242,15 @@ static void weather_start(int net)
 /* Reason-counted request-start hold. The Custom lock screen being visible and its preview can overlap, so
  * a plain on/off flag would let the first release re-open requests under the other: each weather_hold(1)
  * must be paired with one weather_hold(0), and starts resume only when the count returns to zero. An
- * unpaired release is ignored. Main thread only. Releasing never starts a request and never refreshes;
- * the next ordinary weather_poll serves whatever is due (no special refresh on saver entry or exit).
+ * unpaired release is ignored. Main thread only. Releasing wakes the owner but never starts a request itself;
+ * the next ordinary weather_poll serves whatever is due (no forced refresh on saver entry or exit).
  * An already running fetch is not stopped: its result is applied by weather_poll as usual.
  * CALLERS: saver.c cu_start / cu_stop hold for the life of a Custom composition, for the lock screen's and for the settings
  * Preview's (one hold each, released on every exit and dark path). */
 void weather_hold(int on)
 {
     if (on) { if (g_whold < INT_MAX) g_whold++; }
-    else if (g_whold > 0) g_whold--;
+    else if (g_whold > 0 && !--g_whold)ui_notify(UI_WAKE_WEATHER);
 }
 
 /* Asked refresh: starts now, or stays pending until weather_poll can start it. */
@@ -254,6 +258,7 @@ void weather_fetch_async(void)
 {
     g_wwant = 1;
     weather_start(wifi_connectivity());
+    ui_notify(UI_WAKE_WEATHER);
 }
 
 /* Main-thread tick: apply a finished fetch, and retry every 20s until the first
@@ -276,16 +281,26 @@ void weather_set_enabled(int on)
         pthread_mutex_unlock(&g_wx_mu);
     }
     else    { home_set_weather(""); saver_set_weather(""); }
+    ui_notify(UI_WAKE_WEATHER);
 }
+
+int weather_poll_needed(void){
+    int on=cfg_get_int("weather_on",1);
+    if(on)return 1;
+    pthread_mutex_lock(&g_wx_mu);
+    int needed=weather_work_needed(on,g_inflight,g_wready,g_wskip,g_wasked);
+    pthread_mutex_unlock(&g_wx_mu);
+    return needed;
+}
+
+int weather_network_changed(void){int net=wifi_connectivity();return net>=0 && net!=g_wknown;}
 
 void weather_poll(lv_timer_t *t)
 {
-    (void)t;
-    static int known = -1;            /* last known connectivity */
     int net = wifi_connectivity();
     int on = cfg_get_int("weather_on", 1);
-    int reconnect = net > 0 && known == 0;
-    if (net >= 0) known = net;
+    int reconnect = net > 0 && g_wknown == 0;
+    if (net >= 0) g_wknown = net;
     wx_snap_set_on(on);
     if (on && reconnect) { g_wback = 0; g_wwant = 1; }   /* becoming connected fetches at once */
     if (on && g_wwant) weather_start(net);   /* asked earlier, while unknown or busy */
@@ -302,6 +317,7 @@ void weather_poll(lv_timer_t *t)
         g_wready = 0;
         pthread_mutex_unlock(&g_wx_mu);
         if (g_wasked) { g_wasked = 0; weather_app_refresh(); }   /* an asked refresh never stays "Updating..." */
+        if(t)lv_timer_set_period(t,30000); /* drain pending result, then owner pauses us */
         return;
     }
     int ready = 0, fail = 0, inflight;
@@ -343,7 +359,14 @@ void weather_poll(lv_timer_t *t)
         if (strcmp(lv_label_get_text(g_app_upd), u)) lv_label_set_text(g_app_upd, u);
     }
     uint32_t interval = g_have ? 600000u : net > 0 && g_wback ? g_wback : 20000u;
-    if (!inflight && (g_wwant || lv_tick_get() - g_last > interval)) weather_start(net);
+    if (!inflight && (g_wwant || lv_tick_get() - g_last >= interval)) weather_start(net);
+    if(t){
+        pthread_mutex_lock(&g_wx_mu);
+        int running=g_inflight,ready=g_wready;
+        pthread_mutex_unlock(&g_wx_mu);
+        uint32_t delay=(g_wskip || ready)?100:weather_idle_delay(interval,lv_tick_get()-g_last,net,g_whold,running,g_wwant);
+        lv_timer_set_period(t,delay);
+    }
 }
 
 /* ---- Weather app: set the location used for home + screensaver weather ---- */

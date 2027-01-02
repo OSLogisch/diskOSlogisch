@@ -2734,6 +2734,24 @@ static int song_subtrack_core(const char *path, int pos_id, const char *title, i
 int mdb_song_subtrack(const char *path, int pos_id, int *track, int *is_cue, int *is_iso){
     return song_subtrack_core(path, pos_id, NULL, 0, track, is_cue, is_iso);
 }
+/* Song Info uses its own read-only connection, never the UI registry. */
+int mdb_songinfo_subtrack(const char *path,int pos_id,int *track){
+    if(!track)return -1;
+    *track=0;
+    if(!path || !path[0] || pos_id<=0)return 0;
+    sqlite3 *d=db_reader();
+    if(!d)return -1;
+    sqlite3_stmt *st=NULL;int r=-1;
+    if(sqlite3_prepare_v2(d,"SELECT IFNULL(TRACK,0),IFNULL(IS_CUE,0),IFNULL(IS_ISO,0) FROM LIST_SONG_0 WHERE ID=?1 AND PATH=?2;",-1,&st,NULL)==SQLITE_OK){
+        sqlite3_bind_int(st,1,pos_id);sqlite3_bind_text(st,2,path,-1,SQLITE_STATIC);
+        int rc=sqlite3_step(st);
+        if(rc==SQLITE_ROW){
+            r=sqlite3_column_int(st,1)||sqlite3_column_int(st,2);
+            if(r)*track=sqlite3_column_int(st,0);
+        }else if(rc==SQLITE_DONE)r=0;
+    }
+    sqlite3_finalize(st);sqlite3_close(d);return r;
+}
 /* For an ADD: the queue row must match the path AND the player's current title (else the track changed under us). */
 int mdb_song_subtrack_verified(const char *path, int pos_id, const char *title, int *track, int *is_cue, int *is_iso){
     return song_subtrack_core(path, pos_id, title, 1, track, is_cue, is_iso);

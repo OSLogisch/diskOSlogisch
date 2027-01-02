@@ -12,7 +12,7 @@ DEFS := -DCFG_PATH='"$(TDIR)/diskos.conf"' -DCFG_DIR='"$(TDIR)"' \
 config_test: ../config.c config_test.c ../config.h ../bt_shortcuts.h ../music_order.h ../menu_backdrop.h
 	$(CC) $(CFLAGS) $(DEFS) -I.. ../config.c config_test.c -o $@
 
-ui_wake_test: ../ui_wake.c ../ui_wake.h ui_wake_test.c
+ui_wake_test: ../ui_wake.c ../ui_wake.h ../idle_view_work.h ui_wake_test.c
 	$(CC) $(CFLAGS) -Werror -pthread ui_wake_test.c -o $@
 
 playstate_test: ../playstate.c playstate_test.c ../playstate.h

@@ -244,6 +244,7 @@ int  mdb_playlist_add_song(long pid, const char *path);
 int  mdb_playlist_add_song_ex(long pid, const char *path, int *hard_err);   /* *hard_err=1 only on a real DB failure */
 int  mdb_playlist_remove_at(long pid, int position);   /* remove the song at 1-based display ordinal; 1 if deleted */
 int  mdb_song_subtrack(const char *path, int pos_id, int *track, int *is_cue, int *is_iso);   /* 1 = the queue row pos_id is a CUE/ISO sub-track of path (display use) */
+int mdb_songinfo_subtrack(const char *path,int pos_id,int *track); /* worker read-only; -1 on I/O error */
 int  mdb_song_subtrack_verified(const char *path, int pos_id, const char *title, int *track, int *is_cue, int *is_iso);   /* same, and the row must also match the current title (for adds) */   /* 1 = the queue row pos_id is a CUE/ISO sub-track of path */
 int  mdb_playlist_add_subtrack(long pid, const char *path, int track, int *hard_err);   /* add exactly that CUE/ISO track; 1 if added */
 int  mdb_playlist_add_ids(long pid, const int *ids, int n);   /* add exactly these SONG.IDs, skipping held ones; count added, -1 on a failed write */

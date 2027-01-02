@@ -3358,7 +3358,7 @@ static void receiver_shared_sync(const ipc_receiver_meta *m, int on){
     snprintf(title, sizeof title, "%s", t); snprintf(artist, sizeof artist, "%s", m->artist);
     shown = 1; last_playing = playing;
     home_set_receiver(title, artist, accent, playing);
-    quicksettings_refresh(playing);
+    if(screen_current()==SCR_QUICK && ui_screen_backlight_on())quicksettings_refresh(playing);
 }
 static void receiver_key_cb(lv_event_t *e){
     int key = (int)(intptr_t)lv_event_get_user_data(e);

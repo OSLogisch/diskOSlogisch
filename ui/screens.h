@@ -51,6 +51,7 @@ void quicksettings_refresh(int playing);
 /* song info (songinfo.c) */
 void songinfo_create(lv_obj_t *root);
 void songinfo_set(const track_state_t *st);
+void songinfo_enter(void);
 /* Now Playing side menus (npmenus.c) + custom EQ (eqcustom.c) */
 void npmenu_create(lv_obj_t *root);
 void nphub_create(lv_obj_t *root);   /* right-swipe hub: Playback + Options buttons */
@@ -391,6 +392,8 @@ void home_set_weather(const char *text);
 /* weather.c */
 void weather_fetch_async(void);
 void weather_poll(lv_timer_t *t);
+int weather_poll_needed(void);
+int weather_network_changed(void);
 void weather_set_enabled(int on);   /* Settings: on/off passive weather + background fetch */
 /* Request-start hold, reason-counted (hold(1) / hold(0) must pair; unpaired release ignored). While held NO
  * weather request starts (interval, retry, reconnect, asked); a running one finishes and is applied without a

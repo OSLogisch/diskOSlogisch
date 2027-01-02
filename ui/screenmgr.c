@@ -230,6 +230,7 @@ static void transition(int from, int to, int dir)
     else if (to == SCR_APPS) apps_shortcuts_refresh();
     else if (to == SCR_BT_SHORTCUTS) bt_shortcuts_enter();
     else if (to == SCR_QSCONFIG) qsconfig_refresh();        /* tile picker, rebuilt per entry */
+    else if (to == SCR_SONGINFO) songinfo_enter();        /* async file details only on entry */
     else if (to == SCR_QUICK) quicksettings_build();        /* drawer rebuilt from config on every open */
     else if (to == SCR_EQ) eqcustom_refresh();              /* re-resolve edited USER slot */
     else if (to == SCR_ALBUMWALL) albumwall_refresh();      /* cover-flow album browser */

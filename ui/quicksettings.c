@@ -4,6 +4,7 @@
 #include "theme.h"
 #include "theme_kit.h"
 #include "screens.h"
+#include "idle_view_work.h"
 #include "ipc.h"
 #include "config.h"
 #include "i18n.h"
@@ -85,6 +86,8 @@ static lv_obj_t *g_prev_glyph, *g_next_glyph;
 static lv_obj_t *g_pp_glyph;                 /* transport play/pause glyph (NULL when transport is off) */
 static lv_obj_t *g_tile_dot[QT_COUNT];       /* the circle per shown tile, recoloured on refresh */
 static lv_obj_t *g_tile_lbl[QT_COUNT];       /* its caption (the ring style colours it too) */
+static unsigned char g_tile_valid[QT_COUNT],g_tile_on[QT_COUNT];
+static uint32_t g_tile_accent[QT_COUNT];
 static lv_obj_t *dim_tile, *dim_cap;         /* the Favourite tile (circle, caption) currently dimmed while casting (cleared when the tiles are rebuilt) */
 
 /* the drawer shows at most this many tiles - one fewer with the transport row, so the second row never
@@ -123,7 +126,11 @@ static void tile_paint(int id, int on);
  * centring the line box left them 2 px low in some themes); word tiles (terminal) keep their baseline */
 static void tile_recolor(int id, int on){
     tile_paint(id, on);
-    if(g_tile_dot[id]) ui_glyph_center_ink(lv_obj_get_child(g_tile_dot[id], 0));
+    if(g_tile_dot[id]){
+        ui_glyph_center_ink(lv_obj_get_child(g_tile_dot[id], 0));
+        g_tile_valid[id]=1;g_tile_on[id]=!!on;
+        g_tile_accent[id]=lv_color_to_u32(ui_current_accent());
+    }
 }
 static void tile_paint(int id, int on){
     if(!g_tile_dot[id]) return;
@@ -460,32 +467,41 @@ void quicksettings_build(void){
         for(int i = 0; i < nt; i++){ q.tile[i] = g_tile_dot[ids[i]]; q.cap[i] = g_tile_lbl[ids[i]]; }
         theme_kit()->quicksettings(&q);
     }
+    memset(g_tile_valid,0,sizeof g_tile_valid); /* freshly built and themed tiles need one paint */
     quicksettings_refresh(ui_transport_playing());
 }
 
 /* light update while the panel is open (playstate ticks, radio/EQ state changes) - no rebuild */
 void quicksettings_refresh(int playing){
-    if(g_bright && !lv_obj_has_state(g_bright, LV_STATE_PRESSED))
-        lv_slider_set_value(g_bright, ui_effective_brightness(), LV_ANIM_OFF);
+    if(g_bright && !lv_obj_has_state(g_bright, LV_STATE_PRESSED)){
+        int value=ui_effective_brightness();
+        if(lv_slider_get_value(g_bright)!=value)lv_slider_set_value(g_bright,value,LV_ANIM_OFF);
+    }
     if(ui_receiver_active()) playing = ui_transport_playing();   /* main.c passes the frozen local state */
     if(g_pp_glyph) ui_pp_glyph(g_pp_glyph, ui_pp_icon_playing(playing));
     int book = ui_book_active() && !ui_receiver_active() && playback_source() == PB_SRC_LOCAL;   /* a retained book session does not turn receiver skips into +30/-15; a Cast track has no -15/+30 either */
     if(g_prev_glyph){
-        lv_label_set_text(g_prev_glyph, book ? "-15" : LV_SYMBOL_PREV);
-        lv_obj_set_style_text_font(g_prev_glyph, book ? TF(UI_16) : TF(UI_22), 0);
+        const char *label=book?"-15":LV_SYMBOL_PREV;
+        const lv_font_t *font=book?TF(UI_16):TF(UI_22);
+        if(strcmp(lv_label_get_text(g_prev_glyph),label))lv_label_set_text(g_prev_glyph,label);
+        if(lv_obj_get_style_text_font(g_prev_glyph,0)!=font)lv_obj_set_style_text_font(g_prev_glyph,font,0);
     }
     if(g_next_glyph){
-        lv_label_set_text(g_next_glyph, book ? "+30" : LV_SYMBOL_NEXT);
-        lv_obj_set_style_text_font(g_next_glyph, book ? TF(UI_16) : TF(UI_22), 0);
+        const char *label=book?"+30":LV_SYMBOL_NEXT;
+        const lv_font_t *font=book?TF(UI_16):TF(UI_22);
+        if(strcmp(lv_label_get_text(g_next_glyph),label))lv_label_set_text(g_next_glyph,label);
+        if(lv_obj_get_style_text_font(g_next_glyph,0)!=font)lv_obj_set_style_text_font(g_next_glyph,font,0);
     }
     beam_sync();
     for(int i=0;i<QT_COUNT;i++){
         if(!g_tile_dot[i]) continue;
-        if(tile_local_blocked(i))
-            lv_obj_add_state(g_tile_dot[i], LV_STATE_DISABLED);
-        else
-            lv_obj_remove_state(g_tile_dot[i], LV_STATE_DISABLED);
-        tile_recolor(i, qtile_is_on(i));
+        int blocked=tile_local_blocked(i),on=!!qtile_is_on(i);
+        if(blocked!=lv_obj_has_state(g_tile_dot[i],LV_STATE_DISABLED)){
+            if(blocked)lv_obj_add_state(g_tile_dot[i],LV_STATE_DISABLED);
+            else lv_obj_remove_state(g_tile_dot[i],LV_STATE_DISABLED);
+        }
+        uint32_t accent=lv_color_to_u32(ui_current_accent());
+        if(qs_repaint_needed(g_tile_valid[i],g_tile_on[i],on,g_tile_accent[i],accent))tile_recolor(i,on);
     }
     beam_poll_sync();
     /* Favourite is refused while casting: the tile is shown dimmed (a tap says why) instead of looking available. Only a change touches it. */

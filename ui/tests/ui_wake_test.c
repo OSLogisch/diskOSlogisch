@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #define _GNU_SOURCE
 #include "../ui_wake.c"
+#include "../idle_view_work.h"
 #include <assert.h>
 #include <pthread.h>
 #include <sys/ioctl.h>
@@ -11,6 +12,26 @@ static void *producer(void *arg){
     return NULL;
 }
 int main(void){
+    assert(view_work_on(1,7,7));
+    assert(!view_work_on(0,7,7) && !view_work_on(1,0,7));
+    assert(qs_repaint_needed(0,0,0,0,0));
+    assert(!qs_repaint_needed(1,1,1,123,123));
+    assert(qs_repaint_needed(1,1,0,123,123));
+    assert(qs_repaint_needed(1,1,1,123,124));
+    assert(weather_work_needed(0,0,0,0,0)==0);
+    assert(weather_work_needed(0,1,0,0,0)==1);
+    assert(weather_work_needed(0,0,1,0,0)==1);
+    assert(weather_work_needed(0,0,0,1,0)==1);
+    assert(weather_work_needed(0,0,0,0,1)==1);
+    assert(weather_work_needed(1,0,0,0,0)==1);
+    assert(weather_idle_delay(600000,0,1,0,0,0)==60000);
+    assert(weather_idle_delay(600000,599000,1,0,0,0)==1000);
+    assert(weather_idle_delay(20000,5000,0,0,0,0)==15000);
+    assert(weather_idle_delay(600000,0,-1,0,0,0)==1000);
+    assert(weather_idle_delay(600000,0,1,1,0,0)==30000);
+    assert(weather_idle_delay(600000,0,1,0,1,0)==30000);
+    assert(weather_idle_delay(600000,0,1,0,0,1)==100);
+
     assert(ui_brightness_poll_needed(0,0));
     assert(ui_brightness_poll_needed(0,1));
     assert(ui_brightness_poll_needed(1,0));
@@ -18,6 +39,9 @@ int main(void){
     ui_wake_signal(UI_WAKE_SCAN);
     assert(ui_wake_init()==0);
     assert(ui_wake_take()==UI_WAKE_SCAN);
+    ui_wake_signal(UI_WAKE_SONGINFO);ui_wake_signal(UI_WAKE_WEATHER);
+    assert(ui_wake_take()==(UI_WAKE_SONGINFO|UI_WAKE_WEATHER));
+    assert(ui_wake_topics(UI_WAKE_WEATHER|UI_WAKE_SONGINFO)==(UI_WAKE_WEATHER|UI_WAKE_SONGINFO));
     pthread_t a,b;
     assert(!pthread_create(&a,NULL,producer,(void *)(uintptr_t)UI_WAKE_IPC));
     assert(!pthread_create(&b,NULL,producer,(void *)(uintptr_t)UI_WAKE_ART));

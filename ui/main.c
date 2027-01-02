@@ -36,6 +36,7 @@
 #include "device_names_ui.h"
 #include "wifi.h"
 #include "ui_wake.h"
+#include "idle_view_work.h"
 #include "file_observer.h"
 #include "radio_monitor.h"
 #include "lvgl/src/misc/lv_timer_private.h"
@@ -3567,7 +3568,10 @@ static void polls_set_paused(int paused){
     if(paused){ timer_set_running(g_t_art,0); timer_set_running(g_t_clock,0); timer_set_running(g_t_lyr,0); timer_set_running(g_t_wx,0); }
     else {
         int lyrics_poll_needed(void);
-        timer_set_running(g_t_clock,1); timer_set_running(g_t_wx,1);
+        timer_set_running(g_t_clock,1);
+        int weather=weather_poll_needed();
+        if(g_t_wx && weather && g_t_wx->paused)lv_timer_ready(g_t_wx);
+        timer_set_running(g_t_wx,weather);
         timer_set_running(g_t_lyr,lyrics_poll_needed());
     }
 }
@@ -5691,8 +5695,12 @@ int main(int argc, char **argv){
             for(lv_timer_t *t=lv_timer_get_next(NULL);t;t=lv_timer_get_next(t))
                 if(t->timer_cb==sd_features_gate_cb)lv_timer_ready(t);
         }
+        int radio_event=(delivery&(UI_WAKE_WIFI|UI_WAKE_BT))!=0;
+        int weather_event=(delivery&UI_WAKE_WEATHER)!=0;
+        int weather_network_event=(delivery&UI_WAKE_WIFI)!=0;
+        int songinfo_event=(delivery&UI_WAKE_SONGINFO)!=0;
         {void bt_event_deliver(unsigned);bt_event_deliver(delivery);delivery&=~UI_WAKE_BT;}
-        delivery&=~(UI_WAKE_FILES|UI_WAKE_WIFI|UI_WAKE_IPC);
+        delivery&=~(UI_WAKE_FILES|UI_WAKE_WIFI|UI_WAKE_IPC|UI_WAKE_WEATHER|UI_WAKE_SONGINFO);
         if(ipc_take_reconnected()) player_reconnected();
         receiver_entry_tick();
         audio_restore_tick();
@@ -5709,6 +5717,10 @@ int main(int argc, char **argv){
         opus_title_tick();
         ipc_get_state(&st);
         wifi_supervise();
+        if((weather_event || (weather_network_event && weather_network_changed())) &&
+           bl_state!=2 && g_t_wx && weather_poll_needed()){
+            timer_set_running(g_t_wx,1);lv_timer_ready(g_t_wx);
+        }
         theme_reload_tick();   /* keep wpa_supplicant alive when Wi-Fi should be on (auto-reconnect) */
         /* VOLUME MEMORY: handled NATIVELY by the player, which saves SYSCONFIG.VOLUME on real
          * shutdown and restores it on boot. diskOS does NOT restore/save volume - an earlier
@@ -5801,10 +5813,13 @@ int main(int argc, char **argv){
                                 vs.have_track?vs.artist:NULL,
                                 ui_current_backdrop_src(), vs.have_track?vs.path:NULL);
             }
-            quicksettings_refresh(vplaying);
-            songinfo_set(&vs);
+            if(view_work_on(1,screen_current(),SCR_QUICK))quicksettings_refresh(vplaying);
+            if(view_work_on(1,screen_current(),SCR_SONGINFO))songinfo_set(&vs);
+            radio_event=songinfo_event=0;
             npmenu_set(vs.have_track ? &vs : NULL, vplaying, ui_current_thumb_src());
         }
+        if(radio_event && view_work_on(bl_state!=2,screen_current(),SCR_QUICK))quicksettings_refresh(vplaying);
+        if(songinfo_event && view_work_on(bl_state!=2,screen_current(),SCR_SONGINFO))songinfo_set(&vs);
         if(bl_state!=2 && (delivery&(UI_WAKE_ART|UI_WAKE_SHARP))){
             if(delivery&UI_WAKE_ART)ui_art_poll(NULL);
             if(delivery&UI_WAKE_SHARP){void sharp_cover_deliver(void);sharp_cover_deliver();}
@@ -5820,6 +5835,7 @@ int main(int argc, char **argv){
          * Test bl_state FIRST so the one-shot flag is NOT consumed while the screen is
          * off (bl_state==2): it stays set and is applied on wake, else art goes stale. */
         if(bl_state != 2 && ui_take_art_applied()){
+            if(screen_current()==SCR_QUICK)quicksettings_refresh(vplaying);
             blackjack_media_art(); screen_menu_art_changed();
             home_set_art_src(ui_current_thumb_src());
             home_set_backdrop(ui_current_backdrop_src());
