@@ -9,7 +9,7 @@ TDIR := /tmp/diskos_cfgtest
 DEFS := -DCFG_PATH='"$(TDIR)/diskos.conf"' -DCFG_DIR='"$(TDIR)"' \
         -DLEGACY_CONF='"$(TDIR)/nolegacy1"' -DLEGACY_SWIPE='"$(TDIR)/nolegacy2"'
 
-config_test: ../config.c config_test.c ../config.h ../bt_shortcuts.h
+config_test: ../config.c config_test.c ../config.h ../bt_shortcuts.h ../music_order.h
 	$(CC) $(CFLAGS) $(DEFS) -I.. ../config.c config_test.c -o $@
 
 ui_wake_test: ../ui_wake.c ../ui_wake.h ui_wake_test.c

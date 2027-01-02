@@ -32,7 +32,7 @@
 #define AP_GAP 2
 #define AP_REFL 18
 #define AP_H (AP_W+AP_GAP+AP_REFL)
-#define AP_ROWS 4
+#define AP_ROWS 5
 #define AP_CARDS 3
 #define AP_PORTRAIT 80
 #define AP_SRC 148
@@ -142,11 +142,12 @@ static int release_row(enum release_kind kind){
     case RELEASE_ALBUM:return 0;
     case RELEASE_EP:return 1;
     case RELEASE_SINGLE:return 2;
+    case RELEASE_PODCAST:return 4;
     case RELEASE_UNKNOWN:case RELEASE_CONFLICT:return 3;
     default:return -1;
     }
 }
-static const char *headings[AP_ROWS]={"Albums","EPs","Singles","Unclassified"};
+static const char *headings[AP_ROWS]={"Albums","EPs","Singles","Unclassified","Podcasts"};
 
 static lv_obj_t *text(lv_obj_t *p,const char *s,int w,int size,int muted){
     lv_obj_t *l=indic_label_create(p);

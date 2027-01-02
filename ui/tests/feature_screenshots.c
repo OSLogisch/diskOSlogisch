@@ -2,6 +2,7 @@
  * Host fixture: stock IPC, fonts fallback, media data and shared chrome are
  * supplied locally. No claim of device screenshot or stock player emulation. */
 #include "../screens.h"
+#include "../music_order.h"
 #include "../theme.h"
 #include "../theme_kit.h"
 #include "../indic.h"
@@ -255,6 +256,7 @@ static void test_artist_sprite(void){
     assert(!read_sprite(path,AP_W+1,0,0));
     unlink(path);free(src);
     assert(release_row(RELEASE_ALBUM)==0 && release_row(RELEASE_EP)==1);
+    assert(release_row(RELEASE_PODCAST)==4);
     assert(release_row(RELEASE_SINGLE)==2 && release_row(RELEASE_UNKNOWN)==3);
     assert(release_row(RELEASE_CONFLICT)==3 && release_row((enum release_kind)99)==-1);
     puts("Artist sprite sampling: byte-identical center, neighbour and portrait");
@@ -311,7 +313,33 @@ static void letter_cb(lv_event_t *e){(void)e;}
 #define theme_list_row(row) ((void)(row))
 #define theme_trait(trait) 0
 static void cat_cb(lv_event_t *e){(void)e;}
+void cfg_begin(void){}
+int cfg_commit(void){return 0;}
+int cfg_set_str_deferred(const char *key,const char *value){(void)key;(void)value;return 0;}
+int library_at_menu(void){return 0;}
+void library_refresh(void){}
+/* Exercise production fitting for Latin text with default header geometry. */
+static void header_back_deleted(lv_event_t *e){(void)e;}
+const char theme_title_tag=0;
+static const theme_kit_t header_kit={.id="default"};
+#define theme_kit() (&header_kit)
+#define indic_scripts(s) 0
+#define indic_text(s) 0
+#define indic_boundary(s,i,font) 1
+#define indic_text_get_size lv_text_get_size
+#include "fixture_header.h"
+#undef indic_text_get_size
+#undef indic_boundary
+#undef indic_text
+#undef indic_scripts
+#undef theme_kit
+static int menu_target;
+static void menu_cb(lv_event_t *e){menu_target=(int)(uintptr_t)lv_event_get_user_data(e);}
+#define indic_row_fit(r,t,s) ((void)0)
+#define kit_row_value(r,t,s,v,k) ((void)0)
 #include "fixture_browse.h"
+#undef indic_row_fit
+#undef kit_row_value
 #undef ui_header_cb
 #undef theme_list_row
 #undef theme_trait
@@ -494,6 +522,52 @@ static void render_features(void){
         page=fresh();settings_create(page);
         lv_obj_add_event_cb(page,menu_art_draw,LV_EVENT_DRAW_MAIN_END,NULL);
         capture("settings-backdrop");
+        if(!fixture_def){
+            lv_obj_t *back=lv_obj_get_child(page,0),*title=lv_obj_get_child(page,1);
+            lv_obj_set_pos(back,72,24);lv_obj_set_size(back,44,40);
+            lv_obj_add_event_cb(back,header_back_deleted,LV_EVENT_DELETE,NULL);
+            lv_obj_set_user_data(title,(void*)&theme_title_tag);
+            lv_label_set_text(title,"Einstellungen");
+            lv_obj_update_layout(page);
+            ui_headers_fit(page);
+            assert(!strcmp(lv_label_get_text(title),"Einstellungen"));
+            assert(2*lv_obj_get_x(title)+lv_obj_get_width(title)==360);
+            assert(lv_obj_get_height(title)<=lv_font_get_line_height(TF(HEADER))+3);
+            lv_obj_t *list=lv_obj_get_child(page,2);
+            lv_area_t bounds;lv_obj_get_coords(list,&bounds);assert(bounds.y2==359);
+            capture("settings-de");
+            lv_obj_clean(list);category_editor(list);
+            lv_label_set_text(title,"Musikreihenfolge");ui_headers_fit(page);
+            lv_obj_send_event(lv_obj_get_child(list,4),LV_EVENT_SHORT_CLICKED,NULL);
+            lv_obj_send_event(lv_obj_get_child(list,0),LV_EVENT_SHORT_CLICKED,NULL);
+            assert(category_order[0]=='p');
+            capture("music-order");
+            lv_obj_scroll_to_y(list,10000,LV_ANIM_OFF);
+            lv_obj_t *reset=lv_obj_get_child(list,-1);
+            lv_obj_get_coords(reset,&bounds);assert(bounds.y2<320 && bounds.y1>100);
+            lv_obj_send_event(reset,LV_EVENT_SHORT_CLICKED,NULL);
+            assert(!strcmp(category_order,music_default));
+            capture("music-order-reset");
+            lv_obj_delete(list);
+            lv_label_set_text(title,"Musik");
+            fixture_music(page);
+            ui_headers_fit(page);
+            lv_obj_get_coords(g_list,&bounds);assert(bounds.y2==359);
+            capture("music-menu");
+            lv_obj_t *podcast=lv_obj_get_child(g_list,4);
+            lv_obj_send_event(podcast,LV_EVENT_LONG_PRESSED,NULL);
+            assert(menu_target==CAT_RELEASE_PODCAST);
+            menu_target=0;
+            lv_obj_send_event(podcast,LV_EVENT_SHORT_CLICKED,NULL);
+            assert(menu_target==CAT_RELEASE_PODCAST);
+            lv_obj_scroll_to_y(g_list,10000,LV_ANIM_OFF);
+            lv_obj_get_coords(lv_obj_get_child(g_list,-1),&bounds);
+            assert(bounds.y2<320 && bounds.y1>100);
+            capture("music-menu-end");
+            lv_obj_remove_event_cb(page,menu_art_draw);
+            page=fresh();settings_create(page);
+            lv_obj_add_event_cb(page,menu_art_draw,LV_EVENT_DRAW_MAIN_END,NULL);
+        }
         /* Verify a flat theme remains canvas-coloured, not a Halo card,
          * with an opaque fill after the theme pass. Keep its borders. */
         lv_obj_t *flat=lv_button_create(page);

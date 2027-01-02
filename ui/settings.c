@@ -4,6 +4,7 @@
 #include "theme.h"
 #include "theme_kit.h"
 #include "config.h"
+#include "music_order.h"
 #ifdef DISKOS_SERVER_PREVIEW
 #include "server_preview_connection.h"
 #endif
@@ -1050,7 +1051,7 @@ static lv_obj_t *g_setlist_root;            /* SCR_SETLIST root: one category's 
 static lv_obj_t *g_setlist_list;            /* current column; old-list delete events must not reset its offset */
 static const char *g_active_group;          /* which category SCR_SETLIST is currently showing */
 /* Category order for the top-level Settings screen (must match the group strings used in TABLE). */
-static const char *const GROUPS[] = { "Playback", "Audio", "Network", "Display", "Library", "Controls", "Battery & Power", "Device" };
+static const char *const GROUPS[] = { "Playback", "Audio", "Network", "Display", "Library", "Controls", "Battery & Power", "Device", "Music order" };
 #define N_GROUPS ((int)(sizeof(GROUPS)/sizeof(GROUPS[0])))
 static int32_t g_group_scroll[N_GROUPS];     /* returning from a detail keeps each category's place */
 
@@ -1413,10 +1414,10 @@ static lv_obj_t *make_list(lv_obj_t *root){
     lv_obj_t *list = lv_obj_create(root);
     lv_obj_remove_style_all(list);
     lv_obj_set_pos(list, 30, 70);
-    lv_obj_set_size(list, 300, 250);
+    lv_obj_set_size(list, 300, 360 - 70);
     lv_obj_set_style_bg_opa(list, LV_OPA_TRANSP, 0);
     lv_obj_set_style_pad_row(list, 8, 0);       /* small gap between cards (matches the design) */
-    lv_obj_set_style_pad_bottom(list, 44, 0);   /* round bottom bezel: last row must scroll fully clear */
+    lv_obj_set_style_pad_bottom(list, 84, 0);   /* round bottom bezel: last row must scroll fully clear */
     lv_obj_set_flex_flow(list, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(list, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);   /* rows on the centre line */
     lv_obj_set_scroll_dir(list, LV_DIR_VER);
@@ -1840,6 +1841,60 @@ static void setlist_battery_summary(lv_obj_t *list){
     lv_obj_set_style_pad_bottom(l, 6, 0);
 }
 
+static char category_order[MUSIC_COUNT+1];
+static int category_from,category_count;
+
+static void category_labels(lv_obj_t *list){
+    for(int i=0;i<category_count;i++){
+        lv_obj_t *label=lv_obj_get_child(lv_obj_get_child(list,i),0);
+        lv_label_set_text_fmt(label,"%s%d  %s",category_from==i?"> ":"",i+1,
+                              tr(music_names[music_index(category_order[i])]));
+    }
+}
+
+static void category_move(lv_event_t *e){
+    int to=(int)(intptr_t)lv_event_get_user_data(e);
+    lv_obj_t *list=lv_obj_get_parent(lv_event_get_current_target(e));
+    if(to>=0 && category_from<0){
+        category_from=to;
+        category_labels(list);
+        return;
+    }
+    if(to<0)music_order(category_order,"");
+    else if(to!=category_from)music_move(category_order,category_from,to);
+    if(to!=category_from || to<0){
+        cfg_begin();
+        int failed=cfg_set_str_deferred(MUSIC_ORDER_KEY,category_order);
+        if(cfg_commit()!=0 || failed){
+            ui_toast("Could not save");
+            music_order(category_order,cfg_get_str(MUSIC_ORDER_KEY,""));
+        }
+        if(library_at_menu())library_refresh();
+    }
+    category_from=-1;
+    category_labels(list);
+}
+
+static void category_editor(lv_obj_t *list){
+    category_from=-1;
+    category_count=music_order(category_order,cfg_get_str(MUSIC_ORDER_KEY,""));
+    for(int i=0;i<=category_count;i++){
+        lv_obj_t *row=setting_card(list);
+        ui_on(row,category_move,LV_EVENT_SHORT_CLICKED,
+              (void*)(intptr_t)(i==category_count?-1:i),"settings.music_order",UI_CORE);
+        lv_obj_t *label=lv_label_create(row);
+        lv_obj_set_width(label,236);
+        lv_label_set_long_mode(label,LV_LABEL_LONG_DOT);
+        lv_obj_set_style_text_font(label,TF(UI_16),0);
+        lv_obj_set_style_text_color(label,TC(TEXT_PRIMARY),0);
+        lv_obj_center(label);
+        if(i==category_count)lv_label_set_text(label,tr("Reset"));
+        theme_list_row(row);
+    }
+    category_labels(list);
+    ui_toast("Tap category, then position");
+}
+
 void setlist_refresh(void){
     if(!g_setlist_root || !g_active_group) return;
     int gi = active_group_index();
@@ -1856,6 +1911,7 @@ void setlist_refresh(void){
     lv_obj_add_event_cb(list, setlist_scroll_cb, LV_EVENT_SCROLL, NULL);
     int radio_rows = 0;
     const char *section = NULL;                          /* the heading drawn last on this page */
+    if(!strcmp(g_active_group,"Music order")) category_editor(list);
     if(!strcmp(g_active_group, "Battery & Power")) setlist_battery_summary(list);
     for(int i=0;i<N_SETTINGS;i++){
         const setting_t *s = &TABLE[i];

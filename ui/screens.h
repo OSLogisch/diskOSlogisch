@@ -442,6 +442,7 @@ void home_set_backdrop(const char *src);   /* full-screen blurred album backdrop
 typedef void (*home_settings_click_cb_t)(void);
 void home_set_settings_click_cb(home_settings_click_cb_t cb);
 /* library */
+int library_at_menu(void);
 void library_create(lv_obj_t *root);
 typedef int (*library_song_click_cb_t)(int index);   /* index = song id; returns 1 if a play was sent */
 void library_set_song_click_cb(library_song_click_cb_t cb);

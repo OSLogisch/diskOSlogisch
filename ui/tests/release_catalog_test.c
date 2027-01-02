@@ -192,7 +192,7 @@ int main(void){
     assert(n==1 && rc_matches(&r[0],RELEASE_ALBUM) && !r[0].untagged && !r[0].unreadable);
     assert(!rc_matches(&r[0],RELEASE_UNKNOWN));
     assert(sqlite3_open(RC_CACHE_PATH,&old)==SQLITE_OK);
-    assert(sqlite3_exec(old,"UPDATE TAGS SET KIND=4",NULL,NULL,NULL)==SQLITE_OK);
+    assert(sqlite3_exec(old,"UPDATE TAGS SET KIND=5",NULL,NULL,NULL)==SQLITE_OK);
     sqlite3_close(old);
     atomic_fetch_add(&library,1);assert(release_catalog_get(&r)==-2);n=ready(&r);
     assert(n==1 && rc_matches(&r[0],RELEASE_ALBUM) && r[0].detected_kind==RELEASE_ALBUM);
@@ -312,6 +312,13 @@ int main(void){
     assert(find(r,n,"Souly",title));
     assert((r[0].kind==RELEASE_EP&&r[1].kind==RELEASE_ALBUM)||
            (r[1].kind==RELEASE_EP&&r[0].kind==RELEASE_ALBUM));
+    tags(single,"RELEASETYPE=podcast");
+    atomic_fetch_add(&library,1);n=ready(&r);
+    assert(n==2);
+    const rc_release *pod=r[0].kind==RELEASE_PODCAST?r:r+1;
+    assert(rc_matches(pod,RELEASE_PODCAST) && !rc_matches(pod,RELEASE_UNKNOWN));
+    assert(pod->key.release_id!=album_id && release_contains(pod->key.release_id,single));
+    assert(release_catalog_set_override(&pod->key,RELEASE_PODCAST));
     unlink(single);
     for(int i=0;i<17;i++)unlink(paths[i]);
     rmdir(cd1);rmdir(cd2);

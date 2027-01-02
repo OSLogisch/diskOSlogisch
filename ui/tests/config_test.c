@@ -13,6 +13,7 @@
 #include <sys/wait.h>
 #include "config.h"
 #include "bt_shortcuts.h"
+#include "music_order.h"
 
 #define TDIR "/tmp/diskos_cfgtest"
 #define CFGP TDIR "/diskos.conf"
@@ -33,6 +34,22 @@ static int file_has(const char *needle){
 static int g_case_done;
 #define CASE_DONE() (g_case_done = 1)
 
+static void c_music_order(void){
+    char order[MUSIC_COUNT+1],loaded[MUSIC_COUNT+1];
+    CHECK(music_order(order,"pp?")==MUSIC_COUNT && order[0]=='p',"repair duplicates and missing categories");
+    CHECK(!strcmp(music_names[music_index(order[0])],"Podcasts"),"podcast token");
+    music_move(order,0,MUSIC_COUNT-1);
+    CHECK(order[MUSIC_COUNT-1]=='p',"move to end");
+    CHECK(cfg_set_str(MUSIC_ORDER_KEY,order)==0,"save order");
+    cfg_load();
+    music_order(loaded,cfg_get_str(MUSIC_ORDER_KEY,""));
+    CHECK(!strcmp(loaded,order),"reload order");
+    music_move(loaded,MUSIC_COUNT-1,4);
+    CHECK(!strcmp(loaded,music_default),"move back");
+    music_order(order,"");
+    CHECK(!strcmp(order,music_default),"reset");
+    CASE_DONE();
+}
 static void c_basic(void){
     CHECK(cfg_set_int("a", 5) == 0, "set int ok");
     CHECK(cfg_get_int("a", 0) == 5, "get int");
@@ -170,6 +187,7 @@ int main(void){
     /* clean slate */
     if(system("rm -rf " TDIR " && mkdir -p " TDIR) != 0){ fprintf(stderr, "setup failed\n"); return 2; }
     struct { const char *name; void (*fn)(void); } cases[] = {
+        {"music_order", c_music_order},
         {"basic_roundtrip",       c_basic},
         {"bluetooth_shortcuts", c_bt_shortcuts},
         {"reject_too_long",       c_reject_too_long},

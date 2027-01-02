@@ -49,6 +49,8 @@ const {folderEntries,collectAlbum,parseTagValues,mergeAlbumValues,tagPatch,tagVa
     assert.equal(context.lib.libraryResults(result.tracks,'','artists').length,1);
     assert.equal(context.lib.libraryResults(result.tracks,'','albums').length,1);
     assert.deepEqual(Array.from(context.lib.artistNames(['Alice; Bob, Carol','alice'])),['Alice','Bob','Carol']);
+    assert.equal(context.lib.releaseKind(['PODCAST']),'podcast');
+    assert.equal(context.lib.releaseKind([]),'unclassified');
     assert.equal(context.lib.releaseKind(['album; live']),'album');
     assert.equal(context.lib.releaseKind(['album','single']),'conflict');
     assert.equal(context.lib.releaseKind([]),'unclassified');
@@ -57,6 +59,11 @@ const {folderEntries,collectAlbum,parseTagValues,mergeAlbumValues,tagPatch,tagVa
     assert.equal(context.lib.libraryResults(collab,'','albums',false,'album').length,1);
     assert.equal(context.lib.libraryResults(collab,'','albums',false,'single').length,0);
 
+    const episodes=['album','podcast'].map((release,i)=>({...collab[0],release,releaseId:null,path:['Series',i+'.flac']}));
+    const podcasts=context.lib.libraryResults(episodes,'','albums',false,'podcast');
+    assert.equal(podcasts.length,1);
+    assert.equal(podcasts[0].tracks.length,1);
+    assert.notEqual(episodes[0].releaseId,episodes[1].releaseId);
     const iwe=Array.from({length:18},(_,i)=>({
         ...collab[0],albumArtist:'Souly',albumArtists:['Souly'],album:"Ich wünschte, es würd' mich kümmern",
         path:['IWEWMK',i<9?'CD1':'Disc%202',i+'.flac'],release:i===17?'single':i===3?'unclassified':'album',

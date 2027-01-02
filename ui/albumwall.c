@@ -62,8 +62,8 @@ static int    *g_counts;
 static long *g_playlist_ids;
 static int g_playlist_mode, g_requested_mode;
 static int g_release_mode=-1,g_requested_release=-1,g_release_wait;
-static mdb_album_key_t *g_keys,g_release_selected[4];
-static int g_release_have[4];
+static mdb_album_key_t *g_keys,g_release_selected[RELEASE_CONFLICT];
+static int g_release_have[RELEASE_CONFLICT];
 static long g_selected_playlist;
 static int     g_names_cap = 0;   /* allocated catalogue entries (grows with the library) */
 static int     g_aw_inited = 0;   /* one-time blank-sprite + LRU init done */
@@ -470,7 +470,7 @@ void albumwall_show(int playlists){
     screen_show(SCR_ALBUMWALL);
 }
 void albumwall_show_release(int kind){
-    if(kind<RELEASE_UNKNOWN || kind>RELEASE_SINGLE)return;
+    if(kind<RELEASE_UNKNOWN || kind>RELEASE_PODCAST)return;
     g_requested_mode=0;g_requested_release=kind;release_catalog_retry();
     screen_show(SCR_ALBUMWALL);
 }
@@ -818,7 +818,7 @@ void albumwall_refresh(void){
     for(int c=0;c<AW_CARDS;c++){ g_front[c]=NULL; g_side[c]=NULL; }
     lv_obj_set_style_bg_color(g_root, TC(CANVAS), 0);
     lv_obj_set_style_bg_opa(g_root, LV_OPA_COVER, 0);
-    static const char *types[]={"Unclassified","Albums","EPs","Singles"};
+    static const char *types[]={"Unclassified","Albums","EPs","Singles","Podcasts"};
     ui_header_compact_cb(g_root,g_release_mode>=0?types[g_release_mode]:g_playlist_mode?"Playlists":"All Releases",aw_back_cb);
 
     if(aw_catalogue_ready()){

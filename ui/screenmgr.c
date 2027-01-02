@@ -53,7 +53,10 @@ static void menu_art_draw(lv_event_t *e){
     image.opa=LV_OPA_20;
     lv_draw_image(lv_event_get_layer(e),&image,&area);
 }
-static const int menu_screens[]={SCR_SETTINGS,SCR_SETLIST,SCR_SETTING_DETAIL,SCR_APPS};
+static void library_art_draw(lv_event_t *e){
+    if(library_at_menu()) menu_art_draw(e);
+}
+static const int menu_screens[]={SCR_LIBRARY,SCR_QUICK,SCR_SETTINGS,SCR_SETLIST,SCR_SETTING_DETAIL,SCR_APPS};
 void screen_menu_art_changed(void){
     if(!theme_menu_release_backdrops()) return;
     for(unsigned i=0;i<sizeof menu_screens/sizeof *menu_screens;i++)
@@ -559,7 +562,7 @@ void screens_init(void)
     dnui_create(s_roots[SCR_DEVICE_NAMES]);
     apps_create(s_roots[SCR_APPS]);
     for(unsigned i=0;i<sizeof menu_screens/sizeof *menu_screens;i++)
-        lv_obj_add_event_cb(s_roots[menu_screens[i]],menu_art_draw,LV_EVENT_DRAW_MAIN_END,NULL);
+        lv_obj_add_event_cb(s_roots[menu_screens[i]],menu_screens[i]==SCR_LIBRARY?library_art_draw:menu_art_draw,LV_EVENT_DRAW_MAIN_END,NULL);
     blackjack_create(s_roots[SCR_BLACKJACK]);
     listening_stats_create(s_roots[SCR_LISTENING_STATS]);
     nphub_create(s_roots[SCR_NPHUB]);

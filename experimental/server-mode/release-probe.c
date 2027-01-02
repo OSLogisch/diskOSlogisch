@@ -60,7 +60,7 @@ int main(int argc,char **argv){
             else{
                 release_reader reader=release_reader_for_path(p);
                 int ok=reader?reader(f,&kind):0;
-                printf("parser_ok=%d kind=%d (0=unknown,1=album,2=ep,3=single,4=conflict)\n",ok,(int)kind);fclose(f);
+                printf("parser_ok=%d kind=%d (0=unknown,1=album,2=ep,3=single,4=podcast,5=conflict)\n",ok,(int)kind);fclose(f);
             }
         }
         cache("/usr/data/diskos_release_tags_v1.db",p,stat_ok?&st:NULL);

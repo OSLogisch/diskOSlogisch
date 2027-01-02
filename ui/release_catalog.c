@@ -75,7 +75,7 @@ int release_catalog_override(const mdb_album_key_t *key){
        sqlite3_prepare_v2(db,"SELECT KIND FROM RELEASE_OVERRIDES WHERE OWNER=? AND ALBUM=? AND OWNER_NULL=?",
                           -1,&stmt,NULL)==SQLITE_OK && override_bind(stmt,key) && sqlite3_step(stmt)==SQLITE_ROW){
         int saved=sqlite3_column_int(stmt,0);
-        if(saved>=RELEASE_UNKNOWN&&saved<=RELEASE_SINGLE)kind=saved;
+        if(saved>=RELEASE_UNKNOWN&&saved<=RELEASE_PODCAST)kind=saved;
     }
     sqlite3_finalize(stmt);
     if(db)sqlite3_close(db);
@@ -83,7 +83,7 @@ int release_catalog_override(const mdb_album_key_t *key){
 }
 
 int release_catalog_set_override(const mdb_album_key_t *key,int kind){
-    if(!key||!key->album[0]||!sd_io_allowed()||kind<RC_RELEASE_AUTOMATIC||kind>RELEASE_SINGLE)return 0;
+    if(!key||!key->album[0]||!sd_io_allowed()||kind<RC_RELEASE_AUTOMATIC||kind>RELEASE_PODCAST)return 0;
     sqlite3 *db=NULL;
     sqlite3_stmt *stmt=NULL;
     int ok=sqlite3_open_v2(RC_OVERRIDE_PATH,&db,SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE|SQLITE_OPEN_NOMUTEX,NULL)==SQLITE_OK;
@@ -116,7 +116,7 @@ static void apply_overrides(rc_release *rows,size_t count){
             key.key.owner_null=id&1;
             int kind=sqlite3_column_int(stmt,3);
             if(!owner||!album||strlen(owner)>=sizeof key.key.owner||strlen(album)>=sizeof key.key.album||
-               kind<RELEASE_UNKNOWN||kind>RELEASE_SINGLE)continue;
+               kind<RELEASE_UNKNOWN||kind>RELEASE_PODCAST)continue;
             snprintf(key.key.owner,sizeof key.key.owner,"%s",owner);
             snprintf(key.key.album,sizeof key.key.album,"%s",album);
             rc_release *row=bsearch(&key,rows,count,sizeof *rows,cmp);
@@ -169,9 +169,9 @@ static void store_open(rc_store *s){
     if(sqlite3_prepare_v2(s->db,"PRAGMA user_version",-1,&version,NULL)==SQLITE_OK &&
        sqlite3_step(version)==SQLITE_ROW)v=sqlite3_column_int(version,0);
     sqlite3_finalize(version);
-    if(v<0 || v>8){store_close(s,0);return;}
-    if(v!=8 && sqlite3_exec(s->db,"BEGIN IMMEDIATE; DROP TABLE IF EXISTS TAGS; "
-        "PRAGMA user_version=8; COMMIT;",NULL,NULL,NULL)!=SQLITE_OK){
+    if(v<0 || v>9){store_close(s,0);return;}
+    if(v!=9 && sqlite3_exec(s->db,"BEGIN IMMEDIATE; DROP TABLE IF EXISTS TAGS; "
+        "PRAGMA user_version=9; COMMIT;",NULL,NULL,NULL)!=SQLITE_OK){
         sqlite3_exec(s->db,"ROLLBACK",NULL,NULL,NULL);store_close(s,0);return;
     }
     if(sqlite3_exec(s->db,"CREATE TABLE IF NOT EXISTS TAGS(PATH TEXT PRIMARY KEY,DEV INTEGER,INO INTEGER,SIZE INTEGER,"
@@ -338,18 +338,18 @@ static int partition(rc_release **rows,size_t *nr,size_t *cap,rc_track *t,size_t
         if(!current()){ok=0;break;}
         size_t end=first+1,base=t[first].release;
         while(end<nt&&t[end].release==base&&t[end].folder==t[first].folder)end++;
-        unsigned counts[5]={0};
-        uint64_t covers[5]={0};
+        unsigned counts[RELEASE_CONFLICT+1]={0};
+        uint64_t covers[RELEASE_CONFLICT+1]={0};
         int primary=0;
         for(size_t i=first;i<end;i++){
             int k=t[i].kind;
             counts[k]+=t[i].count;
             if(t[i].cover&&(!covers[k]||t[i].cover<covers[k]))covers[k]=t[i].cover;
         }
-        for(int k=1;k<=RELEASE_SINGLE;k++)
+        for(int k=1;k<=RELEASE_PODCAST;k++)
             if(counts[k]&&(!primary||counts[k]>counts[primary]))primary=k;
         int first_folder=!first||t[first-1].release!=base;
-        for(int k=0;k<=RELEASE_SINGLE;k++){
+        for(int k=0;k<=RELEASE_PODCAST;k++){
             if(k!=primary&&(!k||!counts[k]))continue;
             size_t index=base;
             if(!first_folder||k!=primary){
@@ -374,7 +374,7 @@ static int partition(rc_release **rows,size_t *nr,size_t *cap,rc_track *t,size_t
                     type=primary;
                     if(t[i].cover){
                         int match=0;
-                        for(int j=1;j<=RELEASE_SINGLE;j++)if(covers[j]==t[i].cover)
+                        for(int j=1;j<=RELEASE_PODCAST;j++)if(covers[j]==t[i].cover)
                             match=match?-1:j;
                         if(match>0)type=match;
                     }

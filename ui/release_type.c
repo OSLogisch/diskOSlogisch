@@ -40,7 +40,8 @@ static enum release_kind release_value(const char *p,size_t n){
         const char *a=p,*b=q;
         if(b-a>=3&&!memcmp(a,"\xef\xbb\xbf",3))a+=3;
         enum release_kind k=eq(a,(size_t)(b-a),"album")?RELEASE_ALBUM:
-            eq(a,(size_t)(b-a),"ep")?RELEASE_EP:eq(a,(size_t)(b-a),"single")?RELEASE_SINGLE:RELEASE_UNKNOWN;
+            eq(a,(size_t)(b-a),"ep")?RELEASE_EP:eq(a,(size_t)(b-a),"single")?RELEASE_SINGLE:
+            eq(a,(size_t)(b-a),"podcast")?RELEASE_PODCAST:RELEASE_UNKNOWN;
         kind=release_merge(kind,k);
         p=q<end?q+1:q;
     }

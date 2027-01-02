@@ -23,6 +23,7 @@
 #include <string.h>
 #include <ctype.h>
 #include "config.h"
+#include "music_order.h"
 #include "i18n.h"
 
 enum { VIEW_MENU, VIEW_SONGS, VIEW_ALBUMS, VIEW_ARTISTS, VIEW_PLAYLISTS, VIEW_FAVS, VIEW_GENRES, VIEW_GROUP, VIEW_MOSTPLAYED, VIEW_RECENT, VIEW_HISTORY, VIEW_COUNT };
@@ -31,12 +32,13 @@ enum { VIEW_MENU, VIEW_SONGS, VIEW_ALBUMS, VIEW_ARTISTS, VIEW_PLAYLISTS, VIEW_FA
 #define CAT_RELEASE_EP 1003
 #define CAT_RELEASE_SINGLE 1004
 #define CAT_RELEASE_UNKNOWN 1005
+#define CAT_RELEASE_PODCAST 1006
 #define CAT_BOOKS   1001   /* menu sentinel: opens the Books (audiobook) screen */
 
 static int g_row_height = 52;
 #define ROW_H g_row_height
 #define LIST_Y 70
-#define LIST_H 252
+#define LIST_H (360 - LIST_Y)
 
 static lv_obj_t *g_list;
 static lv_obj_t *g_title;
@@ -382,8 +384,8 @@ static void menu_cb(lv_event_t *e){
     int random=lv_event_get_code(e)==LV_EVENT_LONG_PRESSED;
     if(random && ui_press_travel()>=14) return;
     int v=(int)(uintptr_t)lv_event_get_user_data(e);
-    if(v>=CAT_RELEASE_ALBUM && v<=CAT_RELEASE_UNKNOWN){
-        int type=v==CAT_RELEASE_ALBUM?RELEASE_ALBUM:v==CAT_RELEASE_EP?RELEASE_EP:v==CAT_RELEASE_SINGLE?RELEASE_SINGLE:RELEASE_UNKNOWN;
+    if(v>=CAT_RELEASE_ALBUM && v<=CAT_RELEASE_PODCAST){
+        int type=v==CAT_RELEASE_ALBUM?RELEASE_ALBUM:v==CAT_RELEASE_EP?RELEASE_EP:v==CAT_RELEASE_SINGLE?RELEASE_SINGLE:v==CAT_RELEASE_PODCAST?RELEASE_PODCAST:RELEASE_UNKNOWN;
         if(!random){albumwall_show_release(type);return;}
         pending_kind=type;
         pending_media=sd_io_media_generation();
@@ -969,11 +971,11 @@ static void release_category_open(lv_event_t *e){
     lv_obj_add_event_cb(g_category_dialog,release_category_deleted,LV_EVENT_DELETE,NULL);
     lv_obj_t *title=ui_dialog_label(&dialog,"Release category");
     lv_obj_set_style_text_font(title,TF(UI_18),0);
-    static const char *const labels[]={"Automatic (from tags)","Unclassified","Album","EP","Single"};
+    static const char *const labels[]={"Automatic (from tags)","Unclassified","Album","EP","Single","Podcast"};
     int current=release_catalog_override(&g_release_key);
     rc_release info;
     if(release_catalog_cached_info(&g_release_key,&info)){
-        static const char *const detected[]={"Unclassified","Album","EP","Single","Conflicting tags"};
+        static const char *const detected[]={"Unclassified","Album","EP","Single","Podcast","Conflicting tags"};
         char detail[112];
         snprintf(detail,sizeof detail,"Tags: %s\nUnreadable: %u / Untagged: %u",
                  detected[info.detected_kind],info.unreadable,info.untagged);
@@ -1003,6 +1005,7 @@ _Static_assert(sizeof(VIEW_TITLE)/sizeof(VIEW_TITLE[0]) == VIEW_COUNT, "VIEW_TIT
 
 static void library_reload_read(void){
     if(!g_list) return;
+    lv_obj_invalidate(lv_obj_get_parent(g_list));
     if(g_category_dialog)lv_obj_delete(g_category_dialog);
     if(g_lhint){ lv_obj_add_flag(g_lhint, LV_OBJ_FLAG_HIDDEN); g_lhint_ch = 0; if(g_lhint_timer) lv_timer_pause(g_lhint_timer); }  /* don't leave a stale A-Z hint across views */
     artist_page_clear();
@@ -1032,14 +1035,16 @@ static void library_reload_read(void){
 
     if(g_view==VIEW_MENU){
         /* "Most Played" + "Recently Played" are play STATS, not catalog axes -> grouped under History */
-        static const char *CATS[] = { "Songs","Albums","EPs","Singles","Unclassified","All Releases","Artists","Genres","Playlists","Favourites","Folders","Books","History" };
-        static const int   CATV[] = { VIEW_SONGS,CAT_RELEASE_ALBUM,CAT_RELEASE_EP,CAT_RELEASE_SINGLE,CAT_RELEASE_UNKNOWN,VIEW_ALBUMS,VIEW_ARTISTS,VIEW_GENRES,VIEW_PLAYLISTS,VIEW_FAVS,CAT_FOLDERS,CAT_BOOKS,VIEW_HISTORY };
-        for(int i=0;i<(int)(sizeof CATS/sizeof CATS[0]);i++){
-            if(!DISKOS_AUDIOBOOKS && CATV[i]==CAT_BOOKS) continue;   /* compile-time gate (DISKOS_AUDIOBOOKS, currently 1): hides the Books row when the audiobook feature is built out */
+        static const int   CATV[] = { VIEW_SONGS,CAT_RELEASE_ALBUM,CAT_RELEASE_EP,CAT_RELEASE_SINGLE,CAT_RELEASE_PODCAST,CAT_RELEASE_UNKNOWN,VIEW_ALBUMS,VIEW_ARTISTS,VIEW_GENRES,VIEW_PLAYLISTS,VIEW_FAVS,CAT_FOLDERS,CAT_BOOKS,VIEW_HISTORY };
+        _Static_assert(sizeof CATV/sizeof *CATV==MUSIC_COUNT,"category actions");
+        char order[MUSIC_COUNT+1];
+        int count=music_order(order,cfg_get_str(MUSIC_ORDER_KEY,""));
+        for(int pos=0;pos<count;pos++){
+            int i=music_index(order[pos]);
             lv_obj_t *r = base_row();
             ui_on(r, menu_cb, LV_EVENT_SHORT_CLICKED, (void*)(uintptr_t)CATV[i], "library.menu", UI_CORE);
             ui_on(r, menu_cb, LV_EVENT_LONG_PRESSED, (void*)(uintptr_t)CATV[i], "library.random", UI_CORE);
-            row_two(r, tr(CATS[i]), NULL, NULL, KIT_VALUE_COUNT);
+            row_two(r, tr(music_names[i]), NULL, NULL, KIT_VALUE_COUNT);
             lv_obj_t *ch = indic_label_create(r);
             lv_label_set_text(ch, LV_SYMBOL_RIGHT);
             lv_obj_set_pos(ch, 240, 17);
@@ -1492,6 +1497,8 @@ static void lib_ensure_fav_cap(int need){
     }
 }
 
+int library_at_menu(void){ return g_view==VIEW_MENU; }
+
 void library_create(lv_obj_t *root){
     if(theme_screen_plain(THEME_PLAIN_LIBRARY)) theme_screen_solid(root);   /* the theme draws Library plain */
     lv_obj_set_style_bg_color(root, TC(CANVAS), 0);
@@ -1503,7 +1510,7 @@ void library_create(lv_obj_t *root){
     lv_obj_remove_style_all(g_list);
     lv_obj_set_pos(g_list, 30, LIST_Y); lv_obj_set_size(g_list, 286, LIST_H);
     lv_obj_set_style_bg_opa(g_list, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_pad_bottom(g_list, 44, 0);   /* round bottom bezel */
+    lv_obj_set_style_pad_bottom(g_list, 82, 0);   /* round bottom bezel */
     lv_obj_set_style_pad_row(g_list, 4, 0);
     lv_obj_set_flex_flow(g_list, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(g_list, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);

@@ -1257,6 +1257,8 @@ void ui_headers_fit(lv_obj_t *root){
         for(; top <= 84; top += 2){
             room = ui_round_width(top + 2, 12);
             if(room > 300) room = 300;
+            /* The wider chord may already fit the entire title. */
+            if(single.x <= room - 2 * pad && single.y <= lh) break;
             if(rtl_header) {
                 lv_point_t wrapped;
                 indic_text_get_size(&wrapped,text,font,ls,line_gap,room-2*pad,LV_TEXT_FLAG_NONE);
@@ -3895,7 +3897,7 @@ void ui_create(lv_obj_t *root)
 
     lv_obj_t *t_sep = lv_label_create(scr);
     style_text(t_sep, TF(UI_14), TC(TEXT_SEPARATOR));
-    lv_label_set_text(t_sep, "/");
+    lv_obj_add_flag(t_sep, LV_OBJ_FLAG_HIDDEN);
     lv_obj_align(t_sep, LV_ALIGN_TOP_MID, 0, 318);
 
     t_remain = lv_label_create(scr);
